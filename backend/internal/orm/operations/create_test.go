@@ -142,7 +142,7 @@ func TestCreateBatch(t *testing.T) {
 		},
 	}
 
-	ids, err := CreateBatch(ctx, pool, "res.users", "res_users", records)
+	ids, err := CreateBatch(ctx, pool, nil, nil, nil, "res.users", "res_users", records)
 	if err != nil {
 		t.Fatalf("Failed to create batch: %v", err)
 	}

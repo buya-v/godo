@@ -105,7 +105,7 @@ func BenchmarkCreateBatch(b *testing.B) {
 	
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := CreateBatch(ctx, pool, "res.partner", "res_partner", records)
+		_, err := CreateBatch(ctx, pool, nil, nil, nil, "res.partner", "res_partner", records)
 		if err != nil {
 			b.Fatal(err)
 		}
