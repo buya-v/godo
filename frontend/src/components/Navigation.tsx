@@ -109,25 +109,52 @@ const Navigation: React.FC<NavigationProps> = ({
     </Box>
   );
 
-  // Use responsive drawer: temporary on mobile, permanent on desktop
-  const [isMobile, setIsMobile] = React.useState(window.innerWidth < 600);
-  
-  React.useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 600);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  // Render mobile menu button
+  const MobileMenuButton = () => (
+    <IconButton
+      color="inherit"
+      aria-label="open drawer"
+      edge="start"
+      onClick={handleDrawerToggle}
+      sx={{ mr: 2, display: { sm: 'none' } }}
+    >
+      <MenuIcon />
+    </IconButton>
+  );
 
+  // Use responsive drawer: temporary on mobile, permanent on desktop
   if (variant === 'permanent' && !isMobile) {
     return (
+      <>
+        <Drawer
+          variant="permanent"
+          sx={{
+            width: drawerWidth,
+            flexShrink: 0,
+            display: { xs: 'none', sm: 'block' },
+            '& .MuiDrawer-paper': {
+              width: drawerWidth,
+              boxSizing: 'border-box',
+            },
+          }}
+        >
+          {drawerContent}
+        </Drawer>
+      </>
+    );
+  }
+
+  return (
+    <>
       <Drawer
-        variant="permanent"
+        variant="temporary"
+        open={open}
+        onClose={handleDrawerToggle}
+        ModalProps={{
+          keepMounted: true, // Better open performance on mobile
+        }}
         sx={{
-          width: drawerWidth,
-          flexShrink: 0,
-          display: { xs: 'none', sm: 'block' }, // Hide on mobile
+          display: { xs: 'block', sm: 'none' },
           '& .MuiDrawer-paper': {
             width: drawerWidth,
             boxSizing: 'border-box',
@@ -136,25 +163,8 @@ const Navigation: React.FC<NavigationProps> = ({
       >
         {drawerContent}
       </Drawer>
-    );
-  }
-
-  return (
-    <Drawer
-      variant={variant}
-      open={open}
-      onClose={onClose}
-      sx={{
-        width: drawerWidth,
-        flexShrink: 0,
-        '& .MuiDrawer-paper': {
-          width: drawerWidth,
-          boxSizing: 'border-box',
-        },
-      }}
-    >
-      {drawerContent}
-    </Drawer>
+      <MobileMenuButton />
+    </>
   );
 };
 
