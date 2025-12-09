@@ -1,11 +1,11 @@
-{"level":"info","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:37","message":"Starting godo"}
-{"level":"info","host":"localhost","port":5432,"database":"odoo","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/internal/db/pool.go:68","message":"Database connection pool created"}
-{"level":"info","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:69","message":"Computed fields registered successfully"}
-{"level":"info","models":8,"time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:72","message":"Core models loaded"}
-{"level":"info","models":["ir.model.fields","res.partner","res.company","res.groups","ir.model.access","ir.rule","res.users","ir.model"],"time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:75","message":"Registered models"}
-{"level":"warn","error":"failed to create model entry for res.groups: ERROR: inconsistent types deduced for parameter $1 (SQLSTATE 42P08)","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:79","message":"Failed to bootstrap models"}
-{"level":"info","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:102","message":"Security service initialized"}
-{"level":"info","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:108","message":"Test security setup complete (test/test user with limited permissions)"}
+{"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:37","message":"Starting godo"}
+{"level":"info","host":"localhost","port":5432,"database":"odoo","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/internal/db/pool.go:68","message":"Database connection pool created"}
+{"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:69","message":"Computed fields registered successfully"}
+{"level":"info","models":8,"time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:72","message":"Core models loaded"}
+{"level":"info","models":["ir.rule","res.users","ir.model","ir.model.fields","res.partner","res.company","res.groups","ir.model.access"],"time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:75","message":"Registered models"}
+{"level":"warn","error":"failed to create model entry for ir.model: ERROR: inconsistent types deduced for parameter $1 (SQLSTATE 42P08)","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:79","message":"Failed to bootstrap models"}
+{"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:102","message":"Security service initialized"}
+{"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:108","message":"Test security setup complete (test/test user with limited permissions)"}
 ✅ Test user found: ID=4, Name=test
 📋 Test user groups:
    - Test User Group
@@ -16,5 +16,6 @@
    - [Test User Group] res.partner: R=true W=false C=false D=false
    - [Test User Group] res.users: R=false W=false C=false D=false
 📊 Models in database: 5
-{"level":"info","time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:291","message":"Constraints registered successfully"}
-{"level":"info","host":"0.0.0.0","port":8080,"time":"2025-12-09T22:04:39+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:136","message":"Server starting"}
+{"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:291","message":"Constraints registered successfully"}
+{"level":"info","host":"0.0.0.0","port":8080,"time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:136","message":"Server starting"}
+{"level":"info","user_id":1,"action":"login","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T22:17:17+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}

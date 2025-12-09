@@ -258,6 +258,55 @@ class ApiClient {
       body: JSON.stringify(params),
     });
   }
+
+  // Export records to CSV
+  async export(model: string, params?: {
+    domain?: any[];
+    fields?: string[];
+    limit?: number;
+    order?: string;
+  }): Promise<Blob> {
+    const queryParams = new URLSearchParams();
+    
+    if (params) {
+      if (params.domain) {
+        queryParams.append('domain', JSON.stringify(params.domain));
+      }
+      if (params.fields && params.fields.length > 0) {
+        queryParams.append('fields', params.fields.join(','));
+      }
+      if (params.limit) {
+        queryParams.append('limit', params.limit.toString());
+      }
+      if (params.order) {
+        queryParams.append('order', params.order);
+      }
+    }
+    
+    const query = queryParams.toString();
+    const endpoint = query ? `/${model}/export?${query}` : `/${model}/export`;
+    
+    const url = this.baseURL ? `${this.baseURL}${endpoint}` : endpoint;
+    const headers: Record<string, string> = {};
+    
+    if (this.token) {
+      headers['Authorization'] = `Bearer ${this.token}`;
+    }
+    
+    const response = await fetch(url, {
+      method: 'GET',
+      headers,
+    });
+    
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({
+        error: `HTTP ${response.status}: ${response.statusText}`,
+      }));
+      throw new Error(error.error || error.message || `HTTP ${response.status}: ${response.statusText}`);
+    }
+    
+    return response.blob();
+  }
 }
 
 export const apiClient = new ApiClient();

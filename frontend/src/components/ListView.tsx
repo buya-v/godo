@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Paper,
   Table,
@@ -12,9 +12,14 @@ import {
   Box,
   IconButton,
   Tooltip,
+  Button,
+  Menu,
+  MenuItem,
+  CircularProgress,
 } from '@mui/material';
-import { Edit, Delete, Visibility } from '@mui/icons-material';
+import { Edit, Delete, Visibility, FileDownload, GetApp } from '@mui/icons-material';
 import PermissionGuard from './PermissionGuard';
+import apiClient from '../services/api';
 
 export interface Column {
   id: string;
@@ -39,6 +44,8 @@ interface ListViewProps<T> {
   onView?: (record: T) => void;
   emptyMessage?: string;
   model?: string; // Model name for permission checks
+  exportDomain?: any[]; // Domain for export (optional, uses current view if not provided)
+  exportFields?: string[]; // Fields to export (optional, uses all columns if not provided)
 }
 
 function ListView<T extends { id: number }>({
@@ -56,7 +63,12 @@ function ListView<T extends { id: number }>({
   onView,
   emptyMessage = 'No records found',
   model,
+  exportDomain,
+  exportFields,
 }: ListViewProps<T>) {
+  const [exportAnchorEl, setExportAnchorEl] = useState<null | HTMLElement>(null);
+  const [exporting, setExporting] = useState(false);
+
   const handleChangePage = (event: unknown, newPage: number) => {
     onPageChange?.(newPage);
   };
@@ -65,12 +77,80 @@ function ListView<T extends { id: number }>({
     onRowsPerPageChange?.(parseInt(event.target.value, 10));
   };
 
+  const handleExportClick = (event: React.MouseEvent<HTMLElement>) => {
+    setExportAnchorEl(event.currentTarget);
+  };
+
+  const handleExportClose = () => {
+    setExportAnchorEl(null);
+  };
+
+  const handleExportCSV = async () => {
+    if (!model) {
+      console.error('Model name required for export');
+      return;
+    }
+
+    handleExportClose();
+    setExporting(true);
+
+    try {
+      // Determine fields to export
+      const fields = exportFields || columns.map(col => col.id);
+      
+      // Export using API
+      const blob = await apiClient.export(model, {
+        domain: exportDomain,
+        fields: fields,
+        limit: 10000, // Large limit for exports
+      });
+
+      // Create download link
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${model}_export_${new Date().toISOString().split('T')[0]}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    } catch (error: any) {
+      console.error('Export failed:', error);
+      alert(`Export failed: ${error.message || 'Unknown error'}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <Paper sx={{ width: '100%', overflow: 'hidden' }}>
-      <Box sx={{ p: 2 }}>
+      <Box sx={{ p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Typography variant="h6" component="div">
           {title}
         </Typography>
+        {model && (
+          <Box>
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={exporting ? <CircularProgress size={16} /> : <FileDownload />}
+              onClick={handleExportClick}
+              disabled={exporting || loading}
+            >
+              Export
+            </Button>
+            <Menu
+              anchorEl={exportAnchorEl}
+              open={Boolean(exportAnchorEl)}
+              onClose={handleExportClose}
+            >
+              <MenuItem onClick={handleExportCSV} disabled={exporting}>
+                <GetApp sx={{ mr: 1 }} fontSize="small" />
+                Export as CSV
+              </MenuItem>
+            </Menu>
+          </Box>
+        )}
       </Box>
       <TableContainer sx={{ maxHeight: 440 }}>
         <Table stickyHeader aria-label="sticky table">

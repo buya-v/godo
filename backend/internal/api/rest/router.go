@@ -2,9 +2,11 @@ package rest
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/odoo-core/platform/internal/auth"
@@ -56,6 +58,7 @@ func (r *Router) SetupRoutes() {
 		api.PUT("/:model/:id", r.Update)
 		api.DELETE("/:model/:id", r.Delete)
 		api.POST("/:model/search_read", r.SearchRead)
+		api.GET("/:model/export", r.Export)
 		api.POST("/:model/call_kw/:method", r.CallMethod)
 	}
 }
@@ -514,6 +517,170 @@ func (r *Router) SearchRead(c *gin.Context) {
 		"count": len(records),
 		"records": records,
 	})
+}
+
+// Export exports records to CSV format
+func (r *Router) Export(c *gin.Context) {
+	modelName := c.Param("model")
+	
+	// Get model from registry
+	model, err := r.registry.Get(modelName)
+	if err != nil {
+		c.JSON(404, gin.H{"error": err.Error()})
+		return
+	}
+	
+	// Check read permission
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
+		return // Error response already sent
+	}
+	
+	// Parse query parameters
+	domainStr := c.Query("domain")
+	fieldsStr := c.Query("fields")
+	orderBy := c.Query("order")
+	limitStr := c.Query("limit")
+	
+	// Parse domain
+	var domain dom.Domain
+	if domainStr != "" {
+		// Use ParseString to parse domain from JSON string
+		domain, err = dom.ParseString(domainStr)
+		if err != nil {
+			c.JSON(400, gin.H{"error": fmt.Sprintf("invalid domain: %v", err)})
+			return
+		}
+	}
+	
+	// Parse fields
+	var fields []string
+	if fieldsStr != "" {
+		fields = strings.Split(fieldsStr, ",")
+		// Trim whitespace
+		for i, f := range fields {
+			fields[i] = strings.TrimSpace(f)
+		}
+	}
+	
+	// Parse limit (default to 10000 for exports)
+	limit := 10000
+	if limitStr != "" {
+		if parsedLimit, err := strconv.Atoi(limitStr); err == nil && parsedLimit > 0 {
+			limit = parsedLimit
+		}
+	}
+	
+	// Search for records
+	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, domain, limit, 0, orderBy)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	
+	// Read records
+	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table, ids, fields)
+	if err != nil {
+		c.JSON(500, gin.H{"error": err.Error()})
+		return
+	}
+	
+	if len(records) == 0 {
+		c.JSON(200, gin.H{"message": "No records to export"})
+		return
+	}
+	
+	// Generate CSV
+	csvData, err := r.generateCSV(records, fields)
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to generate CSV: %v", err)})
+		return
+	}
+	
+	// Set headers for CSV download
+	filename := fmt.Sprintf("%s_export_%s.csv", modelName, time.Now().Format("20060102_150405"))
+	c.Header("Content-Type", "text/csv")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%s", filename))
+	c.Data(200, "text/csv", csvData)
+}
+
+// generateCSV converts records to CSV format
+func (r *Router) generateCSV(records []map[string]interface{}, requestedFields []string) ([]byte, error) {
+	if len(records) == 0 {
+		return []byte{}, nil
+	}
+	
+	// Determine fields to export
+	var fields []string
+	if len(requestedFields) > 0 {
+		fields = requestedFields
+	} else {
+		// Use all fields from first record
+		for key := range records[0] {
+			fields = append(fields, key)
+		}
+	}
+	
+	// Create CSV writer
+	var buf strings.Builder
+	writer := csv.NewWriter(&buf)
+	
+	// Write header
+	if err := writer.Write(fields); err != nil {
+		return nil, err
+	}
+	
+	// Write data rows
+	for _, record := range records {
+		row := make([]string, len(fields))
+		for i, field := range fields {
+			value := record[field]
+			row[i] = r.formatCSVValue(value)
+		}
+		if err := writer.Write(row); err != nil {
+			return nil, err
+		}
+	}
+	
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		return nil, err
+	}
+	
+	return []byte(buf.String()), nil
+}
+
+// formatCSVValue formats a value for CSV output
+func (r *Router) formatCSVValue(value interface{}) string {
+	if value == nil {
+		return ""
+	}
+	
+	switch v := value.(type) {
+	case string:
+		// Escape quotes and wrap in quotes if contains comma, newline, or quote
+		if strings.ContainsAny(v, ",\"\n\r") {
+			v = strings.ReplaceAll(v, "\"", "\"\"")
+			return fmt.Sprintf("\"%s\"", v)
+		}
+		return v
+	case bool:
+		if v {
+			return "True"
+		}
+		return "False"
+	case int, int8, int16, int32, int64:
+		return fmt.Sprintf("%d", v)
+	case uint, uint8, uint16, uint32, uint64:
+		return fmt.Sprintf("%d", v)
+	case float32, float64:
+		return fmt.Sprintf("%g", v)
+	case time.Time:
+		return v.Format("2006-01-02 15:04:05")
+	default:
+		// For arrays, slices, maps, etc., convert to string
+		return fmt.Sprintf("%v", v)
+	}
 }
 
 // CallMethod calls a model method
