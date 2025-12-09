@@ -8,6 +8,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorAlert from '../components/ErrorAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
+import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
   Container,
   Typography,
@@ -39,6 +40,9 @@ const Home: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, error: authError } = useSelector((state: RootState) => state.auth);
+  
+  // Enable keyboard shortcuts
+  useCommonShortcuts();
   
   // Home page shows users - no redirect needed
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
@@ -161,7 +165,10 @@ const Home: React.FC = () => {
   return (
     <Box sx={{ flexGrow: 1 }}>
       <AppBar position="static">
-        <Toolbar>
+        <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center' }}>
+            <Navigation variant="permanent" />
+          </Box>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             Users Management
           </Typography>

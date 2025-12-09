@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Drawer,
@@ -11,13 +11,18 @@ import {
   Divider,
   Box,
   Typography,
+  IconButton,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import {
   People as PeopleIcon,
   Business as BusinessIcon,
   Person as PersonIcon,
   Security as SecurityIcon,
+  Menu as MenuIcon,
 } from '@mui/icons-material';
+import ThemeToggle from './ThemeToggle';
 
 const drawerWidth = 240;
 
@@ -43,15 +48,30 @@ interface NavigationProps {
 }
 
 const Navigation: React.FC<NavigationProps> = ({ 
-  open = true, 
+  open: controlledOpen, 
   onClose,
   variant = 'permanent' 
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const [mobileOpen, setMobileOpen] = useState(false);
+  
+  // Use controlled open if provided, otherwise use mobile state
+  const open = controlledOpen !== undefined ? controlledOpen : (isMobile ? mobileOpen : true);
+  
+  const handleDrawerToggle = () => {
+    if (isMobile) {
+      setMobileOpen(!mobileOpen);
+    }
+  };
 
   const handleNavigation = (path: string) => {
     navigate(path);
+    if (isMobile) {
+      setMobileOpen(false);
+    }
     if (variant !== 'permanent' && onClose) {
       onClose();
     }
@@ -59,10 +79,11 @@ const Navigation: React.FC<NavigationProps> = ({
 
   const drawerContent = (
     <Box>
-      <Toolbar>
+      <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
         <Typography variant="h6" noWrap component="div">
           godo
         </Typography>
+        <ThemeToggle />
       </Toolbar>
       <Divider />
       <List>
@@ -88,13 +109,25 @@ const Navigation: React.FC<NavigationProps> = ({
     </Box>
   );
 
-  if (variant === 'permanent') {
+  // Use responsive drawer: temporary on mobile, permanent on desktop
+  const [isMobile, setIsMobile] = React.useState(window.innerWidth < 600);
+  
+  React.useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 600);
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  if (variant === 'permanent' && !isMobile) {
     return (
       <Drawer
         variant="permanent"
         sx={{
           width: drawerWidth,
           flexShrink: 0,
+          display: { xs: 'none', sm: 'block' }, // Hide on mobile
           '& .MuiDrawer-paper': {
             width: drawerWidth,
             boxSizing: 'border-box',

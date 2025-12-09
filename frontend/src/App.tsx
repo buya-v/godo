@@ -1,8 +1,8 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import { Box } from '@mui/material';
+import ThemeProviderWrapper from './components/ThemeProviderWrapper';
 import Login from './pages/Login';
 import Home from './pages/Home';
 import UserForm from './pages/UserForm';
@@ -17,21 +17,9 @@ import GroupForm from './pages/GroupForm';
 import Navigation from './components/Navigation';
 import ProtectedRoute from './components/ProtectedRoute';
 
-const theme = createTheme({
-  palette: {
-    mode: 'light',
-    primary: {
-      main: '#1976d2',
-    },
-    secondary: {
-      main: '#dc004e',
-    },
-  },
-});
-
 const App: React.FC = () => {
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProviderWrapper>
       <CssBaseline />
       <BrowserRouter>
         <Routes>
@@ -40,9 +28,9 @@ const App: React.FC = () => {
             path="/*"
             element={
               <ProtectedRoute>
-                <Box sx={{ display: 'flex' }}>
-                  <Navigation />
-                  <Box component="main" sx={{ flexGrow: 1, p: 0 }}>
+                <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
+                  <Navigation variant="permanent" />
+                  <Box component="main" sx={{ flexGrow: 1, p: 0, width: { xs: '100%', sm: 'calc(100% - 240px)' } }}>
                     <Routes>
                       <Route path="/" element={<Home />} />
                       <Route path="/users/new" element={<UserForm />} />
@@ -67,7 +55,7 @@ const App: React.FC = () => {
           />
         </Routes>
       </BrowserRouter>
-    </ThemeProvider>
+    </ThemeProviderWrapper>
   );
 };
 

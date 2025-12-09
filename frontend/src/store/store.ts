@@ -3,6 +3,7 @@ import recordReducer from './slices/recordSlice'
 import viewReducer from './slices/viewSlice'
 import uiReducer from './slices/uiSlice'
 import authReducer from './slices/authSlice'
+import themeReducer from './slices/themeSlice'
 
 export const store = configureStore({
   reducer: {
@@ -10,6 +11,7 @@ export const store = configureStore({
     records: recordReducer,
     views: viewReducer,
     ui: uiReducer,
+    theme: themeReducer,
   },
 })
 

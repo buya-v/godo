@@ -9,6 +9,7 @@ import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
   Container,
   Typography,
@@ -44,6 +45,9 @@ const Partners: React.FC = () => {
   const navigate = useNavigate();
   const { user, error: authError } = useSelector((state: RootState) => state.auth);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  
+  // Enable keyboard shortcuts
+  useCommonShortcuts();
   const [partners, setPartners] = useState<Partner[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -255,6 +259,7 @@ const Partners: React.FC = () => {
               Logout
             </MenuItem>
           </Menu>
+          <ThemeToggle />
         </Toolbar>
       </AppBar>
 

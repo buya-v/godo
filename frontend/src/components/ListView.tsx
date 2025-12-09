@@ -210,15 +210,16 @@ function ListView<T extends { id: number }>({
           {title}
         </Typography>
         {model && (
-          <Box>
+          <Box sx={{ display: 'flex', gap: 1 }}>
             <Button
               variant="outlined"
               size="small"
               startIcon={exporting ? <CircularProgress size={16} /> : <FileDownload />}
               onClick={handleExportClick}
               disabled={exporting || loading}
+              sx={{ minWidth: { xs: 'auto', sm: 100 } }}
             >
-              Export
+              <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Export</Box>
             </Button>
             <Menu
               anchorEl={exportAnchorEl}
@@ -238,10 +239,12 @@ function ListView<T extends { id: number }>({
       {enableBulkOperations && selectedCount > 0 && (
         <Toolbar
           sx={{
-            pl: { sm: 2 },
+            pl: { xs: 1, sm: 2 },
             pr: { xs: 1, sm: 1 },
             bgcolor: 'primary.light',
             color: 'primary.contrastText',
+            flexWrap: { xs: 'wrap', sm: 'nowrap' },
+            gap: { xs: 1, sm: 0 },
           }}
         >
           <Chip
@@ -286,8 +289,19 @@ function ListView<T extends { id: number }>({
           </IconButton>
         </Toolbar>
       )}
-      <TableContainer sx={{ maxHeight: 440 }}>
-        <Table stickyHeader aria-label="sticky table">
+      <TableContainer 
+        sx={{ 
+          maxHeight: 440,
+          overflowX: 'auto', // Enable horizontal scroll on mobile
+        }}
+      >
+        <Table 
+          stickyHeader 
+          aria-label="sticky table"
+          sx={{
+            minWidth: 650, // Minimum width for table
+          }}
+        >
           <TableHead>
             <TableRow>
               {enableBulkOperations && (

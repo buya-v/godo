@@ -16,12 +16,13 @@ import {
   Tooltip,
   Chip,
 } from '@mui/material';
-import { Save, Cancel, Calculate, Info } from '@mui/icons-material';
+import { Save, Cancel, Calculate } from '@mui/icons-material';
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 
 export interface Field {
   name: string;
   label: string;
-  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime';
+  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime' | 'tel' | 'url';
   required?: boolean;
   readonly?: boolean;
   computed?: boolean; // Indicates if field is computed
@@ -129,8 +130,10 @@ const FormView: React.FC<FormViewProps> = ({
     return Object.keys(newErrors).length === 0;
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) {
+      e.preventDefault();
+    }
     // Clear previous server errors
     setErrors({});
     if (!validate()) {
@@ -156,6 +159,29 @@ const FormView: React.FC<FormViewProps> = ({
       throw error; // Re-throw to let parent handle it
     }
   };
+
+  // Keyboard shortcuts for form
+  useKeyboardShortcuts([
+    {
+      key: 's',
+      ctrl: true,
+      action: () => {
+        if (!loading) {
+          handleSubmit();
+        }
+      },
+      description: 'Save form',
+    },
+    {
+      key: 'Escape',
+      action: () => {
+        if (onCancel) {
+          onCancel();
+        }
+      },
+      description: 'Cancel',
+    },
+  ]);
 
   const renderField = (field: Field) => {
     const hasError = !!errors[field.name];

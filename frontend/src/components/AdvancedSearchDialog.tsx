@@ -13,8 +13,6 @@ import {
   Box,
   Typography,
   IconButton,
-  Chip,
-  Divider,
 } from '@mui/material';
 import { Add, Delete, Search, Clear } from '@mui/icons-material';
 
