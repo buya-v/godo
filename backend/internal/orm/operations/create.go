@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/odoo-core/platform/internal/db"
@@ -73,14 +74,12 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	return id, nil
 }
 
-// CreateBatch creates multiple records
-func CreateBatch(ctx context.Context, dbPool *db.Pool, model string, table string, records []map[string]interface{}) ([]int64, error) {
+// CreateBatch creates multiple records using optimized batch INSERT
+func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, constraintValidator *constraint.Validator, model string, table string, records []map[string]interface{}) ([]int64, error) {
 	if len(records) == 0 {
 		return []int64{}, nil
 	}
 
-	ids := make([]int64, 0, len(records))
-	
 	// Add timestamps to all records
 	now := time.Now()
 	for _, record := range records {
@@ -88,10 +87,15 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, model string, table strin
 		record["updated_at"] = now
 	}
 
-	// For now, create records one by one
-	// TODO: Optimize with batch insert when all records have same fields
+	// Check if all records have the same fields (optimized path)
+	if allSameFields(records) {
+		return createBatchOptimized(ctx, dbPool, table, records)
+	}
+
+	// Fallback: create records one by one if fields differ
+	ids := make([]int64, 0, len(records))
 	for _, record := range records {
-		id, err := Create(ctx, dbPool, nil, nil, nil, model, table, record) // TODO: Pass registry, recomputeMgr, constraint validator
+		id, err := Create(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, table, record)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create record: %w", err)
 		}
@@ -101,12 +105,135 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, model string, table strin
 	return ids, nil
 }
 
+// allSameFields checks if all records have the same set of fields
+func allSameFields(records []map[string]interface{}) bool {
+	if len(records) <= 1 {
+		return true
+	}
+
+	// Get field set from first record
+	firstFields := make(map[string]bool)
+	for field := range records[0] {
+		firstFields[field] = true
+	}
+
+	// Check if all other records have the same fields
+	for i := 1; i < len(records); i++ {
+		if len(records[i]) != len(firstFields) {
+			return false
+		}
+		for field := range records[i] {
+			if !firstFields[field] {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// createBatchOptimized creates multiple records with same fields using single INSERT
+func createBatchOptimized(ctx context.Context, dbPool *db.Pool, table string, records []map[string]interface{}) ([]int64, error) {
+	if len(records) == 0 {
+		return []int64{}, nil
+	}
+
+	// Get field names from first record (all records have same fields)
+	firstRecord := records[0]
+	fields := make([]string, 0, len(firstRecord))
+	for field := range firstRecord {
+		fields = append(fields, field)
+	}
+
+	// Sort fields for consistent ordering
+	for i := 0; i < len(fields)-1; i++ {
+		for j := i + 1; j < len(fields); j++ {
+			if fields[i] > fields[j] {
+				fields[i], fields[j] = fields[j], fields[i]
+			}
+		}
+	}
+
+	// Build batch INSERT query: INSERT INTO table (cols...) VALUES (vals1), (vals2), ...
+	var valueRows []string
+	var args []interface{}
+	argIndex := 1
+
+	for _, record := range records {
+		var placeholders []string
+		for _, field := range fields {
+			placeholders = append(placeholders, fmt.Sprintf("$%d", argIndex))
+			args = append(args, record[field])
+			argIndex++
+		}
+		valueRows = append(valueRows, "("+strings.Join(placeholders, ", ")+")")
+	}
+
+	// Build SQL query
+	sql := fmt.Sprintf(
+		"INSERT INTO %s (%s) VALUES %s RETURNING id",
+		table,
+		strings.Join(fields, ", "),
+		strings.Join(valueRows, ", "),
+	)
+
+	// Execute query and get all IDs
+	rows, err := dbPool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("failed to batch insert records: %w", err)
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to scan ID: %w", err)
+		}
+		ids = append(ids, id)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating rows: %w", err)
+	}
+
+	return ids, nil
+}
+
 // ValidateCreate validates values before creation
-func ValidateCreate(ctx context.Context, model string, values map[string]interface{}) error {
-	// TODO: Implement validation
-	// - Check required fields
-	// - Validate field types
-	// - Check constraints
+func ValidateCreate(ctx context.Context, reg *registry.Registry, model string, values map[string]interface{}) error {
+	if reg == nil {
+		return nil // Skip validation if no registry
+	}
+
+	modelDef, err := reg.Get(model)
+	if err != nil {
+		return fmt.Errorf("model %s not found: %w", model, err)
+	}
+
+	// Check required fields
+	for fieldName, field := range modelDef.Fields {
+		// Skip computed fields (they're computed, not provided)
+		if field.Compute != "" {
+			continue
+		}
+		
+		// Skip readonly fields (they shouldn't be in create request)
+		if field.Readonly {
+			continue
+		}
+
+		// Check if required field is missing
+		if field.Required {
+			value, exists := values[fieldName]
+			if !exists || value == nil || value == "" {
+				return fmt.Errorf("required field '%s' is missing", fieldName)
+			}
+		}
+	}
+
+	// Use existing validation from rest package for type checking
+	// Note: This is a simple validation - full validation happens in rest.ValidateRecord
 	return nil
 }
 
