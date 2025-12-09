@@ -30,8 +30,9 @@ func SecurityMiddleware(securityService *security.Service) gin.HandlerFunc {
 					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user groups")
 				}
 				
-				// Check if user is superuser (user ID 1)
-				if userID == 1 {
+				// Check if user is superuser (from database)
+				isSuperuser, err := securityService.IsUserSuperuser(ctx, userID)
+				if err == nil && isSuperuser {
 					log.Debug().Int64("user_id", userID).Msg("User is superuser")
 					ctx = security.WithSuperuser(ctx, true)
 				}

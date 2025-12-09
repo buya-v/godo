@@ -49,6 +49,12 @@ func LoadCoreModels(reg *registry.Registry) error {
 				Description: "Active",
 				Required:    false,
 			},
+			"is_superuser": {
+				Name:        "is_superuser",
+				Type:        "boolean",
+				Description: "Is Superuser",
+				Required:    false,
+			},
 			"created_at": {
 				Name:        "created_at",
 				Type:        "datetime",

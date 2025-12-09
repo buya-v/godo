@@ -28,11 +28,12 @@ func BootstrapDefaultUser(ctx context.Context, dbPool *db.Pool) error {
 	
 	// Create default admin user
 	values := map[string]interface{}{
-		"name":     "Administrator",
-		"login":    "admin",
-		"password": "admin", // Plain text for development
-		"email":    "admin@example.com",
-		"active":   true,
+		"name":         "Administrator",
+		"login":        "admin",
+		"password":     "admin", // Plain text for development
+		"email":        "admin@example.com",
+		"active":       true,
+		"is_superuser": true, // Set as superuser
 	}
 	
 	id, err := operations.Create(ctx, dbPool, nil, nil, nil, "res.users", "res_users", values) // No registry, recomputeMgr, or constraint validator during bootstrap

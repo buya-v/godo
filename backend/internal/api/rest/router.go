@@ -554,6 +554,15 @@ func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model stri
 	}
 	
 	if !hasAccess {
+		// Log access denied via structured logger
+		log.Warn().
+			Int64("user_id", userID).
+			Str("model", model).
+			Str("permission", string(permission)).
+			Str("ip", c.ClientIP()).
+			Str("user_agent", c.Request.UserAgent()).
+			Msg("Access denied")
+		
 		c.JSON(403, gin.H{
 			"error": fmt.Sprintf("access denied: no %s permission on model %s", permission, model),
 		})

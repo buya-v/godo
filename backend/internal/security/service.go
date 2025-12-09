@@ -129,12 +129,18 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		if domainStr.Valid && domainStr.String != "" {
 			parsedDomain, err := dom.ParseString(domainStr.String)
 			if err != nil {
-				// Log error but continue (invalid domain = no filtering)
-				// In production, you might want to log this as a warning
-				rule.Domain = dom.Domain{}
-			} else {
-				rule.Domain = parsedDomain
+				// Fail secure: invalid domain = deny access (empty domain means no records match)
+				// Log error for debugging
+				// In production, you should log this as an error
+				return fmt.Errorf("failed to parse domain for rule %s (ID: %d): %w", rule.Name, rule.ID, err)
 			}
+			
+			// Validate parsed domain
+			if err := dom.Validate(parsedDomain); err != nil {
+				return fmt.Errorf("invalid domain syntax for rule %s (ID: %d): %w", rule.Name, rule.ID, err)
+			}
+			
+			rule.Domain = parsedDomain
 		} else {
 			rule.Domain = dom.Domain{}
 		}
@@ -202,15 +208,19 @@ func (s *Service) GetUserGroups(ctx context.Context, userID int64) ([]string, er
 
 // CheckAccess checks if a user has permission on a model
 func (s *Service) CheckAccess(ctx context.Context, model string, permission Permission, userID int64) (bool, error) {
-	// Superuser bypass (will be set via environment)
-	// For now, check if userID is 1 (admin)
-	if userID == 1 {
-		return true, nil
-	}
-	
 	// Invalid user ID - deny access
 	if userID <= 0 {
 		return false, nil
+	}
+	
+	// Check if user is superuser (from database)
+	isSuperuser, err := s.IsUserSuperuser(ctx, userID)
+	if err != nil {
+		// On error, deny access (fail secure)
+		return false, err
+	}
+	if isSuperuser {
+		return true, nil
 	}
 	
 	groups, err := s.GetUserGroups(ctx, userID)
@@ -223,8 +233,18 @@ func (s *Service) CheckAccess(ctx context.Context, model string, permission Perm
 
 // ApplyRecordRules applies record rules to a domain
 func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain dom.Domain, userID int64) (dom.Domain, error) {
-	// Superuser bypass
-	if userID == 1 {
+	// Invalid user ID - return base domain (no filtering)
+	if userID <= 0 {
+		return baseDomain, nil
+	}
+	
+	// Check if user is superuser (from database)
+	isSuperuser, err := s.IsUserSuperuser(ctx, userID)
+	if err != nil {
+		// On error, return base domain (fail secure - no filtering)
+		return baseDomain, err
+	}
+	if isSuperuser {
 		return baseDomain, nil
 	}
 	
@@ -234,6 +254,20 @@ func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain
 	}
 	
 	return s.ruleChecker.ApplyRules(ctx, model, baseDomain, userID, groups)
+}
+
+// IsUserSuperuser checks if a user is a superuser from the database
+func (s *Service) IsUserSuperuser(ctx context.Context, userID int64) (bool, error) {
+	var isSuperuser bool
+	err := s.dbPool.QueryRow(ctx, `
+		SELECT COALESCE(is_superuser, false) FROM res_users WHERE id = $1
+	`, userID).Scan(&isSuperuser)
+	
+	if err != nil {
+		return false, fmt.Errorf("failed to check superuser status: %w", err)
+	}
+	
+	return isSuperuser, nil
 }
 
 // Reload reloads all security data from database
@@ -246,5 +280,12 @@ func (s *Service) Reload(ctx context.Context) error {
 	}
 	
 	return s.LoadRecordRules(ctx)
+}
+
+// GetAuditLogger returns the audit logger (if available)
+// This is a placeholder - audit logger should be passed via context or service
+func (s *Service) GetAuditLogger() *AuditLogger {
+	// For now, return nil - audit logger should be initialized separately
+	return nil
 }
 

@@ -185,6 +185,9 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		MaxAge:           12 * time.Hour,
 	}))
 	
+	// Add rate limiting middleware (before auth to limit brute force)
+	router.Use(middleware.APIRateLimitMiddleware())
+	
 	// Add authentication middleware (optional for now - development mode)
 	router.Use(middleware.OptionalAuthMiddleware())
 	
@@ -199,8 +202,13 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		})
 	})
 
+	// Initialize audit logger
+	auditLogger := sec.NewAuditLogger(dbPool, true) // Enable audit logging
+	
 	// Authentication endpoints (register before REST routes to avoid conflicts)
+	// Use stricter rate limiting for auth endpoints
 	authGroup := router.Group("/auth")
+	authGroup.Use(middleware.AuthRateLimitMiddleware())
 	{
 		authGroup.POST("/login", func(c *gin.Context) {
 			var req struct {
@@ -216,14 +224,25 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 			ctx := c.Request.Context()
 			resp, err := auth.Authenticate(ctx, dbPool, req.Login, req.Password)
 			if err != nil {
+				// Log failed login attempt
+				auditLogger.LogLogin(ctx, 0, false, c.ClientIP(), c.Request.UserAgent())
 				c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 				return
 			}
 			
+			// Log successful login
+			auditLogger.LogLogin(ctx, resp.UserID, true, c.ClientIP(), c.Request.UserAgent())
 			c.JSON(http.StatusOK, resp)
 		})
 		
 		authGroup.POST("/logout", func(c *gin.Context) {
+			// Log logout
+			ctx := c.Request.Context()
+			if uid, exists := c.Get("uid"); exists {
+				if userID, ok := uid.(int64); ok {
+					auditLogger.LogLogout(ctx, userID, c.ClientIP(), c.Request.UserAgent())
+				}
+			}
 			// For JWT, logout is client-side (token deletion)
 			// In production, you might want to maintain a token blacklist
 			c.JSON(http.StatusOK, gin.H{"message": "Logged out successfully"})
@@ -261,6 +280,9 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	// REST API routes (register last, after base endpoints)
 	restRouter := rest.NewRouter(router, dbPool, reg)
+	
+	// Set audit logger in router (if router supports it)
+	// For now, we'll pass it via context or add it to router struct
 	
 	// Register constraints
 	if err := models.RegisterConstraints(dbPool, restRouter.GetConstraintValidator()); err != nil {
