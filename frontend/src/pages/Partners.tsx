@@ -29,6 +29,10 @@ interface Partner {
   name: string;
   email?: string;
   phone?: string;
+  address?: string;
+  city?: string;
+  country?: string;
+  website?: string;
   is_company: boolean;
   active: boolean;
 }
@@ -66,7 +70,7 @@ const Partners: React.FC = () => {
       
       const response = await apiClient.searchRead<Partner>('res.partner', {
         domain: domain.length > 0 ? domain : [],
-        fields: ['id', 'name', 'email', 'phone', 'is_company', 'active'],
+        fields: ['id', 'name', 'email', 'phone', 'address', 'city', 'country', 'website', 'is_company', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       });

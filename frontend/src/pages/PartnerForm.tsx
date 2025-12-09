@@ -10,6 +10,10 @@ interface Partner {
   name: string;
   email?: string;
   phone?: string;
+  address?: string;
+  city?: string;
+  country?: string;
+  website?: string;
   is_company: boolean;
   active: boolean;
 }
@@ -112,6 +116,30 @@ const PartnerForm: React.FC = () => {
     {
       name: 'phone',
       label: 'Phone',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'address',
+      label: 'Address',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'city',
+      label: 'City',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'country',
+      label: 'Country',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'website',
+      label: 'Website',
       type: 'text',
       required: false,
     },

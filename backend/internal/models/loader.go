@@ -184,6 +184,30 @@ func LoadCoreModels(reg *registry.Registry) error {
 				Description: "Phone",
 				Required:    false,
 			},
+			"address": {
+				Name:        "address",
+				Type:        "char",
+				Description: "Address",
+				Required:    false,
+			},
+			"city": {
+				Name:        "city",
+				Type:        "char",
+				Description: "City",
+				Required:    false,
+			},
+			"country": {
+				Name:        "country",
+				Type:        "char",
+				Description: "Country",
+				Required:    false,
+			},
+			"website": {
+				Name:        "website",
+				Type:        "char",
+				Description: "Website",
+				Required:    false,
+			},
 			"is_company": {
 				Name:        "is_company",
 				Type:        "boolean",
@@ -260,6 +284,24 @@ func LoadCoreModels(reg *registry.Registry) error {
 				Name:        "website",
 				Type:        "char",
 				Description: "Website",
+				Required:    false,
+			},
+			"logo": {
+				Name:        "logo",
+				Type:        "char",
+				Description: "Logo URL",
+				Required:    false,
+			},
+			"tax_id": {
+				Name:        "tax_id",
+				Type:        "char",
+				Description: "Tax ID",
+				Required:    false,
+			},
+			"registration_number": {
+				Name:        "registration_number",
+				Type:        "char",
+				Description: "Registration Number",
 				Required:    false,
 			},
 			"active": {

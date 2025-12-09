@@ -84,11 +84,45 @@ const FormView: React.FC<FormViewProps> = ({
     }
   };
 
+  // Email validation regex
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  
+  // Phone validation regex (supports various formats)
+  const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
     fields.forEach((field) => {
-      if (field.required && !values[field.name]) {
+      const value = values[field.name];
+      
+      // Required field validation
+      if (field.required && (!value || (typeof value === 'string' && value.trim() === ''))) {
         newErrors[field.name] = `${field.label} is required`;
+        return;
+      }
+      
+      // Skip validation if field is empty and not required
+      if (!value || (typeof value === 'string' && value.trim() === '')) {
+        return;
+      }
+      
+      // Email format validation
+      if (field.type === 'email' && value && typeof value === 'string') {
+        if (!emailRegex.test(value)) {
+          newErrors[field.name] = 'Please enter a valid email address';
+        }
+      }
+      
+      // Phone format validation (for fields named 'phone')
+      if (field.name === 'phone' && value && typeof value === 'string') {
+        const cleanedPhone = value.replace(/[\s\-\(\)]/g, '');
+        if (cleanedPhone.length > 0 && !phoneRegex.test(value)) {
+          newErrors[field.name] = 'Please enter a valid phone number';
+        }
+        // Optional: enforce minimum length for phone numbers
+        if (cleanedPhone.length > 0 && cleanedPhone.length < 7) {
+          newErrors[field.name] = 'Phone number must be at least 7 digits';
+        }
       }
     });
     setErrors(newErrors);
@@ -198,6 +232,9 @@ const FormView: React.FC<FormViewProps> = ({
             helperText={
               errorText || (isComputed ? 'This field is computed automatically' : '')
             }
+            InputLabelProps={{
+              required: field.required, // Show asterisk for required fields
+            }}
             InputProps={{
               endAdornment: isComputed ? (
                 <Tooltip title="Computed field">

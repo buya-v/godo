@@ -11,6 +11,9 @@ interface Company {
   email?: string;
   phone?: string;
   website?: string;
+  logo?: string;
+  tax_id?: string;
+  registration_number?: string;
   active: boolean;
 }
 
@@ -85,6 +88,24 @@ const CompanyForm: React.FC = () => {
     {
       name: 'website',
       label: 'Website',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'logo',
+      label: 'Logo URL',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'tax_id',
+      label: 'Tax ID',
+      type: 'text',
+      required: false,
+    },
+    {
+      name: 'registration_number',
+      label: 'Registration Number',
       type: 'text',
       required: false,
     },
