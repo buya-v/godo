@@ -203,7 +203,7 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	})
 
 	// Initialize audit logger
-	auditLogger := sec.NewAuditLogger(dbPool, true) // Enable audit logging
+	auditLogger := security.NewAuditLogger(dbPool, true) // Enable audit logging
 	
 	// Authentication endpoints (register before REST routes to avoid conflicts)
 	// Use stricter rate limiting for auth endpoints
