@@ -9,6 +9,7 @@ import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import BulkUpdateDialog from '../components/BulkUpdateDialog';
 import ThemeToggle from '../components/ThemeToggle';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
@@ -26,7 +27,7 @@ import {
   Divider,
   Chip,
 } from '@mui/material';
-import { Logout, Person, Add } from '@mui/icons-material';
+import { Logout, Person, Add, FilterList, Close } from '@mui/icons-material';
 
 interface Partner {
   id: number;
@@ -57,6 +58,12 @@ const Partners: React.FC = () => {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [totalCount, setTotalCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [openBulkUpdateDialog, setOpenBulkUpdateDialog] = useState(false);
+  const [openAdvancedSearchDialog, setOpenAdvancedSearchDialog] = useState(false);
+  const [advancedDomain, setAdvancedDomain] = useState<any[]>([]);
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
 
   useEffect(() => {
     setError(null);
@@ -191,6 +198,20 @@ const Partners: React.FC = () => {
     navigate('/login');
   };
 
+  const handleAdvancedSearch = (domain: any[], filters: string[]) => {
+    setAdvancedDomain(domain);
+    setActiveFilters(filters);
+    setOpenAdvancedSearchDialog(false);
+    setPage(0); // Reset page when applying new filters
+  };
+
+  const handleClearFilters = () => {
+    setAdvancedDomain([]);
+    setActiveFilters([]);
+    setSearchQuery(''); // Also clear simple search
+    setPage(0);
+  };
+
   const columns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 50 },
     { id: 'name', label: 'Name', minWidth: 200 },
@@ -286,18 +307,46 @@ const Partners: React.FC = () => {
             <Typography variant="h6">
               Partners
             </Typography>
-            <Button
-              variant="contained"
-              startIcon={<Add />}
-              onClick={() => navigate('/partners/new')}
-            >
-              Create Partner
-            </Button>
+            <Box>
+              <Button
+                variant="outlined"
+                startIcon={<FilterList />}
+                onClick={() => setOpenAdvancedSearchDialog(true)}
+                sx={{ mr: 1 }}
+              >
+                Advanced Search
+              </Button>
+              <Button
+                variant="contained"
+                startIcon={<Add />}
+                onClick={() => navigate('/partners/new')}
+              >
+                Create Partner
+              </Button>
+            </Box>
           </Box>
-          <SearchBar
-            placeholder="Search partners by name, email, or phone..."
-            onSearch={handleSearch}
-          />
+          <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+            <SearchBar
+              placeholder="Search partners by name, email, or phone..."
+              onSearch={handleSearch}
+              initialQuery={searchQuery}
+            />
+            {activeFilters.map((filter, index) => (
+              <Chip
+                key={index}
+                label={filter}
+                onDelete={handleClearFilters}
+                deleteIcon={<Close />}
+                color="primary"
+                variant="outlined"
+              />
+            ))}
+            {activeFilters.length > 0 && (
+              <Button onClick={handleClearFilters} size="small" startIcon={<Close />}>
+                Clear All Filters
+              </Button>
+            )}
+          </Box>
           <ListView
             title=""
             columns={columns}
@@ -317,22 +366,33 @@ const Partners: React.FC = () => {
             model="res.partner"
             emptyMessage="No partners found"
             onBulkDelete={handleBulkDelete}
-            onBulkUpdate={handleBulkUpdate}
+            onBulkUpdate={() => setOpenBulkUpdateDialog(true)}
             enableBulkOperations={true}
-            fields={bulkUpdateFields}
+            selectedIds={selectedIds}
+            setSelectedIds={setSelectedIds}
+            exportDomain={advancedDomain.length > 0 ? advancedDomain : (searchQuery ? ['|', ['name', 'ilike', `%${searchQuery}%`], ['email', 'ilike', `%${searchQuery}%`], ['phone', 'ilike', `%${searchQuery}%`]] : [])}
+            exportFields={columns.map(col => col.id)}
           />
         </Paper>
         
+        {/* Bulk Update Dialog */}
+        <BulkUpdateDialog
+          open={openBulkUpdateDialog}
+          onClose={() => setOpenBulkUpdateDialog(false)}
+          model="res.partner"
+          selectedIds={Array.from(selectedIds)}
+          onUpdate={handleBulkUpdate}
+          loading={bulkUpdating}
+        />
+
         {/* Advanced Search Dialog */}
         <AdvancedSearchDialog
-          open={advancedSearchOpen}
-          onClose={() => setAdvancedSearchOpen(false)}
-          onApply={(domain) => {
-            setAdvancedDomain(domain);
-            setPage(0);
-          }}
-          fields={bulkUpdateFields}
-          currentDomain={advancedDomain}
+          open={openAdvancedSearchDialog}
+          onClose={() => setOpenAdvancedSearchDialog(false)}
+          model="res.partner"
+          onApplyFilters={handleAdvancedSearch}
+          initialDomain={advancedDomain}
+          initialFilters={activeFilters}
         />
       </Container>
     </Box>
