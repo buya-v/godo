@@ -1,24 +1,393 @@
-import React from 'react'
-import { Box, Paper, Typography } from '@mui/material'
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Box,
+  Paper,
+  Typography,
+  Card,
+  CardContent,
+  IconButton,
+  Chip,
+  CircularProgress,
+  Button,
+  Menu,
+  MenuItem,
+  Tooltip,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  TextField,
+} from '@mui/material';
+import {
+  Edit,
+  Delete,
+  Visibility,
+  MoreVert,
+  Add,
+  DragIndicator,
+} from '@mui/icons-material';
+import apiClient from '../../services/api';
 
 interface KanbanViewProps {
-  model: string
-  viewId?: number
-  domain?: any[]
-  context?: Record<string, any>
+  model: string;
+  viewId?: number;
+  domain?: any[];
+  context?: Record<string, any>;
 }
 
-const KanbanView: React.FC<KanbanViewProps> = ({ model }) => {
-  return (
-    <Paper sx={{ p: 3 }}>
-      <Typography variant="h6">Kanban View</Typography>
-      <Box sx={{ mt: 2 }}>
-        <Typography>Kanban view for {model}</Typography>
-        {/* TODO: Implement kanban board */}
+interface KanbanCard {
+  id: number;
+  [key: string]: any;
+}
+
+interface KanbanColumn {
+  id: string;
+  title: string;
+  cards: KanbanCard[];
+}
+
+const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {} }) => {
+  const [columns, setColumns] = useState<KanbanColumn[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [draggedCard, setDraggedCard] = useState<{ card: KanbanCard; sourceColumn: string } | null>(null);
+  const [cardMenuAnchor, setCardMenuAnchor] = useState<{ el: HTMLElement; card: KanbanCard; column: string } | null>(null);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [editingCard, setEditingCard] = useState<KanbanCard | null>(null);
+  const [editValue, setEditValue] = useState<string>('');
+
+  // Default state field - can be configured via context
+  const stateField = context.state_field || 'state';
+  const titleField = context.title_field || 'name';
+  const defaultStates = context.states || ['draft', 'in_progress', 'done'];
+
+  // Load records
+  const loadRecords = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      const response = await apiClient.searchRead<any>(model, {
+        domain: domain.length > 0 ? domain : [],
+        fields: ['id', titleField, stateField, ...(context.fields || [])],
+        limit: 1000, // Load more records for kanban
+      });
+
+      // Group records by state
+      const grouped: Record<string, KanbanCard[]> = {};
+      defaultStates.forEach(state => {
+        grouped[state] = [];
+      });
+
+      response.records.forEach((record: any) => {
+        const state = record[stateField] || defaultStates[0];
+        if (!grouped[state]) {
+          grouped[state] = [];
+        }
+        grouped[state].push(record);
+      });
+
+      // Create columns
+      const newColumns: KanbanColumn[] = defaultStates.map(state => ({
+        id: state,
+        title: state.charAt(0).toUpperCase() + state.slice(1).replace(/_/g, ' '),
+        cards: grouped[state] || [],
+      }));
+
+      setColumns(newColumns);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load records');
+      console.error('Failed to load kanban records:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [model, domain, stateField, titleField, defaultStates, context.fields]);
+
+  useEffect(() => {
+    loadRecords();
+  }, [loadRecords]);
+
+  // Drag and drop handlers
+  const handleDragStart = (e: React.DragEvent, card: KanbanCard, columnId: string) => {
+    setDraggedCard({ card, sourceColumn: columnId });
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/html', '');
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDrop = async (e: React.DragEvent, targetColumnId: string) => {
+    e.preventDefault();
+    
+    if (!draggedCard || draggedCard.sourceColumn === targetColumnId) {
+      setDraggedCard(null);
+      return;
+    }
+
+    try {
+      // Update the card's state
+      await apiClient.update(model, draggedCard.card.id, {
+        [stateField]: targetColumnId,
+      });
+
+      // Update local state optimistically
+      setColumns(prevColumns => {
+        const newColumns = prevColumns.map(col => {
+          if (col.id === draggedCard.sourceColumn) {
+            return {
+              ...col,
+              cards: col.cards.filter(c => c.id !== draggedCard.card.id),
+            };
+          }
+          if (col.id === targetColumnId) {
+            return {
+              ...col,
+              cards: [...col.cards, { ...draggedCard.card, [stateField]: targetColumnId }],
+            };
+          }
+          return col;
+        });
+        return newColumns;
+      });
+
+      setDraggedCard(null);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update card');
+      // Reload on error
+      loadRecords();
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedCard(null);
+  };
+
+  // Card actions
+  const handleCardMenuOpen = (e: React.MouseEvent<HTMLElement>, card: KanbanCard, columnId: string) => {
+    setCardMenuAnchor({ el: e.currentTarget, card, column: columnId });
+  };
+
+  const handleCardMenuClose = () => {
+    setCardMenuAnchor(null);
+  };
+
+  const handleEdit = (card: KanbanCard) => {
+    setEditingCard(card);
+    setEditValue(card[titleField] || '');
+    setEditDialogOpen(true);
+    handleCardMenuClose();
+  };
+
+  const handleDelete = async (card: KanbanCard) => {
+    if (window.confirm(`Are you sure you want to delete this record?`)) {
+      try {
+        await apiClient.delete(model, card.id);
+        loadRecords();
+      } catch (err: any) {
+        setError(err?.message || 'Failed to delete record');
+      }
+    }
+    handleCardMenuClose();
+  };
+
+  const handleView = (card: KanbanCard) => {
+    // Navigate to edit page
+    window.location.href = `/${model.replace('.', '/')}/${card.id}/edit`;
+    handleCardMenuClose();
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingCard) return;
+
+    try {
+      await apiClient.update(model, editingCard.id, {
+        [titleField]: editValue,
+      });
+      setEditDialogOpen(false);
+      setEditingCard(null);
+      loadRecords();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update record');
+    }
+  };
+
+  if (loading) {
+    return (
+      <Box display="flex" justifyContent="center" alignItems="center" minHeight="400px">
+        <CircularProgress />
       </Box>
-    </Paper>
-  )
-}
+    );
+  }
 
-export default KanbanView
+  if (error) {
+    return (
+      <Paper sx={{ p: 3 }}>
+        <Typography color="error">{error}</Typography>
+        <Button onClick={loadRecords} sx={{ mt: 2 }}>
+          Retry
+        </Button>
+      </Paper>
+    );
+  }
 
+  return (
+    <Box sx={{ p: 2, height: 'calc(100vh - 100px)', overflow: 'auto' }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+        <Typography variant="h5">Kanban Board</Typography>
+        <Button
+          variant="contained"
+          startIcon={<Add />}
+          onClick={() => {
+            window.location.href = `/${model.replace('.', '/')}/new`;
+          }}
+        >
+          Create
+        </Button>
+      </Box>
+
+      <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
+        {columns.map((column) => (
+          <Paper
+            key={column.id}
+            sx={{
+              minWidth: 300,
+              maxWidth: 300,
+              bgcolor: 'grey.50',
+              p: 2,
+              display: 'flex',
+              flexDirection: 'column',
+              height: 'fit-content',
+            }}
+            onDragOver={handleDragOver}
+            onDrop={(e) => handleDrop(e, column.id)}
+          >
+            <Typography variant="h6" sx={{ mb: 2, fontWeight: 'bold' }}>
+              {column.title} ({column.cards.length})
+            </Typography>
+
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minHeight: 100 }}>
+              {column.cards.map((card) => (
+                <Card
+                  key={card.id}
+                  draggable
+                  onDragStart={(e) => handleDragStart(e, card, column.id)}
+                  onDragEnd={handleDragEnd}
+                  sx={{
+                    cursor: 'grab',
+                    '&:active': {
+                      cursor: 'grabbing',
+                      opacity: 0.5,
+                    },
+                    '&:hover': {
+                      boxShadow: 3,
+                    },
+                  }}
+                >
+                  <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                        <Typography
+                          variant="body2"
+                          sx={{
+                            fontWeight: 'medium',
+                            mb: 0.5,
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {card[titleField] || `#${card.id}`}
+                        </Typography>
+                        {card.id && (
+                          <Chip
+                            label={`#${card.id}`}
+                            size="small"
+                            variant="outlined"
+                            sx={{ height: 20, fontSize: '0.7rem' }}
+                          />
+                        )}
+                      </Box>
+                      <IconButton
+                        size="small"
+                        onClick={(e) => handleCardMenuOpen(e, card, column.id)}
+                        sx={{ ml: 0.5 }}
+                      >
+                        <MoreVert fontSize="small" />
+                      </IconButton>
+                    </Box>
+                    <Box sx={{ display: 'flex', alignItems: 'center', mt: 1, opacity: 0.6 }}>
+                      <DragIndicator fontSize="small" sx={{ mr: 0.5 }} />
+                      <Typography variant="caption" color="text.secondary">
+                        Drag to move
+                      </Typography>
+                    </Box>
+                  </CardContent>
+                </Card>
+              ))}
+              {column.cards.length === 0 && (
+                <Box
+                  sx={{
+                    p: 3,
+                    textAlign: 'center',
+                    color: 'text.secondary',
+                    border: '2px dashed',
+                    borderColor: 'divider',
+                    borderRadius: 1,
+                  }}
+                >
+                  <Typography variant="body2">Drop cards here</Typography>
+                </Box>
+              )}
+            </Box>
+          </Paper>
+        ))}
+      </Box>
+
+      {/* Card Actions Menu */}
+      <Menu
+        anchorEl={cardMenuAnchor?.el}
+        open={!!cardMenuAnchor}
+        onClose={handleCardMenuClose}
+      >
+        <MenuItem onClick={() => cardMenuAnchor && handleView(cardMenuAnchor.card)}>
+          <Visibility fontSize="small" sx={{ mr: 1 }} />
+          View
+        </MenuItem>
+        <MenuItem onClick={() => cardMenuAnchor && handleEdit(cardMenuAnchor.card)}>
+          <Edit fontSize="small" sx={{ mr: 1 }} />
+          Edit
+        </MenuItem>
+        <MenuItem
+          onClick={() => cardMenuAnchor && handleDelete(cardMenuAnchor.card)}
+          sx={{ color: 'error.main' }}
+        >
+          <Delete fontSize="small" sx={{ mr: 1 }} />
+          Delete
+        </MenuItem>
+      </Menu>
+
+      {/* Edit Dialog */}
+      <Dialog open={editDialogOpen} onClose={() => setEditDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Edit {titleField}</DialogTitle>
+        <DialogContent>
+          <TextField
+            fullWidth
+            label={titleField}
+            value={editValue}
+            onChange={(e) => setEditValue(e.target.value)}
+            sx={{ mt: 1 }}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditDialogOpen(false)}>Cancel</Button>
+          <Button onClick={handleSaveEdit} variant="contained">
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+};
+
+export default KanbanView;
