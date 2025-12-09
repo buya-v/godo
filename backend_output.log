@@ -1,0 +1,24 @@
+{"level":"info","time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:37","message":"Starting godo"}
+{"level":"info","host":"localhost","port":5432,"database":"odoo","time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/internal/db/pool.go:68","message":"Database connection pool created"}
+{"level":"info","models":8,"time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:65","message":"Core models loaded"}
+{"level":"info","models":["res.users","ir.model","ir.model.fields","res.partner","res.company","res.groups","ir.model.access","ir.rule"],"time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:68","message":"Registered models"}
+{"level":"warn","error":"failed to create model entry for res.groups: ERROR: inconsistent types deduced for parameter $1 (SQLSTATE 42P08)","time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:72","message":"Failed to bootstrap models"}
+{"level":"info","time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:95","message":"Security service initialized"}
+{"level":"info","time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:101","message":"Test security setup complete (test/test user with limited permissions)"}
+✅ Test user found: ID=4, Name=test
+📋 Test user groups:
+   - Test User Group
+🔒 Test Group permissions:
+   - [Test User Group] ir.model.access: R=false W=false C=false D=false
+   - [Test User Group] ir.rule: R=false W=false C=false D=false
+   - [Test User Group] res.company: R=true W=true C=false D=false
+   - [Test User Group] res.partner: R=true W=false C=false D=false
+   - [Test User Group] res.users: R=false W=false C=false D=false
+📊 Models in database: 5
+{"level":"info","host":"0.0.0.0","port":8080,"time":"2025-12-09T17:13:17+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:129","message":"Server starting"}
+{"level":"fa{"level":"info","set_args_count":3,"where_args_count":1,"total_args_count":4,"placeholder_count_in_sql":4,"where_conditions":["id IN ($1)"],"where_clause_renumbered":"id IN ($4)","final_sql":"UPDATE ir_rule SET domain = $1, name = $2, updated_at = $3 WHERE id IN ($4)","time":"2025-12-09T18:13:19+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/internal/db/query/builder.go:226","message":"BuildUpdate: Placeholder renumbering - DETAILED"}
+{"level":"info","set_args_count":2,"where_args_count":1,"total_args_count":3,"placeholder_count_in_sql":3,"where_conditions":["id IN ($1)"],"where_clause_renumbered":"id IN ($3)","final_sql":"UPDATE res_partner SET name = $1, updated_at = $2 WHERE id IN ($3)","time":"2025-12-09T18:32:51+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/internal/db/query/builder.go:226","message":"BuildUpdate: Placeholder renumbering - DETAILED"}
+{"level":"info","set_args_count":2,"where_args_count":1,"total_args_count":3,"placeholder_count_in_sql":3,"where_conditions":["id IN ($1)"],"where_clause_renumbered":"id IN ($3)","final_sql":"UPDATE res_partner SET name = $1, updated_at = $2 WHERE id IN ($3)","time":"2025-12-09T18:33:47+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/internal/db/query/builder.go:226","message":"BuildUpdate: Placeholder renumbering - DETAILED"}
+{"level":"info","time":"2025-12-09T18:36:42+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:141","message":"Shutting down server..."}
+{"level":"info","time":"2025-12-09T18:36:42+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/cmd/server/main.go:151","message":"Server exited"}
+{"level":"info","time":"2025-12-09T18:36:42+08:00","caller":"/Users/buv/odoo_development/odoo18/backend/internal/db/pool.go:155","message":"Database connection pools closed"}

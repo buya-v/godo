@@ -1,0 +1,27 @@
+{
+  "project": "godo",
+  "version": "1.0.0",
+  "status": "planning",
+  "phases": [
+    {
+      "id": "phase1",
+      "name": "Core Infrastructure",
+      "weeks": "1-8",
+      "status": "pending",
+      "tasks": []
+    },
+    {
+      "id": "phase2",
+      "name": "Core Features",
+      "weeks": "9-20",
+      "status": "pending",
+      "tasks": []
+    }
+  ],
+  "agents": [],
+  "dependencies": {},
+  "completed_tasks": [],
+  "in_progress_tasks": [],
+  "blocked_tasks": []
+}
+

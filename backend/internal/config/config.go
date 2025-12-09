@@ -1,0 +1,202 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/spf13/viper"
+)
+
+// Config holds all configuration for the application
+type Config struct {
+	Server   ServerConfig
+	Database DatabaseConfig
+	Redis    RedisConfig
+	Logging  LoggingConfig
+	Security SecurityConfig
+}
+
+// ServerConfig holds server configuration
+type ServerConfig struct {
+	Host         string
+	Port         int
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+}
+
+// DatabaseConfig holds database configuration
+type DatabaseConfig struct {
+	Host            string
+	Port            int
+	User            string
+	Password        string
+	Name            string
+	SSLMode         string
+	MaxConnections  int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ReadReplica     *DatabaseConfig // Optional read replica
+}
+
+// RedisConfig holds Redis configuration
+type RedisConfig struct {
+	Host     string
+	Port     int
+	Password string
+	DB       int
+	TTL      time.Duration
+}
+
+// LoggingConfig holds logging configuration
+type LoggingConfig struct {
+	Level      string
+	Format     string
+	Output     string
+	TimeFormat string
+}
+
+// SecurityConfig holds security configuration
+type SecurityConfig struct {
+	SecretKey     string
+	TokenExpiry   time.Duration
+	PasswordCost  int
+	EnableCORS    bool
+	AllowedOrigins []string
+}
+
+var globalConfig *Config
+
+// Load loads configuration from file and environment variables
+func Load() (*Config, error) {
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AddConfigPath(".")
+	viper.AddConfigPath("./config")
+	viper.AddConfigPath("$HOME/.odoo")
+
+	// Set defaults
+	setDefaults()
+
+	// Read from environment variables
+	viper.SetEnvPrefix("ODOO")
+	viper.AutomaticEnv()
+
+	// Read config file
+	if err := viper.ReadInConfig(); err != nil {
+		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
+			return nil, fmt.Errorf("error reading config file: %w", err)
+		}
+	}
+
+	config := &Config{
+		Server: ServerConfig{
+			Host:         getEnvString("SERVER_HOST", viper.GetString("server.host")),
+			Port:         getEnvInt("SERVER_PORT", viper.GetInt("server.port")),
+			ReadTimeout:  viper.GetDuration("server.read_timeout"),
+			WriteTimeout: viper.GetDuration("server.write_timeout"),
+			IdleTimeout:  viper.GetDuration("server.idle_timeout"),
+		},
+		Database: DatabaseConfig{
+			Host:            getEnvString("DB_HOST", viper.GetString("database.host")),
+			Port:            getEnvInt("DB_PORT", viper.GetInt("database.port")),
+			User:            getEnvString("DB_USER", viper.GetString("database.user")),
+			Password:        getEnvString("DB_PASSWORD", viper.GetString("database.password")),
+			Name:            getEnvString("DB_NAME", viper.GetString("database.name")),
+			SSLMode:         getEnvString("DB_SSLMODE", viper.GetString("database.sslmode")),
+			MaxConnections:  viper.GetInt("database.max_connections"),
+			MaxIdleConns:    viper.GetInt("database.max_idle_conns"),
+			ConnMaxLifetime: viper.GetDuration("database.conn_max_lifetime"),
+		},
+		Redis: RedisConfig{
+			Host:     getEnvString("REDIS_HOST", viper.GetString("redis.host")),
+			Port:     getEnvInt("REDIS_PORT", viper.GetInt("redis.port")),
+			Password: getEnvString("REDIS_PASSWORD", viper.GetString("redis.password")),
+			DB:       viper.GetInt("redis.db"),
+			TTL:      viper.GetDuration("redis.ttl"),
+		},
+		Logging: LoggingConfig{
+			Level:      getEnvString("LOG_LEVEL", viper.GetString("logging.level")),
+			Format:     viper.GetString("logging.format"),
+			Output:     viper.GetString("logging.output"),
+			TimeFormat: viper.GetString("logging.time_format"),
+		},
+		Security: SecurityConfig{
+			SecretKey:      getEnvString("SECRET_KEY", viper.GetString("security.secret_key")),
+			TokenExpiry:     viper.GetDuration("security.token_expiry"),
+			PasswordCost:    viper.GetInt("security.password_cost"),
+			EnableCORS:      viper.GetBool("security.enable_cors"),
+			AllowedOrigins:  viper.GetStringSlice("security.allowed_origins"),
+		},
+	}
+
+	globalConfig = config
+	return config, nil
+}
+
+// Get returns the global configuration
+func Get() *Config {
+	if globalConfig == nil {
+		panic("config not loaded, call Load() first")
+	}
+	return globalConfig
+}
+
+func setDefaults() {
+	// Server defaults
+	viper.SetDefault("server.host", "0.0.0.0")
+	viper.SetDefault("server.port", 8080)
+	viper.SetDefault("server.read_timeout", "30s")
+	viper.SetDefault("server.write_timeout", "30s")
+	viper.SetDefault("server.idle_timeout", "120s")
+
+	// Database defaults
+	viper.SetDefault("database.host", "localhost")
+	viper.SetDefault("database.port", 5432)
+	viper.SetDefault("database.user", "odoo")
+	viper.SetDefault("database.password", "odoo")
+	viper.SetDefault("database.name", "odoo")
+	viper.SetDefault("database.sslmode", "disable")
+	viper.SetDefault("database.max_connections", 25)
+	viper.SetDefault("database.max_idle_conns", 5)
+	viper.SetDefault("database.conn_max_lifetime", "5m")
+
+	// Redis defaults
+	viper.SetDefault("redis.host", "localhost")
+	viper.SetDefault("redis.port", 6379)
+	viper.SetDefault("redis.password", "")
+	viper.SetDefault("redis.db", 0)
+	viper.SetDefault("redis.ttl", "1h")
+
+	// Logging defaults
+	viper.SetDefault("logging.level", "info")
+	viper.SetDefault("logging.format", "json")
+	viper.SetDefault("logging.output", "stdout")
+	viper.SetDefault("logging.time_format", "2006-01-02T15:04:05Z07:00")
+
+	// Security defaults
+	viper.SetDefault("security.secret_key", "change-me-in-production")
+	viper.SetDefault("security.token_expiry", "24h")
+	viper.SetDefault("security.password_cost", 10)
+	viper.SetDefault("security.enable_cors", true)
+	viper.SetDefault("security.allowed_origins", []string{"*"})
+}
+
+func getEnvString(key, defaultValue string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return defaultValue
+}
+
+func getEnvInt(key string, defaultValue int) int {
+	if value := os.Getenv(key); value != "" {
+		if intValue, err := strconv.Atoi(value); err == nil {
+			return intValue
+		}
+	}
+	return defaultValue
+}
+

@@ -1,0 +1,63 @@
+#!/bin/bash
+
+# Test Coverage Script
+# Generates coverage reports for the backend
+
+set -e
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BACKEND_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+COVERAGE_DIR="$BACKEND_DIR/coverage"
+COVERAGE_FILE="$COVERAGE_DIR/coverage.out"
+COVERAGE_HTML="$COVERAGE_DIR/coverage.html"
+COVERAGE_TXT="$COVERAGE_DIR/coverage.txt"
+
+echo "🧪 Generating Test Coverage Report..."
+echo ""
+
+# Create coverage directory
+mkdir -p "$COVERAGE_DIR"
+
+# Change to backend directory
+cd "$BACKEND_DIR"
+
+# Run tests with coverage
+echo "Running tests with coverage..."
+go test ./... -coverprofile="$COVERAGE_FILE" -covermode=atomic
+
+# Generate text report
+echo ""
+echo "📊 Coverage Summary:"
+go tool cover -func="$COVERAGE_FILE" | tee "$COVERAGE_TXT"
+
+# Calculate total coverage
+TOTAL_COVERAGE=$(go tool cover -func="$COVERAGE_FILE" | grep total | awk '{print $3}' | sed 's/%//')
+echo ""
+echo "✅ Total Coverage: ${TOTAL_COVERAGE}%"
+
+# Generate HTML report
+echo ""
+echo "Generating HTML report..."
+go tool cover -html="$COVERAGE_FILE" -o "$COVERAGE_HTML"
+
+echo ""
+echo "📁 Coverage reports generated:"
+echo "   - Text: $COVERAGE_TXT"
+echo "   - HTML: $COVERAGE_HTML"
+echo "   - Raw:  $COVERAGE_FILE"
+echo ""
+echo "💡 Open HTML report: open $COVERAGE_HTML"
+
+# Check if coverage meets threshold (80%)
+THRESHOLD=80
+# Use awk for comparison (works without bc)
+COVERAGE_NUM=$(echo "$TOTAL_COVERAGE" | sed 's/%//')
+if [ -n "$COVERAGE_NUM" ] && [ "$(echo "$COVERAGE_NUM < $THRESHOLD" | awk '{print ($1 < $2)}')" = "1" ]; then
+    echo ""
+    echo "⚠️  Warning: Coverage (${TOTAL_COVERAGE}%) is below threshold (${THRESHOLD}%)"
+    exit 1
+else
+    echo ""
+    echo "✅ Coverage (${TOTAL_COVERAGE}%) meets threshold (${THRESHOLD}%)"
+fi
+

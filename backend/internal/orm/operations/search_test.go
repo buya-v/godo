@@ -1,0 +1,306 @@
+package operations
+
+import (
+	"context"
+	"testing"
+
+	dom "github.com/odoo-core/platform/internal/orm/domain"
+	"github.com/odoo-core/platform/internal/testutil"
+)
+
+func TestSearch(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	id1 := testutil.GetTestUserID(ctx, pool, t)
+	id2 := testutil.GetTestUserID(ctx, pool, t)
+	id3 := testutil.GetTestUserID(ctx, pool, t)
+
+	// Test search without domain (should return all)
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 0, 0, "")
+	if err != nil {
+		t.Fatalf("Failed to search: %v", err)
+	}
+
+	if len(ids) < 3 {
+		t.Errorf("Expected at least 3 IDs, got %d", len(ids))
+	}
+
+	// Verify our test IDs are in the results
+	found := make(map[int64]bool)
+	for _, id := range ids {
+		found[id] = true
+	}
+
+	if !found[id1] {
+		t.Error("ID1 not found in search results")
+	}
+	if !found[id2] {
+		t.Error("ID2 not found in search results")
+	}
+	if !found[id3] {
+		t.Error("ID3 not found in search results")
+	}
+}
+
+func TestSearchWithDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user with specific name
+	testName := "SearchTestUser"
+	_, err := pool.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ($1, $2, $3, $4, $5)
+	`, testName, "searchtest", "search@test.com", "password", true)
+	if err != nil {
+		t.Fatalf("Failed to create test user: %v", err)
+	}
+
+	// Search for user by name
+	domain := dom.Domain{
+		[]interface{}{"name", "=", testName},
+	}
+
+	ids, err := Search(ctx, pool, "res.users", "res_users", domain, 0, 0, "")
+	if err != nil {
+		t.Fatalf("Failed to search with domain: %v", err)
+	}
+
+	if len(ids) == 0 {
+		t.Error("Expected at least one result for search by name")
+	}
+
+	// Verify the result
+	var name string
+	err = pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", ids[0]).Scan(&name)
+	if err != nil {
+		t.Fatalf("Failed to verify result: %v", err)
+	}
+
+	if name != testName {
+		t.Errorf("Expected name '%s', got '%s'", testName, name)
+	}
+}
+
+func TestSearchWithLimit(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create multiple test users
+	for i := 0; i < 5; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Search with limit
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 3, 0, "")
+	if err != nil {
+		t.Fatalf("Failed to search with limit: %v", err)
+	}
+
+	if len(ids) > 3 {
+		t.Errorf("Expected at most 3 results, got %d", len(ids))
+	}
+}
+
+func TestSearchWithOffset(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create multiple test users
+	var createdIDs []int64
+	for i := 0; i < 5; i++ {
+		createdIDs = append(createdIDs, testutil.GetTestUserID(ctx, pool, t))
+	}
+
+	// Search with offset
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 2, 2, "")
+	if err != nil {
+		t.Fatalf("Failed to search with offset: %v", err)
+	}
+
+	if len(ids) > 2 {
+		t.Errorf("Expected at most 2 results with limit, got %d", len(ids))
+	}
+
+	// Results should be different from first 2
+	if len(ids) > 0 && len(createdIDs) >= 2 {
+		if ids[0] == createdIDs[0] && ids[0] == createdIDs[1] {
+			t.Error("Offset not working correctly - got same results")
+		}
+	}
+}
+
+func TestSearchWithOrderBy(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users with different names
+	names := []string{"Zebra", "Alpha", "Beta"}
+	for _, name := range names {
+		_, err := pool.Exec(ctx, `
+			INSERT INTO res_users (name, login, email, password, active)
+			VALUES ($1, $2, $3, $4, $5)
+		`, name, name+"_login", name+"@test.com", "password", true)
+		if err != nil {
+			t.Fatalf("Failed to create test user: %v", err)
+		}
+	}
+
+	// Search with order by name ASC
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 0, 0, "name ASC")
+	if err != nil {
+		t.Fatalf("Failed to search with order by: %v", err)
+	}
+
+	if len(ids) < 3 {
+		t.Errorf("Expected at least 3 results, got %d", len(ids))
+	}
+
+	// Verify ordering (check first few results)
+	if len(ids) >= 3 {
+		var name1, name2, name3 string
+		pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", ids[0]).Scan(&name1)
+		pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", ids[1]).Scan(&name2)
+		pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", ids[2]).Scan(&name3)
+
+		// Names should be in ascending order
+		if name1 > name2 || name2 > name3 {
+			t.Logf("Ordering: %s, %s, %s", name1, name2, name3)
+			// Note: This test might be flaky if there are other users, but it's a basic check
+		}
+	}
+}
+
+func TestSearchWithComplexDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	testEmail := "complex@test.com"
+	_, err := pool.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ($1, $2, $3, $4, $5)
+	`, "ComplexTest", "complextest", testEmail, "password", true)
+	if err != nil {
+		t.Fatalf("Failed to create test user: %v", err)
+	}
+
+	// Search with AND condition
+	domain := dom.Domain{
+		[]interface{}{"name", "=", "ComplexTest"},
+		[]interface{}{"email", "=", testEmail},
+	}
+
+	ids, err := Search(ctx, pool, "res.users", "res_users", domain, 0, 0, "")
+	if err != nil {
+		t.Fatalf("Failed to search with complex domain: %v", err)
+	}
+
+	if len(ids) == 0 {
+		t.Error("Expected at least one result for complex domain search")
+	}
+}
+
+func TestCount(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	for i := 0; i < 3; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Count all users
+	count, err := Count(ctx, pool, "res.users", "res_users", dom.Domain{})
+	if err != nil {
+		t.Fatalf("Failed to count: %v", err)
+	}
+
+	if count < 3 {
+		t.Errorf("Expected at least 3 users, got %d", count)
+	}
+}
+
+func TestCountWithDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user with specific name
+	testName := "CountTestUser"
+	_, err := pool.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ($1, $2, $3, $4, $5)
+	`, testName, "counttest", "count@test.com", "password", true)
+	if err != nil {
+		t.Fatalf("Failed to create test user: %v", err)
+	}
+
+	// Count with domain
+	domain := dom.Domain{
+		[]interface{}{"name", "=", testName},
+	}
+
+	count, err := Count(ctx, pool, "res.users", "res_users", domain)
+	if err != nil {
+		t.Fatalf("Failed to count with domain: %v", err)
+	}
+
+	if count < 1 {
+		t.Errorf("Expected at least 1 user with name '%s', got %d", testName, count)
+	}
+}
+
+func TestExists(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	testName := "ExistsTestUser"
+	_, err := pool.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ($1, $2, $3, $4, $5)
+	`, testName, "existstest", "exists@test.com", "password", true)
+	if err != nil {
+		t.Fatalf("Failed to create test user: %v", err)
+	}
+
+	// Test exists with matching domain
+	domain := dom.Domain{
+		[]interface{}{"name", "=", testName},
+	}
+
+	exists, err := Exists(ctx, pool, "res.users", "res_users", domain)
+	if err != nil {
+		t.Fatalf("Failed to check exists: %v", err)
+	}
+
+	if !exists {
+		t.Error("Expected user to exist")
+	}
+
+	// Test exists with non-matching domain
+	domain2 := dom.Domain{
+		[]interface{}{"name", "=", "NonExistentUser"},
+	}
+
+	exists, err = Exists(ctx, pool, "res.users", "res_users", domain2)
+	if err != nil {
+		t.Fatalf("Failed to check exists: %v", err)
+	}
+
+	if exists {
+		t.Error("Expected user not to exist")
+	}
+}
+

@@ -1,0 +1,255 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Paper,
+  Box,
+  TextField,
+  Button,
+  Typography,
+  Grid,
+  FormControlLabel,
+  Switch,
+  MenuItem,
+  Select,
+  FormControl,
+  InputLabel,
+  CircularProgress,
+  Tooltip,
+  Chip,
+} from '@mui/material';
+import { Save, Cancel, Calculate, Info } from '@mui/icons-material';
+
+export interface Field {
+  name: string;
+  label: string;
+  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime';
+  required?: boolean;
+  readonly?: boolean;
+  computed?: boolean; // Indicates if field is computed
+  options?: { value: string | number; label: string }[];
+  defaultValue?: any;
+}
+
+interface FormViewProps {
+  title: string;
+  fields: Field[];
+  initialValues?: Record<string, any>;
+  onSubmit: (values: Record<string, any>) => Promise<void>;
+  onCancel: () => void;
+  loading?: boolean;
+  submitLabel?: string;
+  cancelLabel?: string;
+  customFields?: React.ReactNode;
+  serverErrors?: Record<string, string>; // Server-side validation errors (e.g., from constraints)
+}
+
+const FormView: React.FC<FormViewProps> = ({
+  title,
+  fields,
+  initialValues = {},
+  onSubmit,
+  onCancel,
+  loading = false,
+  submitLabel = 'Save',
+  cancelLabel = 'Cancel',
+  customFields,
+  serverErrors = {},
+}) => {
+  const [values, setValues] = useState<Record<string, any>>({});
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const defaultValues: Record<string, any> = {};
+    fields.forEach((field) => {
+      defaultValues[field.name] = initialValues[field.name] ?? field.defaultValue ?? '';
+    });
+    setValues(defaultValues);
+  }, [fields, initialValues]);
+
+  // Update errors when serverErrors prop changes
+  useEffect(() => {
+    if (Object.keys(serverErrors).length > 0) {
+      setErrors((prev) => ({ ...prev, ...serverErrors }));
+    }
+  }, [serverErrors]);
+
+  const handleChange = (name: string, value: any) => {
+    setValues((prev) => ({ ...prev, [name]: value }));
+    // Clear error when user starts typing
+    if (errors[name]) {
+      setErrors((prev) => {
+        const newErrors = { ...prev };
+        delete newErrors[name];
+        return newErrors;
+      });
+    }
+  };
+
+  const validate = (): boolean => {
+    const newErrors: Record<string, string> = {};
+    fields.forEach((field) => {
+      if (field.required && !values[field.name]) {
+        newErrors[field.name] = `${field.label} is required`;
+      }
+    });
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    // Clear previous server errors
+    setErrors({});
+    if (!validate()) {
+      return;
+    }
+    try {
+      await onSubmit(values);
+    } catch (error: any) {
+      // Handle constraint validation errors from backend
+      if (error.response?.data?.error) {
+        const errorMsg = error.response.data.error;
+        // Try to extract field-specific errors
+        // Format: "constraint validation failed: field_name: error message"
+        const constraintMatch = errorMsg.match(/(\w+):\s*(.+)/);
+        if (constraintMatch) {
+          const [, fieldName, errorText] = constraintMatch;
+          setErrors({ [fieldName]: errorText });
+        } else {
+          // General error - could be shown in a snackbar or alert
+          console.error('Validation error:', errorMsg);
+        }
+      }
+      throw error; // Re-throw to let parent handle it
+    }
+  };
+
+  const renderField = (field: Field) => {
+    const hasError = !!errors[field.name];
+    const errorText = errors[field.name];
+    const isComputed = field.computed || false;
+    const isReadonly = field.readonly || isComputed; // Computed fields are always readonly
+
+    // Field label with computed indicator
+    const fieldLabel = (
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        {field.label}
+        {isComputed && (
+          <Tooltip title="This field is computed automatically">
+            <Chip
+              icon={<Calculate />}
+              label="Computed"
+              size="small"
+              variant="outlined"
+              sx={{ height: 20, fontSize: '0.7rem' }}
+            />
+          </Tooltip>
+        )}
+      </Box>
+    );
+
+    switch (field.type) {
+      case 'boolean':
+        return (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={values[field.name] || false}
+                onChange={(e) => handleChange(field.name, e.target.checked)}
+                disabled={isReadonly || loading}
+              />
+            }
+            label={fieldLabel}
+          />
+        );
+
+      case 'select':
+        return (
+          <FormControl fullWidth error={hasError} disabled={isReadonly || loading}>
+            <InputLabel>{field.label}</InputLabel>
+            <Select
+              value={values[field.name] || ''}
+              label={field.label}
+              onChange={(e) => handleChange(field.name, e.target.value)}
+            >
+              {field.options?.map((option) => (
+                <MenuItem key={option.value} value={option.value}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </Select>
+            {hasError && <Typography variant="caption" color="error" sx={{ mt: 0.5, ml: 1.75 }}>
+              {errorText}
+            </Typography>}
+          </FormControl>
+        );
+
+      default:
+        return (
+          <TextField
+            fullWidth
+            label={field.label}
+            name={field.name}
+            type={field.type}
+            value={values[field.name] || ''}
+            onChange={(e) => handleChange(field.name, e.target.value)}
+            required={field.required}
+            disabled={isReadonly || loading}
+            error={hasError}
+            helperText={
+              errorText || (isComputed ? 'This field is computed automatically' : '')
+            }
+            InputProps={{
+              endAdornment: isComputed ? (
+                <Tooltip title="Computed field">
+                  <Calculate sx={{ color: 'text.secondary', ml: 1 }} />
+                </Tooltip>
+              ) : undefined,
+            }}
+          />
+        );
+    }
+  };
+
+  return (
+    <Paper sx={{ p: 3 }}>
+      <Typography variant="h5" gutterBottom>
+        {title}
+      </Typography>
+      <form onSubmit={handleSubmit}>
+        <Grid container spacing={2} sx={{ mt: 1 }}>
+          {fields.map((field) => (
+            <Grid item xs={12} sm={6} key={field.name}>
+              {renderField(field)}
+            </Grid>
+          ))}
+          {customFields && (
+            <Grid item xs={12}>
+              {customFields}
+            </Grid>
+          )}
+        </Grid>
+        <Box sx={{ display: 'flex', gap: 2, mt: 3, justifyContent: 'flex-end' }}>
+          <Button
+            variant="outlined"
+            startIcon={<Cancel />}
+            onClick={onCancel}
+            disabled={loading}
+          >
+            {cancelLabel}
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            startIcon={loading ? <CircularProgress size={20} /> : <Save />}
+            disabled={loading}
+          >
+            {submitLabel}
+          </Button>
+        </Box>
+      </form>
+    </Paper>
+  );
+};
+
+export default FormView;
+
