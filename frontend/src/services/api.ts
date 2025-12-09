@@ -135,7 +135,17 @@ class ApiClient {
         const error: ApiError = await response.json().catch(() => ({
           error: `HTTP ${response.status}: ${response.statusText}`,
         }));
-        const errorMessage = error.error || `HTTP ${response.status}: ${response.statusText}`;
+        
+        // Handle rate limiting with helpful message
+        if (response.status === 429) {
+          const retryAfter = error.retry_after || 300; // Default to 5 minutes
+          const minutes = Math.ceil(retryAfter / 60);
+          const errorMessage = `Rate limit exceeded. Please wait ${minutes} minute${minutes !== 1 ? 's' : ''} before trying again.`;
+          console.error(`[API Error] ${url}: ${errorMessage}`);
+          throw new Error(errorMessage);
+        }
+        
+        const errorMessage = error.error || error.message || `HTTP ${response.status}: ${response.statusText}`;
         console.error(`[API Error] ${url}: ${errorMessage}`);
         throw new Error(errorMessage);
       }

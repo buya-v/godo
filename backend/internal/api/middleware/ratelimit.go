@@ -120,8 +120,9 @@ func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 				Msg("Rate limit exceeded")
 
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error": "rate limit exceeded",
+				"error":   "rate limit exceeded",
 				"message": "Too many requests. Please try again later.",
+				"retry_after": int(window.Seconds()),
 			})
 			c.Abort()
 			return
@@ -133,8 +134,9 @@ func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 
 // AuthRateLimitMiddleware creates a stricter rate limiter for authentication endpoints
 func AuthRateLimitMiddleware() gin.HandlerFunc {
-	// Stricter limits for auth: 5 requests per 15 minutes
-	return RateLimitMiddleware(5, 15*time.Minute)
+	// Stricter limits for auth: 20 requests per 5 minutes (more lenient for development)
+	// In production, consider: 5 requests per 15 minutes
+	return RateLimitMiddleware(20, 5*time.Minute)
 }
 
 // APIRateLimitMiddleware creates a rate limiter for API endpoints
