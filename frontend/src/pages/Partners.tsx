@@ -9,6 +9,7 @@ import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import ThemeToggle from '../components/ThemeToggle';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
   Container,
@@ -224,7 +225,7 @@ const Partners: React.FC = () => {
   return (
     <Box sx={{ flexGrow: 1 }}>
       <AppBar position="static">
-        <Toolbar>
+        <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             Partners Management
           </Typography>

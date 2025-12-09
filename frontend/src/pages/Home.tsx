@@ -8,6 +8,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorAlert from '../components/ErrorAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
+import ThemeToggle from '../components/ThemeToggle';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
   Container,
@@ -166,9 +167,6 @@ const Home: React.FC = () => {
     <Box sx={{ flexGrow: 1 }}>
       <AppBar position="static">
         <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center' }}>
-            <Navigation variant="permanent" />
-          </Box>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             Users Management
           </Typography>
