@@ -4,6 +4,7 @@ import { Container, Box } from '@mui/material';
 import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
+import SuccessAlert from '../components/SuccessAlert';
 
 interface Partner {
   id: number;
@@ -24,6 +25,7 @@ const PartnerForm: React.FC = () => {
   const isEdit = !!id;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [initialValues, setInitialValues] = useState<Partial<Partner>>({});
 
@@ -53,11 +55,16 @@ const PartnerForm: React.FC = () => {
 
       if (isEdit && id) {
         await apiClient.update('res.partner', parseInt(id, 10), values);
+        setSuccessMessage('Partner updated successfully');
       } else {
         await apiClient.create('res.partner', values);
+        setSuccessMessage('Partner created successfully');
       }
       
-      navigate('/partners');
+      // Navigate after a short delay to show success message
+      setTimeout(() => {
+        navigate('/partners');
+      }, 1000);
     } catch (err: any) {
       // Check if it's a constraint error
       if (err?.response?.data?.constraint_error) {
@@ -165,6 +172,12 @@ const PartnerForm: React.FC = () => {
         <ErrorAlert 
           error={error} 
           onClose={() => setError(null)} 
+        />
+      )}
+      {successMessage && (
+        <SuccessAlert 
+          message={successMessage} 
+          onClose={() => setSuccessMessage(null)} 
         />
       )}
       

@@ -98,12 +98,12 @@ const FormView: React.FC<FormViewProps> = ({
       // Required field validation
       if (field.required && (!value || (typeof value === 'string' && value.trim() === ''))) {
         newErrors[field.name] = `${field.label} is required`;
-        return;
+        return; // Continue to next field
       }
       
       // Skip validation if field is empty and not required
       if (!value || (typeof value === 'string' && value.trim() === '')) {
-        return;
+        return; // Continue to next field
       }
       
       // Email format validation
@@ -163,10 +163,15 @@ const FormView: React.FC<FormViewProps> = ({
     const isComputed = field.computed || false;
     const isReadonly = field.readonly || isComputed; // Computed fields are always readonly
 
-    // Field label with computed indicator
+    // Field label with computed indicator and required indicator
     const fieldLabel = (
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
         {field.label}
+        {field.required && (
+          <Typography component="span" color="error" sx={{ ml: 0.5 }}>
+            *
+          </Typography>
+        )}
         {isComputed && (
           <Tooltip title="This field is computed automatically">
             <Chip
@@ -221,9 +226,9 @@ const FormView: React.FC<FormViewProps> = ({
         return (
           <TextField
             fullWidth
-            label={field.label}
+            label={fieldLabel}
             name={field.name}
-            type={field.type}
+            type={field.type === 'tel' || field.type === 'url' ? 'text' : field.type}
             value={values[field.name] || ''}
             onChange={(e) => handleChange(field.name, e.target.value)}
             required={field.required}
@@ -232,8 +237,14 @@ const FormView: React.FC<FormViewProps> = ({
             helperText={
               errorText || (isComputed ? 'This field is computed automatically' : '')
             }
-            InputLabelProps={{
-              required: field.required, // Show asterisk for required fields
+            onBlur={() => {
+              // Validate on blur for better UX
+              const value = values[field.name];
+              if (field.required && (!value || (typeof value === 'string' && value.trim() === ''))) {
+                if (!errors[field.name]) {
+                  setErrors({ ...errors, [field.name]: `${field.label} is required` });
+                }
+              }
             }}
             InputProps={{
               endAdornment: isComputed ? (

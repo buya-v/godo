@@ -16,8 +16,11 @@ import {
   Menu,
   MenuItem,
   CircularProgress,
+  Checkbox,
+  Toolbar,
+  Chip,
 } from '@mui/material';
-import { Edit, Delete, Visibility, FileDownload, GetApp } from '@mui/icons-material';
+import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep } from '@mui/icons-material';
 import PermissionGuard from './PermissionGuard';
 import apiClient from '../services/api';
 
@@ -46,6 +49,9 @@ interface ListViewProps<T> {
   model?: string; // Model name for permission checks
   exportDomain?: any[]; // Domain for export (optional, uses current view if not provided)
   exportFields?: string[]; // Fields to export (optional, uses all columns if not provided)
+  onBulkDelete?: (ids: number[]) => Promise<void>; // Callback for bulk delete
+  onBulkUpdate?: (ids: number[], values: Record<string, any>) => Promise<void>; // Callback for bulk update
+  enableBulkOperations?: boolean; // Enable bulk operations (default: true if callbacks provided)
 }
 
 function ListView<T extends { id: number }>({
@@ -65,9 +71,14 @@ function ListView<T extends { id: number }>({
   model,
   exportDomain,
   exportFields,
+  onBulkDelete,
+  onBulkUpdate,
+  enableBulkOperations = !!(onBulkDelete || onBulkUpdate),
 }: ListViewProps<T>) {
   const [exportAnchorEl, setExportAnchorEl] = useState<null | HTMLElement>(null);
   const [exporting, setExporting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [bulkDeleting, setBulkDeleting] = useState(false);
 
   const handleChangePage = (event: unknown, newPage: number) => {
     onPageChange?.(newPage);
@@ -122,6 +133,54 @@ function ListView<T extends { id: number }>({
     }
   };
 
+  // Bulk operations
+  const handleSelectAll = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (event.target.checked) {
+      setSelectedIds(new Set(data.map(row => row.id)));
+    } else {
+      setSelectedIds(new Set());
+    }
+  };
+
+  const handleSelectRow = (id: number) => {
+    setSelectedIds(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(id)) {
+        newSet.delete(id);
+      } else {
+        newSet.add(id);
+      }
+      return newSet;
+    });
+  };
+
+  const handleBulkDelete = async () => {
+    if (!onBulkDelete || selectedIds.size === 0) return;
+
+    const ids = Array.from(selectedIds);
+    const confirmed = window.confirm(
+      `Are you sure you want to delete ${ids.length} record${ids.length > 1 ? 's' : ''}?`
+    );
+
+    if (!confirmed) return;
+
+    setBulkDeleting(true);
+    try {
+      await onBulkDelete(ids);
+      setSelectedIds(new Set());
+    } catch (error: any) {
+      console.error('Bulk delete failed:', error);
+      alert(`Bulk delete failed: ${error.message || 'Unknown error'}`);
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
+  const isSelected = (id: number) => selectedIds.has(id);
+  const selectedCount = selectedIds.size;
+  const isAllSelected = data.length > 0 && selectedCount === data.length;
+  const isIndeterminate = selectedCount > 0 && selectedCount < data.length;
+
   return (
     <Paper sx={{ width: '100%', overflow: 'hidden' }}>
       <Box sx={{ p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -152,10 +211,60 @@ function ListView<T extends { id: number }>({
           </Box>
         )}
       </Box>
+      
+      {/* Bulk operations toolbar */}
+      {enableBulkOperations && selectedCount > 0 && (
+        <Toolbar
+          sx={{
+            pl: { sm: 2 },
+            pr: { xs: 1, sm: 1 },
+            bgcolor: 'primary.light',
+            color: 'primary.contrastText',
+          }}
+        >
+          <Chip
+            label={`${selectedCount} selected`}
+            color="primary"
+            variant="outlined"
+            sx={{ mr: 2, color: 'inherit', borderColor: 'currentColor' }}
+          />
+          {onBulkDelete && (
+            <Button
+              variant="contained"
+              color="error"
+              size="small"
+              startIcon={bulkDeleting ? <CircularProgress size={16} /> : <DeleteSweep />}
+              onClick={handleBulkDelete}
+              disabled={bulkDeleting || loading}
+              sx={{ mr: 1 }}
+            >
+              Delete Selected
+            </Button>
+          )}
+          <Box sx={{ flexGrow: 1 }} />
+          <IconButton
+            size="small"
+            onClick={() => setSelectedIds(new Set())}
+            sx={{ color: 'inherit' }}
+          >
+            <Typography variant="body2">Clear</Typography>
+          </IconButton>
+        </Toolbar>
+      )}
       <TableContainer sx={{ maxHeight: 440 }}>
         <Table stickyHeader aria-label="sticky table">
           <TableHead>
             <TableRow>
+              {enableBulkOperations && (
+                <TableCell padding="checkbox">
+                  <Checkbox
+                    indeterminate={isIndeterminate}
+                    checked={isAllSelected}
+                    onChange={handleSelectAll}
+                    disabled={loading || data.length === 0}
+                  />
+                </TableCell>
+              )}
               {columns.map((column) => (
                 <TableCell
                   key={column.id}
@@ -175,19 +284,50 @@ function ListView<T extends { id: number }>({
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={columns.length + (onEdit || onDelete || onView ? 1 : 0)} align="center">
-                  <Typography>Loading...</Typography>
+                <TableCell 
+                  colSpan={
+                    columns.length + 
+                    (enableBulkOperations ? 1 : 0) + 
+                    (onEdit || onDelete || onView ? 1 : 0)
+                  } 
+                  align="center"
+                >
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 2 }}>
+                    <CircularProgress size={24} sx={{ mr: 2 }} />
+                    <Typography>Loading...</Typography>
+                  </Box>
                 </TableCell>
               </TableRow>
             ) : data.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={columns.length + (onEdit || onDelete || onView ? 1 : 0)} align="center">
+                <TableCell 
+                  colSpan={
+                    columns.length + 
+                    (enableBulkOperations ? 1 : 0) + 
+                    (onEdit || onDelete || onView ? 1 : 0)
+                  } 
+                  align="center"
+                >
                   <Typography color="text.secondary">{emptyMessage}</Typography>
                 </TableCell>
               </TableRow>
             ) : (
               data.map((row) => (
-                <TableRow hover role="checkbox" tabIndex={-1} key={row.id}>
+                <TableRow 
+                  hover 
+                  role="checkbox" 
+                  tabIndex={-1} 
+                  key={row.id}
+                  selected={isSelected(row.id)}
+                >
+                  {enableBulkOperations && (
+                    <TableCell padding="checkbox">
+                      <Checkbox
+                        checked={isSelected(row.id)}
+                        onChange={() => handleSelectRow(row.id)}
+                      />
+                    </TableCell>
+                  )}
                   {columns.map((column) => {
                     const value = (row as any)[column.id];
                     return (

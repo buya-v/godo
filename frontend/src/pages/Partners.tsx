@@ -5,6 +5,7 @@ import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
+import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import {
@@ -45,6 +46,7 @@ const Partners: React.FC = () => {
   const [partners, setPartners] = useState<Partner[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [totalCount, setTotalCount] = useState(0);
@@ -109,6 +111,19 @@ const Partners: React.FC = () => {
       } catch (err: any) {
         setError(err?.message || 'Failed to delete partner');
       }
+    }
+  };
+
+  const handleBulkDelete = async (ids: number[]) => {
+    try {
+      // Delete all selected partners
+      await Promise.all(ids.map(id => apiClient.delete('res.partner', id)));
+      setSuccessMessage(`Successfully deleted ${ids.length} partner${ids.length > 1 ? 's' : ''}`);
+      setTimeout(() => setSuccessMessage(null), 5000);
+      loadPartners();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete partners');
+      throw err; // Re-throw to let ListView handle it
     }
   };
 
@@ -212,6 +227,12 @@ const Partners: React.FC = () => {
             }} 
           />
         )}
+        {successMessage && (
+          <SuccessAlert 
+            message={successMessage} 
+            onClose={() => setSuccessMessage(null)} 
+          />
+        )}
         
         <Paper sx={{ p: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
@@ -248,6 +269,8 @@ const Partners: React.FC = () => {
             onView={handleView}
             model="res.partner"
             emptyMessage="No partners found"
+            onBulkDelete={handleBulkDelete}
+            enableBulkOperations={true}
           />
         </Paper>
       </Container>
