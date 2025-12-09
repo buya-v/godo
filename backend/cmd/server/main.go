@@ -169,9 +169,15 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	router.Use(gin.Recovery())
 	router.RedirectTrailingSlash = false  // Disable automatic trailing slash redirect
 	
-	// CORS middleware
+	// CORS middleware - use configuration
+	corsOrigins := cfg.Security.AllowedOrigins
+	if len(corsOrigins) == 0 || (len(corsOrigins) == 1 && corsOrigins[0] == "*") {
+		// Default to common development origins if not configured
+		corsOrigins = []string{"http://localhost:5173", "http://localhost:3000", "http://localhost:8080"}
+	}
+	
 	router.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{"http://localhost:5173", "http://localhost:3000", "http://localhost:8080"},
+		AllowOrigins:     corsOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "accept", "origin", "Cache-Control", "X-Requested-With"},
 		ExposeHeaders:    []string{"Content-Length"},

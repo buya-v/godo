@@ -2,19 +2,43 @@ package auth
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/odoo-core/platform/internal/config"
 )
 
 var (
 	// JWTSecret is the secret key for signing tokens
-	// In production, this should come from environment variables
-	JWTSecret = []byte("change-me-in-production-secret-key")
+	// Initialized from configuration
+	JWTSecret []byte
+	
+	// jwtSecretOnce ensures JWTSecret is initialized only once
+	jwtSecretOnce sync.Once
 	
 	// TokenExpiration is the token expiration time
 	TokenExpiration = 24 * time.Hour
 )
+
+// initJWTSecret initializes JWTSecret from configuration
+func initJWTSecret() {
+	jwtSecretOnce.Do(func() {
+		cfg := config.Get()
+		if cfg.Security.SecretKey == "" || cfg.Security.SecretKey == "change-me-in-production" {
+			// Fallback to default if not configured (should not happen in production)
+			JWTSecret = []byte("change-me-in-production-secret-key")
+		} else {
+			JWTSecret = []byte(cfg.Security.SecretKey)
+		}
+	})
+}
+
+// GetJWTSecret returns the JWT secret, initializing it if necessary
+func GetJWTSecret() []byte {
+	initJWTSecret()
+	return JWTSecret
+}
 
 // Claims represents JWT claims
 type Claims struct {
@@ -40,7 +64,7 @@ func GenerateToken(userID int64, login string, email string) (string, error) {
 	}
 	
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString(JWTSecret)
+	tokenString, err := token.SignedString(GetJWTSecret())
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +80,7 @@ func ValidateToken(tokenString string) (*Claims, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("invalid signing method")
 		}
-		return JWTSecret, nil
+		return GetJWTSecret(), nil
 	})
 	
 	if err != nil {

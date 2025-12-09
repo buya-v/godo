@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/odoo-core/platform/internal/auth"
 	"github.com/odoo-core/platform/internal/db"
 	"github.com/odoo-core/platform/internal/orm/computed"
 	"github.com/odoo-core/platform/internal/orm/constraint"
@@ -161,11 +162,28 @@ func (r *Router) Create(c *gin.Context) {
 		return
 	}
 	
-	// Set default values for required fields that might be missing
+	// Validate password for user creation
 	if modelName == "res.users" {
-		if _, exists := values["password"]; !exists {
-			values["password"] = "changeme" // Default password (should be hashed in production)
+		password, exists := values["password"]
+		if !exists || password == "" {
+			c.JSON(400, gin.H{"error": "password is required for user creation"})
+			return
 		}
+		
+		// Hash the password before storing
+		passwordStr, ok := password.(string)
+		if !ok {
+			c.JSON(400, gin.H{"error": "password must be a string"})
+			return
+		}
+		
+		hashedPassword, err := auth.HashPassword(passwordStr)
+		if err != nil {
+			c.JSON(500, gin.H{"error": "failed to hash password: " + err.Error()})
+			return
+		}
+		
+		values["password"] = hashedPassword
 	}
 	
 	// Validate record
@@ -287,6 +305,25 @@ func (r *Router) Update(c *gin.Context) {
 	delete(values, "id")
 	delete(values, "created_at")
 	delete(values, "updated_at")
+	
+	// Hash password if updating user password
+	if modelName == "res.users" {
+		if password, exists := values["password"]; exists && password != "" {
+			passwordStr, ok := password.(string)
+			if !ok {
+				c.JSON(400, gin.H{"error": "password must be a string"})
+				return
+			}
+			
+			hashedPassword, err := auth.HashPassword(passwordStr)
+			if err != nil {
+				c.JSON(500, gin.H{"error": "failed to hash password: " + err.Error()})
+				return
+			}
+			
+			values["password"] = hashedPassword
+		}
+	}
 	
 	// Convert boolean fields: frontend may send 0/1 instead of true/false
 	values = convertBooleanFields(model, values)

@@ -42,14 +42,13 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		return nil, fmt.Errorf("invalid login or password")
 	}
 	
-	// Build user map for response
+	// Build user map for response (exclude password for security)
 	user := map[string]interface{}{
-		"id":       userID,
-		"name":     userName,
-		"email":    userEmail,
-		"login":    login,
-		"password": userPassword,
-		"active":   userActive,
+		"id":     userID,
+		"name":   userName,
+		"email":  userEmail,
+		"login":  login,
+		"active": userActive,
 	}
 	
 	// Check if user is active (already checked in query, but double-check)
