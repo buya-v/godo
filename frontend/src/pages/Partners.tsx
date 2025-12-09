@@ -155,15 +155,22 @@ const Partners: React.FC = () => {
     }
   };
 
-  const handleBulkUpdate = async (ids: number[], values: Record<string, any>) => {
+  const handleBulkUpdate = async (values: Record<string, any>): Promise<void> => {
+    if (selectedIds.size === 0) return;
+
+    setBulkUpdating(true);
     try {
-      await apiClient.bulkUpdate('res.partner', ids, values);
-      setSuccessMessage(`Successfully updated ${ids.length} partner${ids.length > 1 ? 's' : ''}`);
+      await apiClient.bulkUpdate('res.partner', Array.from(selectedIds), values);
+      setSuccessMessage(`Successfully updated ${selectedIds.size} partner${selectedIds.size > 1 ? 's' : ''}`);
       setTimeout(() => setSuccessMessage(null), 5000);
+      setOpenBulkUpdateDialog(false);
+      setSelectedIds(new Set()); // Clear selection after update
       loadPartners();
     } catch (err: any) {
-      setError(err?.message || 'Failed to update partners');
-      throw err; // Re-throw to let ListView handle it
+      setError(err?.message || 'Failed to bulk update partners');
+      throw err; // Re-throw to let dialog handle it
+    } finally {
+      setBulkUpdating(false);
     }
   };
 
