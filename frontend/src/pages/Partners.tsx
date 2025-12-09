@@ -379,20 +379,27 @@ const Partners: React.FC = () => {
         <BulkUpdateDialog
           open={openBulkUpdateDialog}
           onClose={() => setOpenBulkUpdateDialog(false)}
-          model="res.partner"
-          selectedIds={Array.from(selectedIds)}
-          onUpdate={handleBulkUpdate}
-          loading={bulkUpdating}
+          fields={bulkUpdateFields}
+          selectedCount={selectedIds.size}
+          onConfirm={handleBulkUpdate}
         />
 
         {/* Advanced Search Dialog */}
         <AdvancedSearchDialog
           open={openAdvancedSearchDialog}
           onClose={() => setOpenAdvancedSearchDialog(false)}
-          model="res.partner"
-          onApplyFilters={handleAdvancedSearch}
-          initialDomain={advancedDomain}
-          initialFilters={activeFilters}
+          fields={bulkUpdateFields}
+          currentDomain={advancedDomain}
+          onApply={(domain) => {
+            // Convert domain to filters array for display
+            const filters: string[] = [];
+            domain.forEach((item: any) => {
+              if (Array.isArray(item) && item.length >= 3) {
+                filters.push(`${item[0]} ${item[1]} ${item[2]}`);
+              }
+            });
+            handleAdvancedSearch(domain, filters);
+          }}
         />
       </Container>
     </Box>
