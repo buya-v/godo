@@ -13,7 +13,8 @@ import (
 	"github.com/odoo-core/platform/internal/orm/constraint"
 	"github.com/odoo-core/platform/internal/orm/operations"
 	"github.com/odoo-core/platform/internal/orm/registry"
-	dom "github.com/odoo-core/platform/internal/orm/domain"
+	dom 	"github.com/odoo-core/platform/internal/orm/domain"
+	"github.com/odoo-core/platform/internal/security"
 	"github.com/rs/zerolog/log"
 )
 
@@ -97,6 +98,12 @@ func (r *Router) List(c *gin.Context) {
 		return
 	}
 	
+	// Check read permission (defense in depth - also checked in operations.Read)
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
+		return // Error response already sent
+	}
+	
 	// Get query parameters
 	limit := 80 // Default limit
 	if limitStr := c.Query("limit"); limitStr != "" {
@@ -122,8 +129,7 @@ func (r *Router) List(c *gin.Context) {
 		}
 	}
 	
-	// Search for records
-	ctx := c.Request.Context()
+	// Search for records (permission already checked above)
 	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, domain, limit, offset, orderBy)
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -153,6 +159,12 @@ func (r *Router) Create(c *gin.Context) {
 	if err != nil {
 		c.JSON(404, gin.H{"error": err.Error()})
 		return
+	}
+	
+	// Check create permission (defense in depth - also checked in operations.Create)
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermCreate) {
+		return // Error response already sent
 	}
 	
 	// Parse request body
@@ -200,8 +212,7 @@ func (r *Router) Create(c *gin.Context) {
 		delete(values, "groups_ids") // Remove from values to avoid ORM issues
 	}
 	
-	// Create record
-	ctx := c.Request.Context()
+	// Create record (permission already checked above)
 	id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table, values)
 	if err != nil {
 		// Check if it's a constraint validation error
@@ -260,8 +271,13 @@ func (r *Router) Read(c *gin.Context) {
 		return
 	}
 	
-	// Read record
+	// Check read permission (defense in depth - also checked in operations.Read)
 	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
+		return // Error response already sent
+	}
+	
+	// Read record (permission already checked above)
 	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table, id, nil)
 	if err != nil {
 		c.JSON(404, gin.H{"error": err.Error()})
@@ -292,6 +308,12 @@ func (r *Router) Update(c *gin.Context) {
 	if err != nil {
 		c.JSON(404, gin.H{"error": fmt.Sprintf("model %s not found: %v", modelName, err)})
 		return
+	}
+	
+	// Check write permission (defense in depth - also checked in operations.Write)
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermWrite) {
+		return // Error response already sent
 	}
 	
 	// Parse request body
@@ -342,8 +364,7 @@ func (r *Router) Update(c *gin.Context) {
 		return
 	}
 	
-	// Update record
-	ctx := c.Request.Context()
+	// Update record (permission already checked above)
 	err = operations.WriteOne(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table, id, values)
 	if err != nil {
 		// Check if it's a constraint validation error
@@ -401,8 +422,13 @@ func (r *Router) Delete(c *gin.Context) {
 		return
 	}
 	
-	// Delete record
+	// Check unlink permission (defense in depth - also checked in operations.Unlink)
 	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermUnlink) {
+		return // Error response already sent
+	}
+	
+	// Delete record (permission already checked above)
 	err = operations.UnlinkOne(ctx, r.dbPool, modelName, model.Table, id)
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -443,6 +469,12 @@ func (r *Router) SearchRead(c *gin.Context) {
 		return
 	}
 	
+	// Check read permission (defense in depth - also checked in operations.Read)
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
+		return // Error response already sent
+	}
+	
 	// Parse request body
 	var req struct {
 		Domain  dom.Domain `json:"domain"`
@@ -463,8 +495,7 @@ func (r *Router) SearchRead(c *gin.Context) {
 		req.Limit = 80
 	}
 	
-	// Search for records
-	ctx := c.Request.Context()
+	// Search for records (permission already checked above)
 	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, req.Domain, req.Limit, req.Offset, req.OrderBy)
 	if err != nil {
 		c.JSON(500, gin.H{"error": err.Error()})
@@ -493,6 +524,43 @@ func (r *Router) CallMethod(c *gin.Context) {
 	_ = method
 	// TODO: Implement
 	c.JSON(200, gin.H{"message": "CallMethod not implemented"})
+}
+
+// checkPermission checks if the current user has permission on a model
+// Returns true if permission granted, false if denied (error response sent)
+func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model string, permission security.Permission) bool {
+	securityService, hasSecurity := security.FromContext(ctx)
+	if !hasSecurity {
+		// No security service - allow (development mode)
+		return true
+	}
+	
+	// Superuser bypass
+	if security.IsSuperuser(ctx) {
+		return true
+	}
+	
+	userID, hasUserID := security.GetUserID(ctx)
+	if !hasUserID || userID <= 0 {
+		c.JSON(403, gin.H{"error": "authentication required"})
+		return false
+	}
+	
+	hasAccess, err := securityService.CheckAccess(ctx, model, permission, userID)
+	if err != nil {
+		log.Error().Err(err).Str("model", model).Str("permission", string(permission)).Int64("user_id", userID).Msg("Failed to check access")
+		c.JSON(500, gin.H{"error": "failed to check permissions"})
+		return false
+	}
+	
+	if !hasAccess {
+		c.JSON(403, gin.H{
+			"error": fmt.Sprintf("access denied: no %s permission on model %s", permission, model),
+		})
+		return false
+	}
+	
+	return true
 }
 
 // updateUserGroups updates the many-to-many relationship between users and groups

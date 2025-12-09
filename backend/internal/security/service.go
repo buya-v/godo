@@ -125,9 +125,19 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		}
 		rule.Model = modelName
 		
-		// Parse domain - for now, use empty domain (domain parsing from DB will be implemented later)
-		rule.Domain = dom.Domain{}
-		_ = domainStr // Will be used later for domain parsing
+		// Parse domain from database string
+		if domainStr.Valid && domainStr.String != "" {
+			parsedDomain, err := dom.ParseString(domainStr.String)
+			if err != nil {
+				// Log error but continue (invalid domain = no filtering)
+				// In production, you might want to log this as a warning
+				rule.Domain = dom.Domain{}
+			} else {
+				rule.Domain = parsedDomain
+			}
+		} else {
+			rule.Domain = dom.Domain{}
+		}
 		
 		// Parse PostgreSQL array string (format: {1,2,3})
 		if groupsIDsStr.Valid && groupsIDsStr.String != "" {
