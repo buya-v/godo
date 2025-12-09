@@ -20,9 +20,10 @@ import {
   Toolbar,
   Chip,
 } from '@mui/material';
-import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep } from '@mui/icons-material';
+import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep, Edit as EditIcon } from '@mui/icons-material';
 import PermissionGuard from './PermissionGuard';
 import apiClient from '../services/api';
+import BulkUpdateDialog from './BulkUpdateDialog';
 
 export interface Column {
   id: string;
@@ -52,6 +53,7 @@ interface ListViewProps<T> {
   onBulkDelete?: (ids: number[]) => Promise<void>; // Callback for bulk delete
   onBulkUpdate?: (ids: number[], values: Record<string, any>) => Promise<void>; // Callback for bulk update
   enableBulkOperations?: boolean; // Enable bulk operations (default: true if callbacks provided)
+  fields?: Array<{ name: string; label: string; type: string; required?: boolean; options?: Array<{ value: any; label: string }> }>; // Fields for bulk update dialog
 }
 
 function ListView<T extends { id: number }>({
@@ -74,11 +76,14 @@ function ListView<T extends { id: number }>({
   onBulkDelete,
   onBulkUpdate,
   enableBulkOperations = !!(onBulkDelete || onBulkUpdate),
+  fields = [],
 }: ListViewProps<T>) {
   const [exportAnchorEl, setExportAnchorEl] = useState<null | HTMLElement>(null);
   const [exporting, setExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [bulkUpdateDialogOpen, setBulkUpdateDialogOpen] = useState(false);
 
   const handleChangePage = (event: unknown, newPage: number) => {
     onPageChange?.(newPage);
@@ -176,6 +181,23 @@ function ListView<T extends { id: number }>({
     }
   };
 
+  const handleBulkUpdate = async (values: Record<string, any>) => {
+    if (!onBulkUpdate || selectedIds.size === 0) return;
+
+    const ids = Array.from(selectedIds);
+    setBulkUpdating(true);
+    try {
+      await onBulkUpdate(ids, values);
+      setSelectedIds(new Set());
+      setBulkUpdateDialogOpen(false);
+    } catch (error: any) {
+      console.error('Bulk update failed:', error);
+      throw error; // Let dialog handle the error
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
   const isSelected = (id: number) => selectedIds.has(id);
   const selectedCount = selectedIds.size;
   const isAllSelected = data.length > 0 && selectedCount === data.length;
@@ -228,6 +250,19 @@ function ListView<T extends { id: number }>({
             variant="outlined"
             sx={{ mr: 2, color: 'inherit', borderColor: 'currentColor' }}
           />
+          {onBulkUpdate && (
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              startIcon={bulkUpdating ? <CircularProgress size={16} /> : <EditIcon />}
+              onClick={() => setBulkUpdateDialogOpen(true)}
+              disabled={bulkUpdating || loading}
+              sx={{ mr: 1 }}
+            >
+              Update Selected
+            </Button>
+          )}
           {onBulkDelete && (
             <Button
               variant="contained"
@@ -400,6 +435,19 @@ function ListView<T extends { id: number }>({
           </TableBody>
         </Table>
       </TableContainer>
+      
+      {/* Bulk Update Dialog */}
+      {onBulkUpdate && fields.length > 0 && (
+        <BulkUpdateDialog
+          open={bulkUpdateDialogOpen}
+          onClose={() => setBulkUpdateDialogOpen(false)}
+          onConfirm={handleBulkUpdate}
+          fields={fields}
+          selectedCount={selectedIds.size}
+          model={model}
+        />
+      )}
+      
       {totalCount !== undefined && (
         <TablePagination
           rowsPerPageOptions={[10, 25, 50, 100]}

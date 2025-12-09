@@ -8,6 +8,7 @@ import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
+import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
 import {
   Container,
   Typography,
@@ -63,11 +64,26 @@ const Partners: React.FC = () => {
       setError(null);
       
       const domain: any[] = [];
+      
+      // Add advanced search domain first
+      if (advancedDomain.length > 0) {
+        domain.push(...advancedDomain);
+      }
+      
+      // Add simple search query (combine with AND if advanced domain exists)
       if (searchQuery) {
-        domain.push('|');
-        domain.push(['name', 'ilike', `%${searchQuery}%`]);
-        domain.push(['email', 'ilike', `%${searchQuery}%`]);
-        domain.push(['phone', 'ilike', `%${searchQuery}%`]);
+        const searchDomain: any[] = ['|'];
+        searchDomain.push(['name', 'ilike', `%${searchQuery}%`]);
+        searchDomain.push(['email', 'ilike', `%${searchQuery}%`]);
+        searchDomain.push(['phone', 'ilike', `%${searchQuery}%`]);
+        
+        if (domain.length > 0) {
+          // Combine with AND
+          domain.push('&');
+          domain.push(searchDomain);
+        } else {
+          domain.push(...searchDomain);
+        }
       }
       
       const response = await apiClient.searchRead<Partner>('res.partner', {
@@ -92,7 +108,7 @@ const Partners: React.FC = () => {
 
   useEffect(() => {
     loadPartners();
-  }, [page, rowsPerPage, searchQuery]);
+  }, [page, rowsPerPage, searchQuery, advancedDomain]);
 
   const handleSearch = (query: string) => {
     setSearchQuery(query);
@@ -126,6 +142,31 @@ const Partners: React.FC = () => {
       throw err; // Re-throw to let ListView handle it
     }
   };
+
+  const handleBulkUpdate = async (ids: number[], values: Record<string, any>) => {
+    try {
+      await apiClient.bulkUpdate('res.partner', ids, values);
+      setSuccessMessage(`Successfully updated ${ids.length} partner${ids.length > 1 ? 's' : ''}`);
+      setTimeout(() => setSuccessMessage(null), 5000);
+      loadPartners();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update partners');
+      throw err; // Re-throw to let ListView handle it
+    }
+  };
+
+  // Fields for bulk update dialog
+  const bulkUpdateFields = [
+    { name: 'name', label: 'Name', type: 'text', required: false },
+    { name: 'email', label: 'Email', type: 'email', required: false },
+    { name: 'phone', label: 'Phone', type: 'tel', required: false },
+    { name: 'address', label: 'Address', type: 'text', required: false },
+    { name: 'city', label: 'City', type: 'text', required: false },
+    { name: 'country', label: 'Country', type: 'text', required: false },
+    { name: 'website', label: 'Website', type: 'url', required: false },
+    { name: 'is_company', label: 'Is Company', type: 'boolean', required: false },
+    { name: 'active', label: 'Active', type: 'boolean', required: false },
+  ];
 
   const handleView = (partner: Partner) => {
     navigate(`/partners/${partner.id}/edit`);
@@ -270,9 +311,23 @@ const Partners: React.FC = () => {
             model="res.partner"
             emptyMessage="No partners found"
             onBulkDelete={handleBulkDelete}
+            onBulkUpdate={handleBulkUpdate}
             enableBulkOperations={true}
+            fields={bulkUpdateFields}
           />
         </Paper>
+        
+        {/* Advanced Search Dialog */}
+        <AdvancedSearchDialog
+          open={advancedSearchOpen}
+          onClose={() => setAdvancedSearchOpen(false)}
+          onApply={(domain) => {
+            setAdvancedDomain(domain);
+            setPage(0);
+          }}
+          fields={bulkUpdateFields}
+          currentDomain={advancedDomain}
+        />
       </Container>
     </Box>
   );

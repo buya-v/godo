@@ -245,6 +245,14 @@ class ApiClient {
     });
   }
 
+  // Bulk update multiple records
+  async bulkUpdate(model: string, ids: number[], values: Record<string, any>): Promise<void> {
+    // Update each record individually (backend supports this via Write operation)
+    // In the future, we could add a dedicated bulk update endpoint
+    const promises = ids.map(id => this.update(model, id, values));
+    await Promise.all(promises);
+  }
+
   async searchRead<T = any>(model: string, params: {
     domain?: any[];
     fields?: string[];
