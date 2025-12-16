@@ -1,4 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
+import { AppDispatch, RootState } from '../store/store';
+import { logout, clearError } from '../store/slices/authSlice';
 import {
   Box,
   Paper,
@@ -23,6 +27,13 @@ import {
   Chip,
   Checkbox,
   FormControlLabel,
+  Container,
+  AppBar,
+  Toolbar,
+  Avatar,
+  Menu,
+  ListItemIcon,
+  Divider,
 } from '@mui/material';
 import {
   Edit as EditIcon,
@@ -30,12 +41,15 @@ import {
   Add as AddIcon,
   Save as SaveIcon,
   Cancel as CancelIcon,
+  Logout,
+  Person,
 } from '@mui/icons-material';
 import apiClient from '../services/api';
 import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorAlert from '../components/ErrorAlert';
 import PermissionGuard from '../components/PermissionGuard';
 import DomainBuilder from '../components/DomainBuilder';
+import ThemeToggle from '../components/ThemeToggle';
 
 interface RecordRule {
   id: number;
@@ -61,6 +75,10 @@ interface Model {
 }
 
 const RecordRules: React.FC = () => {
+  const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const { user, error: authError } = useSelector((state: RootState) => state.auth);
+  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [recordRules, setRecordRules] = useState<RecordRule[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [models, setModels] = useState<Model[]>([]);
@@ -76,6 +94,11 @@ const RecordRules: React.FC = () => {
     active: true,
     global: false,
   });
+
+  useEffect(() => {
+    setError(null);
+    dispatch(clearError());
+  }, [dispatch]);
 
   useEffect(() => {
     loadData();
@@ -279,28 +302,92 @@ const RecordRules: React.FC = () => {
     }
   };
 
+  const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setAnchorEl(event.currentTarget);
+  };
+
+  const handleMenuClose = () => {
+    setAnchorEl(null);
+  };
+
+  const handleLogout = async () => {
+    handleMenuClose();
+    await dispatch(logout());
+    navigate('/login');
+  };
+
   if (loading && recordRules.length === 0) {
     return <LoadingSpinner />;
   }
 
   return (
-    <Box sx={{ p: 3 }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Typography variant="h4">Record Rules</Typography>
-        <PermissionGuard model="ir.rule" permission="create">
+    <Box sx={{ flexGrow: 1 }}>
+      <AppBar position="static">
+        <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
+          <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
+            Record Rules
+          </Typography>
           <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={() => handleOpenDialog()}
+            color="inherit"
+            onClick={handleMenuOpen}
+            startIcon={<Avatar sx={{ width: 24, height: 24 }}>{user?.name?.[0] || 'U'}</Avatar>}
           >
-            Add Record Rule
+            {user?.name || 'User'}
           </Button>
-        </PermissionGuard>
-      </Box>
+          <Menu
+            anchorEl={anchorEl}
+            open={Boolean(anchorEl)}
+            onClose={handleMenuClose}
+          >
+            <MenuItem disabled>
+              <ListItemIcon>
+                <Person fontSize="small" />
+              </ListItemIcon>
+              {user?.name}
+            </MenuItem>
+            <MenuItem disabled>
+              <Typography variant="body2" color="text.secondary">
+                {user?.email || user?.login}
+              </Typography>
+            </MenuItem>
+            <Divider />
+            <MenuItem onClick={handleLogout}>
+              <ListItemIcon>
+                <Logout fontSize="small" />
+              </ListItemIcon>
+              Logout
+            </MenuItem>
+          </Menu>
+          <ThemeToggle />
+        </Toolbar>
+      </AppBar>
 
-      {error && <ErrorAlert error={error} onClose={() => setError(null)} />}
+      <Container maxWidth="lg" sx={{ mt: 4, mb: 4 }}>
+        {(error || authError) && (
+          <ErrorAlert 
+            error={error || authError || null} 
+            onClose={() => {
+              setError(null);
+              if (authError) dispatch(clearError());
+            }} 
+          />
+        )}
 
-      <TableContainer component={Paper}>
+        <Paper sx={{ p: 3 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+            <Typography variant="h4">Record Rules</Typography>
+            <PermissionGuard model="ir.rule" permission="create">
+              <Button
+                variant="contained"
+                startIcon={<AddIcon />}
+                onClick={() => handleOpenDialog()}
+              >
+                Add Record Rule
+              </Button>
+            </PermissionGuard>
+          </Box>
+
+          <TableContainer component={Paper}>
         <Table>
           <TableHead>
             <TableRow>
@@ -462,6 +549,8 @@ const RecordRules: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+        </Paper>
+      </Container>
     </Box>
   );
 };
