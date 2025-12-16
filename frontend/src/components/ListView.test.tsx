@@ -18,15 +18,14 @@ describe('ListView', () => {
   const defaultProps = {
     title: 'Test List',
     columns: [
-      { field: 'id', headerName: 'ID', width: 90 },
-      { field: 'name', headerName: 'Name', width: 200 },
-      { field: 'email', headerName: 'Email', width: 200 },
+      { id: 'id', label: 'ID', minWidth: 90 },
+      { id: 'name', label: 'Name', minWidth: 200 },
+      { id: 'email', label: 'Email', minWidth: 200 },
     ],
     data: [
       { id: 1, name: 'User 1', email: 'user1@example.com' },
       { id: 2, name: 'User 2', email: 'user2@example.com' },
     ],
-    onCreate: mockOnCreate,
     onEdit: mockOnEdit,
     onDelete: mockOnDelete,
     loading: false,
@@ -40,6 +39,10 @@ describe('ListView', () => {
     render(<ListView {...defaultProps} />);
 
     expect(screen.getByText('Test List')).toBeInTheDocument();
+    // Check for column headers in table
+    const table = screen.getByRole('table');
+    expect(table).toBeInTheDocument();
+    // Column headers might be in thead
     expect(screen.getByText('ID')).toBeInTheDocument();
     expect(screen.getByText('Name')).toBeInTheDocument();
     expect(screen.getByText('Email')).toBeInTheDocument();

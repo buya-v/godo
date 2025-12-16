@@ -19,3 +19,8 @@
 {"level":"info","time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:291","message":"Constraints registered successfully"}
 {"level":"info","host":"0.0.0.0","port":8080,"time":"2025-12-09T22:17:07+08:00","caller":"/Users/buv/godo/backend/cmd/server/main.go:136","message":"Server starting"}
 {"level":"info","user_id":1,"action":"login","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T22:17:17+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
+{"level":"info","user_id":1,"action":"login","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T22:58:44+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
+{"level":"info","user_id":1,"action":"logout","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T23:01:42+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
+{"level":"info","user_id":1,"action":"login","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T23:01:47+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
+{"level":"info","user_id":1,"action":"logout","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T23:06:12+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
+{"level":"info","user_id":1,"action":"login","model":"","permission":"","result":"allowed","ip":"::1","time":"2025-12-09T23:06:18+08:00","caller":"/Users/buv/godo/backend/internal/security/audit.go:55","message":"Security audit event"}
