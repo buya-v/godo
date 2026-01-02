@@ -6,12 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/db/query"
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/security"
+	"godo/internal/db"
+	"godo/internal/db/query"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/env"
+	"godo/internal/orm/registry"
+	"godo/internal/orm/translation"
+	"godo/internal/security"
+
 	"github.com/rs/zerolog/log"
 )
 
@@ -46,8 +49,104 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// Filter values based on field-level write permissions
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		filteredValues := make(map[string]interface{})
+		for fieldName, value := range values {
+			// Skip system fields
+			if fieldName == "id" || fieldName == "created_at" {
+				filteredValues[fieldName] = value
+				continue
+			}
+
+			hasFieldAccess, err := securityService.CheckFieldAccess(ctx, model, fieldName, security.PermWrite, userID)
+			if err != nil {
+				return fmt.Errorf("failed to check field access: %w", err)
+			}
+			if hasFieldAccess {
+				filteredValues[fieldName] = value
+			}
+			// If no access, silently skip the field (don't update it)
+		}
+		values = filteredValues
+	}
+
+	// Get language from environment
+	lang := "en_US"
+	envObj, hasEnv := env.FromContext(ctx)
+	if hasEnv {
+		lang = envObj.Lang()
+	}
+
+	// Separate translatable fields from regular fields
+	translatableValues := make(map[string]interface{})
+	regularValues := make(map[string]interface{})
+
+	if reg != nil && lang != "en_US" {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range values {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Translate() {
+					translatableValues[fieldName] = value
+				} else {
+					regularValues[fieldName] = value
+				}
+			}
+		} else {
+			regularValues = values
+		}
+	} else {
+		regularValues = values
+	}
+
+	// Handle one2many fields (extract and process separately)
+	one2manyValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range regularValues {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "one2many" {
+					one2manyValues[fieldName] = value
+					delete(regularValues, fieldName) // Remove from regular values
+				}
+			}
+		}
+	}
+
+	// Process one2many fields for each ID
+	if len(one2manyValues) > 0 {
+		for _, id := range ids {
+			_, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues)
+			if err != nil {
+				// Log error but continue with other IDs
+				_ = err
+			}
+		}
+	}
+
+	// Handle many2many fields
+	many2manyValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range regularValues {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2many" {
+					many2manyValues[fieldName] = value
+					delete(regularValues, fieldName) // Remove from regular values
+				}
+			}
+		}
+	}
+	if len(many2manyValues) > 0 {
+		for _, id := range ids {
+			_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
+			if err != nil {
+				// Log error but continue with other IDs
+				_ = err
+			}
+		}
+	}
+
 	// Add updated_at timestamp
-	values["updated_at"] = time.Now()
+	regularValues["updated_at"] = time.Now()
 
 	// Build UPDATE query
 	builder := query.NewBuilder(table)
@@ -63,11 +162,11 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	builder.Where(fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", ")), args...)
 
 	// Build query
-	sql, queryArgs := builder.BuildUpdate(values)
+	sql, queryArgs := builder.BuildUpdate(regularValues)
 
 	// Count placeholders in SQL to verify match
 	placeholderCount := strings.Count(sql, "$")
-	
+
 	// Always log on error to help debug
 	if placeholderCount != len(queryArgs) {
 		log.Error().
@@ -78,7 +177,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			Msg("Write: Placeholder/argument count mismatch - DETAILED DEBUG")
 		return fmt.Errorf("mismatched param and argument count: SQL has %d placeholders but %d arguments provided. SQL: %s, Args: %v", placeholderCount, len(queryArgs), sql, queryArgs)
 	}
-	
+
 	// Debug logging (only if level is debug)
 	log.Debug().
 		Str("sql", sql).
@@ -99,9 +198,19 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return fmt.Errorf("failed to update records: %w", err)
 	}
 
+	// Save translations for translatable fields
+	if len(translatableValues) > 0 && lang != "en_US" {
+		for _, id := range ids {
+			if err := translation.SaveTranslations(ctx, dbPool, model, id, translatableValues, lang); err != nil {
+				log.Warn().Err(err).Int64("id", id).Str("model", model).Msg("Failed to save translations")
+				// Don't fail the write operation if translation saving fails
+			}
+		}
+	}
+
 	// Trigger recomputation for computed fields that depend on changed fields
 	if reg != nil && recomputeMgr != nil {
-		if _, err := reg.Get(model); err == nil {
+		if _, ok := reg.Get(model); ok {
 			// Mark dependents for recomputation for each changed field
 			for changedField := range values {
 				// Skip system fields
@@ -133,14 +242,14 @@ func ValidateWrite(ctx context.Context, reg *registry.Registry, model string, va
 		return nil // Skip validation if no registry
 	}
 
-	modelDef, err := reg.Get(model)
-	if err != nil {
-		return fmt.Errorf("model %s not found: %w", model, err)
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return fmt.Errorf("model %s not found", model)
 	}
 
 	// Check readonly fields
-	for fieldName, field := range modelDef.Fields {
-		if field.Readonly {
+	for fieldName, field := range modelDef.Fields() {
+		if field.Readonly() {
 			if _, exists := values[fieldName]; exists {
 				return fmt.Errorf("field '%s' is readonly and cannot be updated", fieldName)
 			}
@@ -151,4 +260,3 @@ func ValidateWrite(ctx context.Context, reg *registry.Registry, model string, va
 	// Note: Full validation happens in rest.ValidateRecord
 	return nil
 }
-

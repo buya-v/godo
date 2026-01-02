@@ -118,57 +118,72 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
       );
     }
 
+    // Wrap charts in a container with explicit dimensions to prevent ResponsiveContainer warnings
+    // Use a div with explicit styles to ensure ResponsiveContainer can measure parent dimensions
+    const chartWrapperStyle: React.CSSProperties = {
+      width: '100%',
+      height: '400px',
+      minHeight: '400px',
+      position: 'relative',
+    };
+
     switch (chartType) {
       case 'line':
         return (
-          <ResponsiveContainer width="100%" height={400}>
-            <LineChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey={xField} />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Line type="monotone" dataKey={yField} stroke="#8884d8" strokeWidth={2} />
-            </LineChart>
-          </ResponsiveContainer>
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey={xField} />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Line type="monotone" dataKey={yField} stroke="#8884d8" strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
         );
 
       case 'bar':
         return (
-          <ResponsiveContainer width="100%" height={400}>
-            <BarChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey={xField} />
-              <YAxis />
-              <Tooltip />
-              <Legend />
-              <Bar dataKey={yField} fill="#8884d8" />
-            </BarChart>
-          </ResponsiveContainer>
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey={xField} />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Bar dataKey={yField} fill="#8884d8" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
         );
 
       case 'pie':
         return (
-          <ResponsiveContainer width="100%" height={400}>
-            <PieChart>
-              <Pie
-                data={data}
-                cx="50%"
-                cy="50%"
-                labelLine={false}
-                label={({ [xField]: name, [yField]: value }) => `${name}: ${value}`}
-                outerRadius={120}
-                fill="#8884d8"
-                dataKey={yField}
-              >
-                {data.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                ))}
-              </Pie>
-              <Tooltip />
-              <Legend />
-            </PieChart>
-          </ResponsiveContainer>
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={data}
+                  cx="50%"
+                  cy="50%"
+                  labelLine={false}
+                  label={({ [xField]: name, [yField]: value }) => `${name}: ${value}`}
+                  outerRadius={120}
+                  fill="#8884d8"
+                  dataKey={yField}
+                >
+                  {data.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
         );
 
       default:

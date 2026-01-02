@@ -26,8 +26,8 @@ const uiSlice = createSlice({
     addNotification: (state, action: PayloadAction<Omit<UIState['notifications'][0], 'id'>>) => {
       state.notifications.push({
         ...action.payload,
-        id: Date.now().toString(),
-      })
+        id: crypto.randomUUID(),
+      });
     },
     removeNotification: (state, action: PayloadAction<string>) => {
       state.notifications = state.notifications.filter(n => n.id !== action.payload)

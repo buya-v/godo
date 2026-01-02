@@ -10,7 +10,7 @@ import {
   TableRow,
   TablePagination,
 } from '@mui/material'
-import { modelService, Record } from '@/services/model/modelService'
+import { modelService, Record as ModelRecord } from '@/services/model/modelService'
 
 interface ListViewProps {
   model: string
@@ -19,8 +19,8 @@ interface ListViewProps {
   context?: Record<string, any>
 }
 
-const ListView: React.FC<ListViewProps> = ({ model, domain, context }) => {
-  const [records, setRecords] = useState<Record[]>([])
+const ListView: React.FC<ListViewProps> = ({ model, domain }) => {
+  const [records, setRecords] = useState<ModelRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(0)
   const [rowsPerPage, setRowsPerPage] = useState(10)
@@ -33,13 +33,13 @@ const ListView: React.FC<ListViewProps> = ({ model, domain, context }) => {
   const loadRecords = async () => {
     try {
       setLoading(true)
-      const data = await modelService.searchRead(model, {
+      const response = await modelService.searchReadWithCount(model, {
         domain,
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       })
-      setRecords(data)
-      setTotal(data.length) // TODO: Get actual total from API
+      setRecords(response.records)
+      setTotal(response.count)
     } catch (error) {
       console.error('Failed to load records:', error)
     } finally {

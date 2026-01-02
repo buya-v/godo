@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/operations"
-	dom "github.com/odoo-core/platform/internal/orm/domain"
+	"godo/internal/db"
+	"godo/internal/orm/operations"
+	dom "godo/internal/orm/domain"
 )
 
 // BootstrapDefaultUser creates a default admin user if it doesn't exist

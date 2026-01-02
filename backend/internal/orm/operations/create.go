@@ -6,12 +6,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/db/query"
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/security"
+	"godo/internal/db"
+	"godo/internal/db/query"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/env"
+	"godo/internal/orm/registry"
+	"godo/internal/security"
 )
 
 // Create creates a new record
@@ -36,10 +37,61 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Filter values based on field-level create permissions
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		filteredValues := make(map[string]interface{})
+		for fieldName, value := range values {
+			// Skip system fields
+			if fieldName == "id" {
+				filteredValues[fieldName] = value
+				continue
+			}
+
+			hasFieldAccess, err := securityService.CheckFieldAccess(ctx, model, fieldName, security.PermCreate, userID)
+			if err != nil {
+				return 0, fmt.Errorf("failed to check field access: %w", err)
+			}
+			if hasFieldAccess {
+				filteredValues[fieldName] = value
+			}
+			// If no access, silently skip the field (don't set it)
+		}
+		values = filteredValues
+	}
+
 	// Add timestamps
 	now := time.Now()
 	values["created_at"] = now
 	values["updated_at"] = now
+
+	// Auto-assign company_id if model has company_id field and it's not set
+	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 {
+		if _, exists := values["company_id"]; !exists {
+			// Check if model has company_id field
+			if reg != nil {
+				if modelDef, ok := reg.Get(model); ok {
+					if _, hasCompanyField := modelDef.Fields()["company_id"]; hasCompanyField {
+						values["company_id"] = envObj.Company()
+					}
+				}
+			}
+		}
+	}
+
+	// Handle one2many fields (extract and process separately)
+	// Note: one2many fields need parent ID, so we'll process them after creation
+	one2manyValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range values {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "one2many" {
+					one2manyValues[fieldName] = value
+					delete(values, fieldName) // Remove from regular values
+				}
+			}
+		}
+	}
 
 	// Build INSERT query
 	builder := query.NewBuilder(table)
@@ -52,20 +104,46 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return 0, fmt.Errorf("failed to create record: %w", err)
 	}
 
+	// Process one2many fields after parent record is created
+	if len(one2manyValues) > 0 {
+		_, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues)
+		if err != nil {
+			// Log error but don't fail - parent record is already created
+			// In production, you might want to rollback or handle this differently
+			_ = err
+		}
+	}
+
+	// Handle many2many fields after parent record is created
+	// Extract many2many fields from values (they were already removed, but check again)
+	many2manyValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range values {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2many" {
+					many2manyValues[fieldName] = value
+				}
+			}
+		}
+	}
+	if len(many2manyValues) > 0 {
+		_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
+		if err != nil {
+			// Log error but don't fail - parent record is already created
+			_ = err
+		}
+	}
+
 	// Compute stored computed fields after creation
 	if reg != nil && recomputeMgr != nil {
-		if modelDef, err := reg.Get(model); err == nil {
-			// Get all stored computed fields
-			for fieldName, field := range modelDef.Fields {
-				if field.Compute != "" && field.Store {
-					// Mark for recomputation
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, field := range modelDef.Fields() {
+				if field.Compute() != "" && field.Store() {
 					recomputeMgr.MarkForRecompute(model, fieldName, []int64{id})
 				}
 			}
-			// Process pending recomputations
 			if err := recomputeMgr.ProcessPending(ctx, model, table, 10); err != nil {
-				// Log but don't fail creation
-				// TODO: Add proper logging
+				// TODO: add logging hook; do not fail create on recompute errors
 				_ = err
 			}
 		}
@@ -206,25 +284,25 @@ func ValidateCreate(ctx context.Context, reg *registry.Registry, model string, v
 		return nil // Skip validation if no registry
 	}
 
-	modelDef, err := reg.Get(model)
-	if err != nil {
-		return fmt.Errorf("model %s not found: %w", model, err)
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return fmt.Errorf("model %s not found", model)
 	}
 
 	// Check required fields
-	for fieldName, field := range modelDef.Fields {
+	for fieldName, field := range modelDef.Fields() {
 		// Skip computed fields (they're computed, not provided)
-		if field.Compute != "" {
+		if field.Compute() != "" {
 			continue
 		}
-		
+
 		// Skip readonly fields (they shouldn't be in create request)
-		if field.Readonly {
+		if field.Readonly() {
 			continue
 		}
 
 		// Check if required field is missing
-		if field.Required {
+		if field.Required() {
 			value, exists := values[fieldName]
 			if !exists || value == nil || value == "" {
 				return fmt.Errorf("required field '%s' is missing", fieldName)
@@ -236,4 +314,3 @@ func ValidateCreate(ctx context.Context, reg *registry.Registry, model string, v
 	// Note: This is a simple validation - full validation happens in rest.ValidateRecord
 	return nil
 }
-

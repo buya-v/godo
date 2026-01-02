@@ -1,7 +1,7 @@
 package types
 
 import (
-	"github.com/odoo-core/platform/internal/orm/field"
+	"godo/internal/orm/field"
 )
 
 // Char creates a new char field

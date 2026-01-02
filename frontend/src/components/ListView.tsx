@@ -125,7 +125,10 @@ function ListView<T extends { id: number }>({
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${model}_export_${new Date().toISOString().split('T')[0]}.csv`;
+      // Use ISO date format for filename (YYYY-MM-DD)
+      const today = new Date();
+      const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      link.download = `${model}_export_${dateStr}.csv`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);

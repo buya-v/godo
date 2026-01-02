@@ -1,0 +1,14 @@
+{
+  "name": "Product",
+  "version": "1.0.0",
+  "author": "godo",
+  "website": "https://github.com/godo",
+  "description": "Product Management Module - Products, Categories, and Units of Measure",
+  "depends": ["base"],
+  "data": [],
+  "auto_install": false,
+  "category": "Sales",
+  "license": "LGPL-3",
+  "application": false
+}
+

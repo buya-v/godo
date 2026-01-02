@@ -1,0 +1,27 @@
+package models
+
+import "godo/internal/orm/registry"
+
+func init() {
+	resPartnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"email":        registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"phone":        registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+		"address":      registry.NewField("address", "char", "Address", false, false, false, "", "", "", "", nil),
+		"city":         registry.NewField("city", "char", "City", false, false, false, "", "", "", "", nil),
+		"country":      registry.NewField("country", "char", "Country", false, false, false, "", "", "", "", nil),
+		"website":      registry.NewField("website", "char", "Website", false, false, false, "", "", "", "", nil),
+		"is_company":   registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
+		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "_compute_display_name", "name", []string{"name"}),
+		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),
+	); err != nil {
+		panic(err)
+	}
+}

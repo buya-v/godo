@@ -5,16 +5,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/domain"
-	"github.com/odoo-core/platform/internal/orm/registry"
+	"godo/internal/db"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/domain"
+	"godo/internal/orm/registry"
 )
 
 func setupBenchmarkDB(b *testing.B) (*db.Pool, *registry.Registry) {
 	ctx := context.Background()
-	
+
 	// Create database connection directly (skip if DB not available)
 	config := &db.Config{
 		Host:            "localhost",
@@ -27,13 +27,13 @@ func setupBenchmarkDB(b *testing.B) (*db.Pool, *registry.Registry) {
 		MaxIdleConns:    5,
 		ConnMaxLifetime: 5 * time.Minute,
 	}
-	
+
 	pool, err := db.NewPool(ctx, config)
 	if err != nil {
 		b.Skipf("Skipping benchmark: database not available: %v", err)
 		return nil, nil
 	}
-	
+
 	// Run migrations manually
 	migrationSQL := `
 	CREATE TABLE IF NOT EXISTS res_partner (
@@ -51,21 +51,17 @@ func setupBenchmarkDB(b *testing.B) (*db.Pool, *registry.Registry) {
 		pool.Close()
 		b.Fatalf("Failed to run migrations: %v", err)
 	}
-	
+
 	reg := registry.GetRegistry()
-	
+
 	// Register test model
-	reg.Register(&registry.Model{
-		Name:  "res.partner",
-		Table: "res_partner",
-		Fields: map[string]*registry.Field{
-			"id":    {Name: "id", Type: "integer"},
-			"name":  {Name: "name", Type: "char", Required: true},
-			"email": {Name: "email", Type: "char"},
-			"phone": {Name: "phone", Type: "char"},
-		},
-	})
-	
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Partners", "", map[string]*registry.Field{
+		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"phone": registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+	}))
+
 	return pool, reg
 }
 
@@ -73,10 +69,10 @@ func BenchmarkCreate(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
@@ -93,7 +89,7 @@ func BenchmarkCreateBatch(b *testing.B) {
 	ctx := context.Background()
 	pool, _ := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	// Pre-create records for batch operations
 	records := make([]map[string]interface{}, 100)
 	for i := 0; i < 100; i++ {
@@ -102,7 +98,7 @@ func BenchmarkCreateBatch(b *testing.B) {
 			"email": "batch@example.com",
 		}
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := CreateBatch(ctx, pool, nil, nil, nil, "res.partner", "res_partner", records)
@@ -116,10 +112,10 @@ func BenchmarkRead(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create a record
 	id, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
 		"name":  "Read Benchmark Partner",
@@ -128,7 +124,7 @@ func BenchmarkRead(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Read(ctx, pool, reg, "res.partner", "res_partner", []int64{id}, nil)
@@ -142,10 +138,10 @@ func BenchmarkReadMultiple(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create multiple records
 	ids := make([]int64, 100)
 	for i := 0; i < 100; i++ {
@@ -158,7 +154,7 @@ func BenchmarkReadMultiple(b *testing.B) {
 		}
 		ids[i] = id
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Read(ctx, pool, reg, "res.partner", "res_partner", ids, nil)
@@ -172,10 +168,10 @@ func BenchmarkWrite(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create a record
 	id, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
 		"name":  "Write Benchmark Partner",
@@ -184,7 +180,7 @@ func BenchmarkWrite(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		err := Write(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", []int64{id}, map[string]interface{}{
@@ -200,10 +196,10 @@ func BenchmarkSearch(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create records
 	for i := 0; i < 1000; i++ {
 		_, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
@@ -214,7 +210,7 @@ func BenchmarkSearch(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Search(ctx, pool, "res.partner", "res_partner", domain.Domain{}, 0, 0, "")
@@ -228,10 +224,10 @@ func BenchmarkSearchWithDomain(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create records
 	for i := 0; i < 1000; i++ {
 		_, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
@@ -242,11 +238,11 @@ func BenchmarkSearchWithDomain(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	
+
 	dom := domain.Domain{
 		[]interface{}{"email", "=", "domain@example.com"},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Search(ctx, pool, "res.partner", "res_partner", dom, 0, 0, "")
@@ -260,10 +256,10 @@ func BenchmarkSearchWithLimit(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create records
 	for i := 0; i < 1000; i++ {
 		_, err := Create(ctx, pool, reg, recomputeMgr, constraintValidator, "res.partner", "res_partner", map[string]interface{}{
@@ -274,7 +270,7 @@ func BenchmarkSearchWithLimit(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, err := Search(ctx, pool, "res.partner", "res_partner", domain.Domain{}, 10, 0, "")
@@ -288,10 +284,10 @@ func BenchmarkUnlink(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	// Pre-create records for each iteration
 	ids := make([]int64, b.N)
 	for i := 0; i < b.N; i++ {
@@ -304,7 +300,7 @@ func BenchmarkUnlink(b *testing.B) {
 		}
 		ids[i] = id
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		err := Unlink(ctx, pool, "res.partner", "res_partner", []int64{ids[i]})
@@ -318,12 +314,12 @@ func BenchmarkUnlinkBatch(b *testing.B) {
 	ctx := context.Background()
 	pool, reg := setupBenchmarkDB(b)
 	defer pool.Close()
-	
+
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	constraintValidator := constraint.NewValidator(pool)
-	
+
 	batchSize := 100
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// Create batch
@@ -338,7 +334,7 @@ func BenchmarkUnlinkBatch(b *testing.B) {
 			}
 			ids[j] = id
 		}
-		
+
 		// Delete batch
 		err := Unlink(ctx, pool, "res.partner", "res_partner", ids)
 		if err != nil {

@@ -26,6 +26,8 @@ export interface LoginResponse {
 
 export interface ApiError {
   error: string;
+  retry_after?: number;
+  message?: string;
 }
 
 class ApiClient {
@@ -56,13 +58,30 @@ class ApiClient {
 
   private async request<T>(
     endpoint: string,
-    options: RequestInit = {}
+    options: RequestInit = {},
+    isAuthEndpoint: boolean = false,
   ): Promise<T> {
-    // If baseURL is empty, use relative URL (will use Vite proxy)
-    const url = this.baseURL ? `${this.baseURL}${endpoint}` : endpoint;
+    // Auth endpoints are not under the /api/v1 prefix
+    const base = isAuthEndpoint ? this.baseURL.replace('/api/v1', '') : this.baseURL;
+    let url = base ? `${base}${endpoint}` : endpoint;
     
-    // Debug logging
-    if (typeof window !== 'undefined' && window.console) {
+    // Add company_id from URL query parameter if present (for multi-company support)
+    if (!isAuthEndpoint && typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search);
+      const companyId = urlParams.get('company_id');
+      if (companyId) {
+        const separator = url.includes('?') ? '&' : '?';
+        url += `${separator}company_id=${companyId}`;
+      }
+    }
+    
+    // Debug logging - suppress for endpoints that commonly have expected errors
+    // This reduces console noise for missing modules/tables
+    const shouldSuppressRequestLog = endpoint.includes('product.product') || 
+                                     endpoint.includes('product.category') ||
+                                     endpoint.includes('product.uom') ||
+                                     endpoint.includes('/i18n');
+    if (typeof window !== 'undefined' && window.console && !shouldSuppressRequestLog) {
       console.log(`[API Request] ${options.method || 'GET'} ${url}`);
     }
     const headers: Record<string, string> = {
@@ -70,125 +89,121 @@ class ApiClient {
       ...(options.headers as Record<string, string> || {}),
     };
 
-    if (this.token) {
-      headers['Authorization'] = `Bearer ${this.token}`;
+    // Always get the latest token from localStorage (in case it was updated)
+    const currentToken = localStorage.getItem('auth_token') || this.token;
+    if (currentToken) {
+      headers['Authorization'] = `Bearer ${currentToken}`;
     }
 
-    const response = await fetch(url, {
-      ...options,
-      headers,
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({
-        error: `HTTP ${response.status}: ${response.statusText}`,
-      }));
-      const errorMessage = errorData.error || `HTTP ${response.status}: ${response.statusText}`;
-      
-      // Only log non-permission errors to console (permission errors are expected)
-      const isPermissionError = errorMessage.includes('access denied') || 
-                                errorMessage.includes('permission') ||
-                                response.status === 403;
-      
-      if (!isPermissionError) {
-        console.error(`[API Error] ${url}: ${errorMessage}`);
-      }
-      
-      // Create error with response data for constraint errors
-      const error = new Error(errorMessage) as any;
-      error.response = { data: errorData, status: response.status };
-      throw error;
-    }
-
-    return response.json();
-  }
-
-  // Authentication
-  async login(credentials: LoginRequest): Promise<LoginResponse> {
-    console.log('[API] Starting login request...');
     try {
-      // Login endpoint is at /auth/login, not /api/v1/auth/login
-      // Use a direct fetch for auth endpoints to bypass baseURL
-      const url = this.baseURL && this.baseURL.includes('/api/v1')
-        ? this.baseURL.replace('/api/v1', '') + '/auth/login'
-        : this.baseURL 
-          ? this.baseURL + '/auth/login'
-          : '/auth/login';
-      
-      console.log('[API] Login URL:', url);
-      
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      
-      if (this.token) {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
-      
       const response = await fetch(url, {
-        method: 'POST',
+        ...options,
         headers,
-        body: JSON.stringify(credentials),
       });
-      
+  
       if (!response.ok) {
-        const error: ApiError = await response.json().catch(() => ({
+        const errorData: ApiError = await response.json().catch(() => ({
           error: `HTTP ${response.status}: ${response.statusText}`,
         }));
         
         // Handle rate limiting with helpful message
         if (response.status === 429) {
-          const retryAfter = error.retry_after || 300; // Default to 5 minutes
+          const retryAfter = errorData.retry_after || 300; // Default to 5 minutes
           const minutes = Math.ceil(retryAfter / 60);
           const errorMessage = `Rate limit exceeded. Please wait ${minutes} minute${minutes !== 1 ? 's' : ''} before trying again.`;
           console.error(`[API Error] ${url}: ${errorMessage}`);
           throw new Error(errorMessage);
         }
+
+        const errorMessage = errorData.error || errorData.message || `HTTP ${response.status}: ${response.statusText}`;
         
-        const errorMessage = error.error || error.message || `HTTP ${response.status}: ${response.statusText}`;
-        console.error(`[API Error] ${url}: ${errorMessage}`);
-        throw new Error(errorMessage);
+        // Identify expected/benign errors that shouldn't spam the console
+        // Include 500 errors for missing tables/models (module not installed)
+        const errorMessageLower = errorMessage.toLowerCase();
+        const isExpectedError = 
+          errorMessageLower.includes('access denied') || 
+          errorMessageLower.includes('permission') ||
+          errorMessageLower.includes('does not exist') ||
+          errorMessageLower.includes('relation') ||
+          errorMessageLower.includes('product_product') ||
+          (errorMessageLower.includes('table') && errorMessageLower.includes('not found')) ||
+          (errorMessageLower.includes('model') && errorMessageLower.includes('not found')) ||
+          response.status === 403 ||
+          response.status === 404 ||
+          (response.status === 500 && (
+            errorMessageLower.includes('does not exist') ||
+            errorMessageLower.includes('relation') ||
+            errorMessageLower.includes('table') ||
+            (errorMessageLower.includes('model') && errorMessageLower.includes('not found'))
+          ));
+        
+        // Only log unexpected errors to console
+        if (!isExpectedError) {
+          console.error(`[API Error] ${url}: ${errorMessage}`);
+        }
+        
+        // Create error with response data for constraint errors
+        const error = new Error(errorMessage) as any;
+        error.response = { data: errorData, status: response.status };
+        error.isExpected = isExpectedError; // Flag expected errors
+        throw error;
       }
-      
-      const result = await response.json() as LoginResponse;
-      
-      console.log('[API] Login successful, response:', result);
-      
-      if (result.token) {
-        this.setToken(result.token);
-        console.log('[API] Token saved to localStorage');
+  
+      // Handle responses with no content
+      const contentType = response.headers.get("content-type");
+      if (response.status === 204 || !contentType || !contentType.includes("application/json")) {
+        return {} as T;
       }
-      
-      return result;
+
+      return response.json();
+
     } catch (error: any) {
-      console.error('[API] Login failed:', error);
-      console.error('[API] Error message:', error?.message);
-      console.error('[API] Error stack:', error?.stack);
+      // Only log unexpected errors (network errors, etc.)
+      // Expected errors (404, model not found, etc.) are already handled above
+      if (!error?.isExpected) {
+        // Check if it's a network/fetch error (not an API error response)
+        const isNetworkError = error?.message?.includes('fetch') || 
+                              error?.message?.includes('network') ||
+                              error?.name === 'TypeError';
+        if (isNetworkError) {
+          console.warn(`[API] Network error for ${url}:`, error?.message);
+        } else {
+          // Other unexpected errors
+          console.error(`[API] Request to ${url} failed:`, error);
+        }
+      }
       throw error;
     }
   }
 
+  // Authentication
+  async login(credentials: LoginRequest): Promise<LoginResponse> {
+    const result = await this.request<LoginResponse>(
+      '/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify(credentials),
+      },
+      true // isAuthEndpoint
+    );
+    
+    if (result.token) {
+      this.setToken(result.token);
+      console.log('[API] Token saved to localStorage');
+    }
+    
+    return result;
+  }
+
   async logout(): Promise<void> {
     try {
-      // Logout endpoint is at /auth/logout, not /api/v1/auth/logout
-      const url = this.baseURL && this.baseURL.includes('/api/v1')
-        ? this.baseURL.replace('/api/v1', '') + '/auth/logout'
-        : this.baseURL
-          ? this.baseURL + '/auth/logout'
-          : '/auth/logout';
-      
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      
-      if (this.token) {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
-      
-      await fetch(url, {
-        method: 'POST',
-        headers,
-      });
+      await this.request<void>(
+        '/auth/logout',
+        {
+          method: 'POST',
+        },
+        true // isAuthEndpoint
+      );
     } finally {
       this.setToken(null);
     }
@@ -211,19 +226,16 @@ class ApiClient {
     }
     
     const query = queryParams.toString();
-    // baseURL already includes /api/v1, so just use /model
     const endpoint = query ? `/${model}?${query}` : `/${model}`;
     
     return this.request(endpoint);
   }
 
   async read<T = any>(model: string, id: number): Promise<{ model: string; id: number; record: T }> {
-    // baseURL already includes /api/v1
     return this.request(`/${model}/${id}`);
   }
 
   async create<T = any>(model: string, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
-    // baseURL already includes /api/v1
     return this.request(`/${model}`, {
       method: 'POST',
       body: JSON.stringify(values),
@@ -231,7 +243,6 @@ class ApiClient {
   }
 
   async update<T = any>(model: string, id: number, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
-    // baseURL already includes /api/v1
     return this.request(`/${model}/${id}`, {
       method: 'PUT',
       body: JSON.stringify(values),
@@ -239,7 +250,6 @@ class ApiClient {
   }
 
   async delete(model: string, id: number): Promise<void> {
-    // baseURL already includes /api/v1
     await this.request(`/${model}/${id}`, {
       method: 'DELETE',
     });
@@ -247,7 +257,6 @@ class ApiClient {
 
   // Bulk update multiple records
   async bulkUpdate(model: string, ids: number[], values: Record<string, any>): Promise<void> {
-    // Update each record individually (backend supports this via Write operation)
     // In the future, we could add a dedicated bulk update endpoint
     const promises = ids.map(id => this.update(model, id, values));
     await Promise.all(promises);
@@ -260,11 +269,22 @@ class ApiClient {
     offset?: number;
     order?: string;
   }): Promise<{ model: string; count: number; records: T[] }> {
-    // baseURL already includes /api/v1
-    return this.request(`/${model}/search_read`, {
+    // Suppress request logging for product.product to reduce console noise
+    const endpoint = `/${model}/search_read`;
+    return this.request(endpoint, {
       method: 'POST',
       body: JSON.stringify(params),
     });
+  }
+
+  // Get menus
+  async getMenus(): Promise<{ menus: MenuItem[] }> {
+    return this.request<{ menus: MenuItem[] }>('/menus');
+  }
+
+  // Execute action
+  async executeAction(type: string, id: number): Promise<any> {
+    return this.request(`/actions/${type}/${id}`);
   }
 
   // Export records to CSV
@@ -307,13 +327,18 @@ class ApiClient {
     });
     
     if (!response.ok) {
-      const error = await response.json().catch(() => ({
+      const errorData: ApiError = await response.json().catch(() => ({
         error: `HTTP ${response.status}: ${response.statusText}`,
       }));
-      throw new Error(error.error || error.message || `HTTP ${response.status}: ${response.statusText}`);
+      throw new Error(errorData.error || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
     }
     
     return response.blob();
+  }
+
+  // Generic request method for custom endpoints
+  async customRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+    return this.request<T>(endpoint, options, false);
   }
 }
 

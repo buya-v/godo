@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	dom "github.com/odoo-core/platform/internal/orm/domain"
-	"github.com/odoo-core/platform/internal/testutil"
+	dom "godo/internal/orm/domain"
+	"godo/internal/testutil"
 )
 
 func TestApplyRecordRules(t *testing.T) {

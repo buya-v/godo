@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/registry"
+	"godo/internal/db"
+	"godo/internal/orm/registry"
 )
 
 // TestDB creates a test database connection
@@ -30,17 +30,17 @@ func TestDB(t *testing.T) *db.Pool {
 
 	user := os.Getenv("TEST_DB_USER")
 	if user == "" {
-		user = "postgres"
+		user = "godo" // align with docker-compose defaults
 	}
 
 	password := os.Getenv("TEST_DB_PASSWORD")
 	if password == "" {
-		password = "postgres"
+		password = "godo" // align with docker-compose defaults
 	}
 
 	dbName := os.Getenv("TEST_DB_NAME")
 	if dbName == "" {
-		dbName = "godo_test"
+		dbName = "godo_test" // align with docker-compose postgres_test
 	}
 
 	config := &db.Config{
@@ -196,6 +196,30 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		updated_at TIMESTAMP DEFAULT NOW(),
 		FOREIGN KEY (model_id) REFERENCES ir_model(id) ON DELETE CASCADE
 	);
+
+	CREATE TABLE IF NOT EXISTS ir_ui_view (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model VARCHAR(255) NOT NULL,
+		type VARCHAR(50) NOT NULL,
+		arch TEXT NOT NULL,
+		inherit_id INTEGER REFERENCES ir_ui_view(id) ON DELETE CASCADE,
+		priority INTEGER DEFAULT 16,
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_model_data (
+		id SERIAL PRIMARY KEY,
+		module VARCHAR(255) NOT NULL,
+		name VARCHAR(255) NOT NULL,
+		model VARCHAR(255) NOT NULL,
+		res_id INTEGER NOT NULL,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(module, name)
+	);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)
@@ -237,4 +261,3 @@ func GetTestPartnerID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 
 	return id
 }
-

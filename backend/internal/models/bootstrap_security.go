@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/registry"
+	"godo/internal/db"
+	"godo/internal/orm/registry"
 )
 
 // BootstrapDefaultAccessRights creates default access rights for core models

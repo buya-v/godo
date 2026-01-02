@@ -11,6 +11,7 @@ import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
 import BulkUpdateDialog from '../components/BulkUpdateDialog';
 import ThemeToggle from '../components/ThemeToggle';
+import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import {
   Container,
@@ -257,6 +258,9 @@ const Partners: React.FC = () => {
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             Partners Management
           </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mr: 2 }}>
+            <CompanySwitcher size="small" />
+          </Box>
           <Button
             color="inherit"
             onClick={handleMenuOpen}

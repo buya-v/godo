@@ -13,16 +13,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 
-	"github.com/odoo-core/platform/internal/api/jsonrpc"
-	"github.com/odoo-core/platform/internal/api/middleware"
-	"github.com/odoo-core/platform/internal/api/rest"
-	"github.com/odoo-core/platform/internal/auth"
-	"github.com/odoo-core/platform/internal/security"
-	"github.com/odoo-core/platform/internal/config"
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/logger"
-	"github.com/odoo-core/platform/internal/models"
-	"github.com/odoo-core/platform/internal/orm/registry"
+	"godo/internal/api/jsonrpc"
+	"godo/internal/api/middleware"
+	"godo/internal/api/rest"
+	"godo/internal/auth"
+	"godo/internal/config"
+	"godo/internal/db"
+	"godo/internal/logger"
+	"godo/internal/models"
+	"godo/internal/modules" // Import the modules package
+	"godo/internal/orm/registry"
+	"godo/internal/security"
+
+	// Import modules to trigger their init() functions
+	// This registers models in the registry, but they won't be used until the module is installed
+	_ "godo/modules/base"
+	_ "godo/modules/product"
 )
 
 func main() {
@@ -55,32 +61,47 @@ func main() {
 	defer dbPool.Close()
 
 	// Initialize model registry
+	// Models are now loaded automatically via module init() functions
 	reg := registry.GetRegistry()
-	
-	// Load core models
-	if err := models.LoadCoreModels(reg); err != nil {
-		log.Fatal().Err(err).Msg("Failed to load core models")
+
+	// Discover modules
+	// Try multiple paths (Docker vs local development)
+	modulePath := "./modules" // Docker container path (default)
+	if _, err := os.Stat(modulePath); os.IsNotExist(err) {
+		modulePath = "./backend/modules" // Local development path
+		if _, err := os.Stat(modulePath); os.IsNotExist(err) {
+			modulePath = "/app/modules" // Alternative Docker path
+		}
 	}
-	
+	discoverer := modules.NewDiscoverer(modulePath)
+	if err := discoverer.Discover(); err != nil {
+		log.Fatal().Err(err).Msgf("Failed to discover modules: %v", err)
+	}
+	log.Info().Int("modules", len(discoverer.ListModules())).Msg("Modules discovered")
+
+	// Initialize module loader and installer
+	moduleLoader := modules.NewLoader(discoverer, reg, dbPool)
+	moduleInstaller := modules.NewInstaller(discoverer, moduleLoader, dbPool, reg)
+
 	// Register computed field compute methods
 	if err := models.RegisterComputedFields(dbPool, reg); err != nil {
 		log.Warn().Err(err).Msg("Failed to register computed fields")
 	} else {
 		log.Info().Msg("Computed fields registered successfully")
 	}
-	
+
 	log.Info().Int("models", reg.Count()).Msg("Core models loaded")
 	// Log all registered models for debugging
 	modelNames := reg.List()
 	log.Info().Strs("models", modelNames).Msg("Registered models")
-	
+
 	// Bootstrap models in database (ir_model table)
 	if err := models.BootstrapModels(ctx, dbPool, reg); err != nil {
 		log.Warn().Err(err).Msg("Failed to bootstrap models")
 	} else {
 		log.Info().Msg("Models bootstrapped in database")
 	}
-	
+
 	// Bootstrap default admin user
 	if err := models.BootstrapDefaultUser(ctx, dbPool); err != nil {
 		log.Warn().Err(err).Msg("Failed to bootstrap default user")
@@ -95,6 +116,9 @@ func main() {
 	securityService := security.NewService(dbPool)
 	if err := securityService.LoadAccessRights(ctx); err != nil {
 		log.Warn().Err(err).Msg("Failed to load access rights")
+	}
+	if err := securityService.LoadFieldAccessRights(ctx); err != nil {
+		log.Warn().Err(err).Msg("Failed to load field access rights")
 	}
 	if err := securityService.LoadRecordRules(ctx); err != nil {
 		log.Warn().Err(err).Msg("Failed to load record rules")
@@ -117,7 +141,7 @@ func main() {
 	}
 
 	// Setup router
-	router := setupRouter(cfg, dbPool, reg, securityService)
+	router := setupRouter(cfg, dbPool, reg, securityService, discoverer, moduleLoader, moduleInstaller)
 
 	// Create HTTP server
 	srv := &http.Server{
@@ -134,7 +158,7 @@ func main() {
 			Str("host", cfg.Server.Host).
 			Int("port", cfg.Server.Port).
 			Msg("Server starting")
-		
+
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatal().Err(err).Msg("Failed to start server")
 		}
@@ -158,7 +182,13 @@ func main() {
 	log.Info().Msg("Server exited")
 }
 
-func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, securityService *security.Service) *gin.Engine {
+// respondWithError sends a JSON error response and sets the HTTP status code.
+func respondWithError(c *gin.Context, httpStatus int, err error) {
+	c.JSON(httpStatus, gin.H{"error": err.Error()})
+}
+
+func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, securityService *security.Service,
+	discoverer *modules.Discoverer, moduleLoader *modules.Loader, moduleInstaller *modules.Installer) *gin.Engine {
 	if cfg.Logging.Level == "debug" {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -167,15 +197,15 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	router := gin.New()
 	router.Use(gin.Recovery())
-	router.RedirectTrailingSlash = false  // Disable automatic trailing slash redirect
-	
+	router.RedirectTrailingSlash = false // Disable automatic trailing slash redirect
+
 	// CORS middleware - use configuration
 	corsOrigins := cfg.Security.AllowedOrigins
 	if len(corsOrigins) == 0 || (len(corsOrigins) == 1 && corsOrigins[0] == "*") {
 		// Default to common development origins if not configured
-		corsOrigins = []string{"http://localhost:5173", "http://localhost:3000", "http://localhost:8080"}
+		corsOrigins = []string{"http://localhost:5173", "http://localhost:3000", "http://localhost:3001", "http://localhost:4000", "http://localhost:8080"}
 	}
-	
+
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     corsOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
@@ -184,27 +214,27 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
-	
+
 	// Add rate limiting middleware (before auth to limit brute force)
 	router.Use(middleware.APIRateLimitMiddleware())
-	
+
 	// Add authentication middleware (optional for now - development mode)
 	router.Use(middleware.OptionalAuthMiddleware())
-	
+
 	// Add security middleware (adds security context to requests)
-	router.Use(middleware.SecurityMiddleware(securityService))
+	router.Use(middleware.SecurityMiddleware(securityService, dbPool))
 
 	// Health check endpoint
 	router.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
-			"status": "ok",
+			"status":    "ok",
 			"timestamp": time.Now().Unix(),
 		})
 	})
 
 	// Initialize audit logger
 	auditLogger := security.NewAuditLogger(dbPool, true) // Enable audit logging
-	
+
 	// Authentication endpoints (register before REST routes to avoid conflicts)
 	// Use stricter rate limiting for auth endpoints
 	authGroup := router.Group("/auth")
@@ -215,26 +245,26 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 				Login    string `json:"login" binding:"required"`
 				Password string `json:"password" binding:"required"`
 			}
-			
+
 			if err := c.ShouldBindJSON(&req); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request: " + err.Error()})
+				respondWithError(c, http.StatusBadRequest, fmt.Errorf("Invalid request: %w", err))
 				return
 			}
-			
+
 			ctx := c.Request.Context()
 			resp, err := auth.Authenticate(ctx, dbPool, req.Login, req.Password)
 			if err != nil {
 				// Log failed login attempt
 				auditLogger.LogLogin(ctx, 0, false, c.ClientIP(), c.Request.UserAgent())
-				c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+				respondWithError(c, http.StatusUnauthorized, err)
 				return
 			}
-			
+
 			// Log successful login
 			auditLogger.LogLogin(ctx, resp.UserID, true, c.ClientIP(), c.Request.UserAgent())
 			c.JSON(http.StatusOK, resp)
 		})
-		
+
 		authGroup.POST("/logout", func(c *gin.Context) {
 			// Log logout
 			ctx := c.Request.Context()
@@ -255,16 +285,16 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 			"message": "godo API",
 			"version": "1.0.0",
 			"endpoints": gin.H{
-				"health": "/health",
-				"api_base": "/api/v1",
-				"model_list": "GET /api/v1/:model",
-				"model_read": "GET /api/v1/:model/:id",
+				"health":       "/health",
+				"api_base":     "/api/v1",
+				"model_list":   "GET /api/v1/:model",
+				"model_read":   "GET /api/v1/:model/:id",
 				"model_create": "POST /api/v1/:model",
 				"model_update": "PUT /api/v1/:model/:id",
 				"model_delete": "DELETE /api/v1/:model/:id",
-				"search_read": "POST /api/v1/:model/search_read",
-				"call_method": "POST /api/v1/:model/call_kw/:method",
-				"jsonrpc": "POST /jsonrpc",
+				"search_read":  "POST /api/v1/:model/search_read",
+				"call_method":  "POST /api/v1/:model/call_kw/:method",
+				"jsonrpc":      "POST /jsonrpc",
 			},
 		})
 	}
@@ -280,19 +310,23 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	// REST API routes (register last, after base endpoints)
 	restRouter := rest.NewRouter(router, dbPool, reg)
-	
+
 	// Set audit logger in router (if router supports it)
 	// For now, we'll pass it via context or add it to router struct
-	
+
 	// Register constraints
 	if err := models.RegisterConstraints(dbPool, restRouter.GetConstraintValidator()); err != nil {
 		log.Warn().Err(err).Msg("Failed to register constraints")
 	} else {
 		log.Info().Msg("Constraints registered successfully")
 	}
-	
+
 	restRouter.SetupRoutes()
+
+	// Setup module management routes
+	moduleRouter := rest.NewModuleRouter(discoverer, moduleInstaller, dbPool, securityService)
+	api := router.Group("/api/v1")
+	moduleRouter.SetupModuleRoutes(api)
 
 	return router
 }
-

@@ -72,7 +72,7 @@ func (d *Discoverer) Discover() error {
 		}
 
 		d.modules[mod.Name] = mod
-		return nil
+		return filepath.SkipDir
 	})
 }
 

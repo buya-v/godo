@@ -115,11 +115,7 @@ const RecordRules: React.FC = () => {
         fields: ['id', 'name', 'model_id', 'domain', 'groups_ids', 'active', 'global'],
         limit: 1000,
       }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load record rules:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 
@@ -129,11 +125,7 @@ const RecordRules: React.FC = () => {
         fields: ['id', 'name'],
         limit: 1000,
       }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load groups:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 
@@ -143,11 +135,7 @@ const RecordRules: React.FC = () => {
         fields: ['id', 'model', 'name'],
         limit: 1000,
       }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load models:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 

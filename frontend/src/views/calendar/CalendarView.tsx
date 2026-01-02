@@ -27,8 +27,9 @@ import {
   Delete,
   Visibility,
 } from '@mui/icons-material';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, startOfWeek, endOfWeek, addDays, isToday, parseISO } from 'date-fns';
+import { format as dateFnsFormat, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, startOfWeek, endOfWeek, addDays, isToday, parseISO } from 'date-fns';
 import apiClient from '../../services/api';
+import { locale } from '../../i18n/locale';
 
 interface CalendarViewProps {
   model: string;
@@ -82,11 +83,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
         endDate = currentDate;
       }
 
-      // Build domain with date range
+      // Build domain with date range (use ISO format for API)
       const eventDomain: any[] = [
         ...domain,
-        [dateField, '>=', format(startDate, 'yyyy-MM-dd')],
-        [dateField, '<=', format(endDate, 'yyyy-MM-dd')],
+        [dateField, '>=', dateFnsFormat(startDate, 'yyyy-MM-dd')],
+        [dateField, '<=', dateFnsFormat(endDate, 'yyyy-MM-dd')],
       ];
 
       const response = await apiClient.searchRead<any>(model, {
@@ -198,7 +199,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                     mb: 0.5,
                   }}
                 >
-                  {format(day, 'd')}
+                  {day.getDate()}
                 </Typography>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
                   {dayEvents.slice(0, 3).map(event => (
@@ -253,7 +254,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                     mb: 1,
                   }}
                 >
-                  {format(day, 'EEE d')}
+                  {locale.formatDate(day, 'short')}
                 </Typography>
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
                   {dayEvents.map(event => (
@@ -291,7 +292,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
       <Box>
         <Paper sx={{ p: 2, mb: 2, bgcolor: isCurrentDay ? 'primary.light' : 'background.paper' }}>
           <Typography variant="h6">
-            {format(currentDate, 'EEEE, MMMM d, yyyy')}
+            {locale.formatDate(currentDate, 'full')}
           </Typography>
         </Paper>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
@@ -315,7 +316,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                 <Typography variant="h6">{event[titleField] || `#${event.id}`}</Typography>
                 {event[dateField] && (
                   <Typography variant="body2" color="text.secondary">
-                    {format(new Date(event[dateField]), 'PPp')}
+                    {locale.formatDateTime(new Date(event[dateField]), 'medium')}
                   </Typography>
                 )}
               </Card>
@@ -371,9 +372,9 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
             <ChevronLeft />
           </IconButton>
           <Typography variant="h5" sx={{ minWidth: 250, textAlign: 'center' }}>
-            {viewMode === 'month' && format(currentDate, 'MMMM yyyy')}
-            {viewMode === 'week' && `${format(startOfWeek(currentDate), 'MMM d')} - ${format(endOfWeek(currentDate), 'MMM d, yyyy')}`}
-            {viewMode === 'day' && format(currentDate, 'MMMM d, yyyy')}
+            {viewMode === 'month' && locale.formatDate(currentDate, 'long').split(',')[0]} {/* Month and year */}
+            {viewMode === 'week' && `${locale.formatDate(startOfWeek(currentDate), 'short')} - ${locale.formatDate(endOfWeek(currentDate), 'medium')}`}
+            {viewMode === 'day' && locale.formatDate(currentDate, 'long')}
           </Typography>
           <IconButton onClick={handleNext}>
             <ChevronRight />
@@ -472,7 +473,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
             fullWidth
             label="Date"
             type="date"
-            value={selectedDate ? format(selectedDate, 'yyyy-MM-dd') : format(new Date(), 'yyyy-MM-dd')}
+            value={selectedDate ? dateFnsFormat(selectedDate, 'yyyy-MM-dd') : dateFnsFormat(new Date(), 'yyyy-MM-dd')}
             onChange={(e) => setSelectedDate(new Date(e.target.value))}
             sx={{ mt: 1 }}
             InputLabelProps={{ shrink: true }}
@@ -490,7 +491,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
             variant="contained"
             onClick={() => {
               const date = selectedDate || new Date();
-              window.location.href = `/${model.replace('.', '/')}/new?${dateField}=${format(date, 'yyyy-MM-dd')}`;
+              window.location.href = `/${model.replace('.', '/')}/new?${dateField}=${dateFnsFormat(date, 'yyyy-MM-dd')}`;
             }}
           >
             {selectedEvent ? 'Update' : 'Create'}

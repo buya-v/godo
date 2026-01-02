@@ -63,6 +63,30 @@ lint:
 build:
 	go build ./cmd/server
 
+# Build and test - runs tests after build
+build-test: build test
+
 # Run server
 run:
 	go run ./cmd/server
+
+# Test specific module installer
+test-installer:
+	go test ./internal/modules -v -run TestBootstrapModuleModels
+
+# Test all module-related tests
+test-modules:
+	go test ./internal/modules -v
+
+# Test bootstrap security functions
+test-bootstrap:
+	go test ./internal/models -v -run TestBootstrap
+
+# Test all security-related tests
+test-security:
+	go test ./internal/models -v -run "TestBootstrap|TestSecurity"
+	go test ./internal/security -v
+
+# Auto-test: runs tests automatically after significant changes
+auto-test: fmt lint test
+	@echo "✅ All tests passed!"

@@ -26,9 +26,9 @@ fi
 # Show coverage by package
 echo "Package Coverage:"
 echo "=================="
-go tool cover -func="$COVERAGE_FILE" | grep -E "^github.com/odoo-core/platform" | \
+go tool cover -func="$COVERAGE_FILE" | grep -E "^godo" | \
     awk '{print $1, $3}' | \
-    sed 's|github.com/odoo-core/platform/||' | \
+    sed 's|godo/||' | \
     sort -k2 -rn | \
     column -t
 

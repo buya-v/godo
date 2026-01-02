@@ -23,6 +23,8 @@ import {
   Security as SecurityIcon,
   Menu as MenuIcon,
   Settings as SettingsIcon,
+  Inventory as InventoryIcon,
+  Apps as AppsIcon,
   ExpandLess,
   ExpandMore,
 } from '@mui/icons-material';
@@ -45,14 +47,17 @@ interface MenuItem {
 
 const menuItems: MenuItem[] = [
   { label: 'Partners', icon: <PeopleIcon />, path: '/partners' },
-  { label: 'Companies', icon: <BusinessIcon />, path: '/companies' },
+  { label: 'Products', icon: <InventoryIcon />, path: '/products' },
+  { label: 'Apps', icon: <AppsIcon />, path: '/apps' },
   {
     label: 'Settings',
     icon: <SettingsIcon />,
     submenu: [
-      { label: 'Users', icon: <PersonIcon />, path: '/' },
+      { label: 'Companies', icon: <BusinessIcon />, path: '/companies' },
+      { label: 'Users', icon: <PersonIcon />, path: '/users' },
       { label: 'Groups', icon: <PeopleIcon />, path: '/groups' },
       { label: 'Access Rights', icon: <SecurityIcon />, path: '/access-rights' },
+      { label: 'Field Access Rights', icon: <SecurityIcon />, path: '/field-access-rights' },
       { label: 'Record Rules', icon: <SecurityIcon />, path: '/record-rules' },
     ],
   },
@@ -64,10 +69,10 @@ interface NavigationProps {
   variant?: 'permanent' | 'persistent' | 'temporary';
 }
 
-const Navigation: React.FC<NavigationProps> = ({ 
-  open: controlledOpen, 
+const Navigation: React.FC<NavigationProps> = ({
+  open: controlledOpen,
   onClose,
-  variant = 'permanent' 
+  variant = 'permanent',
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -75,29 +80,38 @@ const Navigation: React.FC<NavigationProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<{ [key: string]: boolean }>({});
-  
+
+  const isNavItemActive = (path: string): boolean => {
+    if (path === '/') {
+      return location.pathname === '/';
+    }
+    // Match if the current path is the exact path or a sub-path.
+    // e.g., path '/partners' should be active for '/partners/1'
+    return location.pathname === path || location.pathname.startsWith(`${path}/`);
+  };
+
   // Use controlled open if provided, otherwise use mobile state
-  const open = controlledOpen !== undefined ? controlledOpen : (isMobile ? mobileOpen : true);
-  
+  const open = controlledOpen !== undefined ? controlledOpen : isMobile ? mobileOpen : true;
+
   // Initialize expanded menus based on current location
+  // Keep menus expanded if they have an active submenu item
   useEffect(() => {
-    const newExpandedMenus: { [key: string]: boolean } = {};
-    menuItems.forEach((item) => {
-      if (item.submenu) {
-        const hasActiveSubmenu = item.submenu.some((subItem) => {
-          if (subItem.path === '/') {
-            return location.pathname === '/' || location.pathname.startsWith('/users');
+    setExpandedMenus((prevExpanded) => {
+      const newExpandedMenus: { [key: string]: boolean } = { ...prevExpanded };
+      menuItems.forEach((item) => {
+        if (item.submenu) {
+          const hasActiveSubmenu = item.submenu.some((subItem) => isNavItemActive(subItem.path));
+          if (hasActiveSubmenu) {
+            // Always expand if there's an active submenu item
+            newExpandedMenus[item.label] = true;
           }
-          return location.pathname === subItem.path || location.pathname.startsWith(subItem.path);
-        });
-        if (hasActiveSubmenu) {
-          newExpandedMenus[item.label] = true;
+          // Otherwise, preserve the current state (don't collapse on navigation)
         }
-      }
+      });
+      return newExpandedMenus;
     });
-    setExpandedMenus(newExpandedMenus);
   }, [location.pathname]);
-  
+
   const handleDrawerToggle = () => {
     if (isMobile) {
       setMobileOpen(!mobileOpen);
@@ -135,17 +149,17 @@ const Navigation: React.FC<NavigationProps> = ({
           if (item.submenu) {
             // Menu item with submenu
             const isExpanded = expandedMenus[item.label] || false;
-            const hasActiveSubmenu = item.submenu.some((subItem) => {
-              if (subItem.path === '/') {
-                return location.pathname === '/' || location.pathname.startsWith('/users');
-              }
-              return location.pathname === subItem.path || location.pathname.startsWith(subItem.path);
-            });
-            
+            const hasActiveSubmenu = item.submenu.some((subItem) => isNavItemActive(subItem.path));
+
             return (
               <React.Fragment key={item.label}>
                 <ListItem disablePadding>
-                  <ListItemButton onClick={() => handleMenuToggle(item.label)}>
+                  <ListItemButton 
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleMenuToggle(item.label);
+                    }}
+                  >
                     <ListItemIcon sx={{ color: hasActiveSubmenu ? 'primary.main' : 'inherit' }}>
                       {item.icon}
                     </ListItemIcon>
@@ -156,14 +170,15 @@ const Navigation: React.FC<NavigationProps> = ({
                 <Collapse in={isExpanded} timeout="auto" unmountOnExit>
                   <List component="div" disablePadding>
                     {item.submenu.map((subItem) => {
-                      const isActive = subItem.path === '/'
-                        ? location.pathname === '/' || location.pathname.startsWith('/users')
-                        : location.pathname === subItem.path || location.pathname.startsWith(subItem.path);
+                      const isActive = isNavItemActive(subItem.path);
                       return (
                         <ListItem key={subItem.path} disablePadding>
                           <ListItemButton
                             selected={isActive}
-                            onClick={() => handleNavigation(subItem.path)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleNavigation(subItem.path);
+                            }}
                             sx={{ pl: 4 }}
                           >
                             <ListItemIcon sx={{ color: isActive ? 'primary.main' : 'inherit', minWidth: 40 }}>
@@ -178,11 +193,9 @@ const Navigation: React.FC<NavigationProps> = ({
                 </Collapse>
               </React.Fragment>
             );
-          } else {
+          } else if (item.path) {
             // Regular menu item
-            const isActive = item.path === '/'
-              ? location.pathname === '/' || location.pathname.startsWith('/users')
-              : location.pathname === item.path || location.pathname.startsWith(item.path);
+            const isActive = isNavItemActive(item.path);
             return (
               <ListItem key={item.path} disablePadding>
                 <ListItemButton
@@ -197,6 +210,7 @@ const Navigation: React.FC<NavigationProps> = ({
               </ListItem>
             );
           }
+          return null;
         })}
       </List>
     </Box>

@@ -2,12 +2,13 @@ package operations
 
 import (
 	"context"
+	"strings"
 	"testing"
 
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/registry"
+	"godo/internal/testutil"
 )
 
 func TestWrite(t *testing.T) {
@@ -15,18 +16,7 @@ func TestWrite(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 	reg := registry.GetRegistry()
-	// Register test model manually to avoid import cycle
-	reg.Register(&registry.Model{
-		Name:  "res.users",
-		Table: "res_users",
-		Fields: map[string]*registry.Field{
-			"id":     {Name: "id", Type: "integer"},
-			"name":   {Name: "name", Type: "char"},
-			"email":  {Name: "email", Type: "char"},
-			"login":  {Name: "login", Type: "char"},
-			"active": {Name: "active", Type: "boolean"},
-		},
-	})
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	validator := constraint.NewValidator(pool)
 
@@ -66,18 +56,7 @@ func TestWriteOne(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 	reg := registry.GetRegistry()
-	// Register test model manually to avoid import cycle
-	reg.Register(&registry.Model{
-		Name:  "res.users",
-		Table: "res_users",
-		Fields: map[string]*registry.Field{
-			"id":     {Name: "id", Type: "integer"},
-			"name":   {Name: "name", Type: "char"},
-			"email":  {Name: "email", Type: "char"},
-			"login":  {Name: "login", Type: "char"},
-			"active": {Name: "active", Type: "boolean"},
-		},
-	})
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	validator := constraint.NewValidator(pool)
 
@@ -106,23 +85,59 @@ func TestWriteOne(t *testing.T) {
 	}
 }
 
+func TestWriteRecomputesComputedField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+	recomputeMgr := computed.NewRecomputeManager(pool)
+	validator := constraint.NewValidator(pool)
+
+	// Extend registry with a simple computed field on res.users: display_name = name + " <" + email + ">"
+	fields := reg.MustGet("res.users").Fields()
+	fields["display_name"] = registry.NewField("display_name", "char", "Display Name", false, false, false, "", "", "", "compute_display_name", []string{"name", "email"})
+
+	// Register compute method
+	computed.GetMethodRegistry().Register("res.users", "display_name", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		name, _ := record["name"].(string)
+		email, _ := record["email"].(string)
+		if email != "" {
+			return name + " <" + email + ">", nil
+		}
+		return name, nil
+	})
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Update email to trigger recompute
+	updateValues := map[string]interface{}{
+		"email": "recompute@test.com",
+	}
+
+	err := Write(ctx, pool, reg, recomputeMgr, validator, "res.users", "res_users", []int64{userID}, updateValues)
+	if err != nil {
+		t.Fatalf("Failed to write with computed field: %v", err)
+	}
+
+	// Verify display_name recomputed
+	var displayName string
+	if err := pool.QueryRow(ctx, "SELECT display_name FROM res_users WHERE id = $1", userID).Scan(&displayName); err != nil {
+		t.Fatalf("Failed to read display_name: %v", err)
+	}
+
+	if displayName != "Test User <recompute@test.com>" {
+		t.Fatalf("Expected recomputed display_name, got %q", displayName)
+	}
+}
+
 func TestWriteMultiple(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 	reg := registry.GetRegistry()
-	// Register test model manually to avoid import cycle
-	reg.Register(&registry.Model{
-		Name:  "res.users",
-		Table: "res_users",
-		Fields: map[string]*registry.Field{
-			"id":     {Name: "id", Type: "integer"},
-			"name":   {Name: "name", Type: "char"},
-			"email":  {Name: "email", Type: "char"},
-			"login":  {Name: "login", Type: "char"},
-			"active": {Name: "active", Type: "boolean"},
-		},
-	})
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	validator := constraint.NewValidator(pool)
 
@@ -166,18 +181,7 @@ func TestWriteWithConstraints(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 	reg := registry.GetRegistry()
-	// Register test model manually to avoid import cycle
-	reg.Register(&registry.Model{
-		Name:  "res.users",
-		Table: "res_users",
-		Fields: map[string]*registry.Field{
-			"id":     {Name: "id", Type: "integer"},
-			"name":   {Name: "name", Type: "char"},
-			"email":  {Name: "email", Type: "char"},
-			"login":  {Name: "login", Type: "char"},
-			"active": {Name: "active", Type: "boolean"},
-		},
-	})
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
 	validator := constraint.NewValidator(pool)
 
@@ -208,5 +212,49 @@ func TestWriteWithConstraints(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for duplicate login, got nil")
 	}
+	if err != nil && !strings.Contains(err.Error(), "unique_login") {
+		t.Errorf("Expected unique_login constraint error, got: %v", err)
+	}
 }
 
+func TestWriteReadonlyField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
+	recomputeMgr := computed.NewRecomputeManager(pool)
+	validator := constraint.NewValidator(pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Attempt to update a readonly field ('id')
+	values := map[string]interface{}{
+		"id":   99999, // Attempt to change ID
+		"name": "Should Change",
+	}
+
+	err := WriteOne(ctx, pool, reg, recomputeMgr, validator, "res.users", "res_users", id, values)
+	if err != nil {
+		t.Fatalf("Failed to write to readonly field (expected to be ignored): %v", err)
+	}
+
+	// Verify that 'name' was updated, but 'id' was not
+	var name string
+	var actualID int64
+	err = pool.QueryRow(ctx, "SELECT id, name FROM res_users WHERE id = $1", id).Scan(&actualID, &name)
+	if err != nil {
+		t.Fatalf("Failed to read user after update: %v", err)
+	}
+
+	if name != "Should Change" {
+		t.Errorf("Expected name 'Should Change', got '%s'", name)
+	}
+	if actualID != id {
+		t.Errorf("Expected ID to remain %d, got %d", id, actualID)
+	}
+	if actualID == 99999 {
+		t.Error("ID was unexpectedly changed")
+	}
+}

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/testutil"
 )
 
 func TestAuthenticate(t *testing.T) {

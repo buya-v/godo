@@ -1,0 +1,339 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import BulkUpdateDialog from './BulkUpdateDialog';
+
+describe('BulkUpdateDialog', () => {
+  const mockOnClose = vi.fn();
+  const mockOnConfirm = vi.fn().mockResolvedValue(undefined);
+
+  const mockFields = [
+    { name: 'name', label: 'Name', type: 'text', required: true },
+    { name: 'email', label: 'Email', type: 'email', required: false },
+    { name: 'active', label: 'Active', type: 'boolean', required: false },
+    { name: 'status', label: 'Status', type: 'select', required: false, options: [
+      { value: 'draft', label: 'Draft' },
+      { value: 'active', label: 'Active' },
+    ]},
+  ];
+
+  const defaultProps = {
+    open: true,
+    onClose: mockOnClose,
+    onConfirm: mockOnConfirm,
+    fields: mockFields,
+    selectedCount: 5,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('should render dialog when open is true', () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    expect(screen.getByText('Bulk Update 5 Records')).toBeInTheDocument();
+    expect(screen.getByText(/Select the fields you want to update for all 5 selected records/i)).toBeInTheDocument();
+  });
+
+  it('should not render dialog when open is false', () => {
+    render(<BulkUpdateDialog {...defaultProps} open={false} />);
+    
+    expect(screen.queryByText('Bulk Update')).not.toBeInTheDocument();
+  });
+
+  it('should display correct singular form for single record', () => {
+    render(<BulkUpdateDialog {...defaultProps} selectedCount={1} />);
+    
+    expect(screen.getByText('Bulk Update 1 Record')).toBeInTheDocument();
+    expect(screen.getByText(/selected record/i)).toBeInTheDocument();
+  });
+
+  it('should render field selection chips', () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.getByText('Email')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
+  });
+
+  it('should filter out system fields from selection', () => {
+    const fieldsWithSystem = [
+      ...mockFields,
+      { name: 'created_at', label: 'Created At', type: 'datetime' },
+      { name: 'updated_at', label: 'Updated At', type: 'datetime' },
+      { name: 'id', label: 'ID', type: 'integer' },
+    ];
+    
+    render(<BulkUpdateDialog {...defaultProps} fields={fieldsWithSystem} />);
+    
+    // System fields should not appear
+    expect(screen.queryByText('Created At')).not.toBeInTheDocument();
+    expect(screen.queryByText('Updated At')).not.toBeInTheDocument();
+    expect(screen.queryByText('ID')).not.toBeInTheDocument();
+  });
+
+  it('should toggle field selection when chip is clicked', () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    // After selecting, the input field should appear
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+  });
+
+  it('should show field input when field is selected', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    // Select Name field
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    });
+  });
+
+  it('should show text field for text type', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const input = screen.getByLabelText('Name');
+      expect(input).toBeInTheDocument();
+      expect(input.tagName).toBe('INPUT');
+    });
+  });
+
+  it('should show switch for boolean type', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const activeChip = screen.getByText('Active').closest('[role="button"]');
+    fireEvent.click(activeChip!);
+    
+    await waitFor(() => {
+      const switchElement = screen.getByRole('checkbox');
+      expect(switchElement).toBeInTheDocument();
+    });
+  });
+
+  it('should show select for select type', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const statusChip = screen.getByText('Status').closest('[role="button"]');
+    fireEvent.click(statusChip!);
+    
+    await waitFor(() => {
+      const select = screen.getByLabelText('Status');
+      expect(select).toBeInTheDocument();
+    });
+  });
+
+  it('should validate required fields', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    // Select required field but don't fill it
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    });
+    
+    // Try to confirm without filling required field
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(screen.getByText(/Name is required/i)).toBeInTheDocument();
+    });
+    
+    expect(mockOnConfirm).not.toHaveBeenCalled();
+  });
+
+  it('should validate email format', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const emailChip = screen.getByText('Email').closest('[role="button"]');
+    fireEvent.click(emailChip!);
+    
+    await waitFor(() => {
+      const emailInput = screen.getByLabelText('Email');
+      fireEvent.change(emailInput, { target: { value: 'invalid-email' } });
+    });
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(screen.getByText(/Invalid email format/i)).toBeInTheDocument();
+    });
+    
+    expect(mockOnConfirm).not.toHaveBeenCalled();
+  });
+
+  it('should show error when no fields are selected', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(screen.getByText(/Please select at least one field to update/i)).toBeInTheDocument();
+    });
+    
+    expect(mockOnConfirm).not.toHaveBeenCalled();
+  });
+
+  it('should call onConfirm with correct values', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    // Select and fill Name field
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const nameInput = screen.getByLabelText('Name');
+      fireEvent.change(nameInput, { target: { value: 'Test Name' } });
+    });
+    
+    // Select and fill Email field
+    const emailChip = screen.getByText('Email').closest('[role="button"]');
+    fireEvent.click(emailChip!);
+    
+    await waitFor(() => {
+      const emailInput = screen.getByLabelText('Email');
+      fireEvent.change(emailInput, { target: { value: 'test@example.com' } });
+    });
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(mockOnConfirm).toHaveBeenCalledWith({
+        name: 'Test Name',
+        email: 'test@example.com',
+      });
+    });
+  });
+
+  it('should call onClose after successful update', async () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const nameInput = screen.getByLabelText('Name');
+      fireEvent.change(nameInput, { target: { value: 'Test Name' } });
+    });
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(mockOnConfirm).toHaveBeenCalled();
+      expect(mockOnClose).toHaveBeenCalled();
+    });
+  });
+
+  it('should handle cancel button click', () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const cancelButton = screen.getByRole('button', { name: /cancel/i });
+    fireEvent.click(cancelButton);
+    
+    expect(mockOnClose).toHaveBeenCalled();
+    expect(mockOnConfirm).not.toHaveBeenCalled();
+  });
+
+  it('should reset form when dialog opens', async () => {
+    const { rerender } = render(<BulkUpdateDialog {...defaultProps} open={false} />);
+    
+    // Open dialog and select a field
+    rerender(<BulkUpdateDialog {...defaultProps} open={true} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const nameInput = screen.getByLabelText('Name') as HTMLInputElement;
+      fireEvent.change(nameInput, { target: { value: 'Test' } });
+      expect(nameInput.value).toBe('Test');
+    });
+    
+    // Close and reopen
+    rerender(<BulkUpdateDialog {...defaultProps} open={false} />);
+    rerender(<BulkUpdateDialog {...defaultProps} open={true} />);
+    
+    // Form should be reset
+    const nameChipAfterReopen = screen.getByText('Name').closest('[role="button"]');
+    expect(nameChipAfterReopen).toBeInTheDocument();
+    // Name input should not be visible (field not selected)
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
+  });
+
+  it('should handle onConfirm error', async () => {
+    const errorMessage = 'Update failed';
+    mockOnConfirm.mockRejectedValueOnce(new Error(errorMessage));
+    
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const nameInput = screen.getByLabelText('Name');
+      fireEvent.change(nameInput, { target: { value: 'Test Name' } });
+    });
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(screen.getByText(errorMessage)).toBeInTheDocument();
+    });
+    
+    // Should not close on error
+    expect(mockOnClose).not.toHaveBeenCalled();
+  });
+
+  it('should disable confirm button when no fields selected', () => {
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    expect(confirmButton).toBeDisabled();
+  });
+
+  it('should show loading state during update', async () => {
+    let resolveConfirm: () => void;
+    const confirmPromise = new Promise<void>((resolve) => {
+      resolveConfirm = resolve;
+    });
+    mockOnConfirm.mockReturnValueOnce(confirmPromise);
+    
+    render(<BulkUpdateDialog {...defaultProps} />);
+    
+    const nameChip = screen.getByText('Name').closest('[role="button"]');
+    fireEvent.click(nameChip!);
+    
+    await waitFor(() => {
+      const nameInput = screen.getByLabelText('Name');
+      fireEvent.change(nameInput, { target: { value: 'Test Name' } });
+    });
+    
+    const confirmButton = screen.getByRole('button', { name: /update 5 records/i });
+    fireEvent.click(confirmButton);
+    
+    await waitFor(() => {
+      expect(screen.getByText(/updating/i)).toBeInTheDocument();
+      expect(confirmButton).toBeDisabled();
+    });
+    
+    resolveConfirm!();
+  });
+});
+

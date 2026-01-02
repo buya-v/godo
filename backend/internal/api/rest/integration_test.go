@@ -9,10 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/gin-gonic/gin"
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/testutil"
 )
 
 // TestFullCRUDWorkflow tests a complete CRUD workflow

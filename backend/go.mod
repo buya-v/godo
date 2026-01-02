@@ -1,4 +1,4 @@
-module github.com/odoo-core/platform
+module godo
 
 go 1.24.0
 

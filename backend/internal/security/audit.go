@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/odoo-core/platform/internal/db"
+	"godo/internal/db"
 	"github.com/rs/zerolog/log"
 )
 

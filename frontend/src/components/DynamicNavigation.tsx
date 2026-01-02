@@ -1,0 +1,321 @@
+import React, { useState, useEffect } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
+import {
+  Drawer,
+  List,
+  ListItem,
+  ListItemButton,
+  ListItemIcon,
+  ListItemText,
+  Toolbar,
+  Divider,
+  Box,
+  Typography,
+  IconButton,
+  useMediaQuery,
+  useTheme,
+  Collapse,
+  CircularProgress,
+} from '@mui/material';
+import {
+  People as PeopleIcon,
+  Business as BusinessIcon,
+  Person as PersonIcon,
+  Security as SecurityIcon,
+  Menu as MenuIcon,
+  Settings as SettingsIcon,
+  Inventory as InventoryIcon,
+  Apps as AppsIcon,
+  Folder as FolderIcon,
+  ExpandLess,
+  ExpandMore,
+} from '@mui/icons-material';
+import apiClient, { MenuItem } from '../services/api';
+import ThemeToggle from './ThemeToggle';
+
+const drawerWidth = 240;
+
+// Icon mapping - maps common menu names to icons
+const iconMap: { [key: string]: React.ReactNode } = {
+  'Partners': <PeopleIcon />,
+  'Products': <InventoryIcon />,
+  'Apps': <AppsIcon />,
+  'Settings': <SettingsIcon />,
+  'Companies': <BusinessIcon />,
+  'Users': <PersonIcon />,
+  'Groups': <PeopleIcon />,
+  'Access Rights': <SecurityIcon />,
+  'Field Access Rights': <SecurityIcon />,
+  'Record Rules': <SecurityIcon />,
+};
+
+// Get icon for menu item
+const getIconForMenu = (name: string): React.ReactNode => {
+  return iconMap[name] || <FolderIcon />;
+};
+
+interface NavigationProps {
+  open?: boolean;
+  onClose?: () => void;
+  variant?: 'permanent' | 'persistent' | 'temporary';
+}
+
+const DynamicNavigation: React.FC<NavigationProps> = ({
+  open: controlledOpen,
+  onClose,
+  variant = 'permanent',
+}) => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [expandedMenus, setExpandedMenus] = useState<{ [key: number]: boolean }>({});
+  const [menus, setMenus] = useState<MenuItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Load menus from API
+  useEffect(() => {
+    const loadMenus = async () => {
+      try {
+        setLoading(true);
+        setError(null);
+        const response = await apiClient.getMenus();
+        setMenus(response.menus || []);
+      } catch (err: any) {
+        console.error('Failed to load menus:', err);
+        setError(err.message || 'Failed to load menus');
+        // Fallback to empty menu - user will see empty navigation
+        setMenus([]);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadMenus();
+  }, []);
+
+  // Initialize expanded menus based on current location
+  useEffect(() => {
+    if (menus.length === 0) return;
+
+    const checkMenuActive = (menu: MenuItem): boolean => {
+      // Check if this menu or any child is active
+      if (menu.action?.res_model) {
+        // Simple check - could be enhanced
+        const modelPath = `/${menu.action.res_model.replace('.', '/')}`;
+        if (location.pathname.includes(modelPath)) {
+          return true;
+        }
+      }
+      if (menu.children) {
+        return menu.children.some(checkMenuActive);
+      }
+      return false;
+    };
+
+    setExpandedMenus((prevExpanded) => {
+      const newExpanded: { [key: number]: boolean } = { ...prevExpanded };
+      menus.forEach((menu) => {
+        if (menu.children && menu.children.length > 0) {
+          const hasActive = checkMenuActive(menu);
+          if (hasActive) {
+            newExpanded[menu.id] = true;
+          }
+        }
+      });
+      return newExpanded;
+    });
+  }, [location.pathname, menus]);
+
+  const handleMenuClick = async (menu: MenuItem) => {
+    if (menu.children && menu.children.length > 0) {
+      // Toggle submenu
+      setExpandedMenus((prev) => ({
+        ...prev,
+        [menu.id]: !prev[menu.id],
+      }));
+      return;
+    }
+
+    // Execute action
+    if (menu.action_id && menu.action_type) {
+      try {
+        const action = await apiClient.executeAction(menu.action_type, menu.action_id);
+        handleActionExecution(action);
+      } catch (err: any) {
+        console.error('Failed to execute action:', err);
+        // Try to navigate based on action in menu object if available
+        if (menu.action) {
+          handleActionExecution(menu.action);
+        }
+      }
+    } else if (menu.action) {
+      // Action already loaded in menu object
+      handleActionExecution(menu.action);
+    }
+  };
+
+  const handleActionExecution = (action: any) => {
+    if (action.type === 'window' && action.res_model) {
+      // Window action - navigate to model list view
+      const modelPath = action.res_model.replace(/\./g, '/');
+      navigate(`/${modelPath}`);
+    } else if (action.type === 'url' && action.url) {
+      // URL action - open in new window or current window
+      if (action.target === 'new') {
+        window.open(action.url, '_blank');
+      } else {
+        window.location.href = action.url;
+      }
+    } else if (action.type === 'server') {
+      // Server action - not implemented yet
+      console.warn('Server actions not yet implemented');
+    }
+  };
+
+  const renderMenuItems = (items: MenuItem[], level: number = 0) => {
+    return items.map((item) => {
+      const hasChildren = item.children && item.children.length > 0;
+      const isExpanded = expandedMenus[item.id] || false;
+      const isActive = false; // Could be enhanced to check if current route matches
+
+      return (
+        <React.Fragment key={item.id}>
+          <ListItem disablePadding sx={{ pl: level * 2 }}>
+            <ListItemButton
+              onClick={() => handleMenuClick(item)}
+              selected={isActive}
+              sx={{
+                minHeight: 48,
+                '&.Mui-selected': {
+                  backgroundColor: theme.palette.action.selected,
+                },
+              }}
+            >
+              <ListItemIcon sx={{ minWidth: 40 }}>
+                {getIconForMenu(item.name)}
+              </ListItemIcon>
+              <ListItemText primary={item.name} />
+              {hasChildren && (isExpanded ? <ExpandLess /> : <ExpandMore />)}
+            </ListItemButton>
+          </ListItem>
+          {hasChildren && (
+            <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+              <List component="div" disablePadding>
+                {renderMenuItems(item.children!, level + 1)}
+              </List>
+            </Collapse>
+          )}
+        </React.Fragment>
+      );
+    });
+  };
+
+  // Use controlled open if provided, otherwise use mobile state
+  const open = controlledOpen !== undefined ? controlledOpen : isMobile ? mobileOpen : true;
+
+  const drawerContent = (
+    <Box>
+      <Toolbar
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          px: [1],
+        }}
+      >
+        <ThemeToggle />
+        {isMobile && (
+          <IconButton onClick={() => setMobileOpen(false)}>
+            <MenuIcon />
+          </IconButton>
+        )}
+      </Toolbar>
+      <Divider />
+      {loading ? (
+        <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
+          <CircularProgress size={24} />
+        </Box>
+      ) : error ? (
+        <Box sx={{ p: 2 }}>
+          <Typography variant="caption" color="error">
+            {error}
+          </Typography>
+        </Box>
+      ) : menus.length === 0 ? (
+        <Box sx={{ p: 2 }}>
+          <Typography variant="body2" color="text.secondary">
+            No menus available
+          </Typography>
+        </Box>
+      ) : (
+        <List>{renderMenuItems(menus)}</List>
+      )}
+    </Box>
+  );
+
+  if (variant === 'temporary') {
+    return (
+      <Drawer
+        variant="temporary"
+        open={open}
+        onClose={onClose || (() => setMobileOpen(false))}
+        ModalProps={{
+          keepMounted: true, // Better open performance on mobile
+        }}
+        sx={{
+          width: drawerWidth,
+          flexShrink: 0,
+          '& .MuiDrawer-paper': {
+            width: drawerWidth,
+            boxSizing: 'border-box',
+          },
+        }}
+      >
+        {drawerContent}
+      </Drawer>
+    );
+  }
+
+  if (variant === 'persistent') {
+    return (
+      <Drawer
+        variant="persistent"
+        open={open}
+        sx={{
+          width: drawerWidth,
+          flexShrink: 0,
+          '& .MuiDrawer-paper': {
+            width: drawerWidth,
+            boxSizing: 'border-box',
+          },
+        }}
+      >
+        {drawerContent}
+      </Drawer>
+    );
+  }
+
+  // Permanent drawer
+  return (
+    <Drawer
+      variant="permanent"
+      sx={{
+        width: drawerWidth,
+        flexShrink: 0,
+        '& .MuiDrawer-paper': {
+          width: drawerWidth,
+          boxSizing: 'border-box',
+        },
+      }}
+      open
+    >
+      {drawerContent}
+    </Drawer>
+  );
+};
+
+export default DynamicNavigation;
+

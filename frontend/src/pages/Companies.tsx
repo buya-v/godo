@@ -5,8 +5,10 @@ import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
+import { isExpectedError } from '../utils/errorHandler';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
+import CompanySwitcher from '../components/CompanySwitcher';
 import {
   Container,
   Typography,
@@ -77,14 +79,19 @@ const Companies: React.FC = () => {
       setTotalCount(response.count || response.records.length);
     } catch (err: any) {
       const errorMessage = err?.message || 'Failed to load companies';
-      // Don't show error for permission denials (expected for test user)
-      const isPermissionError = errorMessage.includes('access denied') || 
-                                errorMessage.includes('permission');
-      if (errorMessage && !errorMessage.includes('404') && !isPermissionError) {
+      // Handle expected errors silently (module not installed, table doesn't exist, etc.)
+      const isExpected = isExpectedError(errorMessage);
+      
+      if (isExpected) {
+        setError(null);
+        setCompanies([]);
+        setTotalCount(0);
+      } else if (errorMessage && !errorMessage.includes('404')) {
         setError(errorMessage);
       } else {
         setError(null);
       }
+      // Don't log errors - they're already handled by apiClient
     } finally {
       setLoading(false);
     }
@@ -159,6 +166,9 @@ const Companies: React.FC = () => {
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
             Companies Management
           </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mr: 2 }}>
+            <CompanySwitcher size="small" />
+          </Box>
           <Button
             color="inherit"
             onClick={handleMenuOpen}

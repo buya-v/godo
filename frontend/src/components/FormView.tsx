@@ -18,16 +18,27 @@ import {
 } from '@mui/material';
 import { Save, Cancel, Calculate } from '@mui/icons-material';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import One2manyField from './One2manyField';
+import Many2manyField from './Many2manyField';
 
 export interface Field {
   name: string;
   label: string;
-  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime' | 'tel' | 'url';
+  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime' | 'tel' | 'url' | 'many2one' | 'float' | 'textarea' | 'one2many' | 'many2many' | 'reference';
   required?: boolean;
   readonly?: boolean;
   computed?: boolean; // Indicates if field is computed
   options?: { value: string | number; label: string }[];
   defaultValue?: any;
+  relation?: string; // For many2one, one2many, many2many fields
+  fields?: Array<{ // For one2many fields
+    name: string;
+    label: string;
+    type: string;
+    required?: boolean;
+    options?: Array<{ value: any; label: string }>;
+  }>;
+  displayField?: string; // For many2many fields (field to display, default: "name")
 }
 
 interface FormViewProps {
@@ -228,6 +239,7 @@ const FormView: React.FC<FormViewProps> = ({
         );
 
       case 'select':
+      case 'many2one':
         return (
           <FormControl fullWidth error={hasError} disabled={isReadonly || loading}>
             <InputLabel>{field.label}</InputLabel>
@@ -236,8 +248,9 @@ const FormView: React.FC<FormViewProps> = ({
               label={field.label}
               onChange={(e) => handleChange(field.name, e.target.value)}
             >
+              {!field.required && <MenuItem value="">None</MenuItem>}
               {field.options?.map((option) => (
-                <MenuItem key={option.value} value={option.value}>
+                <MenuItem key={String(option.value)} value={option.value}>
                   {option.label}
                 </MenuItem>
               ))}
@@ -246,6 +259,66 @@ const FormView: React.FC<FormViewProps> = ({
               {errorText}
             </Typography>}
           </FormControl>
+        );
+
+      case 'float':
+        return (
+          <TextField
+            fullWidth
+            label={fieldLabel}
+            name={field.name}
+            type="number"
+            inputProps={{ step: '0.01' }}
+            value={values[field.name] || ''}
+            onChange={(e) => handleChange(field.name, e.target.value ? parseFloat(e.target.value) : null)}
+            required={field.required}
+            disabled={isReadonly || loading}
+            error={hasError}
+            helperText={errorText}
+          />
+        );
+
+      case 'textarea':
+        return (
+          <TextField
+            fullWidth
+            label={fieldLabel}
+            name={field.name}
+            multiline
+            rows={4}
+            value={values[field.name] || ''}
+            onChange={(e) => handleChange(field.name, e.target.value)}
+            required={field.required}
+            disabled={isReadonly || loading}
+            error={hasError}
+            helperText={errorText}
+          />
+        );
+
+      case 'one2many':
+        return (
+          <One2manyField
+            label={fieldLabel}
+            value={values[field.name]}
+            onChange={(value) => handleChange(field.name, value)}
+            relation={field.relation || ''}
+            fields={field.fields || []}
+            readonly={isReadonly}
+            required={field.required}
+          />
+        );
+
+      case 'many2many':
+        return (
+          <Many2manyField
+            label={fieldLabel}
+            value={values[field.name]}
+            onChange={(value) => handleChange(field.name, value)}
+            relation={field.relation || ''}
+            readonly={isReadonly}
+            required={field.required}
+            displayField={field.displayField}
+          />
         );
 
       default:

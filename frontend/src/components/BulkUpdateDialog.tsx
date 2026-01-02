@@ -32,6 +32,7 @@ interface BulkUpdateDialogProps {
   onConfirm: (values: Record<string, any>) => Promise<void>;
   fields: Field[];
   selectedCount: number;
+  model?: string; // Optional model name (for future use)
 }
 
 const BulkUpdateDialog: React.FC<BulkUpdateDialogProps> = ({
@@ -40,7 +41,6 @@ const BulkUpdateDialog: React.FC<BulkUpdateDialogProps> = ({
   onConfirm,
   fields,
   selectedCount,
-  model,
 }) => {
   const [updateValues, setUpdateValues] = useState<Record<string, any>>({});
   const [selectedFields, setSelectedFields] = useState<Set<string>>(new Set());

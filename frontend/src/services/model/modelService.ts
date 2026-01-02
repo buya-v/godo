@@ -1,78 +1,92 @@
-import { apiClient } from '../api/client'
+import { apiClient } from '../api';
 
+// Note: The Record and Domain interfaces are illustrative.
+// In a real app, these would be more strongly typed based on model schemas.
 export interface Domain {
-  [key: string]: any
+  [key: string]: any;
 }
 
 export interface Record {
-  id: number
-  [key: string]: any
+  id: number;
+  [key: string]: any;
 }
 
 export interface SearchReadParams {
-  domain?: Domain
-  fields?: string[]
-  limit?: number
-  offset?: number
-  order?: string
+  domain?: any[];
+  fields?: string[];
+  limit?: number;
+  offset?: number;
+  order?: string;
 }
 
 export class ModelService {
-  private client = apiClient
+  // Use the main apiClient instance
+  private client = apiClient;
 
   async searchRead(model: string, params: SearchReadParams = {}): Promise<Record[]> {
-    const response = await this.client.post<{ records: Record[] }>(
-      `/${model}/search_read`,
-      params
-    )
-    return response.records || []
+    const response = await this.client.searchRead<Record>(model, params);
+    return response.records || [];
   }
 
-  async read(model: string, id: number, fields?: string[]): Promise<Record> {
-    const response = await this.client.get<Record>(
-      `/${model}/${id}`,
-      { params: { fields } }
-    )
-    return response
+  async searchReadWithCount(model: string, params: SearchReadParams = {}): Promise<{ records: Record[]; count: number }> {
+    const response = await this.client.searchRead<Record>(model, params);
+    return {
+      records: response.records || [],
+      count: response.count || response.records.length,
+    };
   }
 
-  async create(model: string, values: Record): Promise<Record> {
-    const response = await this.client.post<Record>(`/${model}`, values)
-    return response
+  async read(model: string, id: number, _fields?: string[]): Promise<Record> {
+    // The main apiClient 'read' doesn't use a 'fields' param in the same way,
+    // but we keep it for API consistency for now. It can be added to the apiClient later.
+    const response = await this.client.read<Record>(model, id);
+    return response.record;
   }
 
-  async write(model: string, ids: number[], values: Record): Promise<void> {
-    await this.client.put(`/${model}`, { ids, values })
+  async create(model: string, values: Omit<Record, 'id'>): Promise<Record> {
+    const response = await this.client.create<Record>(model, values);
+    return response.record;
+  }
+
+  async write(model: string, ids: number[], values: Omit<Record, 'id'>): Promise<void> {
+    // This is a bulk update. The main client has a helper for this.
+    await this.client.bulkUpdate(model, ids, values);
   }
 
   async unlink(model: string, ids: number[]): Promise<void> {
-    await this.client.delete(`/${model}`, { data: { ids } })
+    // The main client only supports single deletion, so we loop.
+    // This is inefficient but works with the current apiClient.
+    // A bulk delete endpoint would be a future improvement.
+    const promises = ids.map(id => this.client.delete(model, id));
+    await Promise.all(promises);
   }
 
-  async callMethod(model: string, method: string, args: any[] = [], kwargs: Record = {}): Promise<any> {
-    const response = await this.client.post(
-      `/${model}/call_kw/${method}`,
-      { args, kwargs }
-    )
-    return response
+  async callMethod(model: string, method: string, _args: any[] = [], _kwargs: Partial<Record> = {}): Promise<any> {
+    // The main apiClient does not have a 'callMethod' equivalent.
+    // This would need to be added to the apiClient and backend router if needed.
+    console.error(`Error: callMethod for ${model}.${method} is not implemented.`);
+    throw new Error(`Method ${method} not implemented on model ${model}`);
   }
 
-  async search(model: string, domain: Domain, limit?: number, offset?: number): Promise<number[]> {
-    const response = await this.client.post<{ ids: number[] }>(
-      `/${model}/search_read`,
-      { domain, limit, offset, fields: ['id'] }
-    )
-    return response.ids || []
+  async search(model: string, domain: any[], limit?: number, offset?: number): Promise<number[]> {
+    const response = await this.client.searchRead<Record>(model, {
+      domain,
+      limit,
+      offset,
+      fields: ['id'],
+    });
+    return response.records.map(r => r.id);
   }
 
-  async count(model: string, domain: Domain): Promise<number> {
-    const response = await this.client.post<{ count: number }>(
-      `/${model}/search_read`,
-      { domain, limit: 0 }
-    )
-    return response.count || 0
+  async count(model: string, domain: any[]): Promise<number> {
+    const response = await this.client.searchRead<Record>(model, {
+      domain,
+      limit: 1, // We only need the count, not the records
+      fields: ['id'],
+    });
+    return response.count || 0;
   }
 }
 
-export const modelService = new ModelService()
+export const modelService = new ModelService();
 

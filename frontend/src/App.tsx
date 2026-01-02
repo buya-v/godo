@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import CssBaseline from '@mui/material/CssBaseline';
 import { Box } from '@mui/material';
 import ThemeProviderWrapper from './components/ThemeProviderWrapper';
@@ -8,14 +8,19 @@ import Home from './pages/Home';
 import UserForm from './pages/UserForm';
 import Partners from './pages/Partners';
 import PartnerForm from './pages/PartnerForm';
+import Products from './pages/Products';
+import ProductForm from './pages/ProductForm';
 import Companies from './pages/Companies';
 import CompanyForm from './pages/CompanyForm';
 import AccessRights from './pages/AccessRights';
+import FieldAccessRights from './pages/FieldAccessRights';
 import RecordRules from './pages/RecordRules';
 import Groups from './pages/Groups';
 import GroupForm from './pages/GroupForm';
-import Navigation from './components/Navigation';
+import Apps from './pages/Apps';
+import DynamicNavigation from './components/DynamicNavigation';
 import ProtectedRoute from './components/ProtectedRoute';
+import DynamicModelRoute from './pages/DynamicModelRoute';
 
 const App: React.FC = () => {
   return (
@@ -29,7 +34,7 @@ const App: React.FC = () => {
             element={
               <ProtectedRoute>
                 <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
-                  <Navigation variant="permanent" />
+                  <DynamicNavigation variant="permanent" />
                   <Box component="main" sx={{ flexGrow: 1, p: 0, width: { xs: '100%', sm: 'calc(100% - 240px)' } }}>
                     <Routes>
                       <Route path="/" element={<Home />} />
@@ -38,15 +43,22 @@ const App: React.FC = () => {
                       <Route path="/partners" element={<Partners />} />
                       <Route path="/partners/new" element={<PartnerForm />} />
                       <Route path="/partners/:id/edit" element={<PartnerForm />} />
+                      <Route path="/products" element={<Products />} />
+                      <Route path="/products/new" element={<ProductForm />} />
+                      <Route path="/products/:id/edit" element={<ProductForm />} />
                       <Route path="/companies" element={<Companies />} />
                       <Route path="/companies/new" element={<CompanyForm />} />
                       <Route path="/companies/:id/edit" element={<CompanyForm />} />
                       <Route path="/access-rights" element={<AccessRights />} />
+                      <Route path="/field-access-rights" element={<FieldAccessRights />} />
                       <Route path="/record-rules" element={<RecordRules />} />
                       <Route path="/groups" element={<Groups />} />
                       <Route path="/groups/new" element={<GroupForm />} />
                       <Route path="/groups/:id/edit" element={<GroupForm />} />
-                      <Route path="*" element={<Navigate to="/" replace />} />
+                      <Route path="/apps" element={<Apps />} />
+                      {/* Dynamic model routes - must be before catch-all */}
+                      {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
+                      <Route path="*" element={<DynamicModelRoute />} />
                     </Routes>
                   </Box>
                 </Box>

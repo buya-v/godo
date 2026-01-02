@@ -1,15 +1,30 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import apiClient, { LoginRequest } from '../../services/api';
+import apiClient, { LoginRequest, LoginResponse } from '../../services/api';
+
+// Helper function to get user from localStorage
+const getUserFromStorage = () => {
+  try {
+    const userString = localStorage.getItem('auth_user');
+    if (userString) {
+      return JSON.parse(userString);
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+};
+
+interface User {
+  id: number;
+  name: string;
+  login: string;
+  email?: string;
+  active: boolean;
+}
 
 interface AuthState {
   token: string | null;
-  user: {
-    id: number;
-    name: string;
-    login: string;
-    email?: string;
-    active: boolean;
-  } | null;
+  user: User | null;
   loading: boolean;
   error: string | null;
   isAuthenticated: boolean;
@@ -17,7 +32,7 @@ interface AuthState {
 
 const initialState: AuthState = {
   token: apiClient.getToken(),
-  user: null,
+  user: getUserFromStorage(),
   loading: false,
   error: null,
   isAuthenticated: !!apiClient.getToken(),
@@ -42,7 +57,7 @@ export const logout = createAsyncThunk(
     try {
       await apiClient.logout();
     } catch (error: any) {
-      // Even if logout fails, clear local state
+      // Even if logout API call fails, clear local state
       return rejectWithValue(error.message);
     }
   }
@@ -57,6 +72,11 @@ const authSlice = createSlice({
     },
     setUser: (state, action: PayloadAction<AuthState['user']>) => {
       state.user = action.payload;
+      if (action.payload) {
+        localStorage.setItem('auth_user', JSON.stringify(action.payload));
+      } else {
+        localStorage.removeItem('auth_user');
+      }
     },
   },
   extraReducers: (builder) => {
@@ -66,31 +86,35 @@ const authSlice = createSlice({
         state.loading = true;
         state.error = null;
       })
-      .addCase(login.fulfilled, (state, action) => {
+      .addCase(login.fulfilled, (state, action: PayloadAction<LoginResponse>) => {
         state.loading = false;
         state.token = action.payload.token;
-        // Ensure user object is properly set from response
-        if (action.payload.user) {
-          const userData = action.payload.user;
-          state.user = {
-            id: userData.id || action.payload.user_id || 0,
-            name: userData.name || 'User',
-            login: userData.login || '',
-            email: userData.email,
-            active: userData.active !== false,
-          };
-        } else {
-          // Fallback if user object is missing
-          state.user = {
-            id: action.payload.user_id || 0,
-            name: 'User',
-            login: '',
-            email: '',
-            active: true,
-          };
-        }
+        
+        const user = action.payload.user || { id: action.payload.user_id };
+        const fullUser: User = {
+          id: user.id,
+          name: user.name || 'User',
+          login: user.login || '',
+          email: user.email,
+          active: user.active !== false,
+          lang: user.lang || 'en_US',
+        };
+        
+        state.user = fullUser;
         state.isAuthenticated = true;
         state.error = null;
+
+        // Persist user to localStorage
+        localStorage.setItem('auth_user', JSON.stringify(fullUser));
+        
+        // Apply user's language preference
+        if (fullUser.lang) {
+          i18n.setLanguage(fullUser.lang);
+          // Load translations for user's language
+          i18n.loadTranslations(fullUser.lang).catch(() => {
+            // Silently fail - translations are optional
+          });
+        }
       })
       .addCase(login.rejected, (state, action) => {
         state.loading = false;
@@ -98,6 +122,7 @@ const authSlice = createSlice({
         state.isAuthenticated = false;
         state.token = null;
         state.user = null;
+        localStorage.removeItem('auth_user');
       });
 
     // Logout
@@ -111,6 +136,7 @@ const authSlice = createSlice({
         state.user = null;
         state.isAuthenticated = false;
         state.error = null;
+        localStorage.removeItem('auth_user');
       })
       .addCase(logout.rejected, (state) => {
         // Even if logout fails, clear local state
@@ -118,6 +144,7 @@ const authSlice = createSlice({
         state.token = null;
         state.user = null;
         state.isAuthenticated = false;
+        localStorage.removeItem('auth_user');
       });
   },
 });

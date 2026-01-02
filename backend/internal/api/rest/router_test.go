@@ -11,44 +11,25 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/db"
+	"godo/internal/orm/registry"
+	"godo/internal/testutil"
 )
 
 func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
 	pool := testutil.SetupTestDB(t)
 	reg := registry.GetRegistry()
 	
-	// Register a test model
-	err := reg.Register(&registry.Model{
-		Name:  "res.users",
-		Table: "res_users",
-		Fields: map[string]*registry.Field{
-			"id": {
-				Name: "id",
-				Type: "integer",
-			},
-			"name": {
-				Name:     "name",
-				Type:     "char",
-				Required: true,
-			},
-			"login": {
-				Name:     "login",
-				Type:     "char",
-				Required: true,
-			},
-			"email": {
-				Name: "email",
-				Type: "char",
-			},
-			"active": {
-				Name: "active",
-				Type: "boolean",
-			},
-		},
-	})
+	// Register a test model using NewModel
+	userFields := map[string]*registry.Field{
+		"id":     registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":   registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"login":  registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
+		"email":  registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"active": registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+	}
+	
+	err := reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields))
 	if err != nil {
 		t.Fatalf("Failed to register model: %v", err)
 	}

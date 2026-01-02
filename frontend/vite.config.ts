@@ -2,6 +2,16 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 
+// Determine proxy target - use Docker service name if in Docker, otherwise localhost
+// In Docker, backend is accessible via service name 'backend' on port 8080
+// When running locally, use localhost:8081 (mapped port)
+const getProxyTarget = () => {
+  // Check if we're in Docker (backend service name will resolve)
+  // For Docker: use http://backend:8080
+  // For local: use http://localhost:8081
+  return process.env.VITE_PROXY_TARGET || 'http://backend:8080'
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
@@ -11,22 +21,22 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 4000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8080',
+        target: getProxyTarget(),
         changeOrigin: true,
       },
       '/auth': {
-        target: 'http://localhost:8080',
+        target: getProxyTarget(),
         changeOrigin: true,
       },
       '/jsonrpc': {
-        target: 'http://localhost:8080',
+        target: getProxyTarget(),
         changeOrigin: true,
       },
       '/health': {
-        target: 'http://localhost:8080',
+        target: getProxyTarget(),
         changeOrigin: true,
       },
     },

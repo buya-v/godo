@@ -3,26 +3,26 @@ version: '3.8'
 services:
   postgres:
     image: postgres:15-alpine
-    container_name: odoo-postgres
+    container_name: godo-postgres
     environment:
-      POSTGRES_USER: odoo
-      POSTGRES_PASSWORD: odoo
-      POSTGRES_DB: odoo
+      POSTGRES_USER: godo
+      POSTGRES_PASSWORD: godo
+      POSTGRES_DB: godo
     ports:
-      - "5432:5432"
+      - "5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U odoo"]
+      test: ["CMD-SHELL", "pg_isready -U godo"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: odoo-redis
+    container_name: godo-redis
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -35,15 +35,16 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: odoo-backend
+    container_name: godo-backend
+    working_dir: /app
     ports:
-      - "8080:8080"
+      - "8081:8080"
     environment:
       - DB_HOST=postgres
       - DB_PORT=5432
-      - DB_USER=odoo
-      - DB_PASSWORD=odoo
-      - DB_NAME=odoo
+      - DB_USER=godo
+      - DB_PASSWORD=godo
+      - DB_NAME=godo
       - REDIS_HOST=redis
       - REDIS_PORT=6379
     depends_on:
@@ -51,11 +52,42 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    command: ["./server"]
+
+  frontend:
+    image: node:18-alpine
+    container_name: godo-frontend
+    working_dir: /app
+    environment:
+      - VITE_API_BASE_URL=http://localhost:8081/api/v1
+    ports:
+      - "4000:3000"
     volumes:
-      - ./backend:/app
-    command: go run ./cmd/server
+      - ./frontend:/app
+    command: sh -c "npm install && npm run dev -- --host --port 3000"
+    depends_on:
+      backend:
+        condition: service_started
+
+  postgres_test:
+    image: postgres:15-alpine
+    container_name: godo-postgres-test
+    environment:
+      POSTGRES_USER: godo
+      POSTGRES_PASSWORD: godo
+      POSTGRES_DB: godo_test
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U godo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:
   redis_data:
+  postgres_test_data:
 

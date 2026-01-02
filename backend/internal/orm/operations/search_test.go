@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	dom "github.com/odoo-core/platform/internal/orm/domain"
-	"github.com/odoo-core/platform/internal/testutil"
+	dom "godo/internal/orm/domain"
+	"godo/internal/testutil"
 )
 
 func TestSearch(t *testing.T) {
@@ -209,6 +209,57 @@ func TestSearchWithComplexDomain(t *testing.T) {
 	}
 }
 
+func TestSearchWithComplexOrAndPagination(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Insert specific test users for predictable ordering
+	users := []struct {
+		name  string
+		login string
+		email string
+	}{
+		{"Alpha User", "alpha_login", "alpha@test.com"},
+		{"Beta User", "beta_login", "beta@test.com"},
+		{"Gamma User", "gamma_login", "gamma@test.com"},
+	}
+
+	for _, u := range users {
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO res_users (name, login, email, password, active)
+			VALUES ($1, $2, $3, $4, $5)
+		`, u.name, u.login, u.email, "password", true); err != nil {
+			t.Fatalf("failed to insert test user %s: %v", u.name, err)
+		}
+	}
+
+	// Domain: (name ilike 'User') AND (email ilike '@test.com')
+	domain := dom.Domain{
+		[]interface{}{"name", "ilike", "User"},
+		[]interface{}{"email", "ilike", "@test.com"},
+	}
+
+	// Order by name ASC, with offset/limit to grab the second result
+	ids, err := Search(ctx, pool, "res.users", "res_users", domain, 1, 1, "name ASC")
+	if err != nil {
+		t.Fatalf("Failed to search with complex domain/pagination: %v", err)
+	}
+
+	if len(ids) != 1 {
+		t.Fatalf("Expected exactly 1 result with limit/offset, got %d", len(ids))
+	}
+
+	var name string
+	if err := pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", ids[0]).Scan(&name); err != nil {
+		t.Fatalf("Failed to fetch result name: %v", err)
+	}
+
+	if name != "Beta User" {
+		t.Errorf("Expected second ordered user 'Beta User', got '%s'", name)
+	}
+}
+
 func TestCount(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
@@ -303,4 +354,3 @@ func TestExists(t *testing.T) {
 		t.Error("Expected user not to exist")
 	}
 }
-

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/db/query"
-	"github.com/odoo-core/platform/internal/security"
+	"godo/internal/db"
+	"godo/internal/db/query"
+	"godo/internal/security"
 )
 
 // Unlink deletes records
@@ -41,17 +41,27 @@ func Unlink(ctx context.Context, dbPool *db.Pool, model string, table string, id
 	}
 	builder.Where(fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", ")), args...)
 
+	// Check for foreign key constraints before deletion
+	// This provides better error messages than database-level errors
+	if err := checkForeignKeyConstraints(ctx, dbPool, table, ids); err != nil {
+		return fmt.Errorf("cannot delete records: %w", err)
+	}
+
 	// Build query
 	sql, queryArgs := builder.BuildDelete()
 
 	// Execute query
+	// Note: PostgreSQL handles cascade deletes automatically via ON DELETE CASCADE
+	// defined in foreign key constraints, so we don't need to manually handle them
 	_, err := dbPool.Exec(ctx, sql, queryArgs...)
 	if err != nil {
+		// Check if error is due to foreign key constraint violation
+		if strings.Contains(err.Error(), "foreign key") || strings.Contains(err.Error(), "violates foreign key constraint") {
+			return fmt.Errorf("cannot delete records: records are referenced by other records (foreign key constraint)")
+		}
 		return fmt.Errorf("failed to delete records: %w", err)
 	}
 
-	// TODO: Handle cascade deletes
-	// TODO: Check foreign key constraints
 	return nil
 }
 
@@ -60,12 +70,97 @@ func UnlinkOne(ctx context.Context, dbPool *db.Pool, model string, table string,
 	return Unlink(ctx, dbPool, model, table, []int64{id})
 }
 
-// CanUnlink checks if records can be deleted
-func CanUnlink(ctx context.Context, model string, ids []int64) (bool, error) {
-	// TODO: Implement checks
-	// - Check for dependent records
-	// - Check for constraints
-	// - Check permissions
-	return true, nil
+// checkForeignKeyConstraints checks if records can be safely deleted
+// by querying information_schema for foreign key relationships
+func checkForeignKeyConstraints(ctx context.Context, dbPool *db.Pool, table string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	// Query information_schema to find foreign key constraints that reference this table
+	query := `
+		SELECT 
+			tc.table_name AS referencing_table,
+			kcu.column_name AS referencing_column,
+			rc.delete_rule
+		FROM information_schema.table_constraints AS tc
+		JOIN information_schema.key_column_usage AS kcu
+			ON tc.constraint_name = kcu.constraint_name
+			AND tc.table_schema = kcu.table_schema
+		JOIN information_schema.referential_constraints AS rc
+			ON tc.constraint_name = rc.constraint_name
+			AND tc.table_schema = rc.constraint_schema
+		JOIN information_schema.constraint_column_usage AS ccu
+			ON rc.unique_constraint_name = ccu.constraint_name
+			AND rc.unique_constraint_schema = ccu.constraint_schema
+		WHERE tc.constraint_type = 'FOREIGN KEY'
+			AND ccu.table_name = $1
+			AND rc.delete_rule != 'CASCADE'
+			AND rc.delete_rule != 'SET NULL'
+	`
+
+	rows, err := dbPool.Query(ctx, query, table)
+	if err != nil {
+		// If query fails, continue (might be permission issue or schema not available)
+		// Database will enforce constraints anyway
+		return nil
+	}
+	defer rows.Close()
+
+	var blockingConstraints []string
+	for rows.Next() {
+		var refTable, refColumn, deleteRule string
+		if err := rows.Scan(&refTable, &refColumn, &deleteRule); err != nil {
+			continue
+		}
+
+		// Check if there are any records in the referencing table
+		checkQuery := fmt.Sprintf(`
+			SELECT COUNT(*) FROM %s WHERE %s = ANY($1::bigint[])
+		`, refTable, refColumn)
+
+		var count int
+		err := dbPool.QueryRow(ctx, checkQuery, ids).Scan(&count)
+		if err != nil {
+			// If check fails, continue (table might not exist or permission issue)
+			continue
+		}
+
+		if count > 0 {
+			blockingConstraints = append(blockingConstraints, fmt.Sprintf("%s.%s", refTable, refColumn))
+		}
+	}
+
+	if len(blockingConstraints) > 0 {
+		return fmt.Errorf("records are referenced by: %s", strings.Join(blockingConstraints, ", "))
+	}
+
+	return nil
 }
 
+// CanUnlink checks if records can be deleted
+func CanUnlink(ctx context.Context, dbPool *db.Pool, model string, table string, ids []int64) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+
+	// Check permissions
+	securityService, hasSecurity := security.FromContext(ctx)
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		hasAccess, err := securityService.CheckAccess(ctx, model, security.PermUnlink, userID)
+		if err != nil {
+			return false, fmt.Errorf("failed to check access: %w", err)
+		}
+		if !hasAccess {
+			return false, fmt.Errorf("access denied: no unlink permission on model %s", model)
+		}
+	}
+
+	// Check for foreign key constraints
+	if err := checkForeignKeyConstraints(ctx, dbPool, table, ids); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/db/query"
-	"github.com/odoo-core/platform/internal/security"
-	dom "github.com/odoo-core/platform/internal/orm/domain"
+	"godo/internal/db"
+	"godo/internal/db/query"
+	"godo/internal/orm/company"
+	dom "godo/internal/orm/domain"
+	"godo/internal/orm/env"
+	"godo/internal/security"
 )
 
 // Search searches for records matching a domain
@@ -24,6 +26,14 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 			}
 			domain = modifiedDomain
 		}
+	}
+
+	// Apply company filtering if company is set in environment
+	// Check if model is company-aware (has company_id field)
+	envObj, hasEnv := env.FromContext(ctx)
+	if hasEnv && envObj.Company() > 0 {
+		// Add company filter to domain
+		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
 	}
 
 	builder := query.NewBuilder(table)
@@ -113,12 +123,55 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 }
 
 // Exists checks if any records match a domain
+// Uses SELECT EXISTS for optimal performance
 func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (bool, error) {
-	count, err := Count(ctx, dbPool, model, table, domain)
-	if err != nil {
-		return false, err
+	// Apply record rules to domain
+	securityService, hasSecurity := security.FromContext(ctx)
+	if hasSecurity {
+		userID, _ := security.GetUserID(ctx)
+		// Only apply rules if not superuser
+		if !security.IsSuperuser(ctx) {
+			modifiedDomain, err := securityService.ApplyRecordRules(ctx, model, domain, userID)
+			if err != nil {
+				return false, fmt.Errorf("failed to apply record rules: %w", err)
+			}
+			domain = modifiedDomain
+		}
 	}
-	return count > 0, nil
+
+	// Apply company filtering if company is set in environment
+	envObj, hasEnv := env.FromContext(ctx)
+	if hasEnv && envObj.Company() > 0 {
+		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
+	}
+
+	builder := query.NewBuilder(table)
+
+	// Parse domain to WHERE clause
+	if len(domain) > 0 {
+		where, args, err := dom.Parse(domain, "")
+		if err != nil {
+			return false, fmt.Errorf("failed to parse domain: %w", err)
+		}
+		if where != "" {
+			builder.Where(where, args...)
+		}
+	}
+
+	// Build EXISTS query by building SELECT 1 query and wrapping in EXISTS
+	innerSQL, args := builder.Select("1").BuildSelect()
+	
+	// Wrap in EXISTS: SELECT EXISTS(innerSQL)
+	sql := fmt.Sprintf("SELECT EXISTS(%s)", innerSQL)
+
+	// Execute query using read pool
+	var exists bool
+	err := dbPool.QueryRow(ctx, sql, args...).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("failed to execute exists query: %w", err)
+	}
+
+	return exists, nil
 }
 
 // Helper functions for order by parsing
@@ -146,42 +199,42 @@ func splitOrderBy(orderBy string) []string {
 func parseOrderPart(part string) (string, string) {
 	part = trimSpace(part)
 	words := splitWords(part)
-	
+
 	if len(words) == 0 {
 		return "", "ASC"
 	}
-	
+
 	field := words[0]
 	direction := "ASC"
-	
+
 	if len(words) > 1 {
 		dir := words[len(words)-1]
 		if dir == "ASC" || dir == "DESC" {
 			direction = dir
 		}
 	}
-	
+
 	return field, direction
 }
 
 func trimSpace(s string) string {
 	start := 0
 	end := len(s)
-	
+
 	for start < end && (s[start] == ' ' || s[start] == '\t') {
 		start++
 	}
 	for end > start && (s[end-1] == ' ' || s[end-1] == '\t') {
 		end--
 	}
-	
+
 	return s[start:end]
 }
 
 func splitWords(s string) []string {
 	words := []string{}
 	current := ""
-	
+
 	for _, char := range s {
 		if char == ' ' || char == '\t' {
 			if current != "" {
@@ -192,11 +245,10 @@ func splitWords(s string) []string {
 			current += string(char)
 		}
 	}
-	
+
 	if current != "" {
 		words = append(words, current)
 	}
-	
+
 	return words
 }
-

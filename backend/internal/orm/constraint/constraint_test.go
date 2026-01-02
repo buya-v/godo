@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/db"
+	"godo/internal/testutil"
 )
 
 func TestValidatorAddConstraint(t *testing.T) {

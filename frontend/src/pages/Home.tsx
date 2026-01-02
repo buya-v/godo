@@ -10,6 +10,7 @@ import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import ThemeToggle from '../components/ThemeToggle';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+import { isExpectedError } from '../utils/errorHandler';
 import {
   Container,
   Typography,
@@ -26,7 +27,7 @@ import {
   Alert,
   Chip,
 } from '@mui/material';
-import { Logout, Person, Add } from '@mui/icons-material';
+import { Logout, Person, Add, Settings } from '@mui/icons-material';
 
 interface User {
   id: number;
@@ -85,18 +86,19 @@ const Home: React.FC = () => {
       setTotalCount(response.count || response.records.length);
     } catch (err: any) {
       const errorMessage = err?.message || 'Failed to load users';
-      // Don't show error for permission denials (expected for test user)
-      const isPermissionError = errorMessage.includes('access denied') || 
-                                errorMessage.includes('permission');
-      if (errorMessage && !errorMessage.includes('404') && !isPermissionError) {
+      // Handle expected errors silently (module not installed, table doesn't exist, etc.)
+      const isExpected = isExpectedError(errorMessage);
+      
+      if (isExpected) {
+        setError(null);
+        setUsers([]);
+        setTotalCount(0);
+      } else if (errorMessage && !errorMessage.includes('404')) {
         setError(errorMessage);
       } else {
         setError(null);
       }
-      // Only log non-permission errors
-      if (!isPermissionError) {
-        console.error('Failed to load users:', err);
-      }
+      // Don't log errors - they're already handled by apiClient
     } finally {
       setLoading(false);
     }
@@ -157,6 +159,13 @@ const Home: React.FC = () => {
     setAnchorEl(null);
   };
 
+  const handleMyProfile = () => {
+    handleMenuClose();
+    if (user?.id) {
+      navigate(`/users/${user.id}/edit`);
+    }
+  };
+
   const handleLogout = async () => {
     handleMenuClose();
     await dispatch(logout());
@@ -194,6 +203,12 @@ const Home: React.FC = () => {
               </Typography>
             </MenuItem>
             <Divider />
+            <MenuItem onClick={handleMyProfile}>
+              <ListItemIcon>
+                <Settings fontSize="small" />
+              </ListItemIcon>
+              My Profile
+            </MenuItem>
             <MenuItem onClick={handleLogout}>
               <ListItemIcon>
                 <Logout fontSize="small" />

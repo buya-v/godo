@@ -3,7 +3,7 @@ package security
 import (
 	"context"
 
-	"github.com/odoo-core/platform/internal/orm/domain"
+	"godo/internal/orm/domain"
 )
 
 // RecordRule represents a record rule definition
@@ -40,30 +40,45 @@ func (rc *RuleChecker) AddRule(rule *RecordRule) {
 // GetRules returns rules for a model
 func (rc *RuleChecker) GetRules(model string, userID int64, groups []string) []*RecordRule {
 	allRules := rc.rules[model]
+	if len(allRules) == 0 {
+		return nil
+	}
+
+	userGroups := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		userGroups[g] = struct{}{}
+	}
+
 	var applicableRules []*RecordRule
-	
+	addedRules := make(map[*RecordRule]bool)
+
 	for _, rule := range allRules {
 		if !rule.Active {
 			continue
 		}
-		
-		// Check if rule applies to user
-		if rule.Global {
-			applicableRules = append(applicableRules, rule)
+
+		if addedRules[rule] {
 			continue
 		}
-		
-		// Check if user is in any of the rule's groups
-		for _, ruleGroup := range rule.Groups {
-			for _, userGroup := range groups {
-				if ruleGroup == userGroup {
-					applicableRules = append(applicableRules, rule)
+
+		applies := false
+		if rule.Global {
+			applies = true
+		} else {
+			for _, ruleGroup := range rule.Groups {
+				if _, ok := userGroups[ruleGroup]; ok {
+					applies = true
 					break
 				}
 			}
 		}
+
+		if applies {
+			applicableRules = append(applicableRules, rule)
+			addedRules[rule] = true
+		}
 	}
-	
+
 	return applicableRules
 }
 

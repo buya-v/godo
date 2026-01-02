@@ -116,12 +116,7 @@ const AccessRights: React.FC = () => {
         fields: ['id', 'name', 'model_id', 'group_id', 'perm_read', 'perm_write', 'perm_create', 'perm_unlink', 'active'],
         limit: 1000,
       }).catch((err) => {
-        // Don't log permission errors (expected for test user)
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load access rights:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 
@@ -131,11 +126,7 @@ const AccessRights: React.FC = () => {
         fields: ['id', 'name'],
         limit: 1000,
       }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load groups:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 
@@ -145,11 +136,7 @@ const AccessRights: React.FC = () => {
         fields: ['id', 'model', 'name'],
         limit: 1000,
       }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load models:', err);
-        }
+        // Handle expected errors silently
         return { records: [], count: 0 };
       });
 

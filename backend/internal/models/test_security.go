@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/auth"
-	"github.com/odoo-core/platform/internal/db"
+	"godo/internal/auth"
+	"godo/internal/db"
 )
 
 // CreateTestUser creates a test user with limited permissions for security testing

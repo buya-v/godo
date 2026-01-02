@@ -1,7 +1,7 @@
 package types
 
 import (
-	"github.com/odoo-core/platform/internal/orm/field"
+	"godo/internal/orm/field"
 )
 
 // Many2one creates a new many2one field

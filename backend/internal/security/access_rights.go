@@ -54,27 +54,33 @@ func (ac *AccessChecker) Check(ctx context.Context, model string, permission Per
 		// Only allow if explicitly granted
 		return false, nil
 	}
-	
+
+	// Create a set for efficient group lookup
+	userGroups := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		userGroups[g] = struct{}{}
+	}
+
 	// Check if user is in any group with the required permission
 	for _, right := range rights {
 		if !right.Active {
 			continue
 		}
-		
-		// Check if user is in the group
-		userInGroup := false
-		for _, group := range groups {
-			if group == right.Group {
-				userInGroup = true
-				break
+
+		// A rule applies if it's global (no group) or if the user is in the rule's group.
+		ruleApplies := right.Group == ""
+		if !ruleApplies {
+			if _, ok := userGroups[right.Group]; ok {
+				ruleApplies = true
 			}
 		}
-		
-		if !userInGroup {
+
+		if !ruleApplies {
 			continue
 		}
-		
-		// Check permission
+
+		// If rule applies, check if it grants permission.
+		// If any applicable rule grants permission, we can return true immediately.
 		switch permission {
 		case PermRead:
 			if right.Read {
@@ -94,7 +100,7 @@ func (ac *AccessChecker) Check(ctx context.Context, model string, permission Per
 			}
 		}
 	}
-	
+
 	return false, nil
 }
 

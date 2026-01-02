@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/constraint"
+	"godo/internal/db"
+	"godo/internal/orm/constraint"
 )
 
 // RegisterConstraints registers all constraints for models

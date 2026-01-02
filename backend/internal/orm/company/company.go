@@ -1,0 +1,64 @@
+package company
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+
+	"godo/internal/db"
+	dom "godo/internal/orm/domain"
+)
+
+// GetUserCompany gets the user's default company ID
+func GetUserCompany(ctx context.Context, dbPool *db.Pool, userID int64) (int64, error) {
+	var companyID sql.NullInt64
+	err := dbPool.QueryRow(ctx, `
+		SELECT company_id
+		FROM res_users
+		WHERE id = $1
+	`, userID).Scan(&companyID)
+
+	if err != nil {
+		return 0, fmt.Errorf("failed to get user company: %w", err)
+	}
+
+	if !companyID.Valid {
+		// User has no company, return 0 (no company filtering)
+		return 0, nil
+	}
+
+	return companyID.Int64, nil
+}
+
+// AddCompanyDomain adds company filtering to a domain
+// If companyID is 0, no filtering is applied
+func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) dom.Domain {
+	if companyID == 0 {
+		return domain
+	}
+
+	if companyField == "" {
+		companyField = "company_id"
+	}
+
+	// Add company filter: [('company_id', '=', companyID)]
+	companyFilter := []interface{}{companyField, "=", companyID}
+
+	// If domain is empty, return just the company filter
+	if len(domain) == 0 {
+		return dom.Domain{companyFilter}
+	}
+
+	// Combine with AND: ['&', companyFilter, existingDomain]
+	return dom.Domain{
+		[]interface{}{"&", companyFilter, domain},
+	}
+}
+
+// IsCompanyAware checks if a model has company_id field
+func IsCompanyAware(modelFields map[string]interface{}) bool {
+	// Check if model has company_id field
+	// This is a simplified check - in production, check the registry
+	_, hasCompanyID := modelFields["company_id"]
+	return hasCompanyID
+}

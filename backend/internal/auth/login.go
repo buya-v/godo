@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/odoo-core/platform/internal/db"
+	"godo/internal/db"
 )
 
 // LoginRequest represents a login request

@@ -5,6 +5,7 @@ import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
+import { isExpectedError } from '../utils/errorHandler';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import PermissionGuard from '../components/PermissionGuard';
@@ -72,19 +73,24 @@ const Groups: React.FC = () => {
         fields: ['id', 'name', 'comment', 'category_id'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
-      }).catch((err) => {
-        const isPermissionError = err?.message?.includes('access denied') || 
-                                  err?.message?.includes('permission');
-        if (!isPermissionError) {
-          console.error('Failed to load groups:', err);
-        }
-        return { records: [], count: 0 };
       });
-
       setGroups(response.records);
-      setTotalCount(response.count || 0);
+      setTotalCount(response.count || response.records.length);
     } catch (err: any) {
-      setError(err.message || 'Failed to load groups');
+      const errorMessage = err?.message || 'Failed to load groups';
+      // Handle expected errors silently (module not installed, table doesn't exist, etc.)
+      const isExpected = isExpectedError(errorMessage);
+      
+      if (isExpected) {
+        setError(null);
+        setGroups([]);
+        setTotalCount(0);
+      } else if (errorMessage && !errorMessage.includes('404')) {
+        setError(errorMessage);
+      } else {
+        setError(null);
+      }
+      // Don't log errors - they're already handled by apiClient
     } finally {
       setLoading(false);
     }

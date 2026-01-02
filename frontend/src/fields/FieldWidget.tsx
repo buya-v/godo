@@ -9,6 +9,7 @@ interface FieldWidgetProps {
   type?: string
   required?: boolean
   readonly?: boolean
+  options?: Array<{ value: any; label: string }>
 }
 
 const FieldWidget: React.FC<FieldWidgetProps> = ({
@@ -18,6 +19,7 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
   type = 'char',
   required = false,
   readonly = false,
+  options = [],
 }) => {
   const handleChange = (newValue: any) => {
     onChange(newValue)
@@ -76,8 +78,12 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
             onChange={(e) => handleChange(e.target.value)}
             label={field}
           >
-            {/* TODO: Load selection options */}
-            <MenuItem value="">None</MenuItem>
+            {!required && <MenuItem value="">None</MenuItem>}
+            {options.map((option) => (
+              <MenuItem key={String(option.value)} value={option.value}>
+                {option.label}
+              </MenuItem>
+            ))}
           </Select>
         </FormControl>
       )

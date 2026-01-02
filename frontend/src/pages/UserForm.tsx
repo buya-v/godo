@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useSelector } from 'react-redux';
+import { RootState } from '../store/store';
 import { Container, Box, Typography, Alert, FormControl, InputLabel, Select, MenuItem, Chip, OutlinedInput } from '@mui/material';
 import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
+import { i18n } from '../i18n';
 
 interface User {
   id: number;
@@ -13,6 +16,7 @@ interface User {
   password?: string;
   active: boolean;
   groups_ids?: number[];
+  lang?: string;
 }
 
 interface Group {
@@ -23,7 +27,9 @@ interface Group {
 const UserForm: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
+  const { user: currentUser } = useSelector((state: RootState) => state.auth);
   const isEdit = !!id;
+  const isOwnProfile = isEdit && currentUser && id && parseInt(id, 10) === currentUser.id;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [initialValues, setInitialValues] = useState<Partial<User>>({});
@@ -97,6 +103,13 @@ const UserForm: React.FC = () => {
 
       if (isEdit && id) {
         await apiClient.update('res.users', parseInt(id, 10), values);
+        
+        // If user updated their own profile and changed language, apply it
+        if (isOwnProfile && values.lang && values.lang !== currentUser?.lang) {
+          i18n.setLanguage(values.lang);
+          // Reload translations for the new language
+          await i18n.loadTranslations(values.lang);
+        }
       } else {
         // Set default password if not provided
         if (!values.password) {
@@ -150,6 +163,27 @@ const UserForm: React.FC = () => {
       required: false,
       defaultValue: true,
     },
+    {
+      name: 'lang',
+      label: 'Language',
+      type: 'select',
+      required: false,
+      options: [
+        { value: 'en_US', label: 'English (US)' },
+        { value: 'en_GB', label: 'English (UK)' },
+        { value: 'fr_FR', label: 'French' },
+        { value: 'de_DE', label: 'German' },
+        { value: 'es_ES', label: 'Spanish' },
+        { value: 'it_IT', label: 'Italian' },
+        { value: 'pt_PT', label: 'Portuguese' },
+        { value: 'nl_NL', label: 'Dutch' },
+        { value: 'ru_RU', label: 'Russian' },
+        { value: 'zh_CN', label: 'Chinese (Simplified)' },
+        { value: 'ja_JP', label: 'Japanese' },
+        { value: 'ko_KR', label: 'Korean' },
+      ],
+      defaultValue: 'en_US',
+    },
   ];
 
   return (
@@ -162,7 +196,7 @@ const UserForm: React.FC = () => {
       )}
       
       <FormView
-        title={isEdit ? 'Edit User' : 'Create User'}
+        title={isOwnProfile ? 'My Profile' : (isEdit ? 'Edit User' : 'Create User')}
         fields={fields}
         initialValues={initialValues}
         onSubmit={handleSubmit}

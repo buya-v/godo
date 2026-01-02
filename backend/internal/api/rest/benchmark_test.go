@@ -1,3 +1,5 @@
+// +build benchmark
+
 package rest
 
 import (
@@ -10,31 +12,46 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/odoo-core/platform/internal/auth"
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/operations"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	"github.com/odoo-core/platform/internal/security"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/auth"
+	"godo/internal/db"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/operations"
+	"godo/internal/orm/registry"
+	"godo/internal/security"
+	"godo/internal/testutil"
 )
 
 func setupBenchmarkRouter(b *testing.B) (*gin.Engine, *db.Pool, *registry.Registry) {
 	gin.SetMode(gin.TestMode)
 	
-	pool := testutil.SetupTestDB(b)
-	reg := &registry.Registry{}
-	
-	// Register test model
-	reg.Register(&registry.Model{
-		Name: "res.partner",
-		Fields: []*registry.Field{
-			{Name: "id", Type: "integer"},
-			{Name: "name", Type: "char", Required: true},
-			{Name: "email", Type: "char"},
-		},
+	// Create a test database pool manually for benchmarks
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, &db.Config{
+		Host:     "localhost",
+		Port:     5433,
+		User:     "godo",
+		Password: "godo",
+		Name:     "godo_test",
+		SSLMode:  "disable",
 	})
+	if err != nil {
+		b.Fatalf("Failed to create test database pool: %v", err)
+	}
+	
+	reg := registry.GetRegistry()
+	
+	// Register test model using NewModel
+	partnerFields := map[string]*registry.Field{
+		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+	}
+	
+	err = reg.Register(registry.NewModel("res.partner", "res_partner", "Partners", "", partnerFields))
+	if err != nil {
+		b.Fatalf("Failed to register model: %v", err)
+	}
 	
 	// Setup router
 	recomputeMgr := computed.NewRecomputeManager(pool, reg)

@@ -1,0 +1,449 @@
+import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
+import { AppDispatch, RootState } from '../store/store';
+import { logout, clearError } from '../store/slices/authSlice';
+import apiClient from '../services/api';
+import ErrorAlert from '../components/ErrorAlert';
+import SuccessAlert from '../components/SuccessAlert';
+import ListView, { Column } from '../components/ListView';
+import SearchBar from '../components/SearchBar';
+import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import BulkUpdateDialog from '../components/BulkUpdateDialog';
+import ThemeToggle from '../components/ThemeToggle';
+import CompanySwitcher from '../components/CompanySwitcher';
+import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+import { locale } from '../i18n/locale';
+import {
+  Container,
+  Typography,
+  Button,
+  Box,
+  Paper,
+  AppBar,
+  Toolbar,
+  Avatar,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  Divider,
+  Chip,
+} from '@mui/material';
+import { Logout, Person, Add, FilterList, Close } from '@mui/icons-material';
+
+interface Product {
+  id: number;
+  name: string;
+  description?: string;
+  list_price?: number;
+  standard_price?: number;
+  categ_id?: number;
+  categ_id_name?: string;
+  type?: string;
+  sale_ok?: boolean;
+  purchase_ok?: boolean;
+  active: boolean;
+  barcode?: string;
+  default_code?: string;
+  uom_id?: number;
+  uom_id_name?: string;
+  margin?: number;
+  margin_percent?: number;
+  display_name?: string;
+}
+
+const Products: React.FC = () => {
+  const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const { user, error: authError } = useSelector((state: RootState) => state.auth);
+  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
+  
+  useCommonShortcuts();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+  const [totalCount, setTotalCount] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [openAdvancedSearchDialog, setOpenAdvancedSearchDialog] = useState(false);
+  const [advancedDomain, setAdvancedDomain] = useState<any[]>([]);
+  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+
+  useEffect(() => {
+    setError(null);
+    dispatch(clearError());
+  }, [dispatch]);
+
+  const loadProducts = async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      
+      const domain: any[] = [];
+      
+      if (advancedDomain.length > 0) {
+        domain.push(...advancedDomain);
+      }
+      
+      if (searchQuery) {
+        const searchDomain: any[] = ['|'];
+        searchDomain.push(['name', 'ilike', `%${searchQuery}%`]);
+        searchDomain.push(['default_code', 'ilike', `%${searchQuery}%`]);
+        searchDomain.push(['barcode', 'ilike', `%${searchQuery}%`]);
+        
+        if (domain.length > 0) {
+          domain.push('&');
+          domain.push(searchDomain);
+        } else {
+          domain.push(...searchDomain);
+        }
+      }
+      
+      const response = await apiClient.searchRead<Product>('product.product', {
+        domain: domain.length > 0 ? domain : [],
+        fields: ['id', 'name', 'list_price', 'standard_price', 'categ_id', 'type', 'sale_ok', 'purchase_ok', 'active', 'barcode', 'default_code', 'uom_id'],
+        limit: rowsPerPage,
+        offset: page * rowsPerPage,
+      });
+      // Calculate margin for each product
+      const productsWithMargin = response.records.map(p => ({
+        ...p,
+        margin: (p.list_price || 0) - (p.standard_price || 0),
+        margin_percent: p.list_price && p.list_price > 0 
+          ? (((p.list_price - (p.standard_price || 0)) / p.list_price) * 100)
+          : 0,
+      }));
+      setProducts(productsWithMargin);
+      setTotalCount(response.count || response.records.length);
+    } catch (err: any) {
+      const errorMessage = err?.message || 'Failed to load products';
+      
+      // Handle expected errors silently (module not installed, table doesn't exist)
+      const isExpectedError = 
+        errorMessage.includes('product_product') ||
+        errorMessage.includes('does not exist') ||
+        errorMessage.includes('relation') ||
+        errorMessage.includes('model') && errorMessage.includes('not found') ||
+        errorMessage.includes('404');
+      
+      if (isExpectedError) {
+        // Module not installed - show user-friendly message instead of error
+        setError(null);
+        setProducts([]);
+        setTotalCount(0);
+        // Don't log expected errors to console
+        return;
+      }
+      
+      // For other errors, show them but don't spam console
+      if (errorMessage && !errorMessage.includes('404')) {
+        setError(errorMessage);
+      } else {
+        setError(null);
+      }
+      // Don't log errors - they're already handled by apiClient
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProducts();
+  }, [page, rowsPerPage, searchQuery, advancedDomain]);
+
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+    setPage(0);
+  };
+
+  const handleEdit = (product: Product) => {
+    navigate(`/products/${product.id}/edit`);
+  };
+
+  const handleDelete = async (product: Product) => {
+    if (window.confirm(`Are you sure you want to delete ${product.name}?`)) {
+      try {
+        await apiClient.delete('product.product', product.id);
+        loadProducts();
+        setSuccessMessage(`Product "${product.name}" deleted successfully`);
+      } catch (err: any) {
+        setError(err?.message || 'Failed to delete product');
+      }
+    }
+  };
+
+  const handleBulkDelete = async (ids: number[]) => {
+    try {
+      await Promise.all(ids.map(id => apiClient.delete('product.product', id)));
+      loadProducts();
+      setSuccessMessage(`${ids.length} product(s) deleted successfully`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete products');
+    }
+  };
+
+  const handleBulkUpdate = async (ids: number[], values: Record<string, any>) => {
+    try {
+      await Promise.all(ids.map(id => apiClient.update('product.product', id, values)));
+      loadProducts();
+      setSuccessMessage(`${ids.length} product(s) updated successfully`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update products');
+    }
+  };
+
+  const handleAdvancedSearch = (domain: any[], filters?: string[]) => {
+    setAdvancedDomain(domain);
+    setPage(0);
+    
+    // Update active filters display
+    if (filters && filters.length > 0) {
+      setActiveFilters(filters);
+    } else {
+      const filterStrings: string[] = [];
+      domain.forEach((item: any) => {
+        if (Array.isArray(item) && item.length >= 3) {
+          filterStrings.push(`${item[0]} ${item[1]} ${item[2]}`);
+        }
+      });
+      setActiveFilters(filterStrings);
+    }
+  };
+
+  const handleClearFilters = () => {
+    setAdvancedDomain([]);
+    setActiveFilters([]);
+    setPage(0);
+  };
+
+  const columns: Column[] = [
+    { id: 'name', label: 'Product Name', minWidth: 200 },
+    { id: 'default_code', label: 'Internal Reference', minWidth: 150 },
+    {
+      id: 'list_price',
+      label: 'Sales Price',
+      minWidth: 120,
+      align: 'right',
+      format: (value: number | undefined) => formatCurrency(value),
+    },
+    {
+      id: 'standard_price',
+      label: 'Cost',
+      minWidth: 120,
+      align: 'right',
+      format: (value: number | undefined) => formatCurrency(value),
+    },
+    {
+      id: 'margin',
+      label: 'Margin',
+      minWidth: 120,
+      align: 'right',
+      format: (value: number | undefined) => formatCurrency(value),
+    },
+    {
+      id: 'margin_percent',
+      label: 'Margin %',
+      minWidth: 100,
+      align: 'right',
+      format: (value: number | undefined) => value !== undefined && value !== null ? `${formatFloat(value)}%` : '-',
+    },
+    { id: 'categ_id_name', label: 'Category', minWidth: 150 },
+    {
+      id: 'type',
+      label: 'Type',
+      minWidth: 100,
+      format: (value: string) => {
+        const typeMap: Record<string, string> = {
+          'consu': 'Consumable',
+          'service': 'Service',
+          'product': 'Storable',
+        };
+        return typeMap[value] || value || '-';
+      },
+    },
+    {
+      id: 'active',
+      label: 'Active',
+      minWidth: 100,
+      format: (value: boolean) => (
+        <Chip
+          label={value ? 'Active' : 'Inactive'}
+          color={value ? 'success' : 'default'}
+          size="small"
+        />
+      ),
+    },
+  ];
+
+  const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setAnchorEl(event.currentTarget);
+  };
+
+  const handleMenuClose = () => {
+    setAnchorEl(null);
+  };
+
+  const handleLogout = () => {
+    dispatch(logout());
+    navigate('/login');
+    handleMenuClose();
+  };
+
+  const formatCurrency = (value: number | undefined): string => {
+    if (value === undefined || value === null) return '-';
+    return locale.formatCurrency(value);
+  };
+
+  const formatFloat = (value: number | undefined): string => {
+    if (value === undefined || value === null) return '-';
+    return locale.formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const productFields = [
+    { name: 'name', label: 'Product Name', type: 'text' },
+    { name: 'default_code', label: 'Internal Reference', type: 'text' },
+    { name: 'barcode', label: 'Barcode', type: 'text' },
+    { name: 'list_price', label: 'Sales Price', type: 'float' },
+    { name: 'standard_price', label: 'Cost', type: 'float' },
+    { name: 'type', label: 'Product Type', type: 'selection' },
+    { name: 'sale_ok', label: 'Can be Sold', type: 'boolean' },
+    { name: 'purchase_ok', label: 'Can be Purchased', type: 'boolean' },
+    { name: 'active', label: 'Active', type: 'boolean' },
+  ];
+
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      <AppBar position="static">
+        <Toolbar>
+          <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
+            Products Management
+          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mr: 2 }}>
+            <CompanySwitcher size="small" />
+          </Box>
+          <Button
+            color="inherit"
+            onClick={handleMenuOpen}
+            startIcon={<Avatar sx={{ width: 24, height: 24 }}>{user?.name?.[0] || 'U'}</Avatar>}
+          >
+            {user?.name || 'User'}
+          </Button>
+          <Menu
+            anchorEl={anchorEl}
+            open={Boolean(anchorEl)}
+            onClose={handleMenuClose}
+          >
+            <MenuItem disabled>
+              <ListItemIcon>
+                <Person fontSize="small" />
+              </ListItemIcon>
+              <Box>
+                <Typography variant="body2">{user?.name}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {user?.email}
+                </Typography>
+              </Box>
+            </MenuItem>
+            <Divider />
+            <MenuItem onClick={handleLogout}>
+              <ListItemIcon>
+                <Logout fontSize="small" />
+              </ListItemIcon>
+              Logout
+            </MenuItem>
+          </Menu>
+          <ThemeToggle />
+        </Toolbar>
+      </AppBar>
+
+      <Container maxWidth="xl" sx={{ mt: 4, mb: 4, flex: 1 }}>
+        {error && <ErrorAlert error={error} onClose={() => setError(null)} />}
+        {successMessage && (
+          <SuccessAlert message={successMessage} onClose={() => setSuccessMessage(null)} />
+        )}
+
+        <Paper sx={{ p: 3 }}>
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+            <Typography variant="h5" component="h1">
+              Products
+            </Typography>
+            <Button
+              variant="contained"
+              startIcon={<Add />}
+              onClick={() => navigate('/products/new')}
+            >
+              New Product
+            </Button>
+          </Box>
+
+          <Box sx={{ mb: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+            <SearchBar
+              onSearch={handleSearch}
+              placeholder="Search products by name, code, or barcode..."
+            />
+            <Button
+              variant="outlined"
+              startIcon={<FilterList />}
+              onClick={() => setOpenAdvancedSearchDialog(true)}
+            >
+              Advanced Search
+            </Button>
+            {activeFilters.length > 0 && (
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                {activeFilters.map((filter, index) => (
+                  <Chip
+                    key={index}
+                    label={filter}
+                    onDelete={handleClearFilters}
+                    deleteIcon={<Close />}
+                    size="small"
+                  />
+                ))}
+                <Button size="small" onClick={handleClearFilters}>
+                  Clear All
+                </Button>
+              </Box>
+            )}
+          </Box>
+
+
+          <ListView
+            title="Products"
+            columns={columns}
+            data={products}
+            loading={loading}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            page={page}
+            rowsPerPage={rowsPerPage}
+            totalCount={totalCount}
+            onPageChange={setPage}
+            onRowsPerPageChange={setRowsPerPage}
+            onBulkDelete={handleBulkDelete}
+            onBulkUpdate={handleBulkUpdate}
+            model="product.product"
+            fields={[
+              { name: 'name', label: 'Product Name', type: 'text' },
+              { name: 'list_price', label: 'Sales Price', type: 'float' },
+              { name: 'standard_price', label: 'Cost', type: 'float' },
+              { name: 'active', label: 'Active', type: 'boolean' },
+            ]}
+          />
+        </Paper>
+      </Container>
+
+      <AdvancedSearchDialog
+        open={openAdvancedSearchDialog}
+        onClose={() => setOpenAdvancedSearchDialog(false)}
+        onApply={handleAdvancedSearch}
+        fields={productFields}
+        currentDomain={advancedDomain}
+      />
+    </Box>
+  );
+};
+
+export default Products;
+

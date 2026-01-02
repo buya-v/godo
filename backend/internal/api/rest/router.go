@@ -8,24 +8,25 @@ import (
 	"strings"
 	"time"
 
+	"godo/internal/auth"
+	"godo/internal/db"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	dom "godo/internal/orm/domain"
+	"godo/internal/orm/operations"
+	"godo/internal/orm/registry"
+	"godo/internal/security"
+
 	"github.com/gin-gonic/gin"
-	"github.com/odoo-core/platform/internal/auth"
-	"github.com/odoo-core/platform/internal/db"
-	"github.com/odoo-core/platform/internal/orm/computed"
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/orm/operations"
-	"github.com/odoo-core/platform/internal/orm/registry"
-	dom 	"github.com/odoo-core/platform/internal/orm/domain"
-	"github.com/odoo-core/platform/internal/security"
 	"github.com/rs/zerolog/log"
 )
 
 // Router sets up REST API routes
 type Router struct {
-	engine            *gin.Engine
-	dbPool            *db.Pool
-	registry          *registry.Registry
-	recomputeMgr      *computed.RecomputeManager
+	engine              *gin.Engine
+	dbPool              *db.Pool
+	registry            *registry.Registry
+	recomputeMgr        *computed.RecomputeManager
 	constraintValidator *constraint.Validator
 }
 
@@ -37,10 +38,10 @@ func (r *Router) GetConstraintValidator() *constraint.Validator {
 // NewRouter creates a new REST router
 func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Router {
 	return &Router{
-		engine:            engine,
-		dbPool:            dbPool,
-		registry:          reg,
-		recomputeMgr:      computed.NewRecomputeManager(dbPool),
+		engine:              engine,
+		dbPool:              dbPool,
+		registry:            reg,
+		recomputeMgr:        computed.NewRecomputeManager(dbPool),
 		constraintValidator: constraint.NewValidator(dbPool),
 	}
 }
@@ -51,7 +52,14 @@ func (r *Router) SetupRoutes() {
 	// Note: /api/v1 and /api/v1/ are handled in main.go to avoid route conflicts
 	api := r.engine.Group("/api/v1")
 	{
-		// Model operations
+		// Specific routes must come BEFORE parameterized routes to avoid conflicts
+		// Menus API
+		api.GET("/menus", r.GetMenus)
+		
+		// Actions API
+		api.GET("/actions/:type/:id", r.ExecuteAction)
+
+		// Model operations (parameterized routes - must be last)
 		api.GET("/:model", r.List)
 		api.POST("/:model", r.Create)
 		api.GET("/:model/:id", r.Read)
@@ -61,6 +69,10 @@ func (r *Router) SetupRoutes() {
 		api.GET("/:model/export", r.Export)
 		api.POST("/:model/call_kw/:method", r.CallMethod)
 	}
+
+	// Setup i18n routes
+	r.SetupI18nRoutes()
+	r.SetupI18nFormatRoutes()
 }
 
 // Info returns API information
@@ -69,16 +81,16 @@ func (r *Router) Info(c *gin.Context) {
 		"message": "godo API",
 		"version": "1.0.0",
 		"endpoints": gin.H{
-			"health": "/health",
-			"api_base": "/api/v1/",
-			"model_list": "/api/v1/:model",
-			"model_read": "/api/v1/:model/:id",
+			"health":       "/health",
+			"api_base":     "/api/v1/",
+			"model_list":   "/api/v1/:model",
+			"model_read":   "/api/v1/:model/:id",
 			"model_create": "POST /api/v1/:model",
 			"model_update": "PUT /api/v1/:model/:id",
 			"model_delete": "DELETE /api/v1/:model/:id",
-			"search_read": "POST /api/v1/:model/search_read",
-			"call_method": "POST /api/v1/:model/call_kw/:method",
-			"jsonrpc": "POST /jsonrpc",
+			"search_read":  "POST /api/v1/:model/search_read",
+			"call_method":  "POST /api/v1/:model/call_kw/:method",
+			"jsonrpc":      "POST /jsonrpc",
 		},
 	})
 }
@@ -86,27 +98,20 @@ func (r *Router) Info(c *gin.Context) {
 // List lists records
 func (r *Router) List(c *gin.Context) {
 	modelName := c.Param("model")
-	path := c.Request.URL.Path
-	
-	// Handle base API endpoint
-	if path == "/api/v1" || path == "/api/v1/" || modelName == "" {
-		r.Info(c)
-		return
-	}
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check read permission (defense in depth - also checked in operations.Read)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
 		return // Error response already sent
 	}
-	
+
 	// Get query parameters
 	limit := 80 // Default limit
 	if limitStr := c.Query("limit"); limitStr != "" {
@@ -114,16 +119,16 @@ func (r *Router) List(c *gin.Context) {
 			limit = l
 		}
 	}
-	
+
 	offset := 0
 	if offsetStr := c.Query("offset"); offsetStr != "" {
 		if o, err := strconv.Atoi(offsetStr); err == nil && o >= 0 {
 			offset = o
 		}
 	}
-	
+
 	orderBy := c.Query("order")
-	
+
 	// Parse domain from query (simple format: field=value)
 	domain := dom.Domain{}
 	for key, values := range c.Request.URL.Query() {
@@ -131,24 +136,24 @@ func (r *Router) List(c *gin.Context) {
 			domain = append(domain, []interface{}{key, "=", values[0]})
 		}
 	}
-	
+
 	// Search for records (permission already checked above)
-	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, domain, limit, offset, orderBy)
+	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table(), domain, limit, offset, orderBy)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	// Read records
-	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table, ids, nil)
+	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table(), ids, nil)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	c.JSON(200, gin.H{
-		"model": modelName,
-		"count": len(records),
+		"model":   modelName,
+		"count":   len(records),
 		"records": records,
 	})
 }
@@ -156,101 +161,80 @@ func (r *Router) List(c *gin.Context) {
 // Create creates a record
 func (r *Router) Create(c *gin.Context) {
 	modelName := c.Param("model")
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check create permission (defense in depth - also checked in operations.Create)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermCreate) {
 		return // Error response already sent
 	}
-	
+
 	// Parse request body
 	var values map[string]interface{}
 	if err := c.ShouldBindJSON(&values); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid JSON: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Invalid JSON: %w", err))
 		return
 	}
-	
+
 	// Validate password for user creation
 	if modelName == "res.users" {
 		password, exists := values["password"]
 		if !exists || password == "" {
-			c.JSON(400, gin.H{"error": "password is required for user creation"})
+			r.respondWithError(c, 400, fmt.Errorf("password is required for user creation"))
 			return
 		}
-		
+
 		// Hash the password before storing
 		passwordStr, ok := password.(string)
 		if !ok {
-			c.JSON(400, gin.H{"error": "password must be a string"})
+			r.respondWithError(c, 400, fmt.Errorf("password must be a string"))
 			return
 		}
-		
+
 		hashedPassword, err := auth.HashPassword(passwordStr)
 		if err != nil {
-			c.JSON(500, gin.H{"error": "failed to hash password: " + err.Error()})
+			r.respondWithError(c, 500, fmt.Errorf("failed to hash password: %w", err))
 			return
 		}
-		
+
 		values["password"] = hashedPassword
 	}
-	
+
 	// Validate record
 	if err := ValidateRecord(model, values); err != nil {
-		c.JSON(400, gin.H{"error": "Validation failed: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Validation failed: %w", err))
 		return
 	}
-	
-	// Handle many-to-many relationships (e.g., groups_ids)
-	// Extract groups_ids before validation and create
-	var groupsIDs interface{}
-	if groupsIDsVal, ok := values["groups_ids"]; ok {
-		groupsIDs = groupsIDsVal
-		delete(values, "groups_ids") // Remove from values to avoid ORM issues
-	}
-	
+
 	// Create record (permission already checked above)
-	id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table, values)
+	// Note: one2many and many2many fields are handled inside Create operation
+	id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), values)
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
-			// Extract constraint error message
-			errorMsg := err.Error()
-			// Try to extract field-specific error if possible
-			c.JSON(400, gin.H{
-				"error": errorMsg,
-				"constraint_error": true,
-			})
+			r.respondWithConstraintError(c, err)
 			return
 		}
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
-	// Handle many-to-many relationships (groups_ids for users)
-	if groupsIDs != nil && modelName == "res.users" {
-		if err := updateUserGroups(ctx, r.dbPool, id, groupsIDs); err != nil {
-			// Log error but don't fail the request
-			log.Error().Err(err).Msg("Failed to update user groups")
-		}
-	}
-	
+
 	// Read created record
-	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table, id, nil)
+	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table(), id, nil)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Record created but failed to read: " + err.Error()})
+		r.respondWithError(c, 500, fmt.Errorf("Record created but failed to read: %w", err))
 		return
 	}
-	
+
 	c.JSON(201, gin.H{
-		"model": modelName,
-		"id": id,
+		"model":  modelName,
+		"id":     id,
 		"record": record,
 	})
 }
@@ -259,37 +243,37 @@ func (r *Router) Create(c *gin.Context) {
 func (r *Router) Read(c *gin.Context) {
 	modelName := c.Param("model")
 	idStr := c.Param("id")
-	
+
 	// Parse ID
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid ID: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Invalid ID: %w", err))
 		return
 	}
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check read permission (defense in depth - also checked in operations.Read)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
 		return // Error response already sent
 	}
-	
+
 	// Read record (permission already checked above)
-	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table, id, nil)
+	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table(), id, nil)
 	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+		r.respondWithError(c, 404, err)
 		return
 	}
-	
+
 	c.JSON(200, gin.H{
-		"model": modelName,
-		"id": id,
+		"model":  modelName,
+		"id":     id,
 		"record": record,
 	})
 }
@@ -298,110 +282,106 @@ func (r *Router) Read(c *gin.Context) {
 func (r *Router) Update(c *gin.Context) {
 	modelName := c.Param("model")
 	idStr := c.Param("id")
-	
+
 	// Parse ID
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid ID: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Invalid ID: %w", err))
 		return
 	}
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": fmt.Sprintf("model %s not found: %v", modelName, err)})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check write permission (defense in depth - also checked in operations.Write)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermWrite) {
 		return // Error response already sent
 	}
-	
+
 	// Parse request body
 	var values map[string]interface{}
 	if err := c.ShouldBindJSON(&values); err != nil {
-		c.JSON(400, gin.H{"error": "Invalid JSON: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Invalid JSON: %w", err))
 		return
 	}
-	
+
 	// Remove readonly fields (id, created_at, updated_at)
 	delete(values, "id")
 	delete(values, "created_at")
 	delete(values, "updated_at")
-	
+
 	// Hash password if updating user password
+	// Handle groups_ids for res.users (many2many via res_groups_users_rel)
+	var groupsIDs interface{}
 	if modelName == "res.users" {
 		if password, exists := values["password"]; exists && password != "" {
 			passwordStr, ok := password.(string)
 			if !ok {
-				c.JSON(400, gin.H{"error": "password must be a string"})
+				r.respondWithError(c, 400, fmt.Errorf("password must be a string"))
 				return
 			}
-			
+
 			hashedPassword, err := auth.HashPassword(passwordStr)
 			if err != nil {
-				c.JSON(500, gin.H{"error": "failed to hash password: " + err.Error()})
+				r.respondWithError(c, 500, fmt.Errorf("failed to hash password: %w", err))
 				return
 			}
-			
+
 			values["password"] = hashedPassword
 		}
+		
+		// Extract groups_ids before it gets passed to Write (it's a many2many, not a table column)
+		if gids, exists := values["groups_ids"]; exists {
+			groupsIDs = gids
+			delete(values, "groups_ids")
+		}
 	}
-	
+
 	// Convert boolean fields: frontend may send 0/1 instead of true/false
 	values = convertBooleanFields(model, values)
-	
-	// Handle many-to-many relationships (e.g., groups_ids)
-	// Extract groups_ids before validation and update
-	var groupsIDs interface{}
-	if groupsIDsVal, ok := values["groups_ids"]; ok {
-		groupsIDs = groupsIDsVal
-		delete(values, "groups_ids") // Remove from values to avoid ORM issues
-	}
-	
+
 	// Validate record
 	if err := ValidateRecord(model, values); err != nil {
-		c.JSON(400, gin.H{"error": "Validation failed: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Validation failed: %w", err))
 		return
 	}
-	
+
 	// Update record (permission already checked above)
-	err = operations.WriteOne(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table, id, values)
+	// Note: one2many and many2many fields are handled inside Write operation
+	err = operations.WriteOne(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), id, values)
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
-			// Extract constraint error message
-			errorMsg := err.Error()
-			c.JSON(400, gin.H{
-				"error": errorMsg,
-				"constraint_error": true,
-			})
+			r.respondWithConstraintError(c, err)
 			return
 		}
-		c.JSON(500, gin.H{"error": fmt.Sprintf("Failed to update record: %v", err)})
+		r.respondWithError(c, 500, fmt.Errorf("Failed to update record: %w", err))
 		return
 	}
-	
-	// Handle many-to-many relationships (groups_ids for users)
-	if groupsIDs != nil && modelName == "res.users" {
+
+	// Handle groups_ids for res.users (many2many via res_groups_users_rel)
+	if modelName == "res.users" && groupsIDs != nil {
 		if err := updateUserGroups(ctx, r.dbPool, id, groupsIDs); err != nil {
-			// Log error but don't fail the request
-			log.Error().Err(err).Msg("Failed to update user groups")
+			r.respondWithError(c, 500, fmt.Errorf("Failed to update user groups: %w", err))
+			return
 		}
 	}
-	
+
 	// Read updated record
-	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table, id, nil)
+	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table(), id, nil)
 	if err != nil {
-		c.JSON(500, gin.H{"error": "Record updated but failed to read: " + err.Error()})
+		r.respondWithError(c, 500, fmt.Errorf("Record updated but failed to read: %w", err))
 		return
 	}
-	
+
 	c.JSON(200, gin.H{
-		"model": modelName,
-		"id": id,
+		"model":  modelName,
+		"id":     id,
 		"record": record,
 	})
 }
@@ -410,37 +390,37 @@ func (r *Router) Update(c *gin.Context) {
 func (r *Router) Delete(c *gin.Context) {
 	modelName := c.Param("model")
 	idStr := c.Param("id")
-	
+
 	// Parse ID
 	id, err := strconv.ParseInt(idStr, 10, 64)
 	if err != nil {
-		c.JSON(400, gin.H{"error": "Invalid ID: " + err.Error()})
+		r.respondWithError(c, 400, fmt.Errorf("Invalid ID: %w", err))
 		return
 	}
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check unlink permission (defense in depth - also checked in operations.Unlink)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermUnlink) {
 		return // Error response already sent
 	}
-	
+
 	// Delete record (permission already checked above)
-	err = operations.UnlinkOne(ctx, r.dbPool, modelName, model.Table, id)
+	err = operations.UnlinkOne(ctx, r.dbPool, modelName, model.Table(), id)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	c.JSON(200, gin.H{
-		"model": modelName,
-		"id": id,
+		"model":   modelName,
+		"id":      id,
 		"message": "Record deleted successfully",
 	})
 }
@@ -448,7 +428,7 @@ func (r *Router) Delete(c *gin.Context) {
 // SearchRead searches and reads records
 func (r *Router) SearchRead(c *gin.Context) {
 	modelName := c.Param("model")
-	
+
 	// Debug: Check if model exists
 	if !r.registry.Exists(modelName) {
 		// Try to find similar model names
@@ -456,28 +436,28 @@ func (r *Router) SearchRead(c *gin.Context) {
 		// Check if there's a URL encoding issue
 		decodedName := modelName
 		c.JSON(404, gin.H{
-			"error": fmt.Sprintf("model %s not found", modelName),
-			"requested_model": modelName,
-			"decoded_model": decodedName,
+			"error":            fmt.Sprintf("model %s not found", modelName),
+			"requested_model":  modelName,
+			"decoded_model":    decodedName,
 			"available_models": availableModels,
-			"registry_count": r.registry.Count(),
+			"registry_count":   r.registry.Count(),
 		})
 		return
 	}
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check read permission (defense in depth - also checked in operations.Read)
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
 		return // Error response already sent
 	}
-	
+
 	// Parse request body
 	var req struct {
 		Domain  dom.Domain `json:"domain"`
@@ -486,35 +466,35 @@ func (r *Router) SearchRead(c *gin.Context) {
 		Offset  int        `json:"offset"`
 		OrderBy string     `json:"order"`
 	}
-	
+
 	if err := c.ShouldBindJSON(&req); err != nil {
 		// If no body, use defaults
 		req.Domain = dom.Domain{}
 		req.Limit = 80
 		req.Offset = 0
 	}
-	
+
 	if req.Limit <= 0 {
 		req.Limit = 80
 	}
-	
+
 	// Search for records (permission already checked above)
-	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, req.Domain, req.Limit, req.Offset, req.OrderBy)
+	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table(), req.Domain, req.Limit, req.Offset, req.OrderBy)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	// Read records
-	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table, ids, req.Fields)
+	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table(), ids, req.Fields)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	c.JSON(200, gin.H{
-		"model": modelName,
-		"count": len(records),
+		"model":   modelName,
+		"count":   len(records),
 		"records": records,
 	})
 }
@@ -522,37 +502,38 @@ func (r *Router) SearchRead(c *gin.Context) {
 // Export exports records to CSV format
 func (r *Router) Export(c *gin.Context) {
 	modelName := c.Param("model")
-	
+
 	// Get model from registry
-	model, err := r.registry.Get(modelName)
-	if err != nil {
-		c.JSON(404, gin.H{"error": err.Error()})
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
-	
+
 	// Check read permission
 	ctx := c.Request.Context()
 	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
 		return // Error response already sent
 	}
-	
+
 	// Parse query parameters
 	domainStr := c.Query("domain")
 	fieldsStr := c.Query("fields")
 	orderBy := c.Query("order")
 	limitStr := c.Query("limit")
-	
+
 	// Parse domain
 	var domain dom.Domain
 	if domainStr != "" {
 		// Use ParseString to parse domain from JSON string
+		var err error
 		domain, err = dom.ParseString(domainStr)
 		if err != nil {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("invalid domain: %v", err)})
+			r.respondWithError(c, 400, fmt.Errorf("invalid domain: %w", err))
 			return
 		}
 	}
-	
+
 	// Parse fields
 	var fields []string
 	if fieldsStr != "" {
@@ -562,7 +543,7 @@ func (r *Router) Export(c *gin.Context) {
 			fields[i] = strings.TrimSpace(f)
 		}
 	}
-	
+
 	// Parse limit (default to 10000 for exports)
 	limit := 10000
 	if limitStr != "" {
@@ -570,33 +551,33 @@ func (r *Router) Export(c *gin.Context) {
 			limit = parsedLimit
 		}
 	}
-	
+
 	// Search for records
-	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table, domain, limit, 0, orderBy)
+	ids, err := operations.Search(ctx, r.dbPool, modelName, model.Table(), domain, limit, 0, orderBy)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	// Read records
-	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table, ids, fields)
+	records, err := operations.Read(ctx, r.dbPool, r.registry, modelName, model.Table(), ids, fields)
 	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
+		r.respondWithError(c, 500, err)
 		return
 	}
-	
+
 	if len(records) == 0 {
 		c.JSON(200, gin.H{"message": "No records to export"})
 		return
 	}
-	
+
 	// Generate CSV
 	csvData, err := r.generateCSV(records, fields)
 	if err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to generate CSV: %v", err)})
+		r.respondWithError(c, 500, fmt.Errorf("failed to generate CSV: %w", err))
 		return
 	}
-	
+
 	// Set headers for CSV download
 	filename := fmt.Sprintf("%s_export_%s.csv", modelName, time.Now().Format("20060102_150405"))
 	c.Header("Content-Type", "text/csv")
@@ -609,7 +590,7 @@ func (r *Router) generateCSV(records []map[string]interface{}, requestedFields [
 	if len(records) == 0 {
 		return []byte{}, nil
 	}
-	
+
 	// Determine fields to export
 	var fields []string
 	if len(requestedFields) > 0 {
@@ -620,16 +601,16 @@ func (r *Router) generateCSV(records []map[string]interface{}, requestedFields [
 			fields = append(fields, key)
 		}
 	}
-	
+
 	// Create CSV writer
 	var buf strings.Builder
 	writer := csv.NewWriter(&buf)
-	
+
 	// Write header
 	if err := writer.Write(fields); err != nil {
 		return nil, err
 	}
-	
+
 	// Write data rows
 	for _, record := range records {
 		row := make([]string, len(fields))
@@ -641,12 +622,12 @@ func (r *Router) generateCSV(records []map[string]interface{}, requestedFields [
 			return nil, err
 		}
 	}
-	
+
 	writer.Flush()
 	if err := writer.Error(); err != nil {
 		return nil, err
 	}
-	
+
 	return []byte(buf.String()), nil
 }
 
@@ -655,7 +636,7 @@ func (r *Router) formatCSVValue(value interface{}) string {
 	if value == nil {
 		return ""
 	}
-	
+
 	switch v := value.(type) {
 	case string:
 		// Escape quotes and wrap in quotes if contains comma, newline, or quote
@@ -701,25 +682,25 @@ func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model stri
 		// No security service - allow (development mode)
 		return true
 	}
-	
+
 	// Superuser bypass
 	if security.IsSuperuser(ctx) {
 		return true
 	}
-	
+
 	userID, hasUserID := security.GetUserID(ctx)
 	if !hasUserID || userID <= 0 {
-		c.JSON(403, gin.H{"error": "authentication required"})
+		r.respondWithError(c, 403, fmt.Errorf("authentication required"))
 		return false
 	}
-	
+
 	hasAccess, err := securityService.CheckAccess(ctx, model, permission, userID)
 	if err != nil {
 		log.Error().Err(err).Str("model", model).Str("permission", string(permission)).Int64("user_id", userID).Msg("Failed to check access")
-		c.JSON(500, gin.H{"error": "failed to check permissions"})
+		r.respondWithError(c, 500, fmt.Errorf("failed to check permissions"))
 		return false
 	}
-	
+
 	if !hasAccess {
 		// Log access denied via structured logger
 		log.Warn().
@@ -729,13 +710,11 @@ func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model stri
 			Str("ip", c.ClientIP()).
 			Str("user_agent", c.Request.UserAgent()).
 			Msg("Access denied")
-		
-		c.JSON(403, gin.H{
-			"error": fmt.Sprintf("access denied: no %s permission on model %s", permission, model),
-		})
+
+		r.respondWithError(c, 403, fmt.Errorf("access denied: no %s permission on model %s", permission, model))
 		return false
 	}
-	
+
 	return true
 }
 
@@ -743,7 +722,7 @@ func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model stri
 func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groupsIDs interface{}) error {
 	// Parse groups_ids - can be PostgreSQL array string format: {1,2,3} or array
 	var groupIDs []int64
-	
+
 	switch v := groupsIDs.(type) {
 	case string:
 		// Parse PostgreSQL array format: {1,2,3}
@@ -780,13 +759,13 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 		// No groups - just clear existing
 		groupIDs = []int64{}
 	}
-	
+
 	// Delete existing group assignments
 	_, err := dbPool.Exec(ctx, "DELETE FROM res_groups_users_rel WHERE uid = $1", userID)
 	if err != nil {
 		return fmt.Errorf("failed to delete existing group assignments: %w", err)
 	}
-	
+
 	// Insert new group assignments
 	if len(groupIDs) > 0 {
 		// Use a transaction or batch insert
@@ -802,7 +781,7 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 				log.Warn().Int64("group_id", groupID).Msg("Group does not exist, skipping")
 				continue
 			}
-			
+
 			// Insert assignment
 			_, err = dbPool.Exec(ctx, "INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2) ON CONFLICT DO NOTHING", userID, groupID)
 			if err != nil {
@@ -811,7 +790,19 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 			}
 		}
 	}
-	
+
 	return nil
 }
 
+// respondWithError sends a JSON error response and sets the HTTP status code.
+func (r *Router) respondWithError(c *gin.Context, httpStatus int, err error) {
+	c.JSON(httpStatus, gin.H{"error": err.Error()})
+}
+
+// respondWithConstraintError sends a JSON error response for constraint validation failures.
+func (r *Router) respondWithConstraintError(c *gin.Context, err error) {
+	c.JSON(400, gin.H{
+		"error":            err.Error(),
+		"constraint_error": true,
+	})
+}

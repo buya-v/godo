@@ -1,0 +1,23 @@
+package models
+
+import "godo/internal/orm/registry"
+
+func init() {
+	productUomFields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Unit of Measure", true, false, false, "", "", "", "", nil).SetTranslate(true),
+		"category_id": registry.NewField("category_id", "many2one", "UoM Category", false, false, false, "product.uom.categ", "", "", "", nil),
+		"factor":     registry.NewField("factor", "float", "Ratio", false, false, false, "", "", "", "", nil),
+		"uom_type":   registry.NewField("uom_type", "selection", "Type", false, false, false, "", "", "", "", nil),
+		"rounding":   registry.NewField("rounding", "float", "Rounding Precision", false, false, false, "", "", "", "", nil),
+		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"created_at": registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("product.uom", "product_uom", "Unit of Measure", "", productUomFields),
+	); err != nil {
+		panic(err)
+	}
+}
+

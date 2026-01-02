@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/odoo-core/platform/internal/orm/registry"
+	"godo/internal/orm/registry"
 )
 
 // convertBooleanFields converts integer 0/1 to boolean false/true for boolean fields
@@ -14,8 +14,8 @@ func convertBooleanFields(model *registry.Model, values map[string]interface{}) 
 	result := make(map[string]interface{})
 	
 	for fieldName, value := range values {
-		field, exists := model.Fields[fieldName]
-		if exists && field.Type == "boolean" {
+		field, exists := model.Fields()[fieldName]
+		if exists && field.Type() == "boolean" {
 			// Convert integer 0/1 to boolean
 			switch v := value.(type) {
 			case int:
@@ -48,19 +48,19 @@ func convertBooleanFields(model *registry.Model, values map[string]interface{}) 
 // ValidateRecord validates a record against model fields
 func ValidateRecord(model *registry.Model, values map[string]interface{}) error {
 	for fieldName, value := range values {
-		field, exists := model.Fields[fieldName]
+		field, exists := model.Fields()[fieldName]
 		if !exists {
 			// Allow unknown fields for now (flexibility)
 			continue
 		}
 
 		// Check required fields
-		if field.Required && (value == nil || value == "") {
+		if field.Required() && (value == nil || value == "") {
 			return fmt.Errorf("field %s is required", fieldName)
 		}
 
 		// Check readonly fields (should be handled at write time)
-		if field.Readonly {
+		if field.Readonly() {
 			// Skip validation for readonly fields
 			continue
 		}
@@ -79,8 +79,14 @@ func validateFieldType(field *registry.Field, value interface{}) error {
 	if value == nil {
 		return nil // Null values are handled by Required check
 	}
+	
+	// Empty strings should be treated as nil for type validation
+	// (required check is done separately)
+	if str, ok := value.(string); ok && str == "" {
+		return nil // Empty strings are handled by Required check
+	}
 
-	switch field.Type {
+	switch field.Type() {
 	case "integer":
 		switch v := value.(type) {
 		case int, int32, int64:
@@ -163,4 +169,3 @@ func validateFieldType(field *registry.Field, value interface{}) error {
 		return nil
 	}
 }
-

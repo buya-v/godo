@@ -52,6 +52,15 @@ coverage/
 *.tmp
 *.temp
 .cache/
+*.bak
+
+# Playwright reports
+frontend/playwright-report/
+frontend/test-results/
+
+# Root level scratch files
+/*.txt
+!/README*.txt
 
 # Database
 *.db

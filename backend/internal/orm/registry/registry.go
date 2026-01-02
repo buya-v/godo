@@ -13,26 +13,85 @@ type Registry struct {
 
 // Model represents a model definition
 type Model struct {
-	Name        string
-	Table       string
-	Fields      map[string]*Field
-	Description string
-	State       string
+	name        string
+	table       string
+	fields      map[string]*Field
+	description string
+	state       string
 }
 
 // Field represents a field definition
 type Field struct {
-	Name        string
-	Type        string
-	Description string
-	Required    bool
-	Readonly    bool
-	Store       bool
-	Relation    string
-	Index       string
-	Help        string
-	Compute     string   // Compute method name
-	Depends     []string // Dependencies for computed fields
+	name        string
+	typ         string
+	description string
+	required    bool
+	readonly    bool
+	store       bool
+	relation    string
+	index       string
+	help        string
+	compute     string
+	depends     []string
+	translate   bool
+}
+
+// NewModel creates a new Model instance.
+// This is the public constructor for creating model definitions.
+func NewModel(name, table, description, state string, fields map[string]*Field) *Model {
+	return &Model{
+		name:        name,
+		table:       table,
+		fields:      fields,
+		description: description,
+		state:       state,
+	}
+}
+
+// NewField creates a new Field instance.
+// This is the public constructor for creating field definitions.
+func NewField(name, typ, description string, required, readonly, store bool, relation, index, help, compute string, depends []string) *Field {
+	return &Field{
+		name:        name,
+		typ:         typ,
+		description: description,
+		required:    required,
+		readonly:    readonly,
+		store:       store,
+		relation:    relation,
+		index:       index,
+		help:        help,
+		compute:     compute,
+		depends:     depends,
+		translate:   false,
+	}
+}
+
+// Getter methods for Model
+func (m *Model) Name() string { return m.name }
+func (m *Model) Table() string { return m.table }
+func (m *Model) Fields() map[string]*Field { return m.fields }
+func (m *Model) Description() string { return m.description }
+func (m *Model) State() string { return m.state }
+
+// Getter methods for Field
+func (f *Field) Name() string { return f.name }
+func (f *Field) Type() string { return f.typ }
+func (f *Field) Description() string { return f.description }
+func (f *Field) Required() bool { return f.required }
+func (f *Field) Readonly() bool { return f.readonly }
+func (f *Field) Store() bool { return f.store }
+func (f *Field) Relation() string { return f.relation }
+func (f *Field) Index() string { return f.index }
+func (f *Field) Help() string { return f.help }
+func (f *Field) Compute() string { return f.compute }
+func (f *Field) Depends() []string { return f.depends }
+func (f *Field) Translate() bool { return f.translate }
+
+// SetTranslate sets the field as translatable
+func (f *Field) SetTranslate(translate bool) *Field {
+	f.translate = translate
+	return f
 }
 
 var globalRegistry *Registry
@@ -53,36 +112,32 @@ func (r *Registry) Register(model *Model) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if model.Name == "" {
+	if model.name == "" {
 		return fmt.Errorf("model name cannot be empty")
 	}
 
-	if _, exists := r.models[model.Name]; exists {
-		return fmt.Errorf("model %s already registered", model.Name)
+	if _, exists := r.models[model.name]; exists {
+		return fmt.Errorf("model %s already registered", model.name)
 	}
 
-	r.models[model.Name] = model
+	r.models[model.name] = model
 	return nil
 }
 
 // Get retrieves a model by name
-func (r *Registry) Get(name string) (*Model, error) {
+func (r *Registry) Get(name string) (*Model, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	model, exists := r.models[name]
-	if !exists {
-		return nil, fmt.Errorf("model %s not found", name)
-	}
-
-	return model, nil
+	return model, exists
 }
 
 // MustGet retrieves a model by name, panics if not found
 func (r *Registry) MustGet(name string) *Model {
-	model, err := r.Get(name)
-	if err != nil {
-		panic(err)
+	model, ok := r.Get(name)
+	if !ok {
+		panic(fmt.Errorf("model %s not found", name))
 	}
 	return model
 }

@@ -3,100 +3,65 @@ package modules
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+
+	"godo/internal/db"
+	"godo/internal/i18n"
+	"godo/internal/orm/registry"
 )
 
-// Loader loads module components
+// Loader is responsible for loading a module's non-Go assets, such as
+// view definitions (XML) and data files (CSV, XML), into the database.
+// Go components (models, controllers) are registered at application startup
+// using init() functions, not through this loader.
 type Loader struct {
-	discoverer *Discoverer
-	registry   interface{} // Model registry
+	discoverer        *Discoverer
+	registry          *registry.Registry
+	viewLoader        *ViewLoader
+	dataLoader        *DataLoader
+	translationLoader *i18n.Loader
 }
 
-// NewLoader creates a new module loader
-func NewLoader(discoverer *Discoverer, registry interface{}) *Loader {
+// NewLoader creates a new module loader.
+func NewLoader(discoverer *Discoverer, registry *registry.Registry, dbPool *db.Pool) *Loader {
 	return &Loader{
-		discoverer: discoverer,
-		registry:   registry,
+		discoverer:        discoverer,
+		registry:          registry,
+		viewLoader:        NewViewLoader(dbPool),
+		dataLoader:        NewDataLoader(dbPool, registry),
+		translationLoader: i18n.NewLoader(dbPool),
 	}
 }
 
-// LoadModule loads a module's components
-func (l *Loader) LoadModule(ctx context.Context, moduleName string) error {
+// LoadModuleAssets loads all of a module's non-Go assets (views, data, translations).
+func (l *Loader) LoadModuleAssets(ctx context.Context, moduleName string) error {
 	module, err := l.discoverer.GetModule(moduleName)
 	if err != nil {
 		return err
 	}
 
-	// Load models
-	if err := l.loadModels(ctx, module); err != nil {
-		return fmt.Errorf("failed to load models: %w", err)
-	}
-
-	// Load controllers
-	if err := l.loadControllers(ctx, module); err != nil {
-		return fmt.Errorf("failed to load controllers: %w", err)
-	}
-
-	// Load views
 	if err := l.loadViews(ctx, module); err != nil {
 		return fmt.Errorf("failed to load views: %w", err)
 	}
 
-	// Load data
 	if err := l.loadData(ctx, module); err != nil {
 		return fmt.Errorf("failed to load data: %w", err)
 	}
 
-	return nil
-}
+	if err := l.loadTranslations(ctx, module); err != nil {
+		return fmt.Errorf("failed to load translations: %w", err)
+	}
 
-func (l *Loader) loadModels(ctx context.Context, module *Module) error {
-	modelsPath := filepath.Join(module.Path, "models")
-	
-	// TODO: Implement model loading
-	// - Scan for .go files
-	// - Register models with registry
-	_ = modelsPath
-	_ = ctx
-	
-	return nil
-}
-
-func (l *Loader) loadControllers(ctx context.Context, module *Module) error {
-	controllersPath := filepath.Join(module.Path, "controllers")
-	
-	// TODO: Implement controller loading
-	// - Scan for .go files
-	// - Register routes
-	_ = controllersPath
-	_ = ctx
-	
 	return nil
 }
 
 func (l *Loader) loadViews(ctx context.Context, module *Module) error {
-	viewsPath := filepath.Join(module.Path, "views")
-	
-	// TODO: Implement view loading
-	// - Scan for .xml files
-	// - Parse and store views
-	_ = viewsPath
-	_ = ctx
-	
-	return nil
+	return l.viewLoader.LoadViews(ctx, module)
 }
 
 func (l *Loader) loadData(ctx context.Context, module *Module) error {
-	// Load data files specified in manifest
-	for _, dataFile := range module.Manifest.Data {
-		dataPath := filepath.Join(module.Path, dataFile)
-		
-		// TODO: Implement data loading
-		// - Parse XML/CSV files
-		// - Insert data into database
-		_ = dataPath
-	}
-	
-	return nil
+	return l.dataLoader.LoadData(ctx, module)
 }
 
+func (l *Loader) loadTranslations(ctx context.Context, module *Module) error {
+	return l.translationLoader.LoadModuleTranslations(ctx, module.Path, module.Name)
+}

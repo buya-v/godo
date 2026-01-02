@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/testutil"
 )
 
 // TestTransactionRollback tests transaction rollback

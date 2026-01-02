@@ -7,26 +7,30 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odoo-core/platform/internal/db"
-	dom "github.com/odoo-core/platform/internal/orm/domain"
+	"godo/internal/db"
+	dom "godo/internal/orm/domain"
+
+	"github.com/rs/zerolog/log"
 )
 
 // Service provides security checking functionality
 type Service struct {
-	dbPool        *db.Pool
-	accessChecker *AccessChecker
-	ruleChecker   *RuleChecker
-	groupCache    map[int64][]string // Cache user groups: userID -> groups
-	groupCacheMu  sync.RWMutex       // Mutex for group cache
+	dbPool             *db.Pool
+	accessChecker      *AccessChecker
+	fieldAccessChecker *FieldAccessChecker
+	ruleChecker        *RuleChecker
+	groupCache         map[int64][]string // Cache user groups: userID -> groups
+	groupCacheMu       sync.RWMutex       // Mutex for group cache
 }
 
 // NewService creates a new security service
 func NewService(dbPool *db.Pool) *Service {
 	return &Service{
-		dbPool:        dbPool,
-		accessChecker: NewAccessChecker(),
-		ruleChecker:   NewRuleChecker(),
-		groupCache:    make(map[int64][]string),
+		dbPool:             dbPool,
+		accessChecker:      NewAccessChecker(),
+		fieldAccessChecker: NewFieldAccessChecker(),
+		ruleChecker:        NewRuleChecker(),
+		groupCache:         make(map[int64][]string),
 	}
 }
 
@@ -47,7 +51,7 @@ func (s *Service) LoadAccessRights(ctx context.Context) error {
 		LEFT JOIN res_groups rg ON ima.group_id = rg.id
 		WHERE ima.active = true
 	`
-	
+
 	rows, err := s.dbPool.Query(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to load access rights: %w", err)
@@ -58,7 +62,7 @@ func (s *Service) LoadAccessRights(ctx context.Context) error {
 		var right AccessRight
 		var modelName string
 		var groupName string
-		
+
 		err := rows.Scan(
 			&right.ID,
 			&modelName,
@@ -70,12 +74,67 @@ func (s *Service) LoadAccessRights(ctx context.Context) error {
 			&right.Active,
 		)
 		if err != nil {
+			log.Error().Err(err).Msg("Failed to scan access right row")
 			continue
 		}
-		
+
 		right.Model = modelName
 		right.Group = groupName
 		s.accessChecker.AddRight(&right)
+	}
+
+	return rows.Err()
+}
+
+// LoadFieldAccessRights loads field-level access rights from database
+func (s *Service) LoadFieldAccessRights(ctx context.Context) error {
+	query := `
+		SELECT 
+			imfa.id,
+			im.model,
+			imfa.field_name,
+			COALESCE(rg.name, '') as group_name,
+			imfa.perm_read,
+			imfa.perm_write,
+			imfa.perm_create,
+			imfa.active
+		FROM ir_model_fields_access imfa
+		JOIN ir_model im ON imfa.model_id = im.id
+		LEFT JOIN res_groups rg ON imfa.group_id = rg.id
+		WHERE imfa.active = true
+	`
+
+	rows, err := s.dbPool.Query(ctx, query)
+	if err != nil {
+		return fmt.Errorf("failed to load field access rights: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var right FieldAccessRight
+		var modelName string
+		var fieldName string
+		var groupName string
+
+		err := rows.Scan(
+			&right.ID,
+			&modelName,
+			&fieldName,
+			&groupName,
+			&right.Read,
+			&right.Write,
+			&right.Create,
+			&right.Active,
+		)
+		if err != nil {
+			log.Error().Err(err).Msg("Failed to scan field access right row")
+			continue
+		}
+
+		right.Model = modelName
+		right.FieldName = fieldName
+		right.Group = groupName
+		s.fieldAccessChecker.AddRight(&right)
 	}
 
 	return rows.Err()
@@ -95,7 +154,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		FROM ir_rule
 		WHERE active = true
 	`
-	
+
 	rows, err := s.dbPool.Query(ctx, query)
 	if err != nil {
 		return fmt.Errorf("failed to load record rules: %w", err)
@@ -104,13 +163,13 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 
 	// Collect all rules and IDs for batch queries
 	type ruleData struct {
-		rule       RecordRule
-		modelID    int64
-		domainStr  sql.NullString
-		groupsIDs  sql.NullString
-		groupIDs   []int64 // Parsed group IDs
+		rule      RecordRule
+		modelID   int64
+		domainStr sql.NullString
+		groupsIDs sql.NullString
+		groupIDs  []int64 // Parsed group IDs
 	}
-	
+
 	var rulesData []ruleData
 	var modelIDs []int64
 	allGroupIDs := make(map[int64]bool) // Use map to deduplicate
@@ -119,7 +178,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		var rd ruleData
 		var domainStr sql.NullString
 		var groupsIDsStr sql.NullString
-		
+
 		err := rows.Scan(
 			&rd.rule.ID,
 			&rd.rule.Name,
@@ -130,13 +189,14 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			&rd.rule.Global,
 		)
 		if err != nil {
+			log.Error().Err(err).Msg("Failed to scan record rule row")
 			continue
 		}
-		
+
 		rd.domainStr = domainStr
 		rd.groupsIDs = groupsIDsStr
 		modelIDs = append(modelIDs, rd.modelID)
-		
+
 		// Parse group IDs from PostgreSQL array string
 		if groupsIDsStr.Valid && groupsIDsStr.String != "" {
 			idsStr := groupsIDsStr.String
@@ -157,10 +217,10 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 				}
 			}
 		}
-		
+
 		rulesData = append(rulesData, rd)
 	}
-	
+
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -194,7 +254,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		for gid := range allGroupIDs {
 			groupIDsList = append(groupIDsList, gid)
 		}
-		
+
 		groupQuery := `
 			SELECT id, name
 			FROM res_groups
@@ -221,23 +281,25 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		} else {
 			continue // Skip rule if model not found
 		}
-		
+
 		// Parse domain
 		if rd.domainStr.Valid && rd.domainStr.String != "" {
 			parsedDomain, err := dom.ParseString(rd.domainStr.String)
 			if err != nil {
-				return fmt.Errorf("failed to parse domain for rule %s (ID: %d): %w", rd.rule.Name, rd.rule.ID, err)
+				log.Error().Err(err).Str("rule_name", rd.rule.Name).Int64("rule_id", rd.rule.ID).Msg("Failed to parse domain for rule")
+				continue
 			}
-			
+
 			if err := dom.Validate(parsedDomain); err != nil {
-				return fmt.Errorf("invalid domain syntax for rule %s (ID: %d): %w", rd.rule.Name, rd.rule.ID, err)
+				log.Error().Err(err).Str("rule_name", rd.rule.Name).Int64("rule_id", rd.rule.ID).Msg("Invalid domain syntax for rule")
+				continue
 			}
-			
+
 			rd.rule.Domain = parsedDomain
 		} else {
 			rd.rule.Domain = dom.Domain{}
 		}
-		
+
 		// Set group names from batch map
 		groupNames := make([]string, 0, len(rd.groupIDs))
 		for _, gid := range rd.groupIDs {
@@ -246,7 +308,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			}
 		}
 		rd.rule.Groups = groupNames
-		
+
 		s.ruleChecker.AddRule(&rd.rule)
 	}
 
@@ -271,7 +333,7 @@ func (s *Service) GetUserGroups(ctx context.Context, userID int64) ([]string, er
 		WHERE rgu.uid = $1
 		ORDER BY rg.name
 	`
-	
+
 	rows, err := s.dbPool.Query(ctx, query, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user groups: %w", err)
@@ -315,81 +377,122 @@ func (s *Service) ClearGroupsCache() {
 
 // CheckAccess checks if a user has permission on a model
 func (s *Service) CheckAccess(ctx context.Context, model string, permission Permission, userID int64) (bool, error) {
+	// Superuser bypass (from context)
+	if IsSuperuser(ctx) {
+		return true, nil
+	}
+
 	// Invalid user ID - deny access
 	if userID <= 0 {
 		return false, nil
 	}
-	
-	// Check if user is superuser (from database)
-	isSuperuser, err := s.IsUserSuperuser(ctx, userID)
-	if err != nil {
-		// On error, deny access (fail secure)
-		return false, err
-	}
-	if isSuperuser {
-		return true, nil
-	}
-	
+
 	groups, err := s.GetUserGroups(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	
+
 	return s.accessChecker.Check(ctx, model, permission, userID, groups)
 }
 
 // ApplyRecordRules applies record rules to a domain
 func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain dom.Domain, userID int64) (dom.Domain, error) {
+	// Superuser bypass (from context)
+	if IsSuperuser(ctx) {
+		return baseDomain, nil
+	}
+
 	// Invalid user ID - return base domain (no filtering)
 	if userID <= 0 {
 		return baseDomain, nil
 	}
-	
-	// Check if user is superuser (from database)
-	isSuperuser, err := s.IsUserSuperuser(ctx, userID)
-	if err != nil {
-		// On error, return base domain (fail secure - no filtering)
-		return baseDomain, err
-	}
-	if isSuperuser {
-		return baseDomain, nil
-	}
-	
+
 	groups, err := s.GetUserGroups(ctx, userID)
 	if err != nil {
 		return baseDomain, err
 	}
-	
+
 	return s.ruleChecker.ApplyRules(ctx, model, baseDomain, userID, groups)
 }
 
-// IsUserSuperuser checks if a user is a superuser from the database
-func (s *Service) IsUserSuperuser(ctx context.Context, userID int64) (bool, error) {
-	var isSuperuser bool
-	err := s.dbPool.QueryRow(ctx, `
-		SELECT COALESCE(is_superuser, false) FROM res_users WHERE id = $1
-	`, userID).Scan(&isSuperuser)
-	
-	if err != nil {
-		return false, fmt.Errorf("failed to check superuser status: %w", err)
+// CheckFieldAccess checks if a user has permission on a specific field
+func (s *Service) CheckFieldAccess(ctx context.Context, model string, fieldName string, permission Permission, userID int64) (bool, error) {
+	// Superuser bypass (from context)
+	if IsSuperuser(ctx) {
+		return true, nil
 	}
-	
-	return isSuperuser, nil
+
+	// Invalid user ID - deny access
+	if userID <= 0 {
+		return false, nil
+	}
+
+	groups, err := s.GetUserGroups(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+
+	return s.fieldAccessChecker.Check(ctx, model, fieldName, permission, userID, groups)
+}
+
+// GetAccessibleFields returns a list of fields that the user can access with the given permission
+func (s *Service) GetAccessibleFields(ctx context.Context, model string, permission Permission, userID int64, allFields []string) ([]string, error) {
+	// Superuser bypass (from context)
+	if IsSuperuser(ctx) {
+		return allFields, nil
+	}
+
+	// Invalid user ID - return empty list
+	if userID <= 0 {
+		return []string{}, nil
+	}
+
+	groups, err := s.GetUserGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.fieldAccessChecker.GetAccessibleFields(ctx, model, permission, userID, groups, allFields)
 }
 
 // Reload reloads all security data from database
 func (s *Service) Reload(ctx context.Context) error {
 	s.accessChecker = NewAccessChecker()
+	s.fieldAccessChecker = NewFieldAccessChecker()
 	s.ruleChecker = NewRuleChecker()
-	
+
 	// Clear caches on reload
 	s.ClearGroupsCache()
-	
+
 	if err := s.LoadAccessRights(ctx); err != nil {
 		return err
 	}
-	
+
+	if err := s.LoadFieldAccessRights(ctx); err != nil {
+		return err
+	}
+
 	return s.LoadRecordRules(ctx)
+}
+
+// IsUserSuperuser checks if a user is a superuser by querying the database
+func (s *Service) IsUserSuperuser(ctx context.Context, userID int64) (bool, error) {
+	if userID <= 0 {
+		return false, nil
+	}
+
+	var isSuperuser bool
+	err := s.dbPool.QueryRow(ctx, `
+		SELECT COALESCE(is_superuser, false)
+		FROM res_users
+		WHERE id = $1 AND active = true
+	`, userID).Scan(&isSuperuser)
+
+	if err != nil {
+		return false, fmt.Errorf("failed to check superuser status: %w", err)
+	}
+
+	return isSuperuser, nil
 }
 
 // GetAuditLogger returns the audit logger (if available)
@@ -398,4 +501,3 @@ func (s *Service) GetAuditLogger() *AuditLogger {
 	// For now, return nil - audit logger should be initialized separately
 	return nil
 }
-

@@ -2,17 +2,22 @@ package operations
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/odoo-core/platform/internal/orm/constraint"
-	"github.com/odoo-core/platform/internal/testutil"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
+	"godo/internal/orm/registry"
+	"godo/internal/testutil"
 )
 
 func TestCreate(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 
 	// Test creating a user
 	values := map[string]interface{}{
@@ -23,7 +28,7 @@ func TestCreate(t *testing.T) {
 		"active":   true,
 	}
 
-	id, err := Create(ctx, pool, nil, nil, nil, "res.users", "res_users", values)
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values) // Pass reg
 	if err != nil {
 		t.Fatalf("Failed to create user: %v", err)
 	}
@@ -53,13 +58,15 @@ func TestCreateWithTimestamps(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 
 	values := map[string]interface{}{
 		"name":  "Test User",
 		"login": "testuser2",
 	}
 
-	id, err := Create(ctx, pool, nil, nil, nil, "res.users", "res_users", values)
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values) // Pass reg
 	if err != nil {
 		t.Fatalf("Failed to create user: %v", err)
 	}
@@ -80,18 +87,81 @@ func TestCreateWithTimestamps(t *testing.T) {
 	}
 }
 
+func TestCreateMissingRequiredField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Missing required login field
+	values := map[string]interface{}{
+		"name":     "No Login",
+		"password": "secret",
+	}
+
+	_, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err == nil {
+		t.Fatalf("expected error for missing required login, got none")
+	}
+}
+
+func TestCreateWithComputedFieldDependency(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Add computed field display_name with depends on name/email
+	fields := reg.MustGet("res.users").Fields()
+	fields["display_name"] = registry.NewField("display_name", "char", "Display Name", false, false, false, "", "", "", "compute_display_name", []string{"name", "email"})
+
+	computed.GetMethodRegistry().Register("res.users", "display_name", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		name, _ := record["name"].(string)
+		email, _ := record["email"].(string)
+		if email != "" {
+			return name + " <" + email + ">", nil
+		}
+		return name, nil
+	})
+
+	values := map[string]interface{}{
+		"name":     "CF User",
+		"login":    "cf_user",
+		"email":    "cf@test.com",
+		"password": "password",
+	}
+
+	id, err := Create(ctx, pool, reg, computed.NewRecomputeManager(pool), constraint.NewValidator(pool), "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Failed to create with computed field: %v", err)
+	}
+
+	var displayName string
+	if err := pool.QueryRow(ctx, "SELECT display_name FROM res_users WHERE id = $1", id).Scan(&displayName); err != nil {
+		t.Fatalf("Failed to read display_name: %v", err)
+	}
+
+	if displayName != "CF User <cf@test.com>" {
+		t.Fatalf("Expected display_name to be computed, got %q", displayName)
+	}
+}
+
 func TestCreateWithConstraints(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 
 	validator := constraint.NewValidator(pool)
 
 	// Add unique constraint on login
 	validator.AddConstraint("res.users", &constraint.Constraint{
-		Name:   "unique_login",
-		Type:   constraint.TypeUnique,
-		Fields: []string{"login"},
+		Name:    "unique_login",
+		Type:    constraint.TypeUnique,
+		Fields:  []string{"login"},
 		Message: "Login must be unique",
 	})
 
@@ -101,7 +171,7 @@ func TestCreateWithConstraints(t *testing.T) {
 		"login": "uniqueuser",
 	}
 
-	id1, err := Create(ctx, pool, nil, nil, validator, "res.users", "res_users", values1)
+	id1, err := Create(ctx, pool, reg, nil, validator, "res.users", "res_users", values1) // Pass reg
 	if err != nil {
 		t.Fatalf("Failed to create first user: %v", err)
 	}
@@ -116,9 +186,12 @@ func TestCreateWithConstraints(t *testing.T) {
 		"login": "uniqueuser", // Duplicate login
 	}
 
-	_, err = Create(ctx, pool, nil, nil, validator, "res.users", "res_users", values2)
+	_, err = Create(ctx, pool, reg, nil, validator, "res.users", "res_users", values2) // Pass reg
 	if err == nil {
 		t.Error("Expected error for duplicate login, got nil")
+	}
+	if err != nil && !strings.Contains(err.Error(), "unique_login") {
+		t.Errorf("Expected unique_login constraint error, got: %v", err)
 	}
 }
 
@@ -126,6 +199,8 @@ func TestCreateBatch(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
 
 	records := []map[string]interface{}{
 		{
@@ -142,7 +217,7 @@ func TestCreateBatch(t *testing.T) {
 		},
 	}
 
-	ids, err := CreateBatch(ctx, pool, nil, nil, nil, "res.users", "res_users", records)
+	ids, err := CreateBatch(ctx, pool, reg, nil, nil, "res.users", "res_users", records) // Pass reg
 	if err != nil {
 		t.Fatalf("Failed to create batch: %v", err)
 	}
@@ -159,3 +234,21 @@ func TestCreateBatch(t *testing.T) {
 	}
 }
 
+func TestCreateRequiredField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg) // Register models correctly
+
+	// Attempt to create user without 'name' (a required field)
+	values := map[string]interface{}{
+		"login": "nousername",
+	}
+
+	_, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values) // Pass reg
+	if err == nil {
+		t.Error("Expected error for missing required field, got nil")
+	}
+	// TODO: Enhance validation error checking to assert specific error message
+}

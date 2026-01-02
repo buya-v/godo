@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/odoo-core/platform/internal/db"
+	"godo/internal/db"
 )
 
 // DebugSecurityState prints current security state for debugging

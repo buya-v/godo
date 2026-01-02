@@ -1,0 +1,207 @@
+package modules
+
+import (
+	"context"
+
+	"godo/internal/db"
+)
+
+// StateManager handles module state management in the database
+type StateManager struct {
+	dbPool *db.Pool
+}
+
+// NewStateManager creates a new state manager
+func NewStateManager(dbPool *db.Pool) *StateManager {
+	return &StateManager{
+		dbPool: dbPool,
+	}
+}
+
+// ModuleState represents a module's installation state
+type ModuleState string
+
+const (
+	StateUninstalled ModuleState = "uninstalled"
+	StateInstalled   ModuleState = "installed"
+	StateToUpgrade   ModuleState = "to_upgrade"
+	StateToRemove    ModuleState = "to_remove"
+)
+
+// GetState retrieves a module's state from the database
+func (sm *StateManager) GetState(ctx context.Context, moduleName string) (ModuleState, error) {
+	// Ensure ir_module_module table exists
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return StateUninstalled, err
+	}
+
+	var state string
+	err := sm.dbPool.QueryRow(ctx, `
+		SELECT state 
+		FROM ir_module_module 
+		WHERE name = $1
+	`, moduleName).Scan(&state)
+
+	if err != nil {
+		// Module not in database, assume uninstalled
+		return StateUninstalled, nil
+	}
+
+	return ModuleState(state), nil
+}
+
+// SetState sets a module's state in the database
+func (sm *StateManager) SetState(ctx context.Context, moduleName string, state ModuleState, version string) error {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return err
+	}
+
+	_, err := sm.dbPool.Exec(ctx, `
+		INSERT INTO ir_module_module (name, state, installed_version, latest_version)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (name) 
+		DO UPDATE SET 
+			state = EXCLUDED.state,
+			installed_version = CASE WHEN EXCLUDED.state = 'installed' THEN EXCLUDED.installed_version ELSE ir_module_module.installed_version END,
+			latest_version = EXCLUDED.latest_version,
+			updated_at = CURRENT_TIMESTAMP
+	`, moduleName, string(state), version, version)
+
+	return err
+}
+
+// ListInstalledModules returns a list of installed module names
+func (sm *StateManager) ListInstalledModules(ctx context.Context) ([]string, error) {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return nil, err
+	}
+
+	rows, err := sm.dbPool.Query(ctx, `
+		SELECT name 
+		FROM ir_module_module 
+		WHERE state = 'installed'
+		ORDER BY name
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var modules []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		modules = append(modules, name)
+	}
+
+	return modules, rows.Err()
+}
+
+// RegisterModule registers a module in the database (if not already registered)
+func (sm *StateManager) RegisterModule(ctx context.Context, module *Module) error {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return err
+	}
+
+	_, err := sm.dbPool.Exec(ctx, `
+		INSERT INTO ir_module_module (name, shortdesc, description, author, website, version, latest_version, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
+		ON CONFLICT (name) DO NOTHING
+	`,
+		module.Name,
+		module.Manifest.Name,
+		module.Manifest.Description,
+		module.Manifest.Author,
+		module.Manifest.Website,
+		module.Manifest.Version,
+		StateUninstalled,
+	)
+
+	return err
+}
+
+// ensureTableExists ensures the ir_module_module table exists with all required columns
+func (sm *StateManager) ensureTableExists(ctx context.Context) error {
+	// Create table if it doesn't exist
+	createTableSQL := `
+		CREATE TABLE IF NOT EXISTS ir_module_module (
+			id SERIAL PRIMARY KEY,
+			name VARCHAR(255) NOT NULL UNIQUE,
+			shortdesc VARCHAR(255),
+			description TEXT,
+			author VARCHAR(255),
+			website VARCHAR(255),
+			version VARCHAR(50),
+			installed_version VARCHAR(50),
+			latest_version VARCHAR(50),
+			state VARCHAR(50) DEFAULT 'uninstalled',
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE INDEX IF NOT EXISTS idx_ir_module_module_name ON ir_module_module(name);
+		CREATE INDEX IF NOT EXISTS idx_ir_module_module_state ON ir_module_module(state);
+	`
+
+	if _, err := sm.dbPool.Exec(ctx, createTableSQL); err != nil {
+		return err
+	}
+
+	// Add missing columns if they don't exist (for existing tables)
+	alterTableSQL := `
+		DO $$ 
+		BEGIN
+			-- Add shortdesc if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'shortdesc') THEN
+				ALTER TABLE ir_module_module ADD COLUMN shortdesc VARCHAR(255);
+			END IF;
+			
+			-- Add description if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'description') THEN
+				ALTER TABLE ir_module_module ADD COLUMN description TEXT;
+			END IF;
+			
+			-- Add author if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'author') THEN
+				ALTER TABLE ir_module_module ADD COLUMN author VARCHAR(255);
+			END IF;
+			
+			-- Add website if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'website') THEN
+				ALTER TABLE ir_module_module ADD COLUMN website VARCHAR(255);
+			END IF;
+			
+			-- Add installed_version if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'installed_version') THEN
+				ALTER TABLE ir_module_module ADD COLUMN installed_version VARCHAR(50);
+			END IF;
+			
+			-- Add latest_version if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'latest_version') THEN
+				ALTER TABLE ir_module_module ADD COLUMN latest_version VARCHAR(50);
+			END IF;
+			
+			-- Add created_at if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'created_at') THEN
+				ALTER TABLE ir_module_module ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+			END IF;
+			
+			-- Add updated_at if it doesn't exist
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'ir_module_module' AND column_name = 'updated_at') THEN
+				ALTER TABLE ir_module_module ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+			END IF;
+		END $$;
+	`
+
+	_, err := sm.dbPool.Exec(ctx, alterTableSQL)
+	return err
+}
