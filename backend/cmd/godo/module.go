@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -39,7 +38,7 @@ func handleModule(dbPool *db.Pool, args []string) {
 
 	reg := registry.GetRegistry()
 	moduleLoader := modules.NewLoader(discoverer, reg, dbPool)
-	moduleInstaller := modules.NewInstaller(discoverer, moduleLoader, dbPool)
+	moduleInstaller := modules.NewInstaller(discoverer, moduleLoader, dbPool, reg)
 	stateManager := modules.NewStateManager(dbPool)
 
 	switch command {

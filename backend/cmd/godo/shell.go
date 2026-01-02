@@ -8,12 +8,12 @@ import (
 	"strings"
 
 	"godo/internal/db"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/constraint"
 	dom "godo/internal/orm/domain"
 	"godo/internal/orm/operations"
 	"godo/internal/orm/registry"
 	"godo/internal/security"
-
-	"github.com/rs/zerolog/log"
 )
 
 func handleShell(dbPool *db.Pool) {
@@ -220,13 +220,17 @@ func handleShellCreate(ctx context.Context, dbPool *db.Pool, reg *registry.Regis
 		}
 	}
 
-	ids, err := operations.Create(ctx, dbPool, reg, model, modelDef.Table(), values)
+	// Create recompute manager and constraint validator for shell operations
+	recomputeMgr := computed.NewRecomputeManager(dbPool)
+	constraintValidator := constraint.NewValidator(dbPool)
+
+	id, err := operations.Create(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, modelDef.Table(), values)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
 	}
 
-	fmt.Printf("✓ Record created with ID: %d\n", ids[0])
+	fmt.Printf("✓ Record created with ID: %d\n", id)
 }
 
 func handleShellWrite(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, args []string) {
@@ -289,7 +293,11 @@ func handleShellWrite(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 	}
 
-	err := operations.Write(ctx, dbPool, reg, model, modelDef.Table(), []int64{id}, values)
+	// Create recompute manager and constraint validator for shell operations
+	recomputeMgr := computed.NewRecomputeManager(dbPool)
+	constraintValidator := constraint.NewValidator(dbPool)
+
+	err := operations.Write(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, modelDef.Table(), []int64{id}, values)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
@@ -321,7 +329,7 @@ func handleShellUnlink(ctx context.Context, dbPool *db.Pool, reg *registry.Regis
 		ids = append(ids, id)
 	}
 
-	err := operations.Unlink(ctx, dbPool, reg, model, modelDef.Table(), ids)
+	err := operations.Unlink(ctx, dbPool, model, modelDef.Table(), ids)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return

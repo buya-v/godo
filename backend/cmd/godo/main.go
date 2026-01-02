@@ -2,17 +2,12 @@ package main
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"godo/internal/config"
 	"godo/internal/db"
 	"godo/internal/logger"
-	"godo/internal/modules"
-	"godo/internal/orm/registry"
 
 	"github.com/rs/zerolog/log"
 )
@@ -42,11 +37,12 @@ func main() {
 	// Initialize database connection for commands that need it
 	var dbPool *db.Pool
 	needsDB := map[string]bool{
-		"migrate":    true,
-		"module":     true,
-		"db":         true,
-		"user":       true,
-		"shell":      true,
+		"migrate":  true,
+		"module":   true,
+		"db":       true,
+		"user":     true,
+		"shell":    true,
+		"scaffold": false, // scaffold doesn't need DB
 	}
 
 	if needsDB[command] {
@@ -82,6 +78,8 @@ func main() {
 		handleUser(dbPool, os.Args[2:])
 	case "shell":
 		handleShell(dbPool)
+	case "scaffold":
+		handleScaffold(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", command)
 		printUsage()
@@ -99,6 +97,7 @@ Commands:
   version              Show version information
   migrate              Run database migrations
   module               Manage modules (install, uninstall, list)
+  scaffold             Create a new module from template
   db                   Database operations (reset)
   user                 User management (create)
   shell                Interactive shell
@@ -108,6 +107,7 @@ Examples:
   godo migrate up
   godo module install base
   godo module list
+  godo scaffold crm --display-name "CRM" --author "My Company"
   godo db reset
   godo user create --login admin --name "Admin User" --password secret
   godo shell

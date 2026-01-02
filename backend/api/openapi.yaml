@@ -1,0 +1,1069 @@
+openapi: 3.1.0
+info:
+  title: godo API
+  description: |
+    godo is a modern ERP platform API providing model-based CRUD operations,
+    authentication, internationalization, and module management.
+
+    ## Authentication
+    The API uses JWT (JSON Web Token) for authentication. To authenticate:
+    1. Call `POST /auth/login` with your credentials
+    2. Include the returned token in the `Authorization` header as `Bearer <token>`
+
+    ## Models
+    godo uses a dynamic model system. Common models include:
+    - `res.users` - User accounts
+    - `res.groups` - User groups/roles
+    - `res.partner` - Contacts/Partners
+    - `res.company` - Companies (multi-tenancy)
+    - `ir.model.access` - Model access rights
+    - `ir.rule` - Record rules
+    - `product.product` - Products (if product module installed)
+
+    ## Domain Expressions
+    Many endpoints accept a `domain` parameter for filtering records.
+    Domain format: `[["field", "operator", "value"], ...]`
+
+    Operators: `=`, `!=`, `>`, `>=`, `<`, `<=`, `like`, `ilike`, `in`, `not in`, `child_of`, `parent_of`
+
+    Example: `[["active", "=", true], ["name", "ilike", "test"]]`
+  version: 1.0.0
+  contact:
+    name: godo
+    url: https://github.com/godo
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+  - url: http://localhost:8081
+    description: Docker development server
+
+tags:
+  - name: Health
+    description: Health check endpoints
+  - name: Authentication
+    description: User authentication
+  - name: Models
+    description: Generic model CRUD operations
+  - name: Menus
+    description: Menu management
+  - name: Actions
+    description: Action execution
+  - name: Modules
+    description: Module management
+  - name: i18n
+    description: Internationalization
+
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Returns the health status of the API
+      operationId: healthCheck
+      responses:
+        '200':
+          description: API is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  timestamp:
+                    type: integer
+                    format: int64
+                    example: 1704153600
+
+  /api/v1:
+    get:
+      tags:
+        - Health
+      summary: API information
+      description: Returns API version and available endpoints
+      operationId: apiInfo
+      responses:
+        '200':
+          description: API information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIInfo'
+
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: User login
+      description: Authenticate a user and return a JWT token
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: Too many requests (rate limited)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /auth/logout:
+    post:
+      tags:
+        - Authentication
+      summary: User logout
+      description: Log out the current user (client-side token deletion)
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Logout successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Logged out successfully
+
+  /api/v1/{model}:
+    get:
+      tags:
+        - Models
+      summary: List records
+      description: List records of a model with optional filtering, pagination, and sorting
+      operationId: listRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: limit
+          in: query
+          description: Maximum number of records to return
+          schema:
+            type: integer
+            default: 80
+            minimum: 1
+            maximum: 1000
+        - name: offset
+          in: query
+          description: Number of records to skip
+          schema:
+            type: integer
+            default: 0
+            minimum: 0
+        - name: order
+          in: query
+          description: Order by field (e.g., "name asc", "id desc")
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordList'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    post:
+      tags:
+        - Models
+      summary: Create record
+      description: Create a new record of the specified model
+      operationId: createRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordValues'
+      responses:
+        '201':
+          description: Record created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/{model}/{id}:
+    get:
+      tags:
+        - Models
+      summary: Read record
+      description: Read a single record by ID
+      operationId: readRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Record data
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordResponse'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Record or model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    put:
+      tags:
+        - Models
+      summary: Update record
+      description: Update an existing record
+      operationId: updateRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordValues'
+      responses:
+        '200':
+          description: Record updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordResponse'
+        '400':
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Record or model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+    delete:
+      tags:
+        - Models
+      summary: Delete record
+      description: Delete a record by ID
+      operationId: deleteRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Record deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model:
+                    type: string
+                  id:
+                    type: integer
+                  message:
+                    type: string
+                    example: Record deleted successfully
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Record or model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/{model}/search_read:
+    post:
+      tags:
+        - Models
+      summary: Search and read records
+      description: Search for records matching a domain and return their data
+      operationId: searchRead
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchReadRequest'
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordList'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/{model}/export:
+    get:
+      tags:
+        - Models
+      summary: Export records to CSV
+      description: Export records matching optional filters to CSV format
+      operationId: exportRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: domain
+          in: query
+          description: Domain expression as JSON string
+          schema:
+            type: string
+            example: '[["active", "=", true]]'
+        - name: fields
+          in: query
+          description: Comma-separated list of fields to export
+          schema:
+            type: string
+            example: id,name,email
+        - name: order
+          in: query
+          description: Order by field
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum records to export
+          schema:
+            type: integer
+            default: 10000
+      responses:
+        '200':
+          description: CSV file
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/{model}/call_kw/{method}:
+    post:
+      tags:
+        - Models
+      summary: Call model method
+      description: Call a custom method on a model (not yet implemented)
+      operationId: callMethod
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: method
+          in: path
+          required: true
+          description: Method name to call
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                args:
+                  type: array
+                  items: {}
+                kwargs:
+                  type: object
+      responses:
+        '200':
+          description: Method result
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/menus:
+    get:
+      tags:
+        - Menus
+      summary: Get menu hierarchy
+      description: Returns the menu hierarchy for the current user based on their permissions
+      operationId: getMenus
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Menu hierarchy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MenuList'
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/actions/{type}/{id}:
+    get:
+      tags:
+        - Actions
+      summary: Execute action
+      description: Execute a window or server action
+      operationId: executeAction
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: type
+          in: path
+          required: true
+          description: Action type (window, server, url)
+          schema:
+            type: string
+            enum: [window, server, url]
+        - name: id
+          in: path
+          required: true
+          description: Action ID
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Action result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '404':
+          description: Action not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/modules:
+    get:
+      tags:
+        - Modules
+      summary: List modules
+      description: List all available modules with their installation status
+      operationId: listModules
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Module list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleList'
+
+  /api/v1/modules/{name}/install:
+    post:
+      tags:
+        - Modules
+      summary: Install module
+      description: Install a module by name
+      operationId: installModule
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Module name
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Module installed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  module:
+                    type: string
+        '400':
+          description: Installation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Module not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/modules/{name}/uninstall:
+    post:
+      tags:
+        - Modules
+      summary: Uninstall module
+      description: Uninstall a module by name
+      operationId: uninstallModule
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Module name
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Module uninstalled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                  module:
+                    type: string
+        '400':
+          description: Uninstallation failed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Module not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/i18n/translations/{lang}:
+    get:
+      tags:
+        - i18n
+      summary: Get translations
+      description: Get all translations for a specific language
+      operationId: getTranslations
+      parameters:
+        - name: lang
+          in: path
+          required: true
+          description: Language code (e.g., en_US, fr_FR, es_ES)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Translations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Translations'
+
+  /api/v1/i18n/format:
+    get:
+      tags:
+        - i18n
+      summary: Get locale format
+      description: Get locale-specific formatting information
+      operationId: getLocaleFormat
+      parameters:
+        - name: lang
+          in: query
+          description: Language code
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Locale format information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocaleFormat'
+
+  /jsonrpc:
+    post:
+      tags:
+        - Models
+      summary: JSON-RPC endpoint
+      description: Execute JSON-RPC 2.0 requests
+      operationId: jsonrpc
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JsonRpcRequest'
+      responses:
+        '200':
+          description: JSON-RPC response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonRpcResponse'
+
+  /jsonrpc/batch:
+    post:
+      tags:
+        - Models
+      summary: JSON-RPC batch endpoint
+      description: Execute multiple JSON-RPC 2.0 requests in a batch
+      operationId: jsonrpcBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonRpcRequest'
+      responses:
+        '200':
+          description: JSON-RPC batch response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JsonRpcResponse'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token obtained from /auth/login
+
+  parameters:
+    ModelName:
+      name: model
+      in: path
+      required: true
+      description: Model name (e.g., res.users, res.partner)
+      schema:
+        type: string
+        example: res.users
+
+    RecordId:
+      name: id
+      in: path
+      required: true
+      description: Record ID
+      schema:
+        type: integer
+        format: int64
+        example: 1
+
+  schemas:
+    Error:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          description: Error message
+        constraint_error:
+          type: boolean
+          description: True if this is a constraint validation error
+
+    APIInfo:
+      type: object
+      properties:
+        message:
+          type: string
+          example: godo API
+        version:
+          type: string
+          example: 1.0.0
+        endpoints:
+          type: object
+
+    LoginRequest:
+      type: object
+      required:
+        - login
+        - password
+      properties:
+        login:
+          type: string
+          description: Username
+          example: admin
+        password:
+          type: string
+          format: password
+          description: Password
+          example: admin
+
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: JWT token
+        user_id:
+          type: integer
+          format: int64
+          description: User ID
+        login:
+          type: string
+          description: Username
+        name:
+          type: string
+          description: User display name
+        email:
+          type: string
+          format: email
+          description: User email
+        is_superuser:
+          type: boolean
+          description: Whether the user is a superuser
+        company_id:
+          type: integer
+          description: Current company ID
+        groups:
+          type: array
+          items:
+            type: integer
+          description: List of group IDs the user belongs to
+
+    RecordValues:
+      type: object
+      additionalProperties: true
+      description: Record field values (varies by model)
+      example:
+        name: John Doe
+        email: john@example.com
+        active: true
+
+    RecordResponse:
+      type: object
+      properties:
+        model:
+          type: string
+          description: Model name
+        id:
+          type: integer
+          format: int64
+          description: Record ID
+        record:
+          type: object
+          additionalProperties: true
+          description: Record data
+
+    RecordList:
+      type: object
+      properties:
+        model:
+          type: string
+          description: Model name
+        count:
+          type: integer
+          description: Number of records returned
+        records:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+          description: List of records
+
+    SearchReadRequest:
+      type: object
+      properties:
+        domain:
+          type: array
+          items:
+            type: array
+          description: Domain expression for filtering
+          example: [["active", "=", true]]
+        fields:
+          type: array
+          items:
+            type: string
+          description: Fields to return (empty = all fields)
+          example: ["id", "name", "email"]
+        limit:
+          type: integer
+          default: 80
+          description: Maximum records to return
+        offset:
+          type: integer
+          default: 0
+          description: Number of records to skip
+        order:
+          type: string
+          description: Order by clause
+          example: name asc
+
+    MenuList:
+      type: object
+      properties:
+        menus:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuItem'
+
+    MenuItem:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        parent_id:
+          type: integer
+          nullable: true
+        sequence:
+          type: integer
+        action:
+          type: string
+          nullable: true
+        children:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuItem'
+
+    ActionResult:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [window, server, url]
+        name:
+          type: string
+        res_model:
+          type: string
+        view_mode:
+          type: string
+        domain:
+          type: array
+        context:
+          type: object
+        target:
+          type: string
+          enum: [current, new, inline, fullscreen]
+
+    ModuleList:
+      type: object
+      properties:
+        modules:
+          type: array
+          items:
+            $ref: '#/components/schemas/Module'
+
+    Module:
+      type: object
+      properties:
+        name:
+          type: string
+        display_name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        author:
+          type: string
+        depends:
+          type: array
+          items:
+            type: string
+        installed:
+          type: boolean
+        auto_install:
+          type: boolean
+
+    Translations:
+      type: object
+      properties:
+        lang:
+          type: string
+        translations:
+          type: object
+          additionalProperties:
+            type: string
+
+    LocaleFormat:
+      type: object
+      properties:
+        lang:
+          type: string
+        date_format:
+          type: string
+        time_format:
+          type: string
+        datetime_format:
+          type: string
+        decimal_separator:
+          type: string
+        thousands_separator:
+          type: string
+        currency_symbol:
+          type: string
+        currency_position:
+          type: string
+          enum: [before, after]
+
+    JsonRpcRequest:
+      type: object
+      required:
+        - jsonrpc
+        - method
+        - id
+      properties:
+        jsonrpc:
+          type: string
+          enum: ["2.0"]
+        method:
+          type: string
+          description: Method name
+        params:
+          type: object
+          description: Method parameters
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+          description: Request ID
+
+    JsonRpcResponse:
+      type: object
+      required:
+        - jsonrpc
+        - id
+      properties:
+        jsonrpc:
+          type: string
+          enum: ["2.0"]
+        result:
+          description: Method result (present on success)
+        error:
+          type: object
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+            data:
+              type: object
+          description: Error object (present on failure)
+        id:
+          oneOf:
+            - type: string
+            - type: integer
+          description: Request ID
