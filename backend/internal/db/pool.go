@@ -21,16 +21,18 @@ type Pool struct {
 
 // Config holds database pool configuration
 type Config struct {
-	Host            string
-	Port            int
-	User            string
-	Password        string
-	Name            string
-	SSLMode         string
-	MaxConnections  int
-	MaxIdleConns    int
-	ConnMaxLifetime time.Duration
-	ReadReplica     *Config
+	Host               string
+	Port               int
+	User               string
+	Password           string
+	Name               string
+	SSLMode            string
+	MaxConnections     int
+	MaxIdleConns       int
+	ConnMaxLifetime    time.Duration
+	ReadReplica        *Config
+	LogQueries         bool          // Log all SQL queries (debug mode)
+	SlowQueryThreshold time.Duration // Log queries slower than this
 }
 
 // NewPool creates a new database connection pool
@@ -122,23 +124,65 @@ func (p *Pool) GetRead(ctx context.Context) (*pgxpool.Conn, error) {
 
 // Exec executes a query on the main pool
 func (p *Pool) Exec(ctx context.Context, sql string, arguments ...interface{}) (pgconn.CommandTag, error) {
-	return p.pool.Exec(ctx, sql, arguments...)
+	start := time.Now()
+	result, err := p.pool.Exec(ctx, sql, arguments...)
+	p.logQuery("EXEC", sql, arguments, time.Since(start), err)
+	return result, err
 }
 
 // Query executes a query on the read pool if available
 func (p *Pool) Query(ctx context.Context, sql string, arguments ...interface{}) (pgx.Rows, error) {
+	start := time.Now()
+	var rows pgx.Rows
+	var err error
 	if p.readPool != nil {
-		return p.readPool.Query(ctx, sql, arguments...)
+		rows, err = p.readPool.Query(ctx, sql, arguments...)
+	} else {
+		rows, err = p.pool.Query(ctx, sql, arguments...)
 	}
-	return p.pool.Query(ctx, sql, arguments...)
+	p.logQuery("QUERY", sql, arguments, time.Since(start), err)
+	return rows, err
 }
 
 // QueryRow executes a query that returns a single row
 func (p *Pool) QueryRow(ctx context.Context, sql string, arguments ...interface{}) pgx.Row {
+	start := time.Now()
+	var row pgx.Row
 	if p.readPool != nil {
-		return p.readPool.QueryRow(ctx, sql, arguments...)
+		row = p.readPool.QueryRow(ctx, sql, arguments...)
+	} else {
+		row = p.pool.QueryRow(ctx, sql, arguments...)
 	}
-	return p.pool.QueryRow(ctx, sql, arguments...)
+	p.logQuery("QUERY_ROW", sql, arguments, time.Since(start), nil)
+	return row
+}
+
+// logQuery logs SQL queries based on configuration
+func (p *Pool) logQuery(operation, sql string, args []interface{}, duration time.Duration, err error) {
+	// Always log if query logging is enabled
+	if p.config.LogQueries {
+		event := log.Debug().
+			Str("operation", operation).
+			Str("sql", sql).
+			Interface("args", args).
+			Dur("duration", duration)
+		if err != nil {
+			event.Err(err)
+		}
+		event.Msg("SQL query executed")
+		return
+	}
+
+	// Log slow queries if threshold is set
+	if p.config.SlowQueryThreshold > 0 && duration > p.config.SlowQueryThreshold {
+		log.Warn().
+			Str("operation", operation).
+			Str("sql", sql).
+			Interface("args", args).
+			Dur("duration", duration).
+			Dur("threshold", p.config.SlowQueryThreshold).
+			Msg("Slow SQL query detected")
+	}
 }
 
 // Begin starts a transaction

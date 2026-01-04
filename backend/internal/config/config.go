@@ -29,16 +29,18 @@ type ServerConfig struct {
 
 // DatabaseConfig holds database configuration
 type DatabaseConfig struct {
-	Host            string
-	Port            int
-	User            string
-	Password        string
-	Name            string
-	SSLMode         string
-	MaxConnections  int
-	MaxIdleConns    int
-	ConnMaxLifetime time.Duration
-	ReadReplica     *DatabaseConfig // Optional read replica
+	Host               string
+	Port               int
+	User               string
+	Password           string
+	Name               string
+	SSLMode            string
+	MaxConnections     int
+	MaxIdleConns       int
+	ConnMaxLifetime    time.Duration
+	ReadReplica        *DatabaseConfig // Optional read replica
+	LogQueries         bool            // Log all SQL queries (debug mode)
+	SlowQueryThreshold time.Duration   // Log queries slower than this (0 = disabled)
 }
 
 // RedisConfig holds Redis configuration
@@ -100,15 +102,17 @@ func Load() (*Config, error) {
 			IdleTimeout:  viper.GetDuration("server.idle_timeout"),
 		},
 		Database: DatabaseConfig{
-			Host:            getEnvString("DB_HOST", viper.GetString("database.host")),
-			Port:            getEnvInt("DB_PORT", viper.GetInt("database.port")),
-			User:            getEnvString("DB_USER", viper.GetString("database.user")),
-			Password:        getEnvString("DB_PASSWORD", viper.GetString("database.password")),
-			Name:            getEnvString("DB_NAME", viper.GetString("database.name")),
-			SSLMode:         getEnvString("DB_SSLMODE", viper.GetString("database.sslmode")),
-			MaxConnections:  viper.GetInt("database.max_connections"),
-			MaxIdleConns:    viper.GetInt("database.max_idle_conns"),
-			ConnMaxLifetime: viper.GetDuration("database.conn_max_lifetime"),
+			Host:               getEnvString("DB_HOST", viper.GetString("database.host")),
+			Port:               getEnvInt("DB_PORT", viper.GetInt("database.port")),
+			User:               getEnvString("DB_USER", viper.GetString("database.user")),
+			Password:           getEnvString("DB_PASSWORD", viper.GetString("database.password")),
+			Name:               getEnvString("DB_NAME", viper.GetString("database.name")),
+			SSLMode:            getEnvString("DB_SSLMODE", viper.GetString("database.sslmode")),
+			MaxConnections:     viper.GetInt("database.max_connections"),
+			MaxIdleConns:       viper.GetInt("database.max_idle_conns"),
+			ConnMaxLifetime:    viper.GetDuration("database.conn_max_lifetime"),
+			LogQueries:         getEnvBool("DB_LOG_QUERIES", viper.GetBool("database.log_queries")),
+			SlowQueryThreshold: viper.GetDuration("database.slow_query_threshold"),
 		},
 		Redis: RedisConfig{
 			Host:     getEnvString("REDIS_HOST", viper.GetString("redis.host")),
@@ -168,6 +172,8 @@ func setDefaults() {
 	viper.SetDefault("database.max_connections", 25)
 	viper.SetDefault("database.max_idle_conns", 5)
 	viper.SetDefault("database.conn_max_lifetime", "5m")
+	viper.SetDefault("database.log_queries", false)
+	viper.SetDefault("database.slow_query_threshold", "100ms")
 
 	// Redis defaults
 	viper.SetDefault("redis.host", "localhost")
@@ -201,6 +207,15 @@ func getEnvInt(key string, defaultValue int) int {
 	if value := os.Getenv(key); value != "" {
 		if intValue, err := strconv.Atoi(value); err == nil {
 			return intValue
+		}
+	}
+	return defaultValue
+}
+
+func getEnvBool(key string, defaultValue bool) bool {
+	if value := os.Getenv(key); value != "" {
+		if boolValue, err := strconv.ParseBool(value); err == nil {
+			return boolValue
 		}
 	}
 	return defaultValue

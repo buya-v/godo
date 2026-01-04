@@ -50,15 +50,17 @@ func main() {
 	// Initialize database
 	ctx := context.Background()
 	dbPool, err := db.NewPool(ctx, &db.Config{
-		Host:            cfg.Database.Host,
-		Port:            cfg.Database.Port,
-		User:            cfg.Database.User,
-		Password:        cfg.Database.Password,
-		Name:            cfg.Database.Name,
-		SSLMode:         cfg.Database.SSLMode,
-		MaxConnections:  cfg.Database.MaxConnections,
-		MaxIdleConns:    cfg.Database.MaxIdleConns,
-		ConnMaxLifetime: cfg.Database.ConnMaxLifetime,
+		Host:               cfg.Database.Host,
+		Port:               cfg.Database.Port,
+		User:               cfg.Database.User,
+		Password:           cfg.Database.Password,
+		Name:               cfg.Database.Name,
+		SSLMode:            cfg.Database.SSLMode,
+		MaxConnections:     cfg.Database.MaxConnections,
+		MaxIdleConns:       cfg.Database.MaxIdleConns,
+		ConnMaxLifetime:    cfg.Database.ConnMaxLifetime,
+		LogQueries:         cfg.Database.LogQueries,
+		SlowQueryThreshold: cfg.Database.SlowQueryThreshold,
 	})
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize database")
