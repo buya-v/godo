@@ -423,6 +423,11 @@ func (s *Service) CheckAccess(ctx context.Context, model string, permission Perm
 
 	// Invalid user ID - deny access
 	if userID <= 0 {
+		log.Warn().
+			Int64("user_id", userID).
+			Str("model", model).
+			Str("permission", string(permission)).
+			Msg("Access denied: invalid user ID")
 		return false, nil
 	}
 
@@ -440,7 +445,22 @@ func (s *Service) CheckAccess(ctx context.Context, model string, permission Perm
 		return false, err
 	}
 
-	return s.accessChecker.Check(ctx, model, permission, userID, groups)
+	allowed, err := s.accessChecker.Check(ctx, model, permission, userID, groups)
+	if err != nil {
+		return false, err
+	}
+
+	// Log access denial
+	if !allowed {
+		log.Warn().
+			Int64("user_id", userID).
+			Str("model", model).
+			Str("permission", string(permission)).
+			Strs("groups", groups).
+			Msg("Access denied: insufficient model permissions")
+	}
+
+	return allowed, nil
 }
 
 // ApplyRecordRules applies record rules to a domain
@@ -472,6 +492,12 @@ func (s *Service) CheckFieldAccess(ctx context.Context, model string, fieldName 
 
 	// Invalid user ID - deny access
 	if userID <= 0 {
+		log.Warn().
+			Int64("user_id", userID).
+			Str("model", model).
+			Str("field", fieldName).
+			Str("permission", string(permission)).
+			Msg("Field access denied: invalid user ID")
 		return false, nil
 	}
 
@@ -480,7 +506,23 @@ func (s *Service) CheckFieldAccess(ctx context.Context, model string, fieldName 
 		return false, err
 	}
 
-	return s.fieldAccessChecker.Check(ctx, model, fieldName, permission, userID, groups)
+	allowed, err := s.fieldAccessChecker.Check(ctx, model, fieldName, permission, userID, groups)
+	if err != nil {
+		return false, err
+	}
+
+	// Log field access denial
+	if !allowed {
+		log.Warn().
+			Int64("user_id", userID).
+			Str("model", model).
+			Str("field", fieldName).
+			Str("permission", string(permission)).
+			Strs("groups", groups).
+			Msg("Field access denied: insufficient field permissions")
+	}
+
+	return allowed, nil
 }
 
 // GetAccessibleFields returns a list of fields that the user can access with the given permission

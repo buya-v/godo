@@ -16,6 +16,11 @@ func Unlink(ctx context.Context, dbPool *db.Pool, model string, table string, id
 		return nil
 	}
 
+	// Check bulk operation limit
+	if err := CheckBulkLimit(len(ids)); err != nil {
+		return err
+	}
+
 	// Check unlink permission
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {

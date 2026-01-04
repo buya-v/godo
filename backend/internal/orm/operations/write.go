@@ -24,6 +24,11 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return nil
 	}
 
+	// Check bulk operation limit
+	if err := CheckBulkLimit(len(ids)); err != nil {
+		return err
+	}
+
 	// Check write permission
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {
