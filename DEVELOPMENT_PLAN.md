@@ -120,10 +120,22 @@ Current: `backend/cmd/godo/` has comprehensive CLI
   - File: `backend/cmd/godo/seed.go`
 
 ### 2.3 Documentation
-- [ ] **Module development guide** - Step-by-step tutorial
-- [ ] **API client examples** - Python, JavaScript, curl
-- [ ] **Architecture overview** - System design document
-- [ ] **Contribution guidelines** - Code style, PR process
+- [x] **Module development guide** - Step-by-step tutorial
+  - File: `docs/development/MODULE_DEVELOPMENT.md` (comprehensive, 600+ lines)
+  - Covers: module structure, models, views, security, hooks, testing
+- [x] **API client examples** - Python, JavaScript, curl
+  - File: `docs/api/CLIENT_EXAMPLES.md`
+  - Covers: curl, Python (sync/async), TypeScript, React hooks, JSON-RPC
+- [x] **Architecture overview** - System design document
+  - File: `docs/architecture/` (contains comparison and analysis docs)
+  - File: `docs/GETTING_STARTED.md` (onboarding guide)
+- [x] **API reference** - REST and JSON-RPC endpoints
+  - File: `docs/api/API_REFERENCE.md`
+- [x] **CLI reference** - All godo commands documented
+  - File: `docs/development/CLI_REFERENCE.md`
+- [x] **Contribution guidelines** - Code style, PR process
+  - File: `CONTRIBUTING.md`
+  - Covers: setup, code style, git workflow, testing, module dev
 
 ---
 
