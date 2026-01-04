@@ -47,7 +47,7 @@ func main() {
 				return false
 			}
 			return true
-		case "module", "db", "user", "shell":
+		case "module", "db", "user", "shell", "seed":
 			return true
 		default:
 			return false
@@ -95,6 +95,8 @@ func main() {
 		handleField(os.Args[2:])
 	case "test":
 		handleTest(os.Args[2:])
+	case "seed":
+		handleSeed(dbPool, os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", command)
 		printUsage()
@@ -111,11 +113,12 @@ Usage:
 Commands:
   version              Show version information
   migrate              Run database migrations
-  module               Manage modules (install, uninstall, list)
+  module               Manage modules (install, uninstall, list, upgrade)
   model                Add models to existing modules
   field                Add fields to existing models
   scaffold             Create a new module from template
   test                 Run tests with coverage
+  seed                 Seed test/demo data
   db                   Database operations (reset)
   user                 User management (create)
   shell                Interactive shell
@@ -125,11 +128,15 @@ Examples:
   godo migrate up
   godo module install base
   godo module list
+  godo module upgrade
+  godo module check-upgrades
   godo model add crm lead
   godo field add crm lead phone char
   godo scaffold crm --display-name "CRM" --author "My Company"
   godo test -v -c
   godo test --cover-html
+  godo seed demo
+  godo seed partners 100
   godo db reset
   godo user create --login admin --name "Admin User" --password secret
   godo shell
