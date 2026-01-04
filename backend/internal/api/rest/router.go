@@ -834,15 +834,40 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 	return nil
 }
 
-// respondWithError sends a JSON error response and sets the HTTP status code.
+// respondWithError sends a user-friendly JSON error response.
+// It translates internal errors to user-friendly messages with proper status codes.
 func (r *Router) respondWithError(c *gin.Context, httpStatus int, err error) {
-	c.JSON(httpStatus, gin.H{"error": err.Error()})
+	apiErr := TranslateError(err)
+	// Use provided status if it makes sense, otherwise use translated status
+	if httpStatus != 500 || apiErr.HTTPStatus == 500 {
+		apiErr.HTTPStatus = httpStatus
+	}
+	response := gin.H{
+		"error": apiErr.Message,
+		"code":  apiErr.Code,
+	}
+	if apiErr.Field != "" {
+		response["field"] = apiErr.Field
+	}
+	if apiErr.Details != "" {
+		response["details"] = apiErr.Details
+	}
+	if apiErr.Suggestion != "" {
+		response["suggestion"] = apiErr.Suggestion
+	}
+	c.JSON(apiErr.HTTPStatus, response)
 }
 
 // respondWithConstraintError sends a JSON error response for constraint validation failures.
 func (r *Router) respondWithConstraintError(c *gin.Context, err error) {
-	c.JSON(400, gin.H{
-		"error":            err.Error(),
+	apiErr := TranslateError(err)
+	response := gin.H{
+		"error":            apiErr.Message,
+		"code":             apiErr.Code,
 		"constraint_error": true,
-	})
+	}
+	if apiErr.Field != "" {
+		response["field"] = apiErr.Field
+	}
+	c.JSON(apiErr.HTTPStatus, response)
 }
