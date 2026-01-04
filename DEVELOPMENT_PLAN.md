@@ -50,10 +50,16 @@ Focus: Fix remaining bugs and polish existing features.
   - `registry.MustGet()` has `Get()` alternative
 
 ### 1.4 Frontend Polish
-- [ ] **Loading states** - Ensure all async operations show loading indicators
-- [ ] **Error boundaries** - Catch and display React errors gracefully
-- [ ] **Form validation** - Client-side validation before API calls
-- [ ] **Mobile responsiveness** - Test and fix mobile layouts
+- [x] **Loading states** - Ensure all async operations show loading indicators
+  - Already implemented in ListView with CircularProgress
+- [x] **Error boundaries** - Catch and display React errors gracefully
+  - File: `frontend/src/components/ErrorBoundary.tsx`
+  - Wrapped in `frontend/src/App.tsx` at two levels
+- [x] **Form validation** - Client-side validation before API calls
+  - File: `frontend/src/components/FormView.tsx` (email, URL, number, phone validation)
+- [x] **Mobile responsiveness** - Test and fix mobile layouts
+  - Fixed DynamicNavigation with hamburger menu on mobile
+  - File: `frontend/src/components/DynamicNavigation.tsx`
 
 ---
 
