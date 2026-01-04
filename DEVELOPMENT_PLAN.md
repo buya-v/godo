@@ -144,13 +144,29 @@ Current: `backend/cmd/godo/` has comprehensive CLI
 Focus: Increase test coverage and reliability.
 
 ### 3.1 Backend Test Coverage
-Current: ~60%, Target: 80%
+Current: ~28%, Target: 80%
 
-Priority areas:
-- [ ] `internal/orm/operations/` - CRUD operations (critical)
-- [ ] `internal/security/` - Access control (critical)
-- [ ] `internal/api/rest/` - API handlers
-- [ ] `internal/modules/` - Module system
+**Completed:**
+- [x] `internal/orm/registry/` - 100% coverage
+- [x] `internal/orm/field/` - 100% coverage
+- [x] `internal/orm/field/types/` - 100% coverage
+- [x] `internal/config/` - 98.4% coverage
+- [x] `internal/api/jsonrpc/` - 94.9% coverage
+- [x] `internal/orm/computed/` - 81.9% coverage
+- [x] `internal/orm/translation/` - 76.3% coverage
+- [x] `internal/security/` - 75.5% coverage
+
+**In Progress:**
+- [ ] `internal/auth/` - 55.0% coverage (target: 80%)
+- [ ] `internal/orm/domain/` - 46.1% coverage (target: 80%)
+- [ ] `internal/modules/` - 44.9% coverage (target: 60%)
+- [ ] `internal/orm/operations/` - 36.1% coverage (target: 80%)
+- [ ] `internal/api/rest/` - 26.7% coverage (target: 60%)
+
+**Test Infrastructure:**
+- [x] Test database setup (Docker postgres_test on port 5433)
+- [x] Environment variable configuration in test scripts
+- [x] Sequential test execution to avoid isolation issues
 
 Add tests for:
 - [ ] Edge cases (empty inputs, nulls, special characters)
