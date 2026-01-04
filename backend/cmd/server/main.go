@@ -212,6 +212,14 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	// Add request ID middleware for log correlation (should be early in the chain)
 	router.Use(middleware.RequestIDMiddleware())
 
+	// Add request/response body logging if enabled (debug mode)
+	if cfg.Logging.LogRequestBody || cfg.Logging.LogResponseBody {
+		logConfig := middleware.DefaultRequestLoggingConfig()
+		logConfig.LogRequestBody = cfg.Logging.LogRequestBody
+		logConfig.LogResponseBody = cfg.Logging.LogResponseBody
+		router.Use(middleware.RequestLoggingMiddleware(logConfig))
+	}
+
 	// CORS middleware - use configuration
 	corsOrigins := cfg.Security.AllowedOrigins
 	if len(corsOrigins) == 0 || (len(corsOrigins) == 1 && corsOrigins[0] == "*") {

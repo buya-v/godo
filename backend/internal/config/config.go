@@ -54,10 +54,12 @@ type RedisConfig struct {
 
 // LoggingConfig holds logging configuration
 type LoggingConfig struct {
-	Level      string
-	Format     string
-	Output     string
-	TimeFormat string
+	Level           string
+	Format          string
+	Output          string
+	TimeFormat      string
+	LogRequestBody  bool // Log HTTP request bodies (debug mode)
+	LogResponseBody bool // Log HTTP response bodies (debug mode)
 }
 
 // SecurityConfig holds security configuration
@@ -122,10 +124,12 @@ func Load() (*Config, error) {
 			TTL:      viper.GetDuration("redis.ttl"),
 		},
 		Logging: LoggingConfig{
-			Level:      getEnvString("LOG_LEVEL", viper.GetString("logging.level")),
-			Format:     viper.GetString("logging.format"),
-			Output:     viper.GetString("logging.output"),
-			TimeFormat: viper.GetString("logging.time_format"),
+			Level:           getEnvString("LOG_LEVEL", viper.GetString("logging.level")),
+			Format:          viper.GetString("logging.format"),
+			Output:          viper.GetString("logging.output"),
+			TimeFormat:      viper.GetString("logging.time_format"),
+			LogRequestBody:  getEnvBool("LOG_REQUEST_BODY", viper.GetBool("logging.log_request_body")),
+			LogResponseBody: getEnvBool("LOG_RESPONSE_BODY", viper.GetBool("logging.log_response_body")),
 		},
 		Security: SecurityConfig{
 			SecretKey:      getEnvString("SECRET_KEY", viper.GetString("security.secret_key")),
@@ -187,6 +191,8 @@ func setDefaults() {
 	viper.SetDefault("logging.format", "json")
 	viper.SetDefault("logging.output", "stdout")
 	viper.SetDefault("logging.time_format", "2006-01-02T15:04:05Z07:00")
+	viper.SetDefault("logging.log_request_body", false)
+	viper.SetDefault("logging.log_response_body", false)
 
 	// Security defaults
 	viper.SetDefault("security.secret_key", "change-me-in-production")
