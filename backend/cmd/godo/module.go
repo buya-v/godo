@@ -15,7 +15,7 @@ import (
 
 func handleModule(dbPool *db.Pool, args []string) {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "Usage: godo module <install|uninstall|list> [module_name]\n")
+		printModuleUsage()
 		os.Exit(1)
 	}
 
@@ -56,13 +56,37 @@ func handleModule(dbPool *db.Pool, args []string) {
 		}
 		moduleName := args[1]
 		handleModuleUninstall(ctx, moduleInstaller, moduleName)
+	case "upgrade":
+		handleModuleUpgrade(ctx, moduleInstaller, args[1:])
+	case "check-upgrades":
+		handleModuleCheckUpgrades(ctx, moduleInstaller)
 	case "list":
 		handleModuleList(ctx, discoverer, stateManager)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown module command: %s\n", command)
-		fmt.Fprintf(os.Stderr, "Usage: godo module <install|uninstall|list> [module_name]\n")
+		printModuleUsage()
 		os.Exit(1)
 	}
+}
+
+func printModuleUsage() {
+	fmt.Fprintf(os.Stderr, `Usage: godo module <command> [arguments]
+
+Commands:
+  install <name>     Install a module and its dependencies
+  uninstall <name>   Uninstall a module
+  upgrade [name]     Upgrade a module (or all modules if no name given)
+  check-upgrades     Check for available module upgrades
+  list               List all available modules and their status
+
+Examples:
+  godo module install base
+  godo module uninstall crm
+  godo module upgrade             # Upgrade all modules
+  godo module upgrade crm         # Upgrade specific module
+  godo module check-upgrades      # Check what needs upgrading
+  godo module list
+`)
 }
 
 func handleModuleInstall(ctx context.Context, installer *modules.Installer, moduleName string) {
@@ -83,6 +107,65 @@ func handleModuleUninstall(ctx context.Context, installer *modules.Installer, mo
 	}
 
 	fmt.Printf("✓ Module %s uninstalled successfully\n", moduleName)
+}
+
+func handleModuleUpgrade(ctx context.Context, installer *modules.Installer, args []string) {
+	if len(args) > 0 {
+		// Upgrade specific module
+		moduleName := args[0]
+		fmt.Printf("Upgrading module: %s\n", moduleName)
+
+		if err := installer.Upgrade(ctx, moduleName); err != nil {
+			log.Fatal().Err(err).Str("module", moduleName).Msg("Failed to upgrade module")
+		}
+
+		fmt.Printf("✓ Module %s upgraded successfully\n", moduleName)
+	} else {
+		// Upgrade all modules
+		fmt.Println("Checking for module upgrades...")
+
+		upgraded, err := installer.UpgradeAll(ctx)
+		if err != nil {
+			log.Fatal().Err(err).Msg("Failed to upgrade modules")
+		}
+
+		if len(upgraded) == 0 {
+			fmt.Println("All modules are up to date.")
+		} else {
+			fmt.Printf("✓ Upgraded %d module(s):\n", len(upgraded))
+			for _, name := range upgraded {
+				fmt.Printf("  - %s\n", name)
+			}
+		}
+	}
+}
+
+func handleModuleCheckUpgrades(ctx context.Context, installer *modules.Installer) {
+	fmt.Println("Checking for available upgrades...")
+
+	upgrades, err := installer.CheckForUpgrades(ctx)
+	if err != nil {
+		log.Fatal().Err(err).Msg("Failed to check for upgrades")
+	}
+
+	if len(upgrades) == 0 {
+		fmt.Println("All modules are up to date.")
+		return
+	}
+
+	fmt.Println()
+	fmt.Println("Modules with available upgrades:")
+	fmt.Println(strings.Repeat("-", 60))
+	fmt.Printf("%-30s %-12s %s\n", "Module", "Installed", "Available")
+	fmt.Println(strings.Repeat("-", 60))
+
+	for _, info := range upgrades {
+		fmt.Printf("%-30s %-12s %s\n", info.Name, info.InstalledVersion, info.LatestVersion)
+	}
+
+	fmt.Println()
+	fmt.Printf("Run 'godo module upgrade' to upgrade all modules.\n")
+	fmt.Printf("Run 'godo module upgrade <name>' to upgrade a specific module.\n")
 }
 
 func handleModuleList(ctx context.Context, discoverer *modules.Discoverer, stateManager *modules.StateManager) {
