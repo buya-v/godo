@@ -2,12 +2,19 @@ package middleware
 
 import (
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
+
+// isDevelopment checks if running in development or test mode
+func isDevelopment() bool {
+	env := os.Getenv("GO_ENV")
+	return env == "development" || env == "test" || os.Getenv("GODO_DEV") == "1"
+}
 
 // RateLimiter implements a simple in-memory rate limiter
 type RateLimiter struct {
@@ -134,13 +141,21 @@ func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 
 // AuthRateLimitMiddleware creates a stricter rate limiter for authentication endpoints
 func AuthRateLimitMiddleware() gin.HandlerFunc {
-	// Stricter limits for auth: 20 requests per 5 minutes (more lenient for development)
-	// In production, consider: 5 requests per 15 minutes
+	if isDevelopment() {
+		// Much higher limits for development/testing: 1000 requests per 5 minutes
+		return RateLimitMiddleware(1000, 5*time.Minute)
+	}
+	// Stricter limits for production: 20 requests per 5 minutes
+	// Consider: 5 requests per 15 minutes for high-security environments
 	return RateLimitMiddleware(20, 5*time.Minute)
 }
 
 // APIRateLimitMiddleware creates a rate limiter for API endpoints
 func APIRateLimitMiddleware() gin.HandlerFunc {
+	if isDevelopment() {
+		// Much higher limits for development/testing: 10000 requests per minute
+		return RateLimitMiddleware(10000, 1*time.Minute)
+	}
 	// API limits: 100 requests per minute
 	return RateLimitMiddleware(100, 1*time.Minute)
 }

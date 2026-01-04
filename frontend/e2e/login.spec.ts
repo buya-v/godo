@@ -26,18 +26,18 @@ test.describe('Login Flow', () => {
   });
 
   test('should login successfully with valid credentials', async ({ page }) => {
-    // Fill in valid credentials (assuming admin/admin exists)
-    await page.getByLabel(/login|username/i).fill('admin');
-    await page.getByLabel(/password/i).fill('admin');
-    
+    // Fill in valid credentials using proper input selectors
+    await page.fill('input[name="login"]', 'admin');
+    await page.fill('input[name="password"]', 'admin');
+
     // Submit form
-    await page.getByRole('button', { name: /login|sign in/i }).click();
-    
+    await page.click('button[type="submit"]');
+
     // Should redirect to home page or dashboard
-    await expect(page).toHaveURL(/\/$|\/home|\/dashboard/, { timeout: 10000 });
-    
-    // Should not show login form
-    await expect(page.getByLabel(/login|username/i)).not.toBeVisible();
+    await page.waitForURL(/\/$|\/home|\/dashboard|\/partners/, { timeout: 15000 });
+
+    // Should not show login form anymore
+    await expect(page.locator('input[name="login"]')).not.toBeVisible({ timeout: 5000 });
   });
 
   test('should require both login and password', async ({ page }) => {

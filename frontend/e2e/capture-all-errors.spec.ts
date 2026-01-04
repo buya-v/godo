@@ -119,12 +119,13 @@ test.describe('Capture All Console Errors', () => {
     await page.fill('input[name="login"]', 'admin');
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
-    await page.waitForURL('**/home', { timeout: 10000 });
-    
+    // Wait for redirect after login - app uses / as home, not /home
+    await page.waitForURL(/\/$|\/home|\/partners|\/companies/, { timeout: 15000 });
+
     // Clear errors from login
     allErrors.length = 0;
     networkErrors.length = 0;
-    
+
     // Navigate to Partners
     await page.click('text=Partners');
     await page.waitForURL('**/partners', { timeout: 10000 });
@@ -153,12 +154,13 @@ test.describe('Capture All Console Errors', () => {
     await page.fill('input[name="login"]', 'admin');
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
-    await page.waitForURL('**/home', { timeout: 10000 });
-    
+    // Wait for redirect after login - app uses / as home, not /home
+    await page.waitForURL(/\/$|\/home|\/partners|\/companies/, { timeout: 15000 });
+
     // Clear errors from login
     allErrors.length = 0;
     networkErrors.length = 0;
-    
+
     // Wait for page to fully load
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(3000);

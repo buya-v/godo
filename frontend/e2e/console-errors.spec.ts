@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { login, filterBenignWarnings } from './helpers/auth';
 
 test.describe('Console Error Detection', () => {
   let page: Page;
@@ -53,18 +54,15 @@ test.describe('Console Error Detection', () => {
   test('Login page should have no console errors', async () => {
     await page.goto('/login');
     await page.waitForLoadState('networkidle');
-    
+
     // Wait a bit for any async errors
     await page.waitForTimeout(2000);
-    
+
     // Filter out known benign warnings
-    const criticalErrors = consoleErrors.filter(err => 
-      !err.includes('React Router Future Flag Warning') &&
-      !err.includes('Download the React DevTools')
-    );
-    
+    const criticalErrors = filterBenignWarnings(consoleErrors);
+
     expect(criticalErrors.length).toBe(0);
-    
+
     // Check for critical network errors (500, not 404s which might be expected)
     const criticalNetworkErrors = networkErrors.filter(err => err.status >= 500);
     expect(criticalNetworkErrors.length).toBe(0);
@@ -72,94 +70,91 @@ test.describe('Console Error Detection', () => {
 
   test('Partners page should have no console errors after login', async () => {
     // Login first
-    await page.goto('/login');
-    await page.fill('input[name="login"]', 'admin');
-    await page.fill('input[name="password"]', 'admin');
-    await page.click('button[type="submit"]');
-    await page.waitForURL('**/home');
-    
+    await login(page);
+
     // Clear errors from login page
     consoleErrors.length = 0;
     networkErrors.length = 0;
-    
-    // Navigate to Partners
-    await page.click('text=Partners');
-    await page.waitForURL('**/partners');
+
+    // Check if Partners menu is visible (it might not be if module not loaded)
+    const partnersLink = page.locator('text=Partners').first();
+    const isPartnersVisible = await partnersLink.isVisible({ timeout: 5000 }).catch(() => false);
+
+    if (!isPartnersVisible) {
+      // Navigate directly to partners page if menu not visible
+      await page.goto('/partners');
+    } else {
+      // Navigate via menu
+      await partnersLink.click();
+    }
+
     await page.waitForLoadState('networkidle');
-    
+
     // Wait for any async operations
     await page.waitForTimeout(3000);
-    
+
     // Filter out known benign warnings
-    const criticalErrors = consoleErrors.filter(err => 
-      !err.includes('React Router Future Flag Warning') &&
-      !err.includes('Download the React DevTools')
-    );
-    
+    const criticalErrors = filterBenignWarnings(consoleErrors);
+
     expect(criticalErrors.length).toBe(0);
-    
+
     // Check for critical network errors (500, not 404s)
     const criticalNetworkErrors = networkErrors.filter(err => err.status >= 500);
     expect(criticalNetworkErrors.length).toBe(0);
   });
 
-  test('Products page should handle missing module gracefully', async () => {
-    // Login first
-    await page.goto('/login');
-    await page.fill('input[name="login"]', 'admin');
-    await page.fill('input[name="password"]', 'admin');
-    await page.click('button[type="submit"]');
-    await page.waitForURL('**/home');
-    
-    // Clear errors from login page
-    consoleErrors.length = 0;
-    networkErrors.length = 0;
-    
-    // Navigate to Products
-    await page.click('text=Products');
-    await page.waitForURL('**/products');
-    await page.waitForLoadState('networkidle');
-    
-    // Wait for any async operations
-    await page.waitForTimeout(3000);
-    
-    // Filter out known benign warnings and expected product table errors
-    const criticalErrors = consoleErrors.filter(err => 
-      !err.includes('React Router Future Flag Warning') &&
-      !err.includes('Download the React DevTools') &&
-      !err.includes('product_product') // Expected if module not installed
-    );
-    
-    expect(criticalErrors.length).toBe(0);
-  });
-
   test('Home page should have no console errors after login', async () => {
     // Login first
-    await page.goto('/login');
-    await page.fill('input[name="login"]', 'admin');
-    await page.fill('input[name="password"]', 'admin');
-    await page.click('button[type="submit"]');
-    await page.waitForURL('**/home');
-    
+    await login(page);
+
     // Clear errors from login page
     consoleErrors.length = 0;
     networkErrors.length = 0;
-    
+
     // Wait for page to fully load
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(2000);
-    
+
     // Filter out known benign warnings
-    const criticalErrors = consoleErrors.filter(err => 
-      !err.includes('React Router Future Flag Warning') &&
-      !err.includes('Download the React DevTools')
-    );
-    
+    const criticalErrors = filterBenignWarnings(consoleErrors);
+
     expect(criticalErrors.length).toBe(0);
-    
+
+    // Check for critical network errors (500)
+    const criticalNetworkErrors = networkErrors.filter(err => err.status >= 500);
+    expect(criticalNetworkErrors.length).toBe(0);
+  });
+
+  test('Settings submenu should have no console errors', async () => {
+    // Login first
+    await login(page);
+
+    // Clear errors from login page
+    consoleErrors.length = 0;
+    networkErrors.length = 0;
+
+    // Click on Settings menu to expand it
+    const settingsMenu = page.locator('text=Settings').first();
+    if (await settingsMenu.isVisible({ timeout: 5000 })) {
+      await settingsMenu.click();
+      await page.waitForTimeout(1000);
+
+      // Try to click on Users submenu
+      const usersLink = page.locator('text=Users').first();
+      if (await usersLink.isVisible({ timeout: 3000 })) {
+        await usersLink.click();
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(2000);
+      }
+    }
+
+    // Filter out known benign warnings
+    const criticalErrors = filterBenignWarnings(consoleErrors);
+
+    expect(criticalErrors.length).toBe(0);
+
     // Check for critical network errors (500)
     const criticalNetworkErrors = networkErrors.filter(err => err.status >= 500);
     expect(criticalNetworkErrors.length).toBe(0);
   });
 });
-

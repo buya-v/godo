@@ -1,16 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { login } from './helpers/auth';
 
 test.describe('Companies Management', () => {
   test.beforeEach(async ({ page }) => {
-    // Login first
-    await page.goto('/login');
-    await page.getByLabel(/login|username/i).fill('admin');
-    await page.getByLabel(/password/i).fill('admin');
-    await page.getByRole('button', { name: /login|sign in/i }).click();
-    
-    // Wait for navigation
-    await page.waitForURL(/\/$|\/home|\/companies/, { timeout: 10000 });
-    
+    // Login first using helper
+    await login(page);
+
     // Navigate to companies page
     await page.goto('/companies');
     await page.waitForLoadState('networkidle');

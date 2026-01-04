@@ -1,16 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { login } from './helpers/auth';
 
 test.describe('Bulk Operations', () => {
   test.beforeEach(async ({ page }) => {
-    // Login first
-    await page.goto('/login');
-    await page.getByLabel(/login|username/i).fill('admin');
-    await page.getByLabel(/password/i).fill('admin');
-    await page.getByRole('button', { name: /login|sign in/i }).click();
-    
-    // Wait for navigation
-    await page.waitForURL(/\/$|\/home/, { timeout: 10000 });
-    
+    // Login first using helper
+    await login(page);
+
     // Navigate to partners page (has bulk operations)
     await page.goto('/partners');
     await page.waitForLoadState('networkidle');
