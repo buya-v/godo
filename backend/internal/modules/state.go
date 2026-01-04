@@ -122,6 +122,95 @@ func (sm *StateManager) RegisterModule(ctx context.Context, module *Module) erro
 	return err
 }
 
+// GetInstalledVersion returns the installed version of a module
+func (sm *StateManager) GetInstalledVersion(ctx context.Context, moduleName string) (string, error) {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return "", err
+	}
+
+	var version string
+	err := sm.dbPool.QueryRow(ctx, `
+		SELECT COALESCE(installed_version, '')
+		FROM ir_module_module
+		WHERE name = $1
+	`, moduleName).Scan(&version)
+
+	if err != nil {
+		return "", nil // Module not found, return empty version
+	}
+
+	return version, nil
+}
+
+// UpdateLatestVersion updates the latest available version for a module
+func (sm *StateManager) UpdateLatestVersion(ctx context.Context, moduleName, version string) error {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return err
+	}
+
+	_, err := sm.dbPool.Exec(ctx, `
+		UPDATE ir_module_module
+		SET latest_version = $2, updated_at = CURRENT_TIMESTAMP
+		WHERE name = $1
+	`, moduleName, version)
+
+	return err
+}
+
+// ListModulesNeedingUpgrade returns modules where latest_version > installed_version
+func (sm *StateManager) ListModulesNeedingUpgrade(ctx context.Context) ([]ModuleUpgradeInfo, error) {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return nil, err
+	}
+
+	rows, err := sm.dbPool.Query(ctx, `
+		SELECT name, COALESCE(installed_version, ''), COALESCE(latest_version, '')
+		FROM ir_module_module
+		WHERE state = 'installed'
+		  AND latest_version IS NOT NULL
+		  AND installed_version IS NOT NULL
+		  AND latest_version != installed_version
+		ORDER BY name
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var modules []ModuleUpgradeInfo
+	for rows.Next() {
+		var info ModuleUpgradeInfo
+		if err := rows.Scan(&info.Name, &info.InstalledVersion, &info.LatestVersion); err != nil {
+			return nil, err
+		}
+		modules = append(modules, info)
+	}
+
+	return modules, rows.Err()
+}
+
+// MarkForUpgrade marks a module as needing upgrade
+func (sm *StateManager) MarkForUpgrade(ctx context.Context, moduleName string) error {
+	if err := sm.ensureTableExists(ctx); err != nil {
+		return err
+	}
+
+	_, err := sm.dbPool.Exec(ctx, `
+		UPDATE ir_module_module
+		SET state = $2, updated_at = CURRENT_TIMESTAMP
+		WHERE name = $1 AND state = 'installed'
+	`, moduleName, string(StateToUpgrade))
+
+	return err
+}
+
+// ModuleUpgradeInfo contains information about a module that needs upgrading
+type ModuleUpgradeInfo struct {
+	Name             string
+	InstalledVersion string
+	LatestVersion    string
+}
+
 // ensureTableExists ensures the ir_module_module table exists with all required columns
 func (sm *StateManager) ensureTableExists(ctx context.Context) error {
 	// Create table if it doesn't exist

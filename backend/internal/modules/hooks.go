@@ -28,6 +28,16 @@ type PreUninstallHook interface {
 	PreUninstall(ctx context.Context) error
 }
 
+// PreUpgradeHook is the interface for pre-upgrade hooks
+type PreUpgradeHook interface {
+	PreUpgrade(ctx context.Context, fromVersion string) error
+}
+
+// PostUpgradeHook is the interface for post-upgrade hooks
+type PostUpgradeHook interface {
+	PostUpgrade(ctx context.Context, fromVersion string) error
+}
+
 // RunPostInstall runs post-install hooks for a module
 func (hm *HookManager) RunPostInstall(ctx context.Context, module *Module) error {
 	// Try to find and call a PostInstall function in the module's Go code
@@ -71,9 +81,29 @@ func (hm *HookManager) RunPreUninstall(ctx context.Context, module *Module) erro
 	return nil
 }
 
+// RunPreUpgrade runs pre-upgrade hooks for a module
+func (hm *HookManager) RunPreUpgrade(ctx context.Context, module *Module, fromVersion string) error {
+	hookFunc := getPreUpgradeHook(module.Name)
+	if hookFunc != nil {
+		return hookFunc(ctx, fromVersion)
+	}
+	return nil
+}
+
+// RunPostUpgrade runs post-upgrade hooks for a module
+func (hm *HookManager) RunPostUpgrade(ctx context.Context, module *Module, fromVersion string) error {
+	hookFunc := getPostUpgradeHook(module.Name)
+	if hookFunc != nil {
+		return hookFunc(ctx, fromVersion)
+	}
+	return nil
+}
+
 // Hook registry (populated by modules during init)
 var postInstallHooks = make(map[string]func(context.Context) error)
 var preUninstallHooks = make(map[string]func(context.Context) error)
+var preUpgradeHooks = make(map[string]func(context.Context, string) error)
+var postUpgradeHooks = make(map[string]func(context.Context, string) error)
 
 // RegisterPostInstallHook registers a post-install hook for a module
 func RegisterPostInstallHook(moduleName string, hook func(context.Context) error) {
@@ -91,6 +121,24 @@ func getPostInstallHook(moduleName string) func(context.Context) error {
 
 func getPreUninstallHook(moduleName string) func(context.Context) error {
 	return preUninstallHooks[moduleName]
+}
+
+func getPreUpgradeHook(moduleName string) func(context.Context, string) error {
+	return preUpgradeHooks[moduleName]
+}
+
+func getPostUpgradeHook(moduleName string) func(context.Context, string) error {
+	return postUpgradeHooks[moduleName]
+}
+
+// RegisterPreUpgradeHook registers a pre-upgrade hook for a module
+func RegisterPreUpgradeHook(moduleName string, hook func(context.Context, string) error) {
+	preUpgradeHooks[moduleName] = hook
+}
+
+// RegisterPostUpgradeHook registers a post-upgrade hook for a module
+func RegisterPostUpgradeHook(moduleName string, hook func(context.Context, string) error) {
+	postUpgradeHooks[moduleName] = hook
 }
 
 // LoadPluginHook attempts to load a hook from a Go plugin (experimental)

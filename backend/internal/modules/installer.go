@@ -131,6 +131,131 @@ func (i *Installer) postInstall(ctx context.Context, module *Module) error {
 	return i.hookManager.RunPostInstall(ctx, module)
 }
 
+// Upgrade upgrades a module to a new version
+// It runs any new migrations and updates module assets
+func (i *Installer) Upgrade(ctx context.Context, moduleName string) error {
+	module, err := i.discoverer.GetModule(moduleName)
+	if err != nil {
+		return fmt.Errorf("module not found: %w", err)
+	}
+
+	// Check if module is installed
+	state, err := i.stateManager.GetState(ctx, moduleName)
+	if err != nil {
+		return fmt.Errorf("failed to get module state: %w", err)
+	}
+	if state != StateInstalled && state != StateToUpgrade {
+		return fmt.Errorf("module %s is not installed (state: %s)", moduleName, state)
+	}
+
+	// Get installed version
+	installedVersion, err := i.stateManager.GetInstalledVersion(ctx, moduleName)
+	if err != nil {
+		return fmt.Errorf("failed to get installed version: %w", err)
+	}
+
+	manifestVersion := module.Manifest.Version
+	if installedVersion == manifestVersion {
+		return nil // Already up to date
+	}
+
+	// Run pre-upgrade hooks
+	if err := i.hookManager.RunPreUpgrade(ctx, module, installedVersion); err != nil {
+		return fmt.Errorf("pre-upgrade hook failed: %w", err)
+	}
+
+	// Apply any new migrations (schema.CreateSchema only applies unapplied migrations)
+	if err := i.schemaManager.CreateSchema(ctx, module); err != nil {
+		return fmt.Errorf("failed to apply migrations: %w", err)
+	}
+
+	// Reload module assets (views, data files)
+	// This will update existing views and add new ones
+	if err := i.loader.LoadModuleAssets(ctx, moduleName); err != nil {
+		return fmt.Errorf("failed to reload module assets: %w", err)
+	}
+
+	// Resolve view inheritance again
+	inheritanceMgr := NewViewInheritanceManager(i.dbPool)
+	if err := inheritanceMgr.ResolveInheritance(ctx); err != nil {
+		return fmt.Errorf("failed to resolve view inheritance: %w", err)
+	}
+
+	// Run post-upgrade hooks
+	if err := i.hookManager.RunPostUpgrade(ctx, module, installedVersion); err != nil {
+		return fmt.Errorf("post-upgrade hook failed: %w", err)
+	}
+
+	// Update module state with new version
+	if err := i.stateManager.SetState(ctx, moduleName, StateInstalled, manifestVersion); err != nil {
+		return fmt.Errorf("failed to update module state: %w", err)
+	}
+
+	return nil
+}
+
+// CheckForUpgrades checks all installed modules for available upgrades
+// Returns a list of modules that have new versions available
+func (i *Installer) CheckForUpgrades(ctx context.Context) ([]ModuleUpgradeInfo, error) {
+	// Get all installed modules
+	installedModules, err := i.stateManager.ListInstalledModules(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list installed modules: %w", err)
+	}
+
+	var upgrades []ModuleUpgradeInfo
+
+	for _, moduleName := range installedModules {
+		// Get module from discoverer (has current manifest version)
+		module, err := i.discoverer.GetModule(moduleName)
+		if err != nil {
+			continue // Module not found in filesystem, skip
+		}
+
+		// Get installed version
+		installedVersion, err := i.stateManager.GetInstalledVersion(ctx, moduleName)
+		if err != nil {
+			continue
+		}
+
+		manifestVersion := module.Manifest.Version
+
+		// Update latest_version in database
+		if err := i.stateManager.UpdateLatestVersion(ctx, moduleName, manifestVersion); err != nil {
+			continue
+		}
+
+		// Compare versions
+		if installedVersion != manifestVersion && CompareVersions(manifestVersion, installedVersion) > 0 {
+			upgrades = append(upgrades, ModuleUpgradeInfo{
+				Name:             moduleName,
+				InstalledVersion: installedVersion,
+				LatestVersion:    manifestVersion,
+			})
+		}
+	}
+
+	return upgrades, nil
+}
+
+// UpgradeAll upgrades all modules that have new versions available
+func (i *Installer) UpgradeAll(ctx context.Context) ([]string, error) {
+	upgrades, err := i.CheckForUpgrades(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var upgraded []string
+	for _, info := range upgrades {
+		if err := i.Upgrade(ctx, info.Name); err != nil {
+			return upgraded, fmt.Errorf("failed to upgrade %s: %w", info.Name, err)
+		}
+		upgraded = append(upgraded, info.Name)
+	}
+
+	return upgraded, nil
+}
+
 // Uninstall uninstalls a module
 func (i *Installer) Uninstall(ctx context.Context, moduleName string) error {
 	module, err := i.discoverer.GetModule(moduleName)
