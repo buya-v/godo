@@ -49,27 +49,28 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
-	// Filter values based on field-level write permissions
+	// Check field-level write permissions
 	if hasSecurity && !security.IsSuperuser(ctx) {
 		userID, _ := security.GetUserID(ctx)
-		filteredValues := make(map[string]interface{})
-		for fieldName, value := range values {
+		var restrictedFields []string
+		for fieldName := range values {
 			// Skip system fields
 			if fieldName == "id" || fieldName == "created_at" {
-				filteredValues[fieldName] = value
 				continue
 			}
 
 			hasFieldAccess, err := securityService.CheckFieldAccess(ctx, model, fieldName, security.PermWrite, userID)
 			if err != nil {
-				return fmt.Errorf("failed to check field access: %w", err)
+				return fmt.Errorf("failed to check field access for %s: %w", fieldName, err)
 			}
-			if hasFieldAccess {
-				filteredValues[fieldName] = value
+			if !hasFieldAccess {
+				restrictedFields = append(restrictedFields, fieldName)
 			}
-			// If no access, silently skip the field (don't update it)
 		}
-		values = filteredValues
+		// Return error if user tried to write to restricted fields
+		if len(restrictedFields) > 0 {
+			return fmt.Errorf("access denied: no write permission on field(s): %s", strings.Join(restrictedFields, ", "))
+		}
 	}
 
 	// Get language from environment
@@ -79,13 +80,47 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		lang = envObj.Lang()
 	}
 
+	// Filter out readonly fields (like 'id', 'created_at') before processing
+	filteredValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range values {
+				// Always skip 'id' as it's the primary key and should never be updated
+				if fieldName == "id" {
+					continue
+				}
+				// Skip readonly fields
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Readonly() {
+					continue
+				}
+				filteredValues[fieldName] = value
+			}
+		} else {
+			// No model definition, still filter out 'id'
+			for fieldName, value := range values {
+				if fieldName == "id" {
+					continue
+				}
+				filteredValues[fieldName] = value
+			}
+		}
+	} else {
+		// No registry, still filter out 'id'
+		for fieldName, value := range values {
+			if fieldName == "id" {
+				continue
+			}
+			filteredValues[fieldName] = value
+		}
+	}
+
 	// Separate translatable fields from regular fields
 	translatableValues := make(map[string]interface{})
 	regularValues := make(map[string]interface{})
 
 	if reg != nil && lang != "en_US" {
 		if modelDef, ok := reg.Get(model); ok {
-			for fieldName, value := range values {
+			for fieldName, value := range filteredValues {
 				if field, ok := modelDef.Fields()[fieldName]; ok && field.Translate() {
 					translatableValues[fieldName] = value
 				} else {
@@ -93,10 +128,10 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 				}
 			}
 		} else {
-			regularValues = values
+			regularValues = filteredValues
 		}
 	} else {
-		regularValues = values
+		regularValues = filteredValues
 	}
 
 	// Handle one2many fields (extract and process separately)
@@ -212,7 +247,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	if reg != nil && recomputeMgr != nil {
 		if _, ok := reg.Get(model); ok {
 			// Mark dependents for recomputation for each changed field
-			for changedField := range values {
+			for changedField := range filteredValues {
 				// Skip system fields
 				if changedField == "updated_at" || changedField == "created_at" {
 					continue

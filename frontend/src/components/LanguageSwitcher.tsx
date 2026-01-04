@@ -5,7 +5,6 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Typography,
 } from '@mui/material';
 import LanguageIcon from '@mui/icons-material/Language';
 import CheckIcon from '@mui/icons-material/Check';
@@ -91,8 +90,6 @@ export const LanguageSwitcher: React.FC<LanguageSwitcherProps> = ({ size = 'medi
 
     handleClose();
   };
-
-  const currentLanguage = availableLanguages.find((l) => l.code === currentLang) || LANGUAGES[0];
 
   return (
     <>

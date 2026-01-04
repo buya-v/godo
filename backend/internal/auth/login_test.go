@@ -1,30 +1,46 @@
-package auth
+package auth_test
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"godo/internal/auth"
 	"godo/internal/testutil"
 )
+
+// loginTestCounter provides unique identifiers for test isolation
+var loginTestCounter int64
+
+// uniqueLoginName generates a unique login for test isolation
+func uniqueLoginName(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&loginTestCounter, 1))
+}
 
 func TestAuthenticate(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test user
-	login := "testuser"
+	// Create test user with unique login
+	login := uniqueLoginName("testuser")
 	password := "testpass123"
-	_, err := pool.Exec(ctx, `
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Test User", login, "test@example.com", password, true)
+	`, "Test User", login, login+"@example.com", hashedPassword, true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
 
 	// Authenticate
-	resp, err := Authenticate(ctx, pool, login, password)
+	resp, err := auth.Authenticate(ctx, pool, login, password)
 	if err != nil {
 		t.Fatalf("Failed to authenticate: %v", err)
 	}
@@ -52,7 +68,7 @@ func TestAuthenticateInvalidLogin(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	// Try to authenticate with non-existent user
-	_, err := Authenticate(ctx, pool, "nonexistent", "password")
+	_, err := auth.Authenticate(ctx, pool, "nonexistent", "password")
 	if err == nil {
 		t.Error("Expected error for invalid login")
 	}
@@ -63,19 +79,23 @@ func TestAuthenticateInvalidPassword(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test user
-	login := "testuser2"
+	// Create test user with unique login
+	login := uniqueLoginName("testuser2")
 	password := "correctpass"
-	_, err := pool.Exec(ctx, `
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Test User 2", login, "test2@example.com", password, true)
+	`, "Test User 2", login, login+"@example.com", hashedPassword, true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
 
 	// Try to authenticate with wrong password
-	_, err = Authenticate(ctx, pool, login, "wrongpassword")
+	_, err = auth.Authenticate(ctx, pool, login, "wrongpassword")
 	if err == nil {
 		t.Error("Expected error for invalid password")
 	}
@@ -86,19 +106,23 @@ func TestAuthenticateInactiveUser(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create inactive user
-	login := "inactiveuser"
+	// Create inactive user with unique login
+	login := uniqueLoginName("inactiveuser")
 	password := "password123"
-	_, err := pool.Exec(ctx, `
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Inactive User", login, "inactive@example.com", password, false)
+	`, "Inactive User", login, login+"@example.com", hashedPassword, false)
 	if err != nil {
 		t.Fatalf("Failed to create inactive user: %v", err)
 	}
 
 	// Try to authenticate inactive user
-	_, err = Authenticate(ctx, pool, login, password)
+	_, err = auth.Authenticate(ctx, pool, login, password)
 	if err == nil {
 		t.Error("Expected error for inactive user")
 	}
@@ -109,18 +133,18 @@ func TestAuthenticateEmptyPassword(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create user with empty password
-	login := "emptypassuser"
+	// Create user with empty password and unique login
+	login := uniqueLoginName("emptypassuser")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Empty Pass User", login, "empty@example.com", "", true)
+	`, "Empty Pass User", login, login+"@example.com", "", true)
 	if err != nil {
 		t.Fatalf("Failed to create user: %v", err)
 	}
 
 	// Try to authenticate
-	_, err = Authenticate(ctx, pool, login, "anypassword")
+	_, err = auth.Authenticate(ctx, pool, login, "anypassword")
 	if err == nil {
 		t.Error("Expected error for empty password")
 	}
@@ -131,24 +155,29 @@ func TestAuthenticateUserData(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test user
-	login := "datatestuser"
+	// Create test user with unique login
+	login := uniqueLoginName("datatestuser")
 	password := "password123"
 	name := "Data Test User"
-	email := "datatest@example.com"
-	
+	email := login + "@example.com"
+
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+
 	var userID int64
-	err := pool.QueryRow(ctx, `
+	err = pool.QueryRow(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
-	`, name, login, email, password, true).Scan(&userID)
+	`, name, login, email, hashedPassword, true).Scan(&userID)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
 
 	// Authenticate
-	resp, err := Authenticate(ctx, pool, login, password)
+	resp, err := auth.Authenticate(ctx, pool, login, password)
 	if err != nil {
 		t.Fatalf("Failed to authenticate: %v", err)
 	}
@@ -185,27 +214,32 @@ func TestAuthenticateTokenGeneration(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test user
-	login := "tokentestuser"
+	// Create test user with unique login
+	login := uniqueLoginName("tokentestuser")
 	password := "password123"
-	email := "token@example.com"
-	
-	_, err := pool.Exec(ctx, `
+	email := login + "@example.com"
+
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+
+	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Token Test User", login, email, password, true)
+	`, "Token Test User", login, email, hashedPassword, true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
 
 	// Authenticate
-	resp, err := Authenticate(ctx, pool, login, password)
+	resp, err := auth.Authenticate(ctx, pool, login, password)
 	if err != nil {
 		t.Fatalf("Failed to authenticate: %v", err)
 	}
 
 	// Verify token is valid
-	claims, err := ValidateToken(resp.Token)
+	claims, err := auth.ValidateToken(resp.Token)
 	if err != nil {
 		t.Fatalf("Failed to validate generated token: %v", err)
 	}

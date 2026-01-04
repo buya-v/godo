@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
-import apiClient from '../services/api';
+import apiClient, { ViewField } from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import { isExpectedError } from '../utils/errorHandler';
 import ListView, { Column } from '../components/ListView';
@@ -14,7 +14,6 @@ import {
   Box,
   Typography,
   Button,
-  Chip,
   Container,
   Paper,
   AppBar,
@@ -47,11 +46,40 @@ const Groups: React.FC = () => {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [totalCount, setTotalCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewFields, setViewFields] = useState<ViewField[]>([]);
+  const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setError(null);
     dispatch(clearError());
   }, [dispatch]);
+
+  // Load view definition for optional columns
+  useEffect(() => {
+    const loadViewDefinition = async () => {
+      try {
+        const viewDef = await apiClient.getViewDefinition('res.groups', 'list');
+        setViewFields(viewDef.fields);
+        // Initialize visible columns based on view definition
+        const visible = new Set<string>();
+        viewDef.fields.forEach(f => {
+          if (f.visible) {
+            visible.add(f.name);
+          }
+        });
+        setVisibleColumnNames(visible);
+      } catch (err) {
+        // View definition not available - use all columns
+        console.log('View definition not available, using default columns');
+      }
+    };
+    loadViewDefinition();
+  }, []);
+
+  // Handle column visibility changes from ColumnPicker
+  const handleColumnsChange = useCallback((visibleFields: string[]) => {
+    setVisibleColumnNames(new Set(visibleFields));
+  }, []);
 
   useEffect(() => {
     loadGroups();
@@ -100,25 +128,30 @@ const Groups: React.FC = () => {
     navigate('/groups/new');
   };
 
-  const handleEdit = (id: number) => {
-    navigate(`/groups/${id}/edit`);
+  const handleEdit = (group: Group) => {
+    navigate(`/groups/${group.id}/edit`);
   };
 
-  const handleDelete = async (id: number) => {
-    if (!window.confirm('Are you sure you want to delete this group?')) {
+  const handleDelete = async (group: Group) => {
+    if (!window.confirm(`Are you sure you want to delete the group "${group.name}"?`)) {
       return;
     }
 
     try {
       setLoading(true);
       setError(null);
-      await apiClient.delete('res.groups', id);
+      await apiClient.delete('res.groups', group.id);
       loadGroups();
     } catch (err: any) {
       setError(err.message || 'Failed to delete group');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSearch = (query: string) => {
+    setSearchQuery(query);
+    setPage(0);
   };
 
   const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
@@ -135,11 +168,33 @@ const Groups: React.FC = () => {
     navigate('/login');
   };
 
-  const columns: Column[] = [
+  // All available columns
+  const allColumns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 80 },
     { id: 'name', label: 'Name', minWidth: 200 },
     { id: 'comment', label: 'Comment', minWidth: 300 },
+    { id: 'category_id', label: 'Category', minWidth: 150 },
   ];
+
+  // Filter columns based on visibility from view definition
+  const columns = useMemo(() => {
+    // Always show columns if no view definition loaded yet
+    if (viewFields.length === 0) {
+      return allColumns.filter(c => ['id', 'name', 'comment'].includes(c.id));
+    }
+
+    // Get non-optional fields (always show) and visible optional fields
+    const alwaysVisible = viewFields.filter(f => f.optional === null || f.optional === undefined).map(f => f.name);
+
+    return allColumns.filter(col => {
+      // ID is always shown
+      if (col.id === 'id') return true;
+      // Always show non-optional fields
+      if (alwaysVisible.includes(col.id)) return true;
+      // Show optional fields based on user preference
+      return visibleColumnNames.has(col.id);
+    });
+  }, [viewFields, visibleColumnNames]);
 
   return (
     <Box sx={{ flexGrow: 1 }}>
@@ -208,15 +263,13 @@ const Groups: React.FC = () => {
             </PermissionGuard>
           </Box>
 
-      <Box sx={{ mb: 2 }}>
-        <SearchBar
-          value={searchQuery}
-          onChange={setSearchQuery}
-          placeholder="Search groups..."
-        />
-      </Box>
+          <SearchBar
+            placeholder="Search groups..."
+            onSearch={handleSearch}
+          />
 
           <ListView
+            title=""
             model="res.groups"
             columns={columns}
             data={groups}
@@ -232,6 +285,8 @@ const Groups: React.FC = () => {
             onEdit={handleEdit}
             onDelete={handleDelete}
             emptyMessage="No groups found"
+            viewFields={viewFields}
+            onColumnsChange={handleColumnsChange}
           />
         </Paper>
       </Container>

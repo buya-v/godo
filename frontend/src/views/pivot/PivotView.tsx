@@ -20,12 +20,13 @@ import {
 } from '@mui/material'
 import { Refresh } from '@mui/icons-material'
 import { modelService } from '@/services/model/modelService'
+import { locale } from '@/i18n/locale'
 
 interface PivotViewProps {
   model: string
   viewId?: number
   domain?: any[]
-  context?: Record<string, any>
+  context?: { [key: string]: any }
 }
 
 interface PivotData {

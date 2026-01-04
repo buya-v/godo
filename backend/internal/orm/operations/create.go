@@ -37,27 +37,28 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
-	// Filter values based on field-level create permissions
+	// Check field-level create permissions
 	if hasSecurity && !security.IsSuperuser(ctx) {
 		userID, _ := security.GetUserID(ctx)
-		filteredValues := make(map[string]interface{})
-		for fieldName, value := range values {
+		var restrictedFields []string
+		for fieldName := range values {
 			// Skip system fields
 			if fieldName == "id" {
-				filteredValues[fieldName] = value
 				continue
 			}
 
 			hasFieldAccess, err := securityService.CheckFieldAccess(ctx, model, fieldName, security.PermCreate, userID)
 			if err != nil {
-				return 0, fmt.Errorf("failed to check field access: %w", err)
+				return 0, fmt.Errorf("failed to check field access for %s: %w", fieldName, err)
 			}
-			if hasFieldAccess {
-				filteredValues[fieldName] = value
+			if !hasFieldAccess {
+				restrictedFields = append(restrictedFields, fieldName)
 			}
-			// If no access, silently skip the field (don't set it)
 		}
-		values = filteredValues
+		// Return error if user tried to create with restricted fields
+		if len(restrictedFields) > 0 {
+			return 0, fmt.Errorf("access denied: no create permission on field(s): %s", strings.Join(restrictedFields, ", "))
+		}
 	}
 
 	// Add timestamps

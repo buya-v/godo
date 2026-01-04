@@ -143,7 +143,7 @@ func (s *Service) LoadFieldAccessRights(ctx context.Context) error {
 // LoadRecordRules loads record rules from database
 func (s *Service) LoadRecordRules(ctx context.Context) error {
 	query := `
-		SELECT 
+		SELECT
 			id,
 			name,
 			model_id,
@@ -172,6 +172,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 
 	var rulesData []ruleData
 	var modelIDs []int64
+	var ruleIDs []int64 // Collect rule IDs for rule_group_rel lookup
 	allGroupIDs := make(map[int64]bool) // Use map to deduplicate
 
 	for rows.Next() {
@@ -196,8 +197,9 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		rd.domainStr = domainStr
 		rd.groupsIDs = groupsIDsStr
 		modelIDs = append(modelIDs, rd.modelID)
+		ruleIDs = append(ruleIDs, rd.rule.ID)
 
-		// Parse group IDs from PostgreSQL array string
+		// Parse group IDs from PostgreSQL array string (legacy groups_ids column)
 		if groupsIDsStr.Valid && groupsIDsStr.String != "" {
 			idsStr := groupsIDsStr.String
 			if len(idsStr) > 2 && idsStr[0] == '{' && idsStr[len(idsStr)-1] == '}' {
@@ -223,6 +225,43 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 
 	if err := rows.Err(); err != nil {
 		return err
+	}
+
+	// Also fetch group IDs from rule_group_rel table
+	ruleGroupMap := make(map[int64][]int64) // ruleID -> groupIDs
+	if len(ruleIDs) > 0 {
+		relQuery := `
+			SELECT rule_id, group_id
+			FROM rule_group_rel
+			WHERE rule_id = ANY($1)
+		`
+		relRows, err := s.dbPool.Query(ctx, relQuery, ruleIDs)
+		if err == nil {
+			defer relRows.Close()
+			for relRows.Next() {
+				var ruleID, groupID int64
+				if err := relRows.Scan(&ruleID, &groupID); err == nil {
+					ruleGroupMap[ruleID] = append(ruleGroupMap[ruleID], groupID)
+					allGroupIDs[groupID] = true
+				}
+			}
+		}
+	}
+
+	// Merge rule_group_rel groups into rulesData
+	for i := range rulesData {
+		if relGroups, ok := ruleGroupMap[rulesData[i].rule.ID]; ok {
+			// Add groups from rule_group_rel if not already present
+			existingGroups := make(map[int64]bool)
+			for _, gid := range rulesData[i].groupIDs {
+				existingGroups[gid] = true
+			}
+			for _, gid := range relGroups {
+				if !existingGroups[gid] {
+					rulesData[i].groupIDs = append(rulesData[i].groupIDs, gid)
+				}
+			}
+		}
 	}
 
 	// Batch fetch model names
@@ -385,6 +424,15 @@ func (s *Service) CheckAccess(ctx context.Context, model string, permission Perm
 	// Invalid user ID - deny access
 	if userID <= 0 {
 		return false, nil
+	}
+
+	// Check if user is superuser in database
+	isSuperuser, err := s.IsUserSuperuser(ctx, userID)
+	if err != nil {
+		// Log but continue - don't fail access check just because superuser check failed
+		log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to check superuser status")
+	} else if isSuperuser {
+		return true, nil
 	}
 
 	groups, err := s.GetUserGroups(ctx, userID)

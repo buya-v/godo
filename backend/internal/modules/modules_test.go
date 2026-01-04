@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"godo/internal/db"
 	"godo/internal/modules"
 	"godo/internal/orm/registry"
+	"godo/internal/testutil"
 
 	// Import the base module to trigger its init() function
 	_ "godo/modules/base"
@@ -123,14 +123,18 @@ func TestModuleInstallerBasic(t *testing.T) {
 	}
 
 	reg := registry.GetRegistry()
-	// Note: NewLoader now requires dbPool, but for testing we can pass nil
-	// as long as we don't actually call LoadModuleAssets
-	var dbPool *db.Pool = nil
-	moduleLoader := modules.NewLoader(discoverer, reg, dbPool)
-
-	moduleInstaller := modules.NewInstaller(discoverer, moduleLoader, dbPool)
+	// Get a real database pool for the installer since it uses StateManager
+	dbPool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, dbPool)
 
 	ctx := context.Background()
+
+	// Clean up any existing module state from previous test runs
+	_, _ = dbPool.Exec(ctx, `DELETE FROM ir_module_module WHERE name = 'test_module'`)
+
+	moduleLoader := modules.NewLoader(discoverer, reg, dbPool)
+
+	moduleInstaller := modules.NewInstaller(discoverer, moduleLoader, dbPool, reg)
 	// Test installation of a non-existent module
 	err = moduleInstaller.Install(ctx, "non_existent_module")
 	if err == nil {
@@ -140,7 +144,7 @@ func TestModuleInstallerBasic(t *testing.T) {
 	// Test basic installation for the discovered module
 	err = moduleInstaller.Install(ctx, "test_module")
 	if err != nil {
-		t.Errorf("Failed to install test_module: %v", err)
+		t.Fatalf("Failed to install test_module: %v", err)
 	}
 
 	// Verify module state (this is a mock state, real state should be from DB)

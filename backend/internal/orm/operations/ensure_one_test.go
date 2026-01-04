@@ -2,8 +2,10 @@ package operations
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	dom "godo/internal/orm/domain"
 	"godo/internal/orm/registry"
@@ -18,8 +20,9 @@ func TestEnsureOne(t *testing.T) {
 	reg := registry.GetRegistry()
 
 	// Create test user with unique name
-	testName := "EnsureOneTestUser"
-	testLogin := "ensureonetest"
+	ts := time.Now().UnixNano()
+	testName := fmt.Sprintf("EnsureOneTestUser_%d", ts)
+	testLogin := fmt.Sprintf("ensureonetest_%d", ts)
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
@@ -72,7 +75,7 @@ func TestEnsureOne(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, commonName, "common1", "common1@test.com", "password", true)
+	`, commonName, fmt.Sprintf("common1_%d", ts), "common1@test.com", "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create second test user: %v", err)
 	}
@@ -80,7 +83,7 @@ func TestEnsureOne(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, commonName, "common2", "common2@test.com", "password", true)
+	`, commonName, fmt.Sprintf("common2_%d", ts), "common2@test.com", "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create third test user: %v", err)
 	}
@@ -107,8 +110,9 @@ func TestEnsureOneRead(t *testing.T) {
 	testutil.RegisterTestModels(t, reg)
 
 	// Create test user with unique name
-	testName := "EnsureOneReadTestUser"
-	testLogin := "ensureonereadtest"
+	ts := time.Now().UnixNano()
+	testName := fmt.Sprintf("EnsureOneReadTestUser_%d", ts)
+	testLogin := fmt.Sprintf("ensureonereadtest_%d", ts)
 	testEmail := "ensureoneread@test.com"
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)

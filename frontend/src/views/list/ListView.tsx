@@ -10,13 +10,13 @@ import {
   TableRow,
   TablePagination,
 } from '@mui/material'
-import { modelService, Record as ModelRecord } from '@/services/model/modelService'
+import { modelService, ModelRecord } from '@/services/model/modelService'
 
 interface ListViewProps {
   model: string
   viewId?: number
   domain?: any[]
-  context?: Record<string, any>
+  context?: { [key: string]: any }
 }
 
 const ListView: React.FC<ListViewProps> = ({ model, domain }) => {

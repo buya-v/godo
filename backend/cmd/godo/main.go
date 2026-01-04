@@ -32,20 +32,29 @@ func main() {
 	}
 
 	// Initialize logger
-	logger.Init(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output)
+	if err := logger.Init(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Initialize database connection for commands that need it
 	var dbPool *db.Pool
-	needsDB := map[string]bool{
-		"migrate":  true,
-		"module":   true,
-		"db":       true,
-		"user":     true,
-		"shell":    true,
-		"scaffold": false, // scaffold doesn't need DB
+	needsDB := func(cmd string, args []string) bool {
+		switch cmd {
+		case "migrate":
+			// migrate create doesn't need DB, but up/down/status do
+			if len(args) > 0 && args[0] == "create" {
+				return false
+			}
+			return true
+		case "module", "db", "user", "shell":
+			return true
+		default:
+			return false
+		}
 	}
 
-	if needsDB[command] {
+	if needsDB(command, os.Args[2:]) {
 		ctx := context.Background()
 		dbPool, err = db.NewPool(ctx, &db.Config{
 			Host:            cfg.Database.Host,
@@ -80,6 +89,12 @@ func main() {
 		handleShell(dbPool)
 	case "scaffold":
 		handleScaffold(os.Args[2:])
+	case "model":
+		handleModel(os.Args[2:])
+	case "field":
+		handleField(os.Args[2:])
+	case "test":
+		handleTest(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", command)
 		printUsage()
@@ -97,7 +112,10 @@ Commands:
   version              Show version information
   migrate              Run database migrations
   module               Manage modules (install, uninstall, list)
+  model                Add models to existing modules
+  field                Add fields to existing models
   scaffold             Create a new module from template
+  test                 Run tests with coverage
   db                   Database operations (reset)
   user                 User management (create)
   shell                Interactive shell
@@ -107,7 +125,11 @@ Examples:
   godo migrate up
   godo module install base
   godo module list
+  godo model add crm lead
+  godo field add crm lead phone char
   godo scaffold crm --display-name "CRM" --author "My Company"
+  godo test -v -c
+  godo test --cover-html
   godo db reset
   godo user create --login admin --name "Admin User" --password secret
   godo shell

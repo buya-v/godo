@@ -1,13 +1,23 @@
-package db
+package db_test
 
 import (
 	"context"
+	"fmt"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"godo/internal/testutil"
 )
+
+// dbTestCounter provides unique identifiers for test isolation
+var dbTestCounter int64
+
+// uniqueLogin generates a unique login for test isolation
+func uniqueLogin(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&dbTestCounter, 1))
+}
 
 // TestTransactionRollback tests transaction rollback
 func TestTransactionRollback(t *testing.T) {
@@ -55,6 +65,8 @@ func TestTransactionCommit(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
+	login := uniqueLogin("commit_test")
+
 	// Start transaction
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -65,7 +77,7 @@ func TestTransactionCommit(t *testing.T) {
 	_, err = tx.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, active)
 		VALUES ($1, $2, $3, $4)
-	`, "Commit Test", "commit_test", "commit@test.com", true)
+	`, "Commit Test", login, login+"@test.com", true)
 	if err != nil {
 		tx.Rollback(ctx)
 		t.Fatalf("Failed to insert in transaction: %v", err)
@@ -79,7 +91,7 @@ func TestTransactionCommit(t *testing.T) {
 
 	// Verify record was committed
 	var count int
-	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = 'commit_test'").Scan(&count)
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to check record: %v", err)
 	}
@@ -162,14 +174,18 @@ func TestBatchInsertPerformance(t *testing.T) {
 	}
 	defer tx.Rollback(ctx)
 
+	// Generate unique prefix for this test run
+	prefix := uniqueLogin("batch")
+
 	start := time.Now()
 
-	// Insert 100 records
+	// Insert 100 records with unique logins
 	for i := 0; i < 100; i++ {
+		login := fmt.Sprintf("%s_%d", prefix, i)
 		_, err = tx.Exec(ctx, `
 			INSERT INTO res_users (name, login, email, active)
 			VALUES ($1, $2, $3, $4)
-		`, "Batch User "+string(rune('0'+i%10)), "batchuser"+string(rune('0'+i%10)), "batch"+string(rune('0'+i%10))+"@test.com", true)
+		`, "Batch User "+strconv.Itoa(i), login, login+"@test.com", true)
 		if err != nil {
 			tx.Rollback(ctx)
 			t.Fatalf("Failed to insert record %d: %v", i, err)
@@ -194,6 +210,9 @@ func TestConcurrentTransactions(t *testing.T) {
 
 	ctx := context.Background()
 
+	// Generate unique prefix for this test run
+	prefix := uniqueLogin("concurrent")
+
 	// Start multiple concurrent transactions
 	results := make(chan error, 5)
 	for i := 0; i < 5; i++ {
@@ -205,8 +224,8 @@ func TestConcurrentTransactions(t *testing.T) {
 			}
 
 			name := "Concurrent User " + strconv.Itoa(id)
-			login := "concurrent" + strconv.Itoa(id)
-			email := "concurrent" + strconv.Itoa(id) + "@test.com"
+			login := fmt.Sprintf("%s_%d", prefix, id)
+			email := login + "@test.com"
 			_, err = tx.Exec(ctx, `
 				INSERT INTO res_users (name, login, email, active)
 				VALUES ($1, $2, $3, $4)

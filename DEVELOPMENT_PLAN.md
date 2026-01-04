@@ -1,0 +1,341 @@
+# GODO Development Plan
+
+**Created:** January 2026
+**Status:** Fresh review of complete codebase
+
+---
+
+## Executive Summary
+
+GODO is approximately **85% complete** as a core ERP platform. The foundation is solid with:
+- ✅ Complete ORM with relational fields (One2many, Many2many)
+- ✅ Security system (access rights, record rules, field access)
+- ✅ Module system with discovery and installation
+- ✅ REST + JSON-RPC API
+- ✅ React frontend with Material-UI
+- ✅ Multi-company and i18n support
+- ✅ E2E test suite with Playwright
+
+**Key gaps:** Module uninstall cleanup, some i18n features, test coverage (~60% vs 80% target).
+
+---
+
+## Phase 1: Stabilization & Polish (1 week)
+
+Focus: Fix remaining bugs and polish existing features.
+
+### 1.1 Module System Fixes
+- [ ] **Module uninstall data cleanup** - Currently tables/data remain after uninstall
+  - File: `backend/internal/modules/installer.go:170` (TODO exists)
+  - Add: Remove module data files, clean up menus/actions
+- [ ] **Dependency chain validation** - Prevent uninstall if dependents exist (partially done)
+- [ ] **Module upgrade workflow** - Detect version changes and run migrations
+
+### 1.2 Security Enforcement
+- [ ] **Field-level write protection** - Block writes to restricted fields
+  - File: `backend/internal/orm/operations/write.go`
+- [ ] **Field filtering in API responses** - Remove restricted fields from output
+  - File: `backend/internal/api/rest/router.go`
+- [ ] **Audit failed access attempts** - Log when access is denied
+
+### 1.3 Error Handling
+- [ ] **Include field names in validation errors** - Currently generic messages
+- [ ] **User-friendly error responses** - Translate internal errors
+- [ ] **Remove panic usage in production code** - Convert to proper error returns
+  - Files: `config.go`, `registry.go`, `recordset.go`
+
+### 1.4 Frontend Polish
+- [ ] **Loading states** - Ensure all async operations show loading indicators
+- [ ] **Error boundaries** - Catch and display React errors gracefully
+- [ ] **Form validation** - Client-side validation before API calls
+- [ ] **Mobile responsiveness** - Test and fix mobile layouts
+
+---
+
+## Phase 2: Developer Experience (2 weeks)
+
+Focus: Make it easier to develop with and on GODO.
+
+### 2.1 CLI Tool Enhancement
+Current: `backend/cmd/godo/` has basic scaffolding
+
+- [ ] `godo module create <name>` - Create new module structure
+- [ ] `godo model add <module> <model>` - Add model to module
+- [ ] `godo field add <model> <field> <type>` - Add field to model
+- [ ] `godo migrate create <name>` - Create migration files
+- [ ] `godo migrate run` - Run pending migrations
+- [ ] `godo migrate rollback` - Rollback last migration
+- [ ] `godo shell` - Interactive REPL with database access
+- [ ] `godo test [package]` - Run tests with coverage report
+
+### 2.2 Development Workflow
+- [ ] **Hot reload** - Restart backend on code changes (use `air` or `gow`)
+- [ ] **SQL logging** - Debug mode with query logging
+- [ ] **Request inspector** - Log request/response bodies
+- [ ] **Seed data command** - `godo seed` to populate test data
+
+### 2.3 Documentation
+- [ ] **Module development guide** - Step-by-step tutorial
+- [ ] **API client examples** - Python, JavaScript, curl
+- [ ] **Architecture overview** - System design document
+- [ ] **Contribution guidelines** - Code style, PR process
+
+---
+
+## Phase 3: Testing & Quality (2 weeks)
+
+Focus: Increase test coverage and reliability.
+
+### 3.1 Backend Test Coverage
+Current: ~60%, Target: 80%
+
+Priority areas:
+- [ ] `internal/orm/operations/` - CRUD operations (critical)
+- [ ] `internal/security/` - Access control (critical)
+- [ ] `internal/api/rest/` - API handlers
+- [ ] `internal/modules/` - Module system
+
+Add tests for:
+- [ ] Edge cases (empty inputs, nulls, special characters)
+- [ ] Concurrent access (race conditions)
+- [ ] Large datasets (pagination, performance)
+- [ ] Error conditions (network failures, invalid data)
+
+### 3.2 Frontend Tests
+- [ ] **Unit tests** - Add Vitest tests for utilities and hooks
+- [ ] **Component tests** - Test individual components in isolation
+- [ ] **More E2E scenarios** - Current: 12, Target: 30
+  - User management flow
+  - Module install/uninstall
+  - Access rights management
+  - Multi-company switching
+  - i18n language switching
+
+### 3.3 Performance Testing
+- [ ] **Benchmark suite** - Measure API response times
+- [ ] **Load testing** - Simulate concurrent users
+- [ ] **Memory profiling** - Check for leaks
+- [ ] **Query analysis** - Identify N+1 problems
+
+---
+
+## Phase 4: Feature Completion (2-3 weeks)
+
+Focus: Complete partially implemented features.
+
+### 4.1 i18n Enhancements
+- [ ] **Date formatting** - Per-locale date display
+- [ ] **Number formatting** - Decimal/thousand separators
+- [ ] **Currency formatting** - Symbol, position, precision
+- [ ] **Translation UI** - Manage translations in frontend
+- [ ] **Missing translation handling** - Fallback + logging
+
+### 4.2 Static Asset System
+- [ ] **Module assets** - Load CSS/JS from `module/static/`
+- [ ] **Asset bundling** - Combine for production
+- [ ] **Cache busting** - Version hashes in filenames
+- [ ] **Image handling** - Module icons, user avatars
+
+### 4.3 Advanced Views
+Current views: List, Form, Calendar, Graph, Pivot, Kanban
+
+Enhance:
+- [ ] **Calendar** - Drag-drop event moving
+- [ ] **Graph** - More chart types (pie, donut, area)
+- [ ] **Pivot** - Export to Excel
+- [ ] **Kanban** - Drag-drop between stages
+- [ ] **Gantt** - Timeline view for projects (new)
+
+### 4.4 Search & Filtering
+- [ ] **Saved filters** - User can save and reuse search criteria
+- [ ] **Global search** - Search across all models
+- [ ] **Full-text search** - PostgreSQL FTS integration
+- [ ] **Recent records** - Quick access to recently viewed
+
+---
+
+## Phase 5: CRM Module (2-3 weeks)
+
+Current: Scaffold exists, minimal implementation
+
+### 5.1 Contact Management
+- [ ] **Contact types** - Individual, company, mixed
+- [ ] **Contact hierarchy** - Parent company relationships
+- [ ] **Tags/categories** - Flexible categorization
+- [ ] **Contact merge** - Deduplicate contacts
+
+### 5.2 Lead Pipeline
+- [ ] **Lead model** - Name, source, expected revenue
+- [ ] **Pipeline stages** - New, Qualified, Proposal, Won, Lost
+- [ ] **Stage progression** - Move leads through pipeline
+- [ ] **Conversion** - Lead to opportunity to customer
+
+### 5.3 Activity Tracking
+- [ ] **Activity types** - Call, Email, Meeting, Task
+- [ ] **Activity scheduling** - Due dates, reminders
+- [ ] **Activity logging** - Track completed activities
+- [ ] **Activity on timeline** - Visual history
+
+### 5.4 Analytics
+- [ ] **Pipeline report** - Value by stage
+- [ ] **Win/loss analysis** - Conversion rates
+- [ ] **Sales funnel** - Lead to close visualization
+- [ ] **Forecasting** - Expected revenue by period
+
+---
+
+## Phase 6: Enterprise Features (1-2 months)
+
+### 6.1 Workflow Engine
+- [ ] **State machine** - Define states and transitions
+- [ ] **Approval flows** - Multi-level approvals
+- [ ] **Conditions** - Transition guards (domain-based)
+- [ ] **Actions** - Auto-actions on state change
+- [ ] **Notifications** - Email/in-app on transitions
+
+### 6.2 Reporting System
+- [ ] **Report builder** - Drag-drop report design
+- [ ] **PDF generation** - wkhtmltopdf or similar
+- [ ] **Scheduled reports** - Cron-based delivery
+- [ ] **Email delivery** - Send reports to users
+
+### 6.3 Integration APIs
+- [ ] **Webhooks (outgoing)** - Trigger on record changes
+- [ ] **Webhooks (incoming)** - Receive external events
+- [ ] **OAuth2 provider** - Let external apps authenticate
+- [ ] **API versioning** - /api/v2 with breaking changes
+
+### 6.4 Data Import/Export
+- [ ] **CSV import** - Upload and map fields
+- [ ] **Excel import/export** - xlsx support
+- [ ] **Duplicate detection** - Find and merge duplicates
+- [ ] **Batch processing** - Handle large imports async
+
+---
+
+## Phase 7: Additional Modules (Ongoing)
+
+### Sales Module
+**Depends on:** base, product, crm
+- Sales orders and quotations
+- Pricing rules and discounts
+- Order confirmation workflow
+- Invoice generation
+
+### Inventory Module
+**Depends on:** base, product
+- Stock locations and warehouses
+- Stock moves and transfers
+- Inventory adjustments
+- Reorder rules
+
+### Accounting Module (Basic)
+**Depends on:** base
+- Chart of accounts
+- Journal entries
+- Customer/vendor invoices
+- Payment tracking
+
+### Project Module
+**Depends on:** base
+- Projects and tasks
+- Time tracking
+- Gantt chart view
+- Resource allocation
+
+---
+
+## Technical Debt Tracker
+
+### High Priority
+| Issue | Location | Impact |
+|-------|----------|--------|
+| Module uninstall doesn't clean data | `installer.go` | Data pollution |
+| Panic in MustGet | `registry.go` | Crash risk |
+| Computed field errors silently logged | `create.go` | Data inconsistency |
+
+### Medium Priority
+| Issue | Location | Impact |
+|-------|----------|--------|
+| Generic validation error messages | `validation.go` | Poor UX |
+| Missing field names in errors | `router.go` | Debugging difficulty |
+| No query caching | `operations/*.go` | Performance |
+
+### Low Priority
+| Issue | Location | Impact |
+|-------|----------|--------|
+| Hardcoded strings in frontend | various | i18n incomplete |
+| No connection pool metrics | `db/pool.go` | Observability |
+| Missing index on some FKs | migrations | Query performance |
+
+---
+
+## Performance Targets
+
+| Metric | Current | Target | Method |
+|--------|---------|--------|--------|
+| API p95 latency | ~200ms | <100ms | Query optimization, caching |
+| Search (1000 records) | ~150ms | <50ms | Pagination, indexes |
+| Build time | ~45s | <30s | Parallel compilation |
+| Docker image size | ~150MB | <100MB | Multi-stage build |
+| Test suite time | ~2m | <1m | Parallel tests |
+
+---
+
+## Milestones
+
+### M1: Stable Release (Phase 1-2) - 3 weeks
+- All high-priority bugs fixed
+- CLI tool functional
+- 70% test coverage
+- Getting started docs complete
+
+### M2: Feature Complete (Phase 3-4) - 5 weeks
+- 80% test coverage
+- i18n fully working
+- All views polished
+- Performance targets met
+
+### M3: CRM Release (Phase 5) - 3 weeks
+- Full CRM functionality
+- Lead pipeline working
+- Activity tracking
+- Basic reports
+
+### M4: Enterprise (Phase 6) - 6 weeks
+- Workflow engine
+- Reporting system
+- Integration APIs
+- Import/export tools
+
+---
+
+## Quick Wins (Do Anytime)
+
+1. **Add request correlation ID** - Already in middleware, ensure in all logs
+2. **Compress API responses** - Enable gzip for large payloads
+3. **Add ETag support** - Cache validation for unchanged data
+4. **Bulk operation limits** - Prevent accidental mass updates (max 1000)
+5. **Health check details** - Add DB, Redis, memory stats to /health/detailed
+6. **API response timing** - Add X-Response-Time header
+
+---
+
+## Decision Log
+
+| Date | Decision | Rationale |
+|------|----------|-----------|
+| Jan 2026 | No GraphQL | REST+JSON-RPC sufficient, reduces complexity |
+| Jan 2026 | PostgreSQL only | Focus on one DB, leverage PG features |
+| Jan 2026 | Custom ORM | Full control, Odoo compatibility |
+| Jan 2026 | JWT auth | Stateless, scalable |
+| Jan 2026 | React+MUI | Modern, well-supported |
+
+---
+
+## Resources
+
+- **Odoo reference:** https://www.odoo.com/documentation
+- **Go patterns:** https://go.dev/doc/effective_go
+- **React patterns:** https://react.dev/learn
+- **PostgreSQL docs:** https://www.postgresql.org/docs/current/

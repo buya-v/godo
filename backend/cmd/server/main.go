@@ -35,11 +35,16 @@ func main() {
 	// Load configuration
 	cfg, err := config.Load()
 	if err != nil {
-		panic(fmt.Sprintf("Failed to load configuration: %v", err))
+		// Can't use logger yet, use fmt to stderr
+		fmt.Fprintf(os.Stderr, "Failed to load configuration: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Initialize logger
-	logger.Init(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output)
+	if err := logger.Init(cfg.Logging.Level, cfg.Logging.Format, cfg.Logging.Output); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to initialize logger: %v\n", err)
+		os.Exit(1)
+	}
 	log.Info().Msg("Starting godo")
 
 	// Initialize database
@@ -199,6 +204,12 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	router.Use(gin.Recovery())
 	router.RedirectTrailingSlash = false // Disable automatic trailing slash redirect
 
+	// Add gzip compression middleware (should be early for response compression)
+	router.Use(middleware.Compression())
+
+	// Add request ID middleware for log correlation (should be early in the chain)
+	router.Use(middleware.RequestIDMiddleware())
+
 	// CORS middleware - use configuration
 	corsOrigins := cfg.Security.AllowedOrigins
 	if len(corsOrigins) == 0 || (len(corsOrigins) == 1 && corsOrigins[0] == "*") {
@@ -209,8 +220,8 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     corsOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "accept", "origin", "Cache-Control", "X-Requested-With"},
-		ExposeHeaders:    []string{"Content-Length"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "accept", "origin", "Cache-Control", "X-Requested-With", "X-Request-ID"},
+		ExposeHeaders:    []string{"Content-Length", "X-Request-ID"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
@@ -224,13 +235,11 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	// Add security middleware (adds security context to requests)
 	router.Use(middleware.SecurityMiddleware(securityService, dbPool))
 
-	// Health check endpoint
-	router.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"status":    "ok",
-			"timestamp": time.Now().Unix(),
-		})
-	})
+	// Health check endpoints
+	healthHandler := rest.NewHealthHandler(dbPool)
+	router.GET("/health", healthHandler.HealthSimple)        // Simple health (for load balancers)
+	router.GET("/health/detailed", healthHandler.Health)     // Detailed health with metrics
+	router.GET("/ready", healthHandler.Ready)                // Readiness probe
 
 	// Initialize audit logger
 	auditLogger := security.NewAuditLogger(dbPool, true) // Enable audit logging
@@ -327,6 +336,16 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	moduleRouter := rest.NewModuleRouter(discoverer, moduleInstaller, dbPool, securityService)
 	api := router.Group("/api/v1")
 	moduleRouter.SetupModuleRoutes(api)
+
+	// Setup static file serving for module assets
+	staticHandler := modules.NewStaticHandler(discoverer)
+	router.GET("/static/:module/*filepath", staticHandler.ServeStatic())
+
+	// API endpoint to get asset manifest for frontend
+	api.GET("/assets/manifest", func(c *gin.Context) {
+		manifest := staticHandler.GetAssetManifest()
+		c.JSON(200, manifest)
+	})
 
 	return router
 }

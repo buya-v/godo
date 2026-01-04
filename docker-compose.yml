@@ -47,6 +47,7 @@ services:
       - DB_NAME=godo
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - GODO_DEV=1
     depends_on:
       postgres:
         condition: service_healthy

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Container, Box } from '@mui/material';
+import { Container } from '@mui/material';
 import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
@@ -207,7 +207,7 @@ const ProductForm: React.FC = () => {
     {
       name: 'type',
       label: 'Product Type',
-      type: 'selection',
+      type: 'select',
       required: false,
       options: [
         { value: 'consu', label: 'Consumable' },

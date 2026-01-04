@@ -42,10 +42,14 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		t.Fatalf("Failed to register ir.model model for test: %v", err)
 	}
 
-	// Register a simple related model for relational field tests
+	// Register res.partner model with all necessary fields for UAT tests
 	resPartnerFields := map[string]*registry.Field{
-		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name": registry.NewField("name", "char", "Partner Name", true, false, false, "", "", "", "", nil),
+		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Partner Name", true, false, false, "", "", "", "", nil),
+		"email":      registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"phone":      registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"is_company": registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
 	}
 	if err := reg.Register(
 		registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),

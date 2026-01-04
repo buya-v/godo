@@ -2,11 +2,22 @@ package modules
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// viewParserTestCounter provides unique identifiers for test isolation
+var viewParserTestCounter int64
+
+// uniqueExternalID generates a unique external ID for test isolation
+func uniqueExternalID(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&viewParserTestCounter, 1))
+}
 
 func TestEnhancedViewParser_ParseEnhancedView(t *testing.T) {
 	ctx := context.Background()
@@ -16,6 +27,8 @@ func TestEnhancedViewParser_ParseEnhancedView(t *testing.T) {
 	parser := NewEnhancedViewParser(pool)
 
 	// Test XML with nested arch element
+	// Note: The "model" attribute on <record> is the model type (ir.ui.view)
+	// The <field name="model"> inside is the view's target model (test.model)
 	xmlData := []byte(`<?xml version="1.0"?>
 <odoo>
 	<record id="test_view" model="ir.ui.view">
@@ -43,8 +56,10 @@ func TestEnhancedViewParser_ParseEnhancedView(t *testing.T) {
 	if record.ID != "test_view" {
 		t.Errorf("ParseEnhancedView() record ID = %s, expected test_view", record.ID)
 	}
-	if record.Model != "test.model" {
-		t.Errorf("ParseEnhancedView() record model = %s, expected test.model", record.Model)
+	// The Model attribute on <record> refers to the type of record being created (ir.ui.view)
+	// not the model the view is for (which is in <field name="model">)
+	if record.Model != "ir.ui.view" {
+		t.Errorf("ParseEnhancedView() record model = %s, expected ir.ui.view", record.Model)
 	}
 }
 
@@ -53,11 +68,12 @@ func TestEnhancedViewParser_ResolveRefs(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create a test external ID
+	// Create a test external ID with unique name
+	refName := uniqueExternalID("test_ref")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO ir_model_data (module, name, model, res_id)
-		VALUES ('base', 'test_ref', 'res.partner', 1)
-	`)
+		VALUES ('base', $1, 'res.partner', 1)
+	`, refName)
 	if err != nil {
 		t.Fatalf("Failed to create test external ID: %v", err)
 	}
@@ -65,7 +81,7 @@ func TestEnhancedViewParser_ResolveRefs(t *testing.T) {
 	parser := NewEnhancedViewParser(pool)
 
 	// Test XML with ref attribute
-	xmlContent := `<button ref="base.test_ref"/>`
+	xmlContent := fmt.Sprintf(`<button ref="base.%s"/>`, refName)
 
 	resolved := parser.resolveRefs(ctx, xmlContent)
 

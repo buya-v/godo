@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import apiClient, { LoginRequest, LoginResponse } from '../../services/api';
+import { i18n } from '../../i18n';
 
 // Helper function to get user from localStorage
 const getUserFromStorage = () => {
@@ -20,6 +21,7 @@ interface User {
   login: string;
   email?: string;
   active: boolean;
+  lang?: string;
 }
 
 interface AuthState {

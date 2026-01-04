@@ -2,11 +2,22 @@ package security
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	dom "godo/internal/orm/domain"
 	"godo/internal/testutil"
 )
+
+// recordRulesDomainTestCounter provides unique identifiers for test isolation
+var recordRulesDomainTestCounter int64
+
+// uniqueRRDModelName generates a unique model name for test isolation
+func uniqueRRDModelName(prefix string) string {
+	return fmt.Sprintf("%s.%d.%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&recordRulesDomainTestCounter, 1))
+}
 
 // TestRecordRulesComplexDomain tests record rules with complex domain filtering
 func TestRecordRulesComplexDomain(t *testing.T) {
@@ -15,6 +26,7 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueRRDModelName("test.complex.domain")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -25,7 +37,7 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Complex Domain Group", "Group for complex domain testing").Scan(&groupID)
+	`, "Complex Domain Group "+modelName, "Group for complex domain testing").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -45,24 +57,25 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.complex.domain", "Test Model Complex Domain", "manual").Scan(&modelID)
+	`, modelName, "Test Model Complex Domain", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
 
 	// Create record rule with complex domain (AND conditions)
+	ruleName := "Complex Domain Rule " + modelName
 	complexDomain := `[["active", "=", true], ["state", "in", ["draft", "confirmed"]]]`
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_rule (name, model_id, domain, active, global)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Complex Domain Rule", modelID, complexDomain, true, false)
+	`, ruleName, modelID, complexDomain, true, false)
 	if err != nil {
 		t.Fatalf("Failed to create record rule: %v", err)
 	}
 
 	// Link rule to group
 	var ruleID int64
-	err = pool.QueryRow(ctx, `SELECT id FROM ir_rule WHERE name = $1`, "Complex Domain Rule").Scan(&ruleID)
+	err = pool.QueryRow(ctx, `SELECT id FROM ir_rule WHERE name = $1`, ruleName).Scan(&ruleID)
 	if err != nil {
 		t.Fatalf("Failed to get rule ID: %v", err)
 	}
@@ -83,7 +96,7 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 
 	// Apply record rules with empty base domain
 	baseDomain := dom.Domain{}
-	modifiedDomain, err := service.ApplyRecordRules(ctx, "test.complex.domain", baseDomain, userID)
+	modifiedDomain, err := service.ApplyRecordRules(ctx, modelName, baseDomain, userID)
 	if err != nil {
 		t.Fatalf("Failed to apply record rules: %v", err)
 	}
@@ -101,6 +114,7 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueRRDModelName("test.base.domain")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -111,7 +125,7 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Base Domain Group", "Group for base domain testing").Scan(&groupID)
+	`, "Base Domain Group "+modelName, "Group for base domain testing").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -131,24 +145,25 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.base.domain", "Test Model Base Domain", "manual").Scan(&modelID)
+	`, modelName, "Test Model Base Domain", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
 
 	// Create record rule
+	ruleName := "Base Domain Rule " + modelName
 	ruleDomain := `[["active", "=", true]]`
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_rule (name, model_id, domain, active, global)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "Base Domain Rule", modelID, ruleDomain, true, false)
+	`, ruleName, modelID, ruleDomain, true, false)
 	if err != nil {
 		t.Fatalf("Failed to create record rule: %v", err)
 	}
 
 	// Link rule to group
 	var ruleID int64
-	err = pool.QueryRow(ctx, `SELECT id FROM ir_rule WHERE name = $1`, "Base Domain Rule").Scan(&ruleID)
+	err = pool.QueryRow(ctx, `SELECT id FROM ir_rule WHERE name = $1`, ruleName).Scan(&ruleID)
 	if err != nil {
 		t.Fatalf("Failed to get rule ID: %v", err)
 	}
@@ -169,7 +184,7 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 
 	// Apply record rules with base domain
 	baseDomain := dom.Domain{[]interface{}{"name", "like", "test%"}}
-	modifiedDomain, err := service.ApplyRecordRules(ctx, "test.base.domain", baseDomain, userID)
+	modifiedDomain, err := service.ApplyRecordRules(ctx, modelName, baseDomain, userID)
 	if err != nil {
 		t.Fatalf("Failed to apply record rules: %v", err)
 	}
@@ -192,6 +207,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueRRDModelName("test.multiple.groups")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -202,7 +218,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Group 1", "First group").Scan(&group1ID)
+	`, "Group 1 "+modelName, "First group").Scan(&group1ID)
 	if err != nil {
 		t.Fatalf("Failed to create group1: %v", err)
 	}
@@ -211,7 +227,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Group 2", "Second group").Scan(&group2ID)
+	`, "Group 2 "+modelName, "Second group").Scan(&group2ID)
 	if err != nil {
 		t.Fatalf("Failed to create group2: %v", err)
 	}
@@ -231,7 +247,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.multiple.groups", "Test Model Multiple Groups", "manual").Scan(&modelID)
+	`, modelName, "Test Model Multiple Groups", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -243,7 +259,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 		INSERT INTO ir_rule (name, model_id, domain, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
-	`, "Rule Group 1", modelID, rule1Domain, true, false).Scan(&rule1ID)
+	`, "Rule Group 1 "+modelName, modelID, rule1Domain, true, false).Scan(&rule1ID)
 	if err != nil {
 		t.Fatalf("Failed to create rule1: %v", err)
 	}
@@ -255,7 +271,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 		INSERT INTO ir_rule (name, model_id, domain, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
-	`, "Rule Group 2", modelID, rule2Domain, true, false).Scan(&rule2ID)
+	`, "Rule Group 2 "+modelName, modelID, rule2Domain, true, false).Scan(&rule2ID)
 	if err != nil {
 		t.Fatalf("Failed to create rule2: %v", err)
 	}
@@ -277,7 +293,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 
 	// Apply record rules
 	baseDomain := dom.Domain{}
-	modifiedDomain, err := service.ApplyRecordRules(ctx, "test.multiple.groups", baseDomain, userID)
+	modifiedDomain, err := service.ApplyRecordRules(ctx, modelName, baseDomain, userID)
 	if err != nil {
 		t.Fatalf("Failed to apply record rules: %v", err)
 	}
@@ -295,6 +311,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueRRDModelName("test.domain.operators")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -305,7 +322,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Domain Operators Group", "Group for domain operators testing").Scan(&groupID)
+	`, "Domain Operators Group "+modelName, "Group for domain operators testing").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -325,7 +342,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.domain.operators", "Test Model Domain Operators", "manual").Scan(&modelID)
+	`, modelName, "Test Model Domain Operators", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -348,7 +365,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			// Create record rule with specific domain
-			ruleName := "Rule " + tc.name
+			ruleName := "Rule " + tc.name + " " + modelName
 			var ruleID int64
 			err := pool.QueryRow(ctx, `
 				INSERT INTO ir_rule (name, model_id, domain, active, global)
@@ -376,7 +393,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 
 			// Apply record rules
 			baseDomain := dom.Domain{}
-			modifiedDomain, err := service.ApplyRecordRules(ctx, "test.domain.operators", baseDomain, userID)
+			modifiedDomain, err := service.ApplyRecordRules(ctx, modelName, baseDomain, userID)
 			if err != nil {
 				t.Fatalf("Failed to apply record rules: %v", err)
 			}

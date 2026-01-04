@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -18,6 +19,21 @@ var (
 	ErrIncompatibleVersion = errors.New("incompatible version of argon2")
 )
 
+// Argon2 parameters - reduced in development mode for faster login
+var (
+	argon2Time    uint32 = 1
+	argon2Memory  uint32 = 64 * 1024 // 64MB - secure but slow
+	argon2Threads uint8  = 4
+	argon2KeyLen  uint32 = 32
+)
+
+func init() {
+	// Use faster (less secure) parameters in development
+	if os.Getenv("GO_ENV") == "development" || os.Getenv("GODO_DEV") == "1" {
+		argon2Memory = 16 * 1024 // 16MB - faster for development
+	}
+}
+
 // HashPassword hashes a password using Argon2id
 func HashPassword(password string) (string, error) {
 	// Generate a random salt
@@ -27,14 +43,14 @@ func HashPassword(password string) (string, error) {
 	}
 
 	// Hash the password
-	hash := argon2.IDKey([]byte(password), salt, 1, 64*1024, 4, 32)
+	hash := argon2.IDKey([]byte(password), salt, argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
 
 	// Encode the hash and salt
 	b64Salt := base64.RawStdEncoding.EncodeToString(salt)
 	b64Hash := base64.RawStdEncoding.EncodeToString(hash)
 
 	// Return the encoded hash
-	return fmt.Sprintf("$argon2id$v=%d$m=65536,t=1,p=4$%s$%s", argon2.Version, b64Salt, b64Hash), nil
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argon2Memory, argon2Time, argon2Threads, b64Salt, b64Hash), nil
 }
 
 // VerifyPassword verifies a password against a hash

@@ -14,6 +14,7 @@ func TestBaseModelsRegistration(t *testing.T) {
 	reg := registry.GetRegistry()
 
 	// List of models expected to be registered by the base module's init() functions
+	// Note: Product models are in a separate module and not included here
 	expectedModels := []string{
 		"res.users",
 		"ir.model",
@@ -23,10 +24,6 @@ func TestBaseModelsRegistration(t *testing.T) {
 		"res.groups",
 		"ir.model.access",
 		"ir.rule",
-		"product.product",
-		"product.category",
-		"product.uom",
-		"product.uom.categ",
 	}
 
 	// Verify each expected model is registered

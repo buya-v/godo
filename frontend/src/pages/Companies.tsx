@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
-import apiClient from '../services/api';
+import apiClient, { ViewField } from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import { isExpectedError } from '../utils/errorHandler';
 import ListView, { Column } from '../components/ListView';
@@ -50,11 +50,40 @@ const Companies: React.FC = () => {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [totalCount, setTotalCount] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const [viewFields, setViewFields] = useState<ViewField[]>([]);
+  const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setError(null);
     dispatch(clearError());
   }, [dispatch]);
+
+  // Load view definition for optional columns
+  useEffect(() => {
+    const loadViewDefinition = async () => {
+      try {
+        const viewDef = await apiClient.getViewDefinition('res.company', 'list');
+        setViewFields(viewDef.fields);
+        // Initialize visible columns based on view definition
+        const visible = new Set<string>();
+        viewDef.fields.forEach(f => {
+          if (f.visible) {
+            visible.add(f.name);
+          }
+        });
+        setVisibleColumnNames(visible);
+      } catch (err) {
+        // View definition not available - use all columns
+        console.log('View definition not available, using default columns');
+      }
+    };
+    loadViewDefinition();
+  }, []);
+
+  // Handle column visibility changes from ColumnPicker
+  const handleColumnsChange = useCallback((visibleFields: string[]) => {
+    setVisibleColumnNames(new Set(visibleFields));
+  }, []);
 
   const loadCompanies = async () => {
     try {
@@ -139,12 +168,14 @@ const Companies: React.FC = () => {
     navigate('/login');
   };
 
-  const columns: Column[] = [
+  // All available columns
+  const allColumns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 50 },
     { id: 'name', label: 'Company Name', minWidth: 200 },
     { id: 'email', label: 'Email', minWidth: 200 },
     { id: 'phone', label: 'Phone', minWidth: 150 },
     { id: 'website', label: 'Website', minWidth: 200 },
+    { id: 'currency_id', label: 'Currency', minWidth: 100 },
     {
       id: 'active',
       label: 'Status',
@@ -158,6 +189,26 @@ const Companies: React.FC = () => {
       ),
     },
   ];
+
+  // Filter columns based on visibility from view definition
+  const columns = useMemo(() => {
+    // Always show columns if no view definition loaded yet
+    if (viewFields.length === 0) {
+      return allColumns.filter(c => ['id', 'name', 'email', 'phone', 'active'].includes(c.id));
+    }
+
+    // Get non-optional fields (always show) and visible optional fields
+    const alwaysVisible = viewFields.filter(f => f.optional === null || f.optional === undefined).map(f => f.name);
+
+    return allColumns.filter(col => {
+      // ID is always shown
+      if (col.id === 'id') return true;
+      // Always show non-optional fields
+      if (alwaysVisible.includes(col.id)) return true;
+      // Show optional fields based on user preference
+      return visibleColumnNames.has(col.id);
+    });
+  }, [viewFields, visibleColumnNames]);
 
   return (
     <Box sx={{ flexGrow: 1 }}>
@@ -249,6 +300,8 @@ const Companies: React.FC = () => {
             onView={handleView}
             emptyMessage="No companies found"
             model="res.company"
+            viewFields={viewFields}
+            onColumnsChange={handleColumnsChange}
           />
         </Paper>
       </Container>

@@ -19,10 +19,9 @@ import {
   CircularProgress,
 } from '@mui/material';
 import { Add, Edit, Delete } from '@mui/icons-material';
-import apiClient from '../services/api';
 
 interface One2manyFieldProps {
-  label: string;
+  label: React.ReactNode;
   value: any[] | undefined;
   onChange: (value: any[]) => void;
   relation: string; // Related model name (e.g., "sale.order.line")
@@ -32,6 +31,7 @@ interface One2manyFieldProps {
     type: string;
     required?: boolean;
     options?: Array<{ value: any; label: string }>;
+    defaultValue?: any;
   }>;
   readonly?: boolean;
   required?: boolean;
@@ -47,7 +47,7 @@ const One2manyField: React.FC<One2manyFieldProps> = ({
   label,
   value = [],
   onChange,
-  relation,
+  relation: _relation,
   fields,
   readonly = false,
   required = false,
@@ -58,6 +58,10 @@ const One2manyField: React.FC<One2manyFieldProps> = ({
   const [editValues, setEditValues] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(false);
   const [nextTempId, setNextTempId] = useState(-1);
+
+  // Suppress unused variable warnings (used for future loading states)
+  void _relation;
+  void setLoading;
 
   // Initialize records from value
   useEffect(() => {
@@ -324,12 +328,12 @@ function getInputType(fieldType: string): string {
   }
 }
 
-function getTypedValue(value: string, fieldType: string): any {
+function getTypedValue(value: string | boolean, fieldType: string): any {
   switch (fieldType) {
     case 'integer':
-      return value ? parseInt(value, 10) : null;
+      return value ? parseInt(String(value), 10) : null;
     case 'float':
-      return value ? parseFloat(value) : null;
+      return value ? parseFloat(String(value)) : null;
     case 'boolean':
       return value === 'true' || value === true;
     default:

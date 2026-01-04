@@ -161,13 +161,15 @@ func (i *Installer) Uninstall(ctx context.Context, moduleName string) error {
 		return fmt.Errorf("pre-uninstall failed: %w", err)
 	}
 
+	// Remove module data (menus, actions, access rights, etc.) before dropping schema
+	if err := i.removeModuleData(ctx, moduleName); err != nil {
+		return fmt.Errorf("failed to remove module data: %w", err)
+	}
+
 	// Remove schema (drop tables created by the module)
 	if err := i.dropSchema(ctx, module); err != nil {
 		return fmt.Errorf("failed to drop schema: %w", err)
 	}
-
-	// Remove data (optional, based on policy)
-	// TODO: Implement data removal associated with the module
 
 	// Update module state in database
 	if err := i.stateManager.SetState(ctx, moduleName, StateUninstalled, module.Manifest.Version); err != nil {
@@ -175,6 +177,106 @@ func (i *Installer) Uninstall(ctx context.Context, moduleName string) error {
 	}
 
 	module.State = "uninstalled"
+
+	return nil
+}
+
+// removeModuleData removes all data associated with a module from system tables.
+// This includes menus, actions, access rights, record rules, and model entries.
+func (i *Installer) removeModuleData(ctx context.Context, moduleName string) error {
+	// Models are named like "product.product", "product.category", etc.
+	modulePrefix := moduleName + ".%"
+
+	// Start a transaction for atomic data cleanup
+	tx, err := i.dbPool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// 1. Remove menus that reference module's models (via window actions)
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_ui_menu
+		WHERE action_id IN (
+			SELECT id FROM ir_actions_act_window
+			WHERE res_model LIKE $1
+		)
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove menus: %w", err)
+	}
+
+	// 2. Remove window actions for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_actions_act_window
+		WHERE res_model LIKE $1
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove window actions: %w", err)
+	}
+
+	// 3. Remove access rights for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_model_access
+		WHERE model_id IN (
+			SELECT id FROM ir_model WHERE model LIKE $1
+		)
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove access rights: %w", err)
+	}
+
+	// 4. Remove field access rights for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_model_fields_access
+		WHERE model_id IN (
+			SELECT id FROM ir_model WHERE model LIKE $1
+		)
+	`, modulePrefix)
+	if err != nil {
+		// Table might not exist in older schemas, continue
+	}
+
+	// 5. Remove record rules for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_rule
+		WHERE model_id IN (
+			SELECT id FROM ir_model WHERE model LIKE $1
+		)
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove record rules: %w", err)
+	}
+
+	// 6. Remove field definitions for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_model_fields
+		WHERE model_id IN (
+			SELECT id FROM ir_model WHERE model LIKE $1
+		)
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove field definitions: %w", err)
+	}
+
+	// 7. Remove model entries from ir_model
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_model WHERE model LIKE $1
+	`, modulePrefix)
+	if err != nil {
+		return fmt.Errorf("failed to remove model entries: %w", err)
+	}
+
+	// 8. Remove translations for module (if table exists)
+	_, _ = tx.Exec(ctx, `
+		DELETE FROM ir_translation WHERE name LIKE $1
+	`, modulePrefix)
+	// Ignore error - table might not exist
+
+	// Commit transaction
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit data removal: %w", err)
+	}
 
 	return nil
 }

@@ -22,16 +22,12 @@ import {
 	MenuItem,
 	CircularProgress,
 	Alert,
-	IconButton,
-	Tooltip,
-	Link,
 } from '@mui/material';
 import {
 	Apps as AppsIcon,
 	InstallDesktop as InstallIcon,
 	DeleteOutline as UninstallIcon,
 	Search as SearchIcon,
-	Info as InfoIcon,
 	Refresh as RefreshIcon,
 	Category as CategoryIcon,
 } from '@mui/icons-material';
@@ -194,12 +190,12 @@ const Apps: React.FC = () => {
 
 	const categories = Array.from(new Set(modules.map((m) => m.category).filter(Boolean)));
 
-	const getStateColor = (state: string, installed: boolean) => {
+	const getStateColor = (_state: string, installed: boolean) => {
 		if (installed) return 'success';
 		return 'default';
 	};
 
-	const getStateLabel = (state: string, installed: boolean) => {
+	const getStateLabel = (_state: string, installed: boolean) => {
 		if (installed) return 'Installed';
 		return 'Not Installed';
 	};

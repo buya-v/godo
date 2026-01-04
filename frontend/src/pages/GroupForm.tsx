@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
-import FormView from '../components/FormView';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
   Box,
@@ -23,7 +22,7 @@ const GroupForm: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const isEdit = Boolean(id);
-  const [group, setGroup] = useState<Group | null>(null);
+  const [_group, setGroup] = useState<Group | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +42,8 @@ const GroupForm: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const data = await apiClient.read<Group>('res.groups', parseInt(id!));
+      const response = await apiClient.read<Group>('res.groups', parseInt(id!));
+      const data = response.record;
       setGroup(data);
       setFormData({
         name: data.name || '',

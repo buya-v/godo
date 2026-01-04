@@ -144,6 +144,12 @@ func Get() *Config {
 	return globalConfig
 }
 
+// GetOrNil returns the global configuration or nil if not loaded
+// This is useful for tests and optional configuration checks
+func GetOrNil() *Config {
+	return globalConfig
+}
+
 func setDefaults() {
 	// Server defaults
 	viper.SetDefault("server.host", "0.0.0.0")

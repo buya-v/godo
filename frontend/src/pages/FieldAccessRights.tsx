@@ -20,7 +20,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  TextField,
   FormControl,
   InputLabel,
   Select,
@@ -129,7 +128,7 @@ const FieldAccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'model_id', 'field_name', 'group_id', 'perm_read', 'perm_write', 'perm_create', 'active'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -139,7 +138,7 @@ const FieldAccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -149,7 +148,7 @@ const FieldAccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'model', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -196,7 +195,7 @@ const FieldAccessRights: React.FC = () => {
       }).catch(() => ({ records: [], count: 0 }));
 
       setModelFields(response.records);
-    } catch (err) {
+    } catch (_err) {
       // Handle expected errors silently - apiClient already handles logging
       setModelFields([]);
     }
@@ -351,14 +350,14 @@ const FieldAccessRights: React.FC = () => {
       </AppBar>
 
       <Container maxWidth="xl" sx={{ mt: 4, mb: 4 }}>
-        <PermissionGuard requiredPermission="read" model="ir.model.fields.access">
-          <ErrorAlert error={error || authError} />
+        <PermissionGuard permission="read" model="ir.model.fields.access">
+          {(error || authError) && <ErrorAlert error={error || authError || ''} onClose={() => {setError(null); dispatch(clearError());}} />}
 
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
             <Typography variant="h4" component="h1">
               Field Access Rights
             </Typography>
-            <PermissionGuard requiredPermission="create" model="ir.model.fields.access">
+            <PermissionGuard permission="create" model="ir.model.fields.access">
               <Button
                 variant="contained"
                 startIcon={<AddIcon />}
@@ -418,7 +417,7 @@ const FieldAccessRights: React.FC = () => {
                           />
                         </TableCell>
                         <TableCell align="right">
-                          <PermissionGuard requiredPermission="write" model="ir.model.fields.access">
+                          <PermissionGuard permission="write" model="ir.model.fields.access">
                             <IconButton
                               size="small"
                               onClick={() => handleOpenDialog(right)}

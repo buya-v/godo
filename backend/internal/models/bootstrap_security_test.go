@@ -2,11 +2,22 @@ package models
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/orm/registry"
 	"godo/internal/testutil"
 )
+
+// bootstrapTestCounter provides unique identifiers for test isolation
+var bootstrapTestCounter int64
+
+// uniqueModelName generates a unique model name for test isolation
+func uniqueModelName(prefix string) string {
+	return fmt.Sprintf("%s.%d.%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&bootstrapTestCounter, 1))
+}
 
 func TestBootstrapDefaultAccessRights(t *testing.T) {
 	ctx := context.Background()
@@ -109,27 +120,41 @@ func TestBootstrapDefaultAccessRightsWithExistingGroup(t *testing.T) {
 	dbPool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, dbPool)
 
-	// Create admin group first
+	// Create or get admin group
 	var adminGroupID int64
+	// First try to get existing group
 	err := dbPool.QueryRow(ctx, `
-		INSERT INTO res_groups (name, created_at, updated_at)
-		VALUES ('Administration / Access Rights', NOW(), NOW())
-		RETURNING id
+		SELECT id FROM res_groups WHERE name = 'Administration / Access Rights'
 	`).Scan(&adminGroupID)
 	if err != nil {
-		t.Fatalf("Failed to create admin group: %v", err)
+		// Group doesn't exist, create it
+		err = dbPool.QueryRow(ctx, `
+			INSERT INTO res_groups (name, created_at, updated_at)
+			VALUES ('Administration / Access Rights', NOW(), NOW())
+			RETURNING id
+		`).Scan(&adminGroupID)
+		if err != nil {
+			t.Fatalf("Failed to create admin group: %v", err)
+		}
 	}
 
-	// Register and bootstrap model
+	// Use unique model name to avoid conflicts
+	modelName := uniqueModelName("test.existing")
+
+	// Register and bootstrap model with unique name
 	reg := registry.GetRegistry()
 	testModel := registry.NewModel(
-		"test.existing",
-		"test_existing",
+		modelName,
+		"test_existing_"+fmt.Sprintf("%d", time.Now().UnixNano()),
 		"Test Existing",
 		"manual",
-		map[string]*registry.Field{},
+		map[string]*registry.Field{
+			"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		},
 	)
-	reg.Register(testModel)
+	if err := reg.Register(testModel); err != nil {
+		t.Logf("Model already registered (expected in shared registry): %v", err)
+	}
 	BootstrapModels(ctx, dbPool, reg)
 
 	// Should work with existing group
@@ -138,17 +163,18 @@ func TestBootstrapDefaultAccessRightsWithExistingGroup(t *testing.T) {
 		t.Fatalf("BootstrapDefaultAccessRights failed with existing group: %v", err)
 	}
 
-	// Verify access right was created
+	// Verify access right was created for our specific model
 	var count int
 	err = dbPool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM ir_model_access
-		WHERE group_id = $1
-	`, adminGroupID).Scan(&count)
+		SELECT COUNT(*) FROM ir_model_access ima
+		JOIN ir_model im ON ima.model_id = im.id
+		WHERE im.model = $1 AND ima.group_id = $2
+	`, modelName, adminGroupID).Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to query access rights: %v", err)
 	}
 	if count < 1 {
-		t.Error("Expected at least 1 access right, got 0")
+		t.Errorf("Expected at least 1 access right for model %s, got 0", modelName)
 	}
 }
 
@@ -157,16 +183,24 @@ func TestBootstrapDefaultAccessRightsSkipsMissingModels(t *testing.T) {
 	dbPool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, dbPool)
 
+	// Use unique model name
+	modelName := uniqueModelName("test.notbootstrapped")
+
 	// Register model but don't bootstrap it (so it's not in ir_model table)
 	reg := registry.GetRegistry()
 	testModel := registry.NewModel(
-		"test.notbootstrapped",
-		"test_notbootstrapped",
+		modelName,
+		"test_notbootstrapped_"+fmt.Sprintf("%d", time.Now().UnixNano()),
 		"Test Not Bootstrapped",
 		"manual",
 		map[string]*registry.Field{},
 	)
-	reg.Register(testModel)
+	if err := reg.Register(testModel); err != nil {
+		t.Logf("Model already registered: %v", err)
+	}
+
+	// NOTE: We intentionally skip calling BootstrapModels for this model
+	// to test that BootstrapDefaultAccessRights handles missing models gracefully
 
 	// Should not error even though model is not in database
 	err := BootstrapDefaultAccessRights(ctx, dbPool, reg)
@@ -175,14 +209,19 @@ func TestBootstrapDefaultAccessRightsSkipsMissingModels(t *testing.T) {
 	}
 
 	// Verify no access rights were created for non-existent model
+	// Since the model is not in ir_model, this query should return 0
 	var count int
 	err = dbPool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM ir_model_access ima
 		JOIN ir_model im ON ima.model_id = im.id
-		WHERE im.model = 'test.notbootstrapped'
-	`).Scan(&count)
-	if err == nil && count > 0 {
-		t.Error("Expected no access rights for non-bootstrapped model")
+		WHERE im.model = $1
+	`, modelName).Scan(&count)
+	if err != nil {
+		// No error expected, just 0 count
+		t.Logf("Query error (acceptable): %v", err)
+	}
+	if count > 0 {
+		t.Errorf("Expected no access rights for non-bootstrapped model %s, got %d", modelName, count)
 	}
 }
 

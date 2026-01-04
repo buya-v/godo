@@ -3,7 +3,7 @@
  */
 
 export const logApiCall = (method: string, url: string, data?: any) => {
-  if (process.env.NODE_ENV === 'development') {
+  if (import.meta.env.DEV) {
     console.log(`[API] ${method} ${url}`, data || '');
   }
 };

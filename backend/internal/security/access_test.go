@@ -2,10 +2,21 @@ package security
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// testCounter provides unique identifiers for test isolation
+var testCounter int64
+
+// uniqueModelName generates a unique model name for test isolation
+func uniqueModelName(prefix string) string {
+	return fmt.Sprintf("%s.%d.%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&testCounter, 1))
+}
 
 func TestCheckAccess(t *testing.T) {
 	ctx := context.Background()
@@ -13,6 +24,7 @@ func TestCheckAccess(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.checkaccess")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -23,7 +35,7 @@ func TestCheckAccess(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Test Group", "Test group for testing").Scan(&groupID)
+	`, "Test Group "+modelName, "Test group for testing").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -43,7 +55,7 @@ func TestCheckAccess(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model", "Test Model", "manual").Scan(&modelID)
+	`, modelName, "Test Model", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -52,7 +64,7 @@ func TestCheckAccess(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "test_access", modelID, groupID, true, true, false, false, true)
+	`, "test_access_"+modelName, modelID, groupID, true, true, false, false, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right: %v", err)
 	}
@@ -64,7 +76,7 @@ func TestCheckAccess(t *testing.T) {
 	}
 
 	// Test read access (should have)
-	hasAccess, err := service.CheckAccess(ctx, "test.model", PermRead, userID)
+	hasAccess, err := service.CheckAccess(ctx, modelName, PermRead, userID)
 	if err != nil {
 		t.Fatalf("Failed to check access: %v", err)
 	}
@@ -74,7 +86,7 @@ func TestCheckAccess(t *testing.T) {
 	}
 
 	// Test write access (should have)
-	hasAccess, err = service.CheckAccess(ctx, "test.model", PermWrite, userID)
+	hasAccess, err = service.CheckAccess(ctx, modelName, PermWrite, userID)
 	if err != nil {
 		t.Fatalf("Failed to check access: %v", err)
 	}
@@ -84,7 +96,7 @@ func TestCheckAccess(t *testing.T) {
 	}
 
 	// Test create access (should not have)
-	hasAccess, err = service.CheckAccess(ctx, "test.model", PermCreate, userID)
+	hasAccess, err = service.CheckAccess(ctx, modelName, PermCreate, userID)
 	if err != nil {
 		t.Fatalf("Failed to check access: %v", err)
 	}
@@ -100,6 +112,7 @@ func TestCheckAccessNoRights(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.norights")
 
 	// Create test user without any groups
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -110,10 +123,11 @@ func TestCheckAccessNoRights(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model2", "Test Model 2", "manual").Scan(&modelID)
+	`, modelName, "Test Model NoRights", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
+	_ = modelID // unused but kept for clarity
 
 	// Load access rights
 	err = service.LoadAccessRights(ctx)
@@ -122,7 +136,7 @@ func TestCheckAccessNoRights(t *testing.T) {
 	}
 
 	// Test access without any rights (should be denied by default)
-	hasAccess, err := service.CheckAccess(ctx, "test.model2", PermRead, userID)
+	hasAccess, err := service.CheckAccess(ctx, modelName, PermRead, userID)
 	if err != nil {
 		t.Fatalf("Failed to check access: %v", err)
 	}
@@ -162,6 +176,7 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.allperms")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -172,7 +187,7 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Full Access Group", "Group with all permissions").Scan(&groupID)
+	`, "Full Access Group "+modelName, "Group with all permissions").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -192,7 +207,7 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model3", "Test Model 3", "manual").Scan(&modelID)
+	`, modelName, "Test Model AllPerms", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -201,7 +216,7 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "full_access", modelID, groupID, true, true, true, true, true)
+	`, "full_access_"+modelName, modelID, groupID, true, true, true, true, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right: %v", err)
 	}
@@ -215,7 +230,7 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 	// Test all permissions
 	permissions := []Permission{PermRead, PermWrite, PermCreate, PermUnlink}
 	for _, perm := range permissions {
-		hasAccess, err := service.CheckAccess(ctx, "test.model3", perm, userID)
+		hasAccess, err := service.CheckAccess(ctx, modelName, perm, userID)
 		if err != nil {
 			t.Fatalf("Failed to check %v access: %v", perm, err)
 		}
@@ -231,6 +246,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.multigrp")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -241,7 +257,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Group 1", "First group").Scan(&group1ID)
+	`, "Group 1 "+modelName, "First group").Scan(&group1ID)
 	if err != nil {
 		t.Fatalf("Failed to create group 1: %v", err)
 	}
@@ -250,7 +266,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Group 2", "Second group").Scan(&group2ID)
+	`, "Group 2 "+modelName, "Second group").Scan(&group2ID)
 	if err != nil {
 		t.Fatalf("Failed to create group 2: %v", err)
 	}
@@ -270,7 +286,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model4", "Test Model 4", "manual").Scan(&modelID)
+	`, modelName, "Test Model MultiGrp", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -279,7 +295,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "group1_access", modelID, group1ID, true, false, false, false, true)
+	`, "group1_access_"+modelName, modelID, group1ID, true, false, false, false, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right for group 1: %v", err)
 	}
@@ -288,7 +304,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "group2_access", modelID, group2ID, false, true, false, false, true)
+	`, "group2_access_"+modelName, modelID, group2ID, false, true, false, false, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right for group 2: %v", err)
 	}
@@ -300,7 +316,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 	}
 
 	// User should have read (from group 1) and write (from group 2)
-	hasRead, err := service.CheckAccess(ctx, "test.model4", PermRead, userID)
+	hasRead, err := service.CheckAccess(ctx, modelName, PermRead, userID)
 	if err != nil {
 		t.Fatalf("Failed to check read access: %v", err)
 	}
@@ -308,7 +324,7 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 		t.Error("User should have read access from group 1")
 	}
 
-	hasWrite, err := service.CheckAccess(ctx, "test.model4", PermWrite, userID)
+	hasWrite, err := service.CheckAccess(ctx, modelName, PermWrite, userID)
 	if err != nil {
 		t.Fatalf("Failed to check write access: %v", err)
 	}
@@ -323,6 +339,7 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.inactive")
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -333,7 +350,7 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Inactive Group", "Group with inactive rights").Scan(&groupID)
+	`, "Inactive Group "+modelName, "Group with inactive rights").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create test group: %v", err)
 	}
@@ -353,7 +370,7 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model5", "Test Model 5", "manual").Scan(&modelID)
+	`, modelName, "Test Model Inactive", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -362,7 +379,7 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "inactive_access", modelID, groupID, true, true, true, true, false)
+	`, "inactive_access_"+modelName, modelID, groupID, true, true, true, true, false)
 	if err != nil {
 		t.Fatalf("Failed to create inactive access right: %v", err)
 	}
@@ -374,7 +391,7 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 	}
 
 	// User should not have access (right is inactive)
-	hasAccess, err := service.CheckAccess(ctx, "test.model5", PermRead, userID)
+	hasAccess, err := service.CheckAccess(ctx, modelName, PermRead, userID)
 	if err != nil {
 		t.Fatalf("Failed to check access: %v", err)
 	}
@@ -507,6 +524,7 @@ func TestLoadAccessRights(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.load")
 
 	// Create model entry
 	var modelID int64
@@ -514,7 +532,7 @@ func TestLoadAccessRights(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model6", "Test Model 6", "manual").Scan(&modelID)
+	`, modelName, "Test Model Load", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -525,7 +543,7 @@ func TestLoadAccessRights(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Test Group", "Test").Scan(&groupID)
+	`, "Test Group "+modelName, "Test").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create group: %v", err)
 	}
@@ -534,7 +552,7 @@ func TestLoadAccessRights(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "test_access", modelID, groupID, true, false, false, false, true)
+	`, "test_access_"+modelName, modelID, groupID, true, false, false, false, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right: %v", err)
 	}
@@ -556,6 +574,7 @@ func TestReload(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	service := NewService(pool)
+	modelName := uniqueModelName("test.reload")
 
 	// Create model entry
 	var modelID int64
@@ -563,7 +582,7 @@ func TestReload(t *testing.T) {
 		INSERT INTO ir_model (model, name, state)
 		VALUES ($1, $2, $3)
 		RETURNING id
-	`, "test.model7", "Test Model 7", "manual").Scan(&modelID)
+	`, modelName, "Test Model Reload", "manual").Scan(&modelID)
 	if err != nil {
 		t.Fatalf("Failed to create model entry: %v", err)
 	}
@@ -574,7 +593,7 @@ func TestReload(t *testing.T) {
 		INSERT INTO res_groups (name, comment)
 		VALUES ($1, $2)
 		RETURNING id
-	`, "Test Group", "Test").Scan(&groupID)
+	`, "Test Group "+modelName, "Test").Scan(&groupID)
 	if err != nil {
 		t.Fatalf("Failed to create group: %v", err)
 	}
@@ -583,7 +602,7 @@ func TestReload(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, "test_access", modelID, groupID, true, false, false, false, true)
+	`, "test_access_"+modelName, modelID, groupID, true, false, false, false, true)
 	if err != nil {
 		t.Fatalf("Failed to create access right: %v", err)
 	}

@@ -80,10 +80,11 @@ func (rs *RecordSet) Filter(fn func(id int64) bool) *RecordSet {
 	}
 }
 
-// Concat concatenates another recordset
+// Concat concatenates another recordset.
+// Returns the original recordset unchanged if models don't match.
 func (rs *RecordSet) Concat(other *RecordSet) *RecordSet {
 	if other.model != rs.model {
-		panic(fmt.Sprintf("cannot concatenate recordsets of different models: %s and %s", rs.model, other.model))
+		return rs
 	}
 
 	// Merge IDs, avoiding duplicates
@@ -98,6 +99,27 @@ func (rs *RecordSet) Concat(other *RecordSet) *RecordSet {
 	}
 
 	return rs
+}
+
+// ConcatSafe concatenates another recordset with error handling.
+// Returns an error if the recordsets have different models.
+func (rs *RecordSet) ConcatSafe(other *RecordSet) (*RecordSet, error) {
+	if other.model != rs.model {
+		return nil, fmt.Errorf("cannot concatenate recordsets of different models: %s and %s", rs.model, other.model)
+	}
+
+	// Merge IDs, avoiding duplicates
+	idMap := make(map[int64]bool)
+	for _, id := range rs.ids {
+		idMap[id] = true
+	}
+	for _, id := range other.ids {
+		if !idMap[id] {
+			rs.ids = append(rs.ids, id)
+		}
+	}
+
+	return rs, nil
 }
 
 // Subtract removes records from another recordset

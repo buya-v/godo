@@ -1,0 +1,9 @@
+package crm
+
+import (
+	// Import models to register them
+	_ "godo/modules/crm/models"
+)
+
+// This file imports the models package to trigger its init() function
+// which registers the module's models in the registry.

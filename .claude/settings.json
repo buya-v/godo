@@ -1,0 +1,38 @@
+{
+  "$schema": "https://claude.ai/schemas/claude-code-settings.json",
+  "project": {
+    "name": "godo",
+    "description": "Go-based ERP/business application platform"
+  },
+  "commands": {
+    "enabled": true,
+    "directory": "commands"
+  },
+  "rules": {
+    "enabled": true,
+    "directory": "rules"
+  },
+  "hooks": {
+    "postFileEdit": {
+      "*.go": "cd backend && gofmt -w $FILE",
+      "*.ts,*.tsx": "cd frontend && npx prettier --write $FILE"
+    }
+  },
+  "ignore": [
+    ".env",
+    ".env.*",
+    "*.log",
+    "node_modules",
+    "vendor",
+    "dist",
+    "build",
+    ".git"
+  ],
+  "protectedFiles": [
+    ".env",
+    ".env.*",
+    "**/secrets/**",
+    "**/*credential*",
+    "**/*secret*"
+  ]
+}

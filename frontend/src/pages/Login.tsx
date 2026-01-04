@@ -69,6 +69,7 @@ const Login: React.FC = () => {
             <TextField
               fullWidth
               label="Login"
+              name="login"
               variant="outlined"
               margin="normal"
               value={loginValue}
@@ -76,10 +77,12 @@ const Login: React.FC = () => {
               required
               autoFocus
               disabled={loading}
+              inputProps={{ 'data-testid': 'login-input' }}
             />
             <TextField
               fullWidth
               label="Password"
+              name="password"
               type="password"
               variant="outlined"
               margin="normal"
@@ -87,6 +90,7 @@ const Login: React.FC = () => {
               onChange={(e) => setPassword(e.target.value)}
               required
               disabled={loading}
+              inputProps={{ 'data-testid': 'password-input' }}
             />
             <Button
               type="submit"

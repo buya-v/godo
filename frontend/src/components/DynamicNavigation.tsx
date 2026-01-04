@@ -139,6 +139,20 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
       return;
     }
 
+    // Special handling for menus without actions (like Apps)
+    if (!menu.action_id && !menu.action) {
+      // Navigate based on menu name for known special pages
+      const specialRoutes: { [key: string]: string } = {
+        'Apps': '/apps',
+        'Home': '/',
+      };
+      const route = specialRoutes[menu.name];
+      if (route) {
+        navigate(route);
+        return;
+      }
+    }
+
     // Execute action
     if (menu.action_id && menu.action_type) {
       try {
@@ -158,19 +172,20 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
   };
 
   const handleActionExecution = (action: any) => {
-    if (action.type === 'window' && action.res_model) {
-      // Window action - navigate to model list view
+    // Window action - has res_model field
+    if (action.res_model) {
+      // Navigate to model list view
       const modelPath = action.res_model.replace(/\./g, '/');
       navigate(`/${modelPath}`);
-    } else if (action.type === 'url' && action.url) {
-      // URL action - open in new window or current window
+    } else if (action.url) {
+      // URL action - has url field
       if (action.target === 'new') {
         window.open(action.url, '_blank');
       } else {
         window.location.href = action.url;
       }
-    } else if (action.type === 'server') {
-      // Server action - not implemented yet
+    } else if (action.model_name || action.model_id) {
+      // Server action - has model_name or model_id
       console.warn('Server actions not yet implemented');
     }
   };

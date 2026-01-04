@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -11,8 +12,9 @@ import (
 
 var globalLogger zerolog.Logger
 
-// Init initializes the global logger
-func Init(level string, format string, output string) {
+// Init initializes the global logger.
+// Returns an error if the log file cannot be opened.
+func Init(level string, format string, output string) error {
 	// Set log level
 	logLevel, err := zerolog.ParseLevel(level)
 	if err != nil {
@@ -37,7 +39,7 @@ func Init(level string, format string, output string) {
 	} else {
 		file, err := os.OpenFile(output, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0666)
 		if err != nil {
-			panic(err)
+			return fmt.Errorf("failed to open log file %s: %w", output, err)
 		}
 		if format == "console" {
 			writer = zerolog.ConsoleWriter{
@@ -55,6 +57,7 @@ func Init(level string, format string, output string) {
 		Logger()
 
 	log.Logger = globalLogger
+	return nil
 }
 
 // Get returns the global logger

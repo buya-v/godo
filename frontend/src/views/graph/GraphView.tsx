@@ -34,7 +34,7 @@ interface GraphViewProps {
   model: string;
   viewId?: number;
   domain?: any[];
-  context?: Record<string, any>;
+  context?: { [key: string]: any };
 }
 
 type ChartType = 'line' | 'bar' | 'pie';
@@ -48,7 +48,7 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
   const [error, setError] = useState<string | null>(null);
   const [xField, setXField] = useState<string>(context.x_field || 'name');
   const [yField, setYField] = useState<string>(context.y_field || 'id');
-  const [groupBy, setGroupBy] = useState<string>(context.group_by || '');
+  const [_groupBy, _setGroupBy] = useState<string>(context.group_by || '');
 
   // Load data
   const loadData = useCallback(async () => {
@@ -58,18 +58,18 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
 
       const response = await apiClient.searchRead<any>(model, {
         domain: domain.length > 0 ? domain : [],
-        fields: ['id', xField, yField, groupBy].filter(Boolean),
+        fields: ['id', xField, yField, _groupBy].filter(Boolean),
         limit: 1000,
       });
 
       // Process data for charts
       let processedData: any[] = [];
 
-      if (groupBy) {
+      if (_groupBy) {
         // Group data by field
-        const grouped: Record<string, any> = {};
+        const grouped: { [key: string]: any } = {};
         response.records.forEach((record: any) => {
-          const key = record[groupBy] || 'Unknown';
+          const key = record[_groupBy] || 'Unknown';
           if (!grouped[key]) {
             grouped[key] = { [xField]: key, [yField]: 0, count: 0 };
           }
@@ -92,7 +92,7 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
     } finally {
       setLoading(false);
     }
-  }, [model, domain, xField, yField, groupBy]);
+  }, [model, domain, xField, yField, _groupBy]);
 
   useEffect(() => {
     loadData();
@@ -170,12 +170,12 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
                   cx="50%"
                   cy="50%"
                   labelLine={false}
-                  label={({ [xField]: name, [yField]: value }) => `${name}: ${value}`}
+                  label={(props: any) => `${props[xField]}: ${props[yField]}`}
                   outerRadius={120}
                   fill="#8884d8"
                   dataKey={yField}
                 >
-                  {data.map((entry, index) => (
+                  {data.map((_, index) => (
                     <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                   ))}
                 </Pie>

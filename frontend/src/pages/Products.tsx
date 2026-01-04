@@ -1,15 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
-import apiClient from '../services/api';
+import apiClient, { ViewField } from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
-import BulkUpdateDialog from '../components/BulkUpdateDialog';
 import ThemeToggle from '../components/ThemeToggle';
 import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -55,7 +54,7 @@ interface Product {
 const Products: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const { user, error: authError } = useSelector((state: RootState) => state.auth);
+  const { user } = useSelector((state: RootState) => state.auth);
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   
   useCommonShortcuts();
@@ -70,11 +69,40 @@ const Products: React.FC = () => {
   const [openAdvancedSearchDialog, setOpenAdvancedSearchDialog] = useState(false);
   const [advancedDomain, setAdvancedDomain] = useState<any[]>([]);
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [viewFields, setViewFields] = useState<ViewField[]>([]);
+  const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     setError(null);
     dispatch(clearError());
   }, [dispatch]);
+
+  // Load view definition for optional columns
+  useEffect(() => {
+    const loadViewDefinition = async () => {
+      try {
+        const viewDef = await apiClient.getViewDefinition('product.product', 'list');
+        setViewFields(viewDef.fields);
+        // Initialize visible columns based on view definition
+        const visible = new Set<string>();
+        viewDef.fields.forEach(f => {
+          if (f.visible) {
+            visible.add(f.name);
+          }
+        });
+        setVisibleColumnNames(visible);
+      } catch (err) {
+        // View definition not available - use all columns
+        console.log('View definition not available, using default columns');
+      }
+    };
+    loadViewDefinition();
+  }, []);
+
+  // Handle column visibility changes from ColumnPicker
+  const handleColumnsChange = useCallback((visibleFields: string[]) => {
+    setVisibleColumnNames(new Set(visibleFields));
+  }, []);
 
   const loadProducts = async () => {
     try {
@@ -218,7 +246,8 @@ const Products: React.FC = () => {
     setPage(0);
   };
 
-  const columns: Column[] = [
+  // All available columns
+  const allColumns: Column[] = [
     { id: 'name', label: 'Product Name', minWidth: 200 },
     { id: 'default_code', label: 'Internal Reference', minWidth: 150 },
     {
@@ -249,7 +278,9 @@ const Products: React.FC = () => {
       align: 'right',
       format: (value: number | undefined) => value !== undefined && value !== null ? `${formatFloat(value)}%` : '-',
     },
-    { id: 'categ_id_name', label: 'Category', minWidth: 150 },
+    { id: 'categ_id', label: 'Category', minWidth: 150 },
+    { id: 'barcode', label: 'Barcode', minWidth: 120 },
+    { id: 'uom_id', label: 'Unit of Measure', minWidth: 120 },
     {
       id: 'type',
       label: 'Type',
@@ -276,6 +307,24 @@ const Products: React.FC = () => {
       ),
     },
   ];
+
+  // Filter columns based on visibility from view definition
+  const columns = useMemo(() => {
+    // Always show columns if no view definition loaded yet
+    if (viewFields.length === 0) {
+      return allColumns.filter(c => ['name', 'default_code', 'list_price', 'standard_price', 'active'].includes(c.id));
+    }
+
+    // Get non-optional fields (always show) and visible optional fields
+    const alwaysVisible = viewFields.filter(f => f.optional === null || f.optional === undefined).map(f => f.name);
+
+    return allColumns.filter(col => {
+      // Always show non-optional fields
+      if (alwaysVisible.includes(col.id)) return true;
+      // Show optional fields based on user preference
+      return visibleColumnNames.has(col.id);
+    });
+  }, [viewFields, visibleColumnNames]);
 
   const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
     setAnchorEl(event.currentTarget);
@@ -430,6 +479,8 @@ const Products: React.FC = () => {
               { name: 'standard_price', label: 'Cost', type: 'float' },
               { name: 'active', label: 'Active', type: 'boolean' },
             ]}
+            viewFields={viewFields}
+            onColumnsChange={handleColumnsChange}
           />
         </Paper>
       </Container>

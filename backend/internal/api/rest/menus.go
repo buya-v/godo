@@ -47,19 +47,21 @@ func (r *Router) GetMenus(c *gin.Context) {
 		return
 	}
 
+	log.Info().Int("count", len(menus)).Msg("Loaded menus from database")
+	for _, m := range menus {
+		log.Info().Int64("id", m.ID).Str("name", m.Name).Interface("parent_id", m.ParentID).Msg("Menu item")
+	}
+
 	// Build hierarchy (returns pointers for efficient modification)
 	menuTree := r.buildMenuTree(menus)
 
-	// If superuser, return all menus immediately (skip action loading and filtering)
-	if isSuperuser {
-		c.JSON(200, gin.H{
-			"menus": menuTree,
-		})
-		return
+	log.Info().Int("root_count", len(menuTree)).Msg("Built menu tree")
+	for _, m := range menuTree {
+		log.Info().Int64("id", m.ID).Str("name", m.Name).Int("children", len(m.Children)).Msg("Root menu")
 	}
 
 	// Load actions for menus recursively (handles both old and new format)
-	// We need actions loaded to check permissions
+	// We need actions loaded for the frontend to know what to display
 	var loadActionsRecursive func(*MenuItem)
 	loadActionsRecursive = func(menu *MenuItem) {
 		r.loadMenuAction(ctx, menu)
@@ -70,6 +72,21 @@ func (r *Router) GetMenus(c *gin.Context) {
 
 	for i := range menuTree {
 		loadActionsRecursive(&menuTree[i])
+	}
+
+	log.Info().Bool("is_superuser", isSuperuser).Int("menus_to_return", len(menuTree)).Msg("After loading actions")
+
+	// Filter menus by model availability (applies to all users, including superusers)
+	// This removes menus whose models aren't registered (e.g., module not installed)
+	menuTree = r.filterMenusByModelAvailability(menuTree)
+
+	// If superuser, return menus (skip access filtering, but model availability already applied)
+	if isSuperuser {
+		log.Info().Msg("Returning menus for superuser (filtered by model availability)")
+		c.JSON(200, gin.H{
+			"menus": menuTree,
+		})
+		return
 	}
 
 	// Filter menus based on access rights AFTER loading actions
@@ -88,8 +105,8 @@ func (r *Router) GetMenus(c *gin.Context) {
 func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 	// Direct database query to bypass permission checks (menus are system-level)
 	rows, dbErr := r.dbPool.Query(ctx, `
-		SELECT id, name, parent_id, sequence, active, 
-		       COALESCE(action, '') as action,
+		SELECT id, name, parent_id, sequence, active,
+		       action_id, COALESCE(action_type, '') as action_type,
 		       groups_ids
 		FROM ir_ui_menu
 		WHERE active = true
@@ -106,11 +123,12 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 		var id, sequence int64
 		var name string
 		var parentID sql.NullInt64
-		var action sql.NullString
+		var actionID sql.NullInt64
+		var actionType string
 		var active bool
 		var groupsIDs []int64 // PostgreSQL array
 
-		if scanErr := rows.Scan(&id, &name, &parentID, &sequence, &active, &action, &groupsIDs); scanErr != nil {
+		if scanErr := rows.Scan(&id, &name, &parentID, &sequence, &active, &actionID, &actionType, &groupsIDs); scanErr != nil {
 			log.Warn().Err(scanErr).Msg("Failed to scan menu row")
 			continue
 		}
@@ -124,9 +142,11 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 		if parentID.Valid {
 			record["parent_id"] = parentID.Int64
 		}
-		if action.Valid && action.String != "" {
-			// Store action (old format - model name as string)
-			record["action"] = action.String
+		if actionID.Valid {
+			record["action_id"] = actionID.Int64
+		}
+		if actionType != "" {
+			record["action_type"] = actionType
 		}
 		if len(groupsIDs) > 0 {
 			record["groups_ids"] = groupsIDs
@@ -159,15 +179,6 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 		}
 		if atype, ok := record["action_type"].(string); ok && atype != "" {
 			menu.ActionType = atype
-		}
-
-		// Handle old format: action field contains model name as string
-		if actionStr, ok := record["action"].(string); ok && actionStr != "" {
-			// Convert to action format for permission checking
-			menu.Action = map[string]interface{}{
-				"res_model": actionStr,
-				"type":      "window", // Assume window action for old format
-			}
 		}
 
 		// Handle groups_ids
@@ -317,6 +328,121 @@ func (r *Router) filterMenusByAccess(ctx context.Context, menus []MenuItem, isSu
 	return filteredMenus, nil
 }
 
+// filterMenusByModelAvailability filters menus based on whether their model's module is installed
+// This is used to hide menus for modules that are not installed
+func (r *Router) filterMenusByModelAvailability(menus []MenuItem) []MenuItem {
+	// Build a map of model -> module installed status
+	// Models from uninstalled modules should be hidden
+	installedModels := r.getInstalledModuleModels()
+
+	var filterMenu func(MenuItem) (MenuItem, bool)
+	filterMenu = func(menu MenuItem) (MenuItem, bool) {
+		// Check if menu's model is from an installed module
+		modelAvailable := true
+		if menu.Action != nil {
+			if resModel, ok := menu.Action["res_model"].(string); ok && resModel != "" {
+				// Check if this model's module is installed
+				// Core models (res.*, ir.*) are always available
+				if !isCorModel(resModel) {
+					if installed, found := installedModels[resModel]; found {
+						modelAvailable = installed
+						if !installed {
+							log.Debug().Str("model", resModel).Str("menu", menu.Name).Msg("Menu model's module not installed, hiding menu")
+						}
+					}
+				}
+			}
+		}
+
+		// Filter children recursively
+		filteredChildren := []MenuItem{}
+		if menu.Children != nil {
+			for _, child := range menu.Children {
+				if filteredChild, childAvailable := filterMenu(child); childAvailable {
+					filteredChildren = append(filteredChildren, filteredChild)
+				}
+			}
+		}
+
+		// If model is not available and no accessible children, filter out
+		if !modelAvailable && len(filteredChildren) == 0 {
+			return menu, false
+		}
+
+		// Update menu with filtered children
+		menu.Children = filteredChildren
+		return menu, true
+	}
+
+	// Filter all menus
+	filteredMenus := []MenuItem{}
+	for _, menu := range menus {
+		if filteredMenu, available := filterMenu(menu); available {
+			filteredMenus = append(filteredMenus, filteredMenu)
+		}
+	}
+
+	return filteredMenus
+}
+
+// isCorModel checks if a model is a core model (always available)
+func isCorModel(model string) bool {
+	// Core models are always available regardless of module state
+	coreModelPrefixes := []string{"res.", "ir."}
+	for _, prefix := range coreModelPrefixes {
+		if len(model) >= len(prefix) && model[:len(prefix)] == prefix {
+			return true
+		}
+	}
+	return false
+}
+
+// getInstalledModuleModels returns a map of model names to their installation status
+func (r *Router) getInstalledModuleModels() map[string]bool {
+	result := make(map[string]bool)
+
+	// Query modules and their associated models
+	// For now, we'll use a simple mapping based on module name prefix
+	// In a full implementation, this would query ir_model and ir_module_module
+	ctx := context.Background()
+
+	// Get all modules and their states
+	rows, err := r.dbPool.Query(ctx, `
+		SELECT name, state FROM ir_module_module
+	`)
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to query module states for menu filtering")
+		return result
+	}
+	defer rows.Close()
+
+	moduleStates := make(map[string]string)
+	for rows.Next() {
+		var name, state string
+		if err := rows.Scan(&name, &state); err != nil {
+			continue
+		}
+		moduleStates[name] = state
+	}
+
+	// Map module names to their model prefixes
+	// This is a simplified mapping - in production, use ir_model.module_id
+	moduleModelMapping := map[string][]string{
+		"product": {"product.product", "product.category", "product.uom", "product.uom.categ"},
+		// Add more module -> models mappings as needed
+	}
+
+	for moduleName, models := range moduleModelMapping {
+		state, found := moduleStates[moduleName]
+		installed := found && state == "installed"
+		for _, model := range models {
+			result[model] = installed
+		}
+	}
+
+	return result
+}
+
 // buildMenuTree builds a hierarchical menu structure
 func (r *Router) buildMenuTree(menus []MenuItem) []MenuItem {
 	// Create a map to store menu items by ID (using pointers to allow modification)
@@ -324,9 +450,8 @@ func (r *Router) buildMenuTree(menus []MenuItem) []MenuItem {
 
 	// First pass: create menu items and store pointers in map
 	for i := range menus {
-		menu := menus[i]
-		menu.Children = []MenuItem{} // Initialize children slice
-		menuMap[menu.ID] = &menu
+		menus[i].Children = []MenuItem{} // Initialize children slice
+		menuMap[menus[i].ID] = &menus[i]
 	}
 
 	// Second pass: build hierarchy by adding children to parents
@@ -340,7 +465,7 @@ func (r *Router) buildMenuTree(menus []MenuItem) []MenuItem {
 				parent.Children = append(parent.Children, *menu)
 			}
 		} else {
-			// Root menu - store pointer (children will be added in this pass)
+			// Root menu
 			rootMenus = append(rootMenus, menu)
 		}
 	}
@@ -420,18 +545,21 @@ func (r *Router) loadMenuAction(ctx context.Context, menu *MenuItem) {
 		return
 	}
 
+	// Use superuser context to bypass security - actions are system data
+	suCtx := security.WithSuperuser(ctx, true)
+
 	var action map[string]interface{}
 	var err error
 
 	switch menu.ActionType {
 	case "window":
-		action, err = operations.ReadOne(ctx, r.dbPool, r.registry,
+		action, err = operations.ReadOne(suCtx, r.dbPool, r.registry,
 			"ir.actions.act_window", "ir_actions_act_window", *menu.ActionID, nil)
 	case "server":
-		action, err = operations.ReadOne(ctx, r.dbPool, r.registry,
+		action, err = operations.ReadOne(suCtx, r.dbPool, r.registry,
 			"ir.actions.server", "ir_actions_server", *menu.ActionID, nil)
 	case "url":
-		action, err = operations.ReadOne(ctx, r.dbPool, r.registry,
+		action, err = operations.ReadOne(suCtx, r.dbPool, r.registry,
 			"ir.actions.url", "ir_actions_url", *menu.ActionID, nil)
 	default:
 		return

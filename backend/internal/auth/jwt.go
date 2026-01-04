@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -13,24 +14,32 @@ var (
 	// JWTSecret is the secret key for signing tokens
 	// Initialized from configuration
 	JWTSecret []byte
-	
+
 	// jwtSecretOnce ensures JWTSecret is initialized only once
 	jwtSecretOnce sync.Once
-	
+
 	// TokenExpiration is the token expiration time
 	TokenExpiration = 24 * time.Hour
 )
 
-// initJWTSecret initializes JWTSecret from configuration
+// initJWTSecret initializes JWTSecret from environment or configuration
 func initJWTSecret() {
 	jwtSecretOnce.Do(func() {
-		cfg := config.Get()
-		if cfg.Security.SecretKey == "" || cfg.Security.SecretKey == "change-me-in-production" {
-			// Fallback to default if not configured (should not happen in production)
-			JWTSecret = []byte("change-me-in-production-secret-key")
-		} else {
-			JWTSecret = []byte(cfg.Security.SecretKey)
+		// First check JWT_SECRET environment variable (used by tests)
+		if secret := os.Getenv("JWT_SECRET"); secret != "" {
+			JWTSecret = []byte(secret)
+			return
 		}
+
+		// Try to get from config (may not be loaded in tests)
+		cfg := config.GetOrNil()
+		if cfg != nil && cfg.Security.SecretKey != "" && cfg.Security.SecretKey != "change-me-in-production" {
+			JWTSecret = []byte(cfg.Security.SecretKey)
+			return
+		}
+
+		// Fallback to default if not configured (should not happen in production)
+		JWTSecret = []byte("change-me-in-production-secret-key")
 	})
 }
 

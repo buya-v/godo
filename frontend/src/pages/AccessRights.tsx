@@ -115,7 +115,7 @@ const AccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'name', 'model_id', 'group_id', 'perm_read', 'perm_write', 'perm_create', 'perm_unlink', 'active'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -125,7 +125,7 @@ const AccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -135,7 +135,7 @@ const AccessRights: React.FC = () => {
         domain: [],
         fields: ['id', 'model', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });

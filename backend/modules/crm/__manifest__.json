@@ -1,0 +1,16 @@
+{
+  "name": "CRM",
+  "version": "1.0.0",
+  "author": "Godo Team",
+  "description": "Customer Relationship Management module with leads, opportunities, sales pipeline, and activity tracking",
+  "category": "Sales",
+  "depends": ["base"],
+  "data": [
+    "data/views.xml"
+  ],
+  "auto_install": false,
+  "installable": true,
+  "application": true,
+  "icon": "briefcase",
+  "website": "https://github.com/godo"
+}

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Product Views -->
+        <record id="product_product_view_list" model="ir.ui.view">
+            <field name="name">product.product.list</field>
+            <field name="model">product.product</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Products" default_order="name">
+                    <field name="name"/>
+                    <field name="default_code" optional="show"/>
+                    <field name="list_price" optional="show"/>
+                    <field name="standard_price" optional="show"/>
+                    <field name="categ_id" optional="hide"/>
+                    <field name="type" optional="hide"/>
+                    <field name="barcode" optional="hide"/>
+                    <field name="uom_id" optional="hide"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <record id="product_product_view_form" model="ir.ui.view">
+            <field name="name">product.product.form</field>
+            <field name="model">product.product</field>
+            <field name="type">form</field>
+            <field name="arch" type="xml">
+                <form string="Product">
+                    <sheet>
+                        <group>
+                            <group string="General Information">
+                                <field name="name"/>
+                                <field name="type"/>
+                                <field name="categ_id"/>
+                                <field name="default_code"/>
+                                <field name="barcode"/>
+                            </group>
+                            <group string="Pricing">
+                                <field name="list_price"/>
+                                <field name="standard_price"/>
+                                <field name="uom_id"/>
+                            </group>
+                        </group>
+                        <group>
+                            <group string="Sales &amp; Purchase">
+                                <field name="sale_ok"/>
+                                <field name="purchase_ok"/>
+                            </group>
+                            <group string="Status">
+                                <field name="active"/>
+                            </group>
+                        </group>
+                        <group>
+                            <field name="description"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Product Template Views -->
+        <record id="product_template_view_list" model="ir.ui.view">
+            <field name="name">product.template.list</field>
+            <field name="model">product.template</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Product Templates" default_order="name">
+                    <field name="name"/>
+                    <field name="default_code" optional="show"/>
+                    <field name="list_price" optional="show"/>
+                    <field name="standard_price" optional="hide"/>
+                    <field name="categ_id" optional="show"/>
+                    <field name="type" optional="hide"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Product Category Views -->
+        <record id="product_category_view_list" model="ir.ui.view">
+            <field name="name">product.category.list</field>
+            <field name="model">product.category</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Product Categories" default_order="name">
+                    <field name="name"/>
+                    <field name="parent_id" optional="show"/>
+                    <field name="complete_name" optional="hide"/>
+                </list>
+            </field>
+        </record>
+    </data>
+</odoo>

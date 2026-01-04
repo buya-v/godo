@@ -1,18 +1,18 @@
 import React, { useState, useEffect } from 'react'
 import { Box, Paper, Button, Stack } from '@mui/material'
-import { modelService, Record } from '@/services/model/modelService'
+import { modelService, ModelRecord } from '@/services/model/modelService'
 import FieldWidget from '@/fields/FieldWidget'
 
 interface FormViewProps {
   model: string
   viewId?: number
   domain?: any[]
-  context?: Record<string, any>
+  context?: { [key: string]: any }
   recordId?: number
 }
 
-const FormView: React.FC<FormViewProps> = ({ model, recordId, context }) => {
-  const [record, setRecord] = useState<Record | null>(null)
+const FormView: React.FC<FormViewProps> = ({ model, recordId }) => {
+  const [record, setRecord] = useState<ModelRecord | null>(null)
   const [loading, setLoading] = useState(true)
   const [fields, setFields] = useState<string[]>([])
 

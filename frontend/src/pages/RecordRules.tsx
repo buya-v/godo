@@ -114,7 +114,7 @@ const RecordRules: React.FC = () => {
         domain: [],
         fields: ['id', 'name', 'model_id', 'domain', 'groups_ids', 'active', 'global'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -124,7 +124,7 @@ const RecordRules: React.FC = () => {
         domain: [],
         fields: ['id', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });
@@ -134,7 +134,7 @@ const RecordRules: React.FC = () => {
         domain: [],
         fields: ['id', 'model', 'name'],
         limit: 1000,
-      }).catch((err) => {
+      }).catch((_err) => {
         // Handle expected errors silently
         return { records: [], count: 0 };
       });

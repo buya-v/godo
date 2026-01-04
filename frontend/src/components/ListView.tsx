@@ -22,8 +22,9 @@ import {
 } from '@mui/material';
 import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep, Edit as EditIcon } from '@mui/icons-material';
 import PermissionGuard from './PermissionGuard';
-import apiClient from '../services/api';
+import apiClient, { ViewField } from '../services/api';
 import BulkUpdateDialog from './BulkUpdateDialog';
+import ColumnPicker from './ColumnPicker';
 
 export interface Column {
   id: string;
@@ -54,6 +55,8 @@ interface ListViewProps<T> {
   onBulkUpdate?: (ids: number[], values: Record<string, any>) => Promise<void>; // Callback for bulk update
   enableBulkOperations?: boolean; // Enable bulk operations (default: true if callbacks provided)
   fields?: Array<{ name: string; label: string; type: string; required?: boolean; options?: Array<{ value: any; label: string }> }>; // Fields for bulk update dialog
+  viewFields?: ViewField[]; // Optional field definitions from view for column picker
+  onColumnsChange?: (visibleFields: string[]) => void; // Called when column visibility changes
 }
 
 function ListView<T extends { id: number }>({
@@ -77,6 +80,8 @@ function ListView<T extends { id: number }>({
   onBulkUpdate,
   enableBulkOperations = !!(onBulkDelete || onBulkUpdate),
   fields = [],
+  viewFields = [],
+  onColumnsChange,
 }: ListViewProps<T>) {
   const [exportAnchorEl, setExportAnchorEl] = useState<null | HTMLElement>(null);
   const [exporting, setExporting] = useState(false);
@@ -85,7 +90,7 @@ function ListView<T extends { id: number }>({
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkUpdateDialogOpen, setBulkUpdateDialogOpen] = useState(false);
 
-  const handleChangePage = (event: unknown, newPage: number) => {
+  const handleChangePage = (_event: unknown, newPage: number) => {
     onPageChange?.(newPage);
   };
 
@@ -214,6 +219,16 @@ function ListView<T extends { id: number }>({
         </Typography>
         {model && (
           <Box sx={{ display: 'flex', gap: 1 }}>
+            {/* Column Picker - only show if viewFields has optional fields */}
+            {viewFields.length > 0 && viewFields.some(f => f.optional !== null && f.optional !== undefined) && onColumnsChange && (
+              <ColumnPicker
+                model={model}
+                viewType="list"
+                fields={viewFields}
+                onColumnsChange={onColumnsChange}
+                disabled={loading}
+              />
+            )}
             <Button
               variant="outlined"
               size="small"

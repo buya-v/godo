@@ -6,13 +6,11 @@ import {
   TextField,
   Autocomplete,
   CircularProgress,
-  FormControl,
-  InputLabel,
 } from '@mui/material';
 import apiClient from '../services/api';
 
 interface Many2manyFieldProps {
-  label: string;
+  label: React.ReactNode;
   value: number[] | undefined;
   onChange: (value: number[]) => void;
   relation: string; // Related model name (e.g., "res.groups")

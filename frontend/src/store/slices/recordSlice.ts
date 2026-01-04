@@ -1,11 +1,11 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
-import { modelService, Record, SearchReadParams } from '../../services/model/modelService';
+import { modelService, ModelRecord, SearchReadParams } from '../../services/model/modelService';
 import { RootState } from '../store';
 
 // State shape for a single model
 interface ModelData {
-  records: Record[];
-  cache: Record<string, Record>; // Cache by ID for quick lookups
+  records: ModelRecord[];
+  cache: { [key: string]: ModelRecord }; // Cache by ID for quick lookups
   loading: boolean;
   error: string | null;
   count: number;
@@ -31,8 +31,8 @@ export const fetchRecords = createAsyncThunk(
   'records/fetchRecords',
   async ({ model, params }: { model: string; params?: SearchReadParams }, { rejectWithValue }) => {
     try {
-      // We use searchRead to get both records and count
-      const response = await modelService.client.searchRead(model, params);
+      // We use searchReadWithCount to get both records and count
+      const response = await modelService.searchReadWithCount(model, params || {});
       return { model, ...response };
     } catch (error: any) {
       return rejectWithValue(error.message || 'Failed to fetch records');
@@ -43,10 +43,13 @@ export const fetchRecords = createAsyncThunk(
 // Generic async thunk for updating a record
 export const updateRecord = createAsyncThunk(
   'records/updateRecord',
-  async ({ model, id, values }: { model: string; id: number; values: Partial<Record> }, { rejectWithValue }) => {
+  async ({ model, id, values }: { model: string; id: number; values: Partial<ModelRecord> }, { rejectWithValue }) => {
     try {
-      const response = await modelService.client.update(model, id, values);
-      return { model, record: response.record };
+      // Use write for updating - it's a bulk operation but works for single records too
+      await modelService.write(model, [id], values);
+      // Re-fetch the record to get the updated values
+      const record = await modelService.read(model, id);
+      return { model, record };
     } catch (error: any) {
       return rejectWithValue(error.message || 'Failed to update record');
     }

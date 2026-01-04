@@ -1,0 +1,231 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Partner Views -->
+        <record id="res_partner_view_list" model="ir.ui.view">
+            <field name="name">res.partner.list</field>
+            <field name="model">res.partner</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Partners" default_order="name">
+                    <field name="name"/>
+                    <field name="email" optional="show"/>
+                    <field name="phone" optional="show"/>
+                    <field name="mobile" optional="hide"/>
+                    <field name="city" optional="show"/>
+                    <field name="country_id" optional="hide"/>
+                    <field name="is_company" optional="hide"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <record id="res_partner_view_form" model="ir.ui.view">
+            <field name="name">res.partner.form</field>
+            <field name="model">res.partner</field>
+            <field name="type">form</field>
+            <field name="arch" type="xml">
+                <form string="Partner">
+                    <sheet>
+                        <group>
+                            <group string="Contact Information">
+                                <field name="name"/>
+                                <field name="is_company"/>
+                                <field name="email"/>
+                                <field name="phone"/>
+                                <field name="mobile"/>
+                                <field name="website"/>
+                            </group>
+                            <group string="Address">
+                                <field name="street"/>
+                                <field name="street2"/>
+                                <field name="city"/>
+                                <field name="state_id"/>
+                                <field name="zip"/>
+                                <field name="country_id"/>
+                            </group>
+                        </group>
+                        <group>
+                            <field name="active"/>
+                            <field name="comment"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- User Views -->
+        <record id="res_users_view_list" model="ir.ui.view">
+            <field name="name">res.users.list</field>
+            <field name="model">res.users</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Users" default_order="name">
+                    <field name="name"/>
+                    <field name="login"/>
+                    <field name="email" optional="show"/>
+                    <field name="active"/>
+                    <field name="is_superuser" optional="hide"/>
+                    <field name="last_login" optional="show"/>
+                    <field name="created_at" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <record id="res_users_view_form" model="ir.ui.view">
+            <field name="name">res.users.form</field>
+            <field name="model">res.users</field>
+            <field name="type">form</field>
+            <field name="arch" type="xml">
+                <form string="User">
+                    <sheet>
+                        <group>
+                            <group string="User Information">
+                                <field name="name"/>
+                                <field name="login"/>
+                                <field name="email"/>
+                                <field name="password" password="true"/>
+                            </group>
+                            <group string="Status">
+                                <field name="active"/>
+                                <field name="is_superuser"/>
+                            </group>
+                        </group>
+                        <group string="Groups">
+                            <field name="groups_ids" widget="many2many_tags"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Company Views -->
+        <record id="res_company_view_list" model="ir.ui.view">
+            <field name="name">res.company.list</field>
+            <field name="model">res.company</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Companies" default_order="name">
+                    <field name="name"/>
+                    <field name="email" optional="show"/>
+                    <field name="phone" optional="show"/>
+                    <field name="website" optional="hide"/>
+                    <field name="currency_id" optional="show"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <record id="res_company_view_form" model="ir.ui.view">
+            <field name="name">res.company.form</field>
+            <field name="model">res.company</field>
+            <field name="type">form</field>
+            <field name="arch" type="xml">
+                <form string="Company">
+                    <sheet>
+                        <group>
+                            <group string="Company Information">
+                                <field name="name"/>
+                                <field name="email"/>
+                                <field name="phone"/>
+                                <field name="website"/>
+                            </group>
+                            <group string="Address">
+                                <field name="street"/>
+                                <field name="street2"/>
+                                <field name="city"/>
+                                <field name="state_id"/>
+                                <field name="zip"/>
+                                <field name="country_id"/>
+                            </group>
+                        </group>
+                        <group>
+                            <group string="Settings">
+                                <field name="currency_id"/>
+                                <field name="active"/>
+                            </group>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Group Views -->
+        <record id="res_groups_view_list" model="ir.ui.view">
+            <field name="name">res.groups.list</field>
+            <field name="model">res.groups</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Groups" default_order="name">
+                    <field name="name"/>
+                    <field name="comment" optional="show"/>
+                    <field name="category_id" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <record id="res_groups_view_form" model="ir.ui.view">
+            <field name="name">res.groups.form</field>
+            <field name="model">res.groups</field>
+            <field name="type">form</field>
+            <field name="arch" type="xml">
+                <form string="Group">
+                    <sheet>
+                        <group>
+                            <field name="name"/>
+                            <field name="category_id"/>
+                        </group>
+                        <group>
+                            <field name="comment"/>
+                        </group>
+                        <group string="Users">
+                            <field name="users" widget="many2many_tags"/>
+                        </group>
+                        <group string="Implied Groups">
+                            <field name="implied_ids" widget="many2many_tags"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Access Rights Views -->
+        <record id="ir_model_access_view_list" model="ir.ui.view">
+            <field name="name">ir.model.access.list</field>
+            <field name="model">ir.model.access</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Access Rights" default_order="name">
+                    <field name="name"/>
+                    <field name="model_id"/>
+                    <field name="group_id" optional="show"/>
+                    <field name="perm_read"/>
+                    <field name="perm_write"/>
+                    <field name="perm_create"/>
+                    <field name="perm_unlink"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Record Rules Views -->
+        <record id="ir_rule_view_list" model="ir.ui.view">
+            <field name="name">ir.rule.list</field>
+            <field name="model">ir.rule</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Record Rules" default_order="name">
+                    <field name="name"/>
+                    <field name="model_id"/>
+                    <field name="domain_force" optional="show"/>
+                    <field name="groups" optional="show"/>
+                    <field name="perm_read" optional="hide"/>
+                    <field name="perm_write" optional="hide"/>
+                    <field name="perm_create" optional="hide"/>
+                    <field name="perm_unlink" optional="hide"/>
+                    <field name="active" optional="hide"/>
+                </list>
+            </field>
+        </record>
+    </data>
+</odoo>

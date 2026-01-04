@@ -14,7 +14,7 @@ import (
 
 func handleMigrate(dbPool *db.Pool, args []string) {
 	if len(args) < 1 {
-		fmt.Fprintf(os.Stderr, "Usage: godo migrate <up|down|status> [migration_file]\n")
+		printMigrateUsage()
 		os.Exit(1)
 	}
 
@@ -28,11 +28,32 @@ func handleMigrate(dbPool *db.Pool, args []string) {
 		handleMigrateDown(ctx, dbPool, args[1:])
 	case "status":
 		handleMigrateStatus(ctx, dbPool)
+	case "create":
+		handleMigrateCreate(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown migrate command: %s\n", command)
-		fmt.Fprintf(os.Stderr, "Usage: godo migrate <up|down|status> [migration_file]\n")
+		printMigrateUsage()
 		os.Exit(1)
 	}
+}
+
+func printMigrateUsage() {
+	fmt.Fprintf(os.Stderr, `Usage: godo migrate <command> [arguments]
+
+Commands:
+  up [migration]      Run pending migrations (or specific migration)
+  down <migration>    Rollback a specific migration
+  status              Show migration status
+  create <name>       Create new migration files
+
+Examples:
+  godo migrate up                                Run all pending migrations
+  godo migrate up 000005_add_users.up.sql        Run specific migration
+  godo migrate down 000005_add_users             Rollback migration
+  godo migrate status                            Show migration status
+  godo migrate create add_users                  Create new migration
+  godo migrate create add_orders --module sales  Create module migration
+`)
 }
 
 func handleMigrateUp(ctx context.Context, dbPool *db.Pool, args []string) {
@@ -198,3 +219,126 @@ func isMigrationApplied(ctx context.Context, dbPool *db.Pool, migrationName stri
 	return err == nil && count > 0
 }
 
+func handleMigrateCreate(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintf(os.Stderr, `Usage: godo migrate create <name> [options]
+
+Options:
+  --module <name>    Create migration in module's migrations directory
+
+Examples:
+  godo migrate create add_users
+  godo migrate create add_orders --module sales
+`)
+		os.Exit(1)
+	}
+
+	migrationName := args[0]
+	moduleName := ""
+
+	// Parse optional flags
+	for i := 1; i < len(args); i++ {
+		switch args[i] {
+		case "--module", "-m":
+			if i+1 < len(args) {
+				moduleName = args[i+1]
+				i++
+			}
+		}
+	}
+
+	// Determine migrations path
+	var migrationsPath string
+	if moduleName != "" {
+		// Module-specific migration
+		modulePath := findModulePathForMigration(moduleName)
+		if modulePath == "" {
+			fmt.Fprintf(os.Stderr, "Error: Module '%s' not found\n", moduleName)
+			os.Exit(1)
+		}
+		migrationsPath = filepath.Join(modulePath, "migrations")
+	} else {
+		// Core migrations
+		migrationsPath = "./backend/migrations"
+		if _, err := os.Stat(migrationsPath); os.IsNotExist(err) {
+			migrationsPath = "./migrations"
+		}
+	}
+
+	// Ensure migrations directory exists
+	if err := os.MkdirAll(migrationsPath, 0755); err != nil {
+		fmt.Fprintf(os.Stderr, "Error creating migrations directory: %v\n", err)
+		os.Exit(1)
+	}
+
+	// Find next migration number
+	entries, err := os.ReadDir(migrationsPath)
+	if err != nil && !os.IsNotExist(err) {
+		fmt.Fprintf(os.Stderr, "Error reading migrations directory: %v\n", err)
+		os.Exit(1)
+	}
+
+	maxNum := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".up.sql") {
+			var num int
+			fmt.Sscanf(entry.Name(), "%06d_", &num)
+			if num > maxNum {
+				maxNum = num
+			}
+		}
+	}
+
+	nextNum := maxNum + 1
+
+	// Create migration files
+	upFile := filepath.Join(migrationsPath, fmt.Sprintf("%06d_%s.up.sql", nextNum, migrationName))
+	downFile := filepath.Join(migrationsPath, fmt.Sprintf("%06d_%s.down.sql", nextNum, migrationName))
+
+	upContent := fmt.Sprintf(`-- Migration: %s
+-- Created: %s
+--
+-- Add your SQL statements here
+
+`, migrationName, strings.Split(filepath.Base(upFile), ".")[0])
+
+	downContent := fmt.Sprintf(`-- Rollback: %s
+--
+-- Add your rollback SQL statements here
+
+`, migrationName)
+
+	if err := os.WriteFile(upFile, []byte(upContent), 0644); err != nil {
+		fmt.Fprintf(os.Stderr, "Error creating up migration: %v\n", err)
+		os.Exit(1)
+	}
+
+	if err := os.WriteFile(downFile, []byte(downContent), 0644); err != nil {
+		fmt.Fprintf(os.Stderr, "Error creating down migration: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("✓ Migration files created:\n")
+	fmt.Printf("  - %s\n", upFile)
+	fmt.Printf("  - %s\n", downFile)
+	fmt.Println()
+	fmt.Println("Next steps:")
+	fmt.Printf("  1. Edit %s with your SQL statements\n", upFile)
+	fmt.Printf("  2. Edit %s with rollback statements\n", downFile)
+	fmt.Println("  3. Run 'godo migrate up' to apply")
+}
+
+func findModulePathForMigration(moduleName string) string {
+	paths := []string{
+		filepath.Join("./modules", moduleName),
+		filepath.Join("./backend/modules", moduleName),
+		filepath.Join("/app/modules", moduleName),
+	}
+
+	for _, p := range paths {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			return p
+		}
+	}
+	return ""
+}

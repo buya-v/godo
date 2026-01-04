@@ -19,7 +19,7 @@ const SearchBar: React.FC<SearchBarProps> = ({
   debounceMs = 300,
 }) => {
   const [query, setQuery] = useState('');
-  const [timeoutId, setTimeoutId] = useState<NodeJS.Timeout | null>(null);
+  const [timeoutId, setTimeoutId] = useState<ReturnType<typeof setTimeout> | null>(null);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;

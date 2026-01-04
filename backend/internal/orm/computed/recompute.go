@@ -59,18 +59,22 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 	
 	// Mark each dependent for recomputation
 	for dep := range allDependents {
-		// Extract field name (remove model prefix if present)
-		fieldName := dep
-		if strings.Contains(dep, ".") {
-			parts := strings.Split(dep, ".")
-			if len(parts) == 2 && parts[0] == model {
-				fieldName = parts[1]
-			} else if len(parts) == 2 {
-				// Different model, skip
-				continue
-			}
+		// Extract model and field name from dependent (e.g., "res.partner.display_name")
+		lastDot := strings.LastIndex(dep, ".")
+		if lastDot == -1 {
+			// No dot, use as-is for the current model
+			rm.MarkForRecompute(model, dep, recordIDs)
+			continue
 		}
-		rm.MarkForRecompute(model, fieldName, recordIDs)
+
+		depModel := dep[:lastDot]
+		depField := dep[lastDot+1:]
+
+		// Only mark dependents for the same model
+		if depModel == model {
+			rm.MarkForRecompute(model, depField, recordIDs)
+		}
+		// Different model dependencies are skipped - they need their own record IDs
 	}
 }
 
@@ -147,13 +151,18 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 	// Compute values for each record
 	updates := make(map[int64]interface{})
 	for _, record := range records {
-		recordID, ok := record["id"].(int64)
-		if !ok {
-			if idFloat, ok := record["id"].(float64); ok {
-				recordID = int64(idFloat)
-			} else {
-				continue
-			}
+		var recordID int64
+		switch id := record["id"].(type) {
+		case int64:
+			recordID = id
+		case int32:
+			recordID = int64(id)
+		case int:
+			recordID = int64(id)
+		case float64:
+			recordID = int64(id)
+		default:
+			continue
 		}
 
 		value, err := computeFunc(ctx, recordID, record)
@@ -198,9 +207,13 @@ func (rm *RecomputeManager) ProcessPending(ctx context.Context, model, table str
 
 		// Process each pending field
 		for key, recordIDs := range toProcess {
-			// Parse model.field from key
-			var fieldModel, fieldName string
-			fmt.Sscanf(key, "%s.%s", &fieldModel, &fieldName)
+			// Parse model.field from key (e.g., "test.product3.total" -> model="test.product3", field="total")
+			lastDot := strings.LastIndex(key, ".")
+			if lastDot == -1 {
+				continue
+			}
+			fieldModel := key[:lastDot]
+			fieldName := key[lastDot+1:]
 			if fieldModel == "" || fieldName == "" {
 				continue
 			}

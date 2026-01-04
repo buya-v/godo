@@ -2,10 +2,42 @@ package computed
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"godo/internal/testutil"
 )
+
+// toFloat64 converts various numeric types to float64
+func toFloat64(v interface{}) float64 {
+	if v == nil {
+		return 0
+	}
+	switch val := v.(type) {
+	case float64:
+		return val
+	case float32:
+		return float64(val)
+	case int:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case string:
+		f, _ := strconv.ParseFloat(val, 64)
+		return f
+	case pgtype.Numeric:
+		f, _ := val.Float64Value()
+		return f.Float64
+	default:
+		// Handle other types via string conversion
+		f, _ := strconv.ParseFloat(fmt.Sprintf("%v", val), 64)
+		return f
+	}
+}
 
 func TestDependencyGraph(t *testing.T) {
 	graph := GetGraph()
@@ -89,8 +121,8 @@ func TestMethodRegistry(t *testing.T) {
 
 	// Register a compute method
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		price, _ := record["price"].(float64)
-		quantity, _ := record["quantity"].(float64)
+		price := toFloat64(record["price"])
+		quantity := toFloat64(record["quantity"])
 		return price * quantity, nil
 	}
 
@@ -135,8 +167,8 @@ func TestMethodRegistryMultipleFields(t *testing.T) {
 
 	// Register multiple compute methods
 	computeTotal := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		price, _ := record["price"].(float64)
-		quantity, _ := record["quantity"].(float64)
+		price := toFloat64(record["price"])
+		quantity := toFloat64(record["quantity"])
 		return price * quantity, nil
 	}
 
@@ -310,8 +342,9 @@ func TestRecomputeManagerRecompute(t *testing.T) {
 	// Register compute method
 	registry := GetMethodRegistry()
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		price, _ := record["price"].(float64)
-		quantity, _ := record["quantity"].(float64)
+		// Handle different numeric types from PostgreSQL
+		price := toFloat64(record["price"])
+		quantity := toFloat64(record["quantity"])
 		return price * quantity, nil
 	}
 	registry.Register("test.product", "total", computeFunc)
@@ -387,8 +420,8 @@ func TestRecomputeManagerRecomputeMultipleRecords(t *testing.T) {
 	// Register compute method
 	registry := GetMethodRegistry()
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		price, _ := record["price"].(float64)
-		quantity, _ := record["quantity"].(float64)
+		price := toFloat64(record["price"])
+		quantity := toFloat64(record["quantity"])
 		return price * quantity, nil
 	}
 	registry.Register("test.product2", "total", computeFunc)
@@ -450,8 +483,8 @@ func TestRecomputeManagerProcessPending(t *testing.T) {
 	// Register compute method
 	registry := GetMethodRegistry()
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		price, _ := record["price"].(float64)
-		quantity, _ := record["quantity"].(float64)
+		price := toFloat64(record["price"])
+		quantity := toFloat64(record["quantity"])
 		return price * quantity, nil
 	}
 	registry.Register("test.product3", "total", computeFunc)

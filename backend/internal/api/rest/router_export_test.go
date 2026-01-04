@@ -8,22 +8,34 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// exportTestCounter provides unique identifiers for test isolation
+var exportTestCounter int64
+
+// uniqueExportLogin generates a unique login for test isolation
+func uniqueExportLogin(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&exportTestCounter, 1))
+}
 
 func TestExport(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test records
+	// Create test records with unique logins
 	ctx := context.Background()
+	login1 := uniqueExportLogin("user1")
+	login2 := uniqueExportLogin("user2")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, active)
 		VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)
-	`, "User 1", "user1", "user1@test.com", true,
-		"User 2", "user2", "user2@test.com", true)
+	`, "User 1", login1, login1+"@test.com", true,
+		"User 2", login2, login2+"@test.com", true)
 	if err != nil {
 		t.Fatalf("Failed to create test records: %v", err)
 	}
@@ -73,13 +85,15 @@ func TestExportWithDomain(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test records
+	// Create test records with unique logins
 	ctx := context.Background()
+	login1 := uniqueExportLogin("export1")
+	login2 := uniqueExportLogin("export2")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, active)
 		VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)
-	`, "Export User 1", "export1", "export1@test.com", true,
-		"Export User 2", "export2", "export2@test.com", false)
+	`, "Export User 1", login1, login1+"@test.com", true,
+		"Export User 2", login2, login2+"@test.com", false)
 	if err != nil {
 		t.Fatalf("Failed to create test records: %v", err)
 	}
@@ -111,12 +125,13 @@ func TestExportWithFields(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test record
+	// Create test record with unique login
 	ctx := context.Background()
+	login := uniqueExportLogin("fieldtest")
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, active)
 		VALUES ($1, $2, $3, $4)
-	`, "Field Test User", "fieldtest", "fieldtest@test.com", true)
+	`, "Field Test User", login, login+"@test.com", true)
 	if err != nil {
 		t.Fatalf("Failed to create test record: %v", err)
 	}
@@ -151,12 +166,12 @@ func TestExportWithLimit(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create multiple test records
+	// Create multiple test records with unique logins
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
+		login := uniqueExportLogin(fmt.Sprintf("limituser%d", i))
 		name := fmt.Sprintf("Limit User %d", i)
-		login := fmt.Sprintf("limituser%d", i)
-		email := fmt.Sprintf("limit%d@test.com", i)
+		email := login + "@test.com"
 		_, err := pool.Exec(ctx, `
 			INSERT INTO res_users (name, login, email, active)
 			VALUES ($1, $2, $3, $4)

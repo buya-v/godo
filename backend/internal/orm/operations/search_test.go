@@ -2,7 +2,9 @@ package operations
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	dom "godo/internal/orm/domain"
 	"godo/internal/testutil"
@@ -52,10 +54,11 @@ func TestSearchWithDomain(t *testing.T) {
 
 	// Create test user with specific name
 	testName := "SearchTestUser"
+	uniqueLogin := fmt.Sprintf("searchtest_%d", time.Now().UnixNano())
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, testName, "searchtest", "search@test.com", "password", true)
+	`, testName, uniqueLogin, "search@test.com", "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
@@ -142,12 +145,14 @@ func TestSearchWithOrderBy(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test users with different names
+	ts := time.Now().UnixNano()
 	names := []string{"Zebra", "Alpha", "Beta"}
-	for _, name := range names {
+	for i, name := range names {
+		uniqueLogin := fmt.Sprintf("%s_login_%d_%d", name, ts, i)
 		_, err := pool.Exec(ctx, `
 			INSERT INTO res_users (name, login, email, password, active)
 			VALUES ($1, $2, $3, $4, $5)
-		`, name, name+"_login", name+"@test.com", "password", true)
+		`, name, uniqueLogin, name+"@test.com", "password", true)
 		if err != nil {
 			t.Fatalf("Failed to create test user: %v", err)
 		}
@@ -185,10 +190,11 @@ func TestSearchWithComplexDomain(t *testing.T) {
 
 	// Create test user
 	testEmail := "complex@test.com"
+	uniqueLogin := fmt.Sprintf("complextest_%d", time.Now().UnixNano())
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, "ComplexTest", "complextest", testEmail, "password", true)
+	`, "ComplexTest", uniqueLogin, testEmail, "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
@@ -215,14 +221,17 @@ func TestSearchWithComplexOrAndPagination(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	// Insert specific test users for predictable ordering
+	// Use a unique suffix to avoid conflicts with other test data
+	ts := time.Now().UnixNano()
+	uniqueSuffix := fmt.Sprintf("_%d", ts)
 	users := []struct {
 		name  string
 		login string
 		email string
 	}{
-		{"Alpha User", "alpha_login", "alpha@test.com"},
-		{"Beta User", "beta_login", "beta@test.com"},
-		{"Gamma User", "gamma_login", "gamma@test.com"},
+		{"AlphaPagTest" + uniqueSuffix, fmt.Sprintf("alpha_login_%d", ts), fmt.Sprintf("alphapag%d@unique.test", ts)},
+		{"BetaPagTest" + uniqueSuffix, fmt.Sprintf("beta_login_%d", ts), fmt.Sprintf("betapag%d@unique.test", ts)},
+		{"GammaPagTest" + uniqueSuffix, fmt.Sprintf("gamma_login_%d", ts), fmt.Sprintf("gammapag%d@unique.test", ts)},
 	}
 
 	for _, u := range users {
@@ -234,10 +243,11 @@ func TestSearchWithComplexOrAndPagination(t *testing.T) {
 		}
 	}
 
-	// Domain: (name ilike 'User') AND (email ilike '@test.com')
+	// Domain: (name ilike '%PagTest%') AND (email ilike '%@unique.test%')
+	// This should only match our test users
 	domain := dom.Domain{
-		[]interface{}{"name", "ilike", "User"},
-		[]interface{}{"email", "ilike", "@test.com"},
+		[]interface{}{"name", "ilike", "%PagTest" + uniqueSuffix + "%"},
+		[]interface{}{"email", "ilike", "%@unique.test%"},
 	}
 
 	// Order by name ASC, with offset/limit to grab the second result
@@ -255,8 +265,9 @@ func TestSearchWithComplexOrAndPagination(t *testing.T) {
 		t.Fatalf("Failed to fetch result name: %v", err)
 	}
 
-	if name != "Beta User" {
-		t.Errorf("Expected second ordered user 'Beta User', got '%s'", name)
+	expectedName := "BetaPagTest" + uniqueSuffix
+	if name != expectedName {
+		t.Errorf("Expected second ordered user '%s', got '%s'", expectedName, name)
 	}
 }
 
@@ -288,10 +299,11 @@ func TestCountWithDomain(t *testing.T) {
 
 	// Create test user with specific name
 	testName := "CountTestUser"
+	uniqueLogin := fmt.Sprintf("counttest_%d", time.Now().UnixNano())
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, testName, "counttest", "count@test.com", "password", true)
+	`, testName, uniqueLogin, "count@test.com", "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
@@ -318,10 +330,11 @@ func TestExists(t *testing.T) {
 
 	// Create test user
 	testName := "ExistsTestUser"
+	uniqueLogin := fmt.Sprintf("existstest_%d", time.Now().UnixNano())
 	_, err := pool.Exec(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
-	`, testName, "existstest", "exists@test.com", "password", true)
+	`, testName, uniqueLogin, "exists@test.com", "password", true)
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)
 	}

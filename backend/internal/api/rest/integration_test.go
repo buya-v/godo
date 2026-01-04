@@ -4,25 +4,38 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// integrationTestCounter provides unique identifiers for test isolation
+var integrationTestCounter int64
+
+// uniqueIntegrationLogin generates a unique login for test isolation
+func uniqueIntegrationLogin(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&integrationTestCounter, 1))
+}
 
 // TestFullCRUDWorkflow tests a complete CRUD workflow
 func TestFullCRUDWorkflow(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Step 1: Create a record
+	// Step 1: Create a record with unique login
+	login := uniqueIntegrationLogin("integration_test")
 	createPayload := map[string]interface{}{
-		"name":  "Integration Test User",
-		"login": "integration_test",
-		"email": "integration@test.com",
-		"active": true,
+		"name":     "Integration Test User",
+		"login":    login,
+		"email":    login + "@test.com",
+		"password": "testpass123",
+		"active":   true,
 	}
 
 	createBody, _ := json.Marshal(createPayload)
@@ -130,12 +143,13 @@ func TestSearchReadWorkflow(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Create multiple test records
+	// Create multiple test records with unique logins
 	for i := 0; i < 3; i++ {
+		login := uniqueIntegrationLogin(fmt.Sprintf("searchuser%d", i))
 		_, err := pool.Exec(ctx, `
 			INSERT INTO res_users (name, login, email, active)
 			VALUES ($1, $2, $3, $4)
-		`, "Search User "+strconv.Itoa(i), "searchuser"+strconv.Itoa(i), "search"+strconv.Itoa(i)+"@test.com", true)
+		`, "Search User "+strconv.Itoa(i), login, login+"@test.com", true)
 		if err != nil {
 			t.Fatalf("Failed to create test record: %v", err)
 		}
@@ -181,14 +195,16 @@ func TestBatchOperationsWorkflow(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create multiple records in sequence
+	// Create multiple records in sequence with unique logins
 	var createdIDs []int64
 	for i := 0; i < 3; i++ {
+		login := uniqueIntegrationLogin(fmt.Sprintf("batchuser%d", i))
 		createPayload := map[string]interface{}{
-			"name":  "Batch User " + strconv.Itoa(i),
-			"login": "batchuser" + strconv.Itoa(i),
-			"email": "batch" + strconv.Itoa(i) + "@test.com",
-			"active": true,
+			"name":     "Batch User " + strconv.Itoa(i),
+			"login":    login,
+			"email":    login + "@test.com",
+			"password": "testpass123",
+			"active":   true,
 		}
 
 		createBody, _ := json.Marshal(createPayload)

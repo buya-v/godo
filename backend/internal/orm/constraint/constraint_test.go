@@ -154,9 +154,10 @@ func TestValidatorUniqueConstraintWithExclude(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test table
+	// Create fresh test table (drop first to ensure clean state)
+	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS res_partner3`)
 	_, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS res_partner3 (
+		CREATE TABLE res_partner3 (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255),
 			email VARCHAR(255)
@@ -627,9 +628,10 @@ func TestValidatorUniqueConstraintPartialFields(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
-	// Create test table
+	// Create fresh test table (drop first to ensure clean state)
+	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS res_partner5`)
 	_, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS res_partner5 (
+		CREATE TABLE res_partner5 (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255),
 			email VARCHAR(255),

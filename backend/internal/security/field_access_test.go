@@ -2,58 +2,65 @@ package security
 
 import (
 	"context"
+	"fmt"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// fieldAccessTestCounter provides unique identifiers for test isolation
+var fieldAccessTestCounter int64
+
+// uniqueFieldAccessModelName generates a unique model name for test isolation
+func uniqueFieldAccessModelName(prefix string) string {
+	return fmt.Sprintf("%s.%d.%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&fieldAccessTestCounter, 1))
+}
 
 func TestFieldAccessChecker(t *testing.T) {
 	ctx := context.Background()
 	dbPool := testutil.SetupTestDB(t)
 	defer dbPool.Close()
 
+	partnerModel := uniqueFieldAccessModelName("res.partner")
+	userModel := uniqueFieldAccessModelName("res.users")
+	suffix := fmt.Sprintf("_%d", time.Now().UnixNano())
+
 	// Create test models
-	_, err := dbPool.Exec(ctx, `
-		INSERT INTO ir_model (name, model, state) VALUES
-		('Partner', 'res.partner', 'manual'),
-		('User', 'res.users', 'manual')
-		ON CONFLICT (model) DO NOTHING
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create test models: %v", err)
-	}
-
-	// Get model IDs
 	var partnerModelID, userModelID int64
-	err = dbPool.QueryRow(ctx, `SELECT id FROM ir_model WHERE model = 'res.partner'`).Scan(&partnerModelID)
+	err := dbPool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state) VALUES
+		($1, $2, 'manual')
+		RETURNING id
+	`, "Partner "+suffix, partnerModel).Scan(&partnerModelID)
 	if err != nil {
-		t.Fatalf("Failed to get partner model ID: %v", err)
-	}
-	err = dbPool.QueryRow(ctx, `SELECT id FROM ir_model WHERE model = 'res.users'`).Scan(&userModelID)
-	if err != nil {
-		t.Fatalf("Failed to get user model ID: %v", err)
-	}
-
-	// Create test groups
-	_, err = dbPool.Exec(ctx, `
-		INSERT INTO res_groups (name) VALUES
-		('Sales'),
-		('Support')
-		ON CONFLICT (name) DO NOTHING
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create test groups: %v", err)
+		t.Fatalf("Failed to create partner model: %v", err)
 	}
 
-	// Get group IDs
+	err = dbPool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state) VALUES
+		($1, $2, 'manual')
+		RETURNING id
+	`, "User "+suffix, userModel).Scan(&userModelID)
+	if err != nil {
+		t.Fatalf("Failed to create user model: %v", err)
+	}
+
+	// Create test groups with unique names
 	var salesGroupID, supportGroupID int64
-	err = dbPool.QueryRow(ctx, `SELECT id FROM res_groups WHERE name = 'Sales'`).Scan(&salesGroupID)
+	err = dbPool.QueryRow(ctx, `
+		INSERT INTO res_groups (name) VALUES ($1) RETURNING id
+	`, "Sales"+suffix).Scan(&salesGroupID)
 	if err != nil {
-		t.Fatalf("Failed to get sales group ID: %v", err)
+		t.Fatalf("Failed to create Sales group: %v", err)
 	}
-	err = dbPool.QueryRow(ctx, `SELECT id FROM res_groups WHERE name = 'Support'`).Scan(&supportGroupID)
+
+	err = dbPool.QueryRow(ctx, `
+		INSERT INTO res_groups (name) VALUES ($1) RETURNING id
+	`, "Support"+suffix).Scan(&supportGroupID)
 	if err != nil {
-		t.Fatalf("Failed to get support group ID: %v", err)
+		t.Fatalf("Failed to create Support group: %v", err)
 	}
 
 	// Create field-level access rights
@@ -75,33 +82,19 @@ func TestFieldAccessChecker(t *testing.T) {
 	}
 
 	// Create a test user in Sales group
-	_, err = dbPool.Exec(ctx, `
-		INSERT INTO res_users (login, password, name, active)
-		VALUES ('test_user', 'hashed_password', 'Test User', true)
-		ON CONFLICT (login) DO NOTHING
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create test user: %v", err)
-	}
-
-	var testUserID int64
-	err = dbPool.QueryRow(ctx, `SELECT id FROM res_users WHERE login = 'test_user'`).Scan(&testUserID)
-	if err != nil {
-		t.Fatalf("Failed to get test user ID: %v", err)
-	}
+	testUserID := testutil.GetTestUserID(ctx, dbPool, t)
 
 	// Add user to Sales group
 	_, err = dbPool.Exec(ctx, `
 		INSERT INTO res_groups_users_rel (gid, uid)
 		VALUES ($1, $2)
-		ON CONFLICT DO NOTHING
 	`, salesGroupID, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to add user to Sales group: %v", err)
 	}
 
 	// Test 1: Sales group can read email field
-	hasAccess, err := service.CheckFieldAccess(ctx, "res.partner", "email", PermRead, testUserID)
+	hasAccess, err := service.CheckFieldAccess(ctx, partnerModel, "email", PermRead, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -110,7 +103,7 @@ func TestFieldAccessChecker(t *testing.T) {
 	}
 
 	// Test 2: Sales group cannot write email field
-	hasAccess, err = service.CheckFieldAccess(ctx, "res.partner", "email", PermWrite, testUserID)
+	hasAccess, err = service.CheckFieldAccess(ctx, partnerModel, "email", PermWrite, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -119,33 +112,19 @@ func TestFieldAccessChecker(t *testing.T) {
 	}
 
 	// Create another test user in Support group
-	_, err = dbPool.Exec(ctx, `
-		INSERT INTO res_users (login, password, name, active)
-		VALUES ('test_user2', 'hashed_password', 'Test User 2', true)
-		ON CONFLICT (login) DO NOTHING
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create test user 2: %v", err)
-	}
-
-	var testUser2ID int64
-	err = dbPool.QueryRow(ctx, `SELECT id FROM res_users WHERE login = 'test_user2'`).Scan(&testUser2ID)
-	if err != nil {
-		t.Fatalf("Failed to get test user 2 ID: %v", err)
-	}
+	testUser2ID := testutil.GetTestUserID(ctx, dbPool, t)
 
 	// Add user to Support group
 	_, err = dbPool.Exec(ctx, `
 		INSERT INTO res_groups_users_rel (gid, uid)
 		VALUES ($1, $2)
-		ON CONFLICT DO NOTHING
 	`, supportGroupID, testUser2ID)
 	if err != nil {
 		t.Fatalf("Failed to add user to Support group: %v", err)
 	}
 
 	// Test 3: Support group cannot read email field
-	hasAccess, err = service.CheckFieldAccess(ctx, "res.partner", "email", PermRead, testUser2ID)
+	hasAccess, err = service.CheckFieldAccess(ctx, partnerModel, "email", PermRead, testUser2ID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -154,7 +133,7 @@ func TestFieldAccessChecker(t *testing.T) {
 	}
 
 	// Test 4: Sales group can read and write phone field
-	hasAccess, err = service.CheckFieldAccess(ctx, "res.partner", "phone", PermRead, testUserID)
+	hasAccess, err = service.CheckFieldAccess(ctx, partnerModel, "phone", PermRead, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -162,7 +141,7 @@ func TestFieldAccessChecker(t *testing.T) {
 		t.Error("Expected Sales group to have read access to phone field")
 	}
 
-	hasAccess, err = service.CheckFieldAccess(ctx, "res.partner", "phone", PermWrite, testUserID)
+	hasAccess, err = service.CheckFieldAccess(ctx, partnerModel, "phone", PermWrite, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -171,7 +150,7 @@ func TestFieldAccessChecker(t *testing.T) {
 	}
 
 	// Test 5: Field without restrictions should be accessible (default permissive)
-	hasAccess, err = service.CheckFieldAccess(ctx, "res.partner", "name", PermRead, testUserID)
+	hasAccess, err = service.CheckFieldAccess(ctx, partnerModel, "name", PermRead, testUserID)
 	if err != nil {
 		t.Fatalf("Failed to check field access: %v", err)
 	}
@@ -181,7 +160,7 @@ func TestFieldAccessChecker(t *testing.T) {
 
 	// Test 6: Get accessible fields
 	allFields := []string{"name", "email", "phone", "address"}
-	accessibleFields, err := service.GetAccessibleFields(ctx, "res.partner", PermRead, testUserID, allFields)
+	accessibleFields, err := service.GetAccessibleFields(ctx, partnerModel, PermRead, testUserID, allFields)
 	if err != nil {
 		t.Fatalf("Failed to get accessible fields: %v", err)
 	}

@@ -121,8 +121,8 @@ func (mr *ModuleRouter) ListModules(c *gin.Context) {
 			state = modules.StateUninstalled
 		}
 
-		// Check if can be uninstalled (no dependents)
-		canUninstall := installed && len(dependentsMap[mod.Name]) == 0
+		// Check if can be uninstalled (no dependents and not base module)
+		canUninstall := installed && len(dependentsMap[mod.Name]) == 0 && mod.Name != "base"
 
 		moduleInfo := ModuleInfo{
 			Name:         mod.Name,
@@ -241,7 +241,7 @@ func (mr *ModuleRouter) GetModule(c *gin.Context) {
 		Depends:      module.Manifest.Depends,
 		State:        string(state),
 		Installed:    state == modules.StateInstalled,
-		CanUninstall: state == modules.StateInstalled && len(dependents) == 0,
+		CanUninstall: state == modules.StateInstalled && len(dependents) == 0 && moduleName != "base",
 		Dependents:   dependents,
 	}
 
@@ -287,6 +287,14 @@ func (mr *ModuleRouter) UninstallModule(c *gin.Context) {
 	if !security.IsSuperuser(ctx) {
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": "Only superusers can uninstall modules",
+		})
+		return
+	}
+
+	// Prevent uninstalling the base module
+	if moduleName == "base" {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "The base module cannot be uninstalled",
 		})
 		return
 	}

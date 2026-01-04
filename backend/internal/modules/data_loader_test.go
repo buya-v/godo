@@ -123,14 +123,14 @@ func TestDataLoader_ParseFieldValue(t *testing.T) {
 	}{
 		{"True", true},
 		{"true", true},
-		{"1", 1},
+		{"1", true},  // "1" is treated as boolean true in ERP context
 		{"False", false},
 		{"false", false},
-		{"0", 0},
+		{"0", false}, // "0" is treated as boolean false in ERP context
 		{"123", 123},
 		{"45.67", 45.67},
 		{"hello", "hello"},
-		{"", ""},
+		{"", nil}, // Empty string returns nil
 	}
 
 	for _, tt := range tests {

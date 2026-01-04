@@ -81,18 +81,13 @@ func TestVerifyPasswordWrongPassword(t *testing.T) {
 }
 
 func TestVerifyPasswordPlainText(t *testing.T) {
-	// Test plain text password comparison (development mode)
+	// Plain text passwords are NOT supported - VerifyPassword requires argon2id hash
 	password := "plaintext"
 	hash := password // Plain text stored as-is
 
-	valid, err := VerifyPassword(password, hash)
-	if err != nil {
-		t.Fatalf("Failed to verify password: %v", err)
-	}
-
-	// Plain text comparison should work
-	if !valid {
-		t.Error("Expected plain text password to be valid")
+	_, err := VerifyPassword(password, hash)
+	if err == nil {
+		t.Error("Expected error for plain text hash - argon2id format required")
 	}
 }
 

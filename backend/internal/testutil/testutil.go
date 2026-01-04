@@ -108,6 +108,30 @@ func TruncateTable(ctx context.Context, pool *db.Pool, table string) error {
 
 // runMigrations runs database migrations
 func runMigrations(ctx context.Context, pool *db.Pool) error {
+	// First, add missing columns to existing tables (idempotent)
+	alterSQL := `
+	-- Add is_superuser column if it doesn't exist
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_users' AND column_name = 'is_superuser') THEN
+			ALTER TABLE res_users ADD COLUMN is_superuser BOOLEAN DEFAULT false;
+		END IF;
+	END $$;
+
+	-- Add is_company column to res_partner if it doesn't exist
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'is_company') THEN
+			ALTER TABLE res_partner ADD COLUMN is_company BOOLEAN DEFAULT false;
+		END IF;
+	END $$;
+	`
+
+	// Try to run alter statements (may fail if tables don't exist yet, that's OK)
+	_, _ = pool.Exec(ctx, alterSQL)
+
 	// Read and execute migration files
 	migrationSQL := `
 	-- Create core tables if they don't exist
@@ -118,6 +142,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		email VARCHAR(255),
 		password VARCHAR(255),
 		active BOOLEAN DEFAULT true,
+		is_superuser BOOLEAN DEFAULT false,
 		created_at TIMESTAMP DEFAULT NOW(),
 		updated_at TIMESTAMP DEFAULT NOW()
 	);
@@ -128,6 +153,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		email VARCHAR(255),
 		phone VARCHAR(255),
 		active BOOLEAN DEFAULT true,
+		is_company BOOLEAN DEFAULT false,
 		created_at TIMESTAMP DEFAULT NOW(),
 		updated_at TIMESTAMP DEFAULT NOW()
 	);
@@ -184,17 +210,28 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		FOREIGN KEY (group_id) REFERENCES res_groups(id) ON DELETE CASCADE
 	);
 
-	CREATE TABLE IF NOT EXISTS ir_rule (
+	DROP TABLE IF EXISTS rule_group_rel CASCADE;
+	DROP TABLE IF EXISTS ir_rule CASCADE;
+	CREATE TABLE ir_rule (
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		model_id INTEGER NOT NULL,
 		domain TEXT,
+		domain_force TEXT,
 		groups_ids INTEGER[],
 		active BOOLEAN DEFAULT true,
 		global BOOLEAN DEFAULT false,
+		global_rule BOOLEAN DEFAULT false,
 		created_at TIMESTAMP DEFAULT NOW(),
 		updated_at TIMESTAMP DEFAULT NOW(),
 		FOREIGN KEY (model_id) REFERENCES ir_model(id) ON DELETE CASCADE
+	);
+
+	-- Rule-group relationship table for linking rules to groups
+	CREATE TABLE rule_group_rel (
+		rule_id INTEGER NOT NULL REFERENCES ir_rule(id) ON DELETE CASCADE,
+		group_id INTEGER NOT NULL REFERENCES res_groups(id) ON DELETE CASCADE,
+		PRIMARY KEY (rule_id, group_id)
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_ui_view (
@@ -220,22 +257,78 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(module, name)
 	);
+
+	CREATE TABLE IF NOT EXISTS ir_model_fields (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model VARCHAR(255) NOT NULL,
+		model_id INTEGER REFERENCES ir_model(id) ON DELETE CASCADE,
+		field_type VARCHAR(50) NOT NULL,
+		field_description VARCHAR(255),
+		required BOOLEAN DEFAULT FALSE,
+		readonly BOOLEAN DEFAULT FALSE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(model, name)
+	);
+
+	-- Drop and recreate ir_model_fields_access to ensure proper schema
+	DROP TABLE IF EXISTS ir_model_fields_access CASCADE;
+	CREATE TABLE ir_model_fields_access (
+		id SERIAL PRIMARY KEY,
+		model_id INTEGER NOT NULL REFERENCES ir_model(id) ON DELETE CASCADE,
+		field_name VARCHAR(255) NOT NULL,
+		group_id INTEGER REFERENCES res_groups(id) ON DELETE CASCADE,
+		perm_read BOOLEAN DEFAULT TRUE,
+		perm_write BOOLEAN DEFAULT TRUE,
+		perm_create BOOLEAN DEFAULT TRUE,
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(model_id, field_name, group_id)
+	);
+
+	-- Drop and recreate ir_translation to ensure proper schema
+	DROP TABLE IF EXISTS ir_translation CASCADE;
+	CREATE TABLE ir_translation (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		lang VARCHAR(10) NOT NULL,
+		type VARCHAR(50),
+		res_id INTEGER,
+		src TEXT,
+		value TEXT,
+		state VARCHAR(50) DEFAULT 'translated',
+		module VARCHAR(255),
+		comments TEXT,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(name, res_id, lang)
+	);
+	CREATE INDEX idx_ir_translation_name_lang ON ir_translation(name, lang);
+	CREATE INDEX idx_ir_translation_type ON ir_translation(type);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)
 	return err
 }
 
+// testUserCounter is used to generate unique logins across multiple calls in the same test
+var testUserCounter int64
+
 // GetTestUserID creates a test user and returns its ID
 func GetTestUserID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 	t.Helper()
+
+	testUserCounter++
+	login := fmt.Sprintf("testuser_%s_%d_%d", t.Name(), time.Now().UnixNano(), testUserCounter)
 
 	var id int64
 	err := pool.QueryRow(ctx, `
 		INSERT INTO res_users (name, login, email, password, active)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
-	`, "Test User", fmt.Sprintf("testuser_%s", t.Name()), "test@example.com", "hashed_password", true).Scan(&id)
+	`, "Test User", login, "test@example.com", "hashed_password", true).Scan(&id)
 
 	if err != nil {
 		t.Fatalf("Failed to create test user: %v", err)

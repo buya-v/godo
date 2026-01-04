@@ -48,8 +48,9 @@ func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Rou
 
 // SetupRoutes sets up all REST API routes
 func (r *Router) SetupRoutes() {
+	// Note: /api/v1 info endpoint is registered in main.go
+
 	// Create API group for model operations
-	// Note: /api/v1 and /api/v1/ are handled in main.go to avoid route conflicts
 	api := r.engine.Group("/api/v1")
 	{
 		// Specific routes must come BEFORE parameterized routes to avoid conflicts
@@ -73,6 +74,9 @@ func (r *Router) SetupRoutes() {
 	// Setup i18n routes
 	r.SetupI18nRoutes()
 	r.SetupI18nFormatRoutes()
+
+	// Setup view routes (for optional fields feature)
+	r.SetupViewRoutes()
 }
 
 // Info returns API information
@@ -130,10 +134,28 @@ func (r *Router) List(c *gin.Context) {
 	orderBy := c.Query("order")
 
 	// Parse domain from query (simple format: field=value)
+	// Exclude pagination/control parameters from domain
 	domain := dom.Domain{}
+	excludedParams := map[string]bool{
+		"limit":         true,
+		"offset":        true,
+		"order":         true,
+		"include_total": true,
+	}
 	for key, values := range c.Request.URL.Query() {
-		if key != "limit" && key != "offset" && key != "order" && len(values) > 0 {
+		if !excludedParams[key] && len(values) > 0 {
 			domain = append(domain, []interface{}{key, "=", values[0]})
+		}
+	}
+
+	// Get total count for pagination (only if requested or using pagination)
+	var total int
+	var err error
+	if offset > 0 || c.Query("include_total") == "true" {
+		total, err = operations.Count(ctx, r.dbPool, modelName, model.Table(), domain)
+		if err != nil {
+			r.respondWithError(c, 500, err)
+			return
 		}
 	}
 
@@ -151,11 +173,29 @@ func (r *Router) List(c *gin.Context) {
 		return
 	}
 
-	c.JSON(200, gin.H{
+	// Build response with pagination metadata
+	response := gin.H{
 		"model":   modelName,
 		"count":   len(records),
 		"records": records,
-	})
+	}
+
+	// Add pagination metadata if total was calculated
+	if total > 0 || offset > 0 || c.Query("include_total") == "true" {
+		if total == 0 && offset == 0 {
+			// If no offset and total not yet calculated, total equals count
+			total = len(records)
+		}
+		response["pagination"] = gin.H{
+			"total":    total,
+			"limit":    limit,
+			"offset":   offset,
+			"has_next": offset+len(records) < total,
+			"has_prev": offset > 0,
+		}
+	}
+
+	c.JSON(200, response)
 }
 
 // Create creates a record

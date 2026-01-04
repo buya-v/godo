@@ -20,6 +20,7 @@ export interface LoginResponse {
     login: string;
     email?: string;
     active: boolean;
+    lang?: string;
   };
   message: string;
 }
@@ -340,6 +341,68 @@ class ApiClient {
   async customRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
     return this.request<T>(endpoint, options, false);
   }
+
+  // View definition and column preferences
+  async getViewDefinition(model: string, viewType: string): Promise<ViewDefinition> {
+    return this.request<ViewDefinition>(`/views/${model}/${viewType}`);
+  }
+
+  async saveViewPreferences(model: string, viewType: string, visibleFields: string[]): Promise<{ status: string }> {
+    return this.request(`/views/${model}/${viewType}/preferences`, {
+      method: 'POST',
+      body: JSON.stringify({ visible_fields: visibleFields }),
+    });
+  }
+
+  async resetViewPreferences(model: string, viewType: string): Promise<{ status: string }> {
+    return this.request(`/views/${model}/${viewType}/preferences`, {
+      method: 'DELETE',
+    });
+  }
+}
+
+// Menu action types
+export interface MenuAction {
+  id: number;
+  name: string;
+  type: string;
+  res_model?: string;
+  view_mode?: string;
+  domain?: any[];
+  context?: Record<string, any>;
+}
+
+// Menu types
+export interface MenuItem {
+  id: number;
+  name: string;
+  parent_id?: number | null;
+  sequence: number;
+  action?: MenuAction;
+  action_id?: number;
+  action_type?: string;
+  children?: MenuItem[];
+}
+
+// View definition types
+export interface ViewField {
+  name: string;
+  label: string;
+  type?: string;
+  widget?: string;
+  optional?: string | null;  // null = always show, "show" = optional default visible, "hide" = optional default hidden
+  visible: boolean;
+  readonly?: boolean;
+  required?: boolean;
+}
+
+export interface ViewDefinition {
+  view_id: number;
+  model: string;
+  type: string;
+  name: string;
+  fields: ViewField[];
+  has_optional: boolean;
 }
 
 export const apiClient = new ApiClient();

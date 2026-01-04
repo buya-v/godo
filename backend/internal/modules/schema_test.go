@@ -2,12 +2,23 @@ package modules
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"godo/internal/testutil"
 )
+
+// schemaTestCounter provides unique identifiers for test isolation
+var schemaTestCounter int64
+
+// uniqueModuleName generates a unique module name for test isolation
+func uniqueModuleName(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&schemaTestCounter, 1))
+}
 
 func TestSchemaManager_CreateSchema(t *testing.T) {
 	ctx := context.Background()
@@ -136,35 +147,39 @@ func TestSchemaManager_CreateSchema_MultipleMigrations(t *testing.T) {
 	}
 	defer os.RemoveAll(tempDir)
 
-	modulePath := filepath.Join(tempDir, "test_module")
+	moduleName := uniqueModuleName("test_module")
+	modulePath := filepath.Join(tempDir, moduleName)
 	migrationsPath := filepath.Join(modulePath, "migrations")
 	if err := os.MkdirAll(migrationsPath, 0755); err != nil {
 		t.Fatalf("Failed to create migrations dir: %v", err)
 	}
 
-	// Create multiple migrations
-	migration1 := `
-		CREATE TABLE IF NOT EXISTS test_table1 (
+	// Create multiple migrations with unique table names
+	tableName1 := fmt.Sprintf("test_table1_%d", time.Now().UnixNano())
+	tableName2 := fmt.Sprintf("test_table2_%d", time.Now().UnixNano())
+
+	migration1 := fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255)
 		);
-	`
+	`, tableName1)
 	if err := os.WriteFile(filepath.Join(migrationsPath, "000001_create_table1.up.sql"), []byte(migration1), 0644); err != nil {
 		t.Fatalf("Failed to write migration 1: %v", err)
 	}
 
-	migration2 := `
-		CREATE TABLE IF NOT EXISTS test_table2 (
+	migration2 := fmt.Sprintf(`
+		CREATE TABLE IF NOT EXISTS %s (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255)
 		);
-	`
+	`, tableName2)
 	if err := os.WriteFile(filepath.Join(migrationsPath, "000002_create_table2.up.sql"), []byte(migration2), 0644); err != nil {
 		t.Fatalf("Failed to write migration 2: %v", err)
 	}
 
 	module := &Module{
-		Name: "test_module",
+		Name: moduleName,
 		Path: modulePath,
 		Manifest: &Manifest{
 			Name:    "Test Module",
@@ -181,11 +196,11 @@ func TestSchemaManager_CreateSchema_MultipleMigrations(t *testing.T) {
 	// Verify both tables were created
 	var count int
 	err = pool.QueryRow(ctx, `
-		SELECT COUNT(*) 
-		FROM information_schema.tables 
-		WHERE table_schema = 'public' 
-		AND table_name IN ('test_table1', 'test_table2')
-	`).Scan(&count)
+		SELECT COUNT(*)
+		FROM information_schema.tables
+		WHERE table_schema = 'public'
+		AND table_name IN ($1, $2)
+	`, tableName1, tableName2).Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to check tables: %v", err)
 	}
@@ -195,10 +210,10 @@ func TestSchemaManager_CreateSchema_MultipleMigrations(t *testing.T) {
 
 	// Verify both migrations were recorded
 	err = pool.QueryRow(ctx, `
-		SELECT COUNT(*) 
-		FROM ir_module_migration 
+		SELECT COUNT(*)
+		FROM ir_module_migration
 		WHERE module_name = $1
-	`, "test_module").Scan(&count)
+	`, moduleName).Scan(&count)
 	if err != nil {
 		t.Fatalf("Failed to check migrations: %v", err)
 	}

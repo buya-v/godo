@@ -11,7 +11,6 @@ import {
   Button,
   Menu,
   MenuItem,
-  Tooltip,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -32,7 +31,7 @@ interface KanbanViewProps {
   model: string;
   viewId?: number;
   domain?: any[];
-  context?: Record<string, any>;
+  context?: { [key: string]: any };
 }
 
 interface KanbanCard {
@@ -74,8 +73,8 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
       });
 
       // Group records by state
-      const grouped: Record<string, KanbanCard[]> = {};
-      defaultStates.forEach(state => {
+      const grouped: { [key: string]: KanbanCard[] } = {};
+      defaultStates.forEach((state: string) => {
         grouped[state] = [];
       });
 
@@ -88,7 +87,7 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
       });
 
       // Create columns
-      const newColumns: KanbanColumn[] = defaultStates.map(state => ({
+      const newColumns: KanbanColumn[] = defaultStates.map((state: string) => ({
         id: state,
         title: state.charAt(0).toUpperCase() + state.slice(1).replace(/_/g, ' '),
         cards: grouped[state] || [],

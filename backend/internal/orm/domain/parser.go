@@ -72,40 +72,17 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 
 	// Handle OR operator at the beginning (e.g., ["|", cond1, cond2, cond3])
 	if len(domain) > 0 {
-		if op, ok := domain[0].(string); ok && op == "|" {
-			// Process all conditions after the OR operator
-			var conditions []string
-			var allArgs []interface{}
-			
-			for i := 1; i < len(domain); i++ {
-				item := domain[i]
-				if cond, ok := item.([]interface{}); ok && len(cond) >= 3 {
-					field, _ := cond[0].(string)
-					opStr, _ := cond[1].(string)
-					value := cond[2]
-
-					op := Operator(opStr)
-					condition := Condition{
-						Field:    field,
-						Operator: op,
-						Value:    value,
-					}
-
-					sql, condArgs := buildCondition(condition, tableAlias, currentArgIndex)
-					conditions = append(conditions, sql)
-					allArgs = append(allArgs, condArgs...)
-					currentArgIndex += len(condArgs)
-				}
+		// Check if first element is an OR/AND group: [["|", cond1, cond2]] or ["|", cond1, cond2]
+		if firstSlice, ok := domain[0].([]interface{}); ok && len(firstSlice) > 0 {
+			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&") {
+				// This is a grouped condition like ["|", cond1, cond2]
+				return processLogicalGroup(firstSlice, tableAlias, currentArgIndex, op)
 			}
-			
-			if len(conditions) > 0 {
-				// Join conditions with OR
-				orClause := "(" + strings.Join(conditions, " OR ") + ")"
-				sqlParts = append(sqlParts, orClause)
-				args = append(args, allArgs...)
-			}
-			
-			return sqlParts, args, currentArgIndex, nil
+		}
+
+		// Direct OR format: ["|", cond1, cond2]
+		if op, ok := domain[0].(string); ok && (op == "|" || op == "&") {
+			return processLogicalGroup(domain, tableAlias, currentArgIndex, op)
 		}
 	}
 
@@ -162,11 +139,17 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 				if len(sqlParts) > 0 {
 					sqlParts = append(sqlParts, "AND")
 				}
-				
-				sql, condArgs := buildCondition(cond, tableAlias, currentArgIndex)
+
+				sql, condArgs, err := buildCondition(cond, tableAlias, currentArgIndex)
+				if err != nil {
+					return nil, nil, 0, err
+				}
 				sqlParts = append(sqlParts, sql)
 				args = append(args, condArgs...)
 				currentArgIndex += len(condArgs)
+			} else if len(v) > 0 && len(v) < 3 {
+				// Invalid structure - not enough elements
+				return nil, nil, 0, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(v))
 			}
 		}
 	}
@@ -174,7 +157,75 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 	return sqlParts, args, currentArgIndex, nil
 }
 
-func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}) {
+// processLogicalGroup processes a logical group like ["|", cond1, cond2] or ["&", cond1, cond2]
+func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, logicalOp string) ([]string, []interface{}, int, error) {
+	if len(group) < 2 {
+		return nil, nil, argIndex, nil
+	}
+
+	var conditions []string
+	var allArgs []interface{}
+	currentArgIndex := argIndex
+
+	// Skip the operator, process remaining conditions
+	for i := 1; i < len(group); i++ {
+		item := group[i]
+		if cond, ok := item.([]interface{}); ok {
+			// Check if this is a nested logical group
+			if len(cond) > 0 {
+				if nestedOp, isString := cond[0].(string); isString && (nestedOp == "|" || nestedOp == "&") {
+					// Recursively process nested group
+					nestedParts, nestedArgs, newIndex, err := processLogicalGroup(cond, tableAlias, currentArgIndex, nestedOp)
+					if err != nil {
+						return nil, nil, 0, err
+					}
+					if len(nestedParts) > 0 {
+						conditions = append(conditions, strings.Join(nestedParts, " "))
+						allArgs = append(allArgs, nestedArgs...)
+						currentArgIndex = newIndex
+					}
+				} else if len(cond) >= 3 {
+					// Regular condition tuple
+					field, _ := cond[0].(string)
+					opStr, _ := cond[1].(string)
+					value := cond[2]
+
+					condition := Condition{
+						Field:    field,
+						Operator: Operator(opStr),
+						Value:    value,
+					}
+
+					sql, condArgs, err := buildCondition(condition, tableAlias, currentArgIndex)
+					if err != nil {
+						return nil, nil, 0, err
+					}
+					conditions = append(conditions, sql)
+					allArgs = append(allArgs, condArgs...)
+					currentArgIndex += len(condArgs)
+				} else if len(cond) > 0 && len(cond) < 3 {
+					// Invalid structure
+					return nil, nil, 0, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(cond))
+				}
+			}
+		}
+	}
+
+	if len(conditions) == 0 {
+		return nil, nil, currentArgIndex, nil
+	}
+
+	// Join conditions with the appropriate operator
+	joiner := " AND "
+	if logicalOp == "|" {
+		joiner = " OR "
+	}
+	result := "(" + strings.Join(conditions, joiner) + ")"
+
+	return []string{result}, allArgs, currentArgIndex, nil
+}
+
+func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}, error) {
 	field := cond.Field
 	if tableAlias != "" {
 		field = fmt.Sprintf("%s.%s", tableAlias, field)
@@ -263,12 +314,10 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		args = append(args, cond.Value)
 
 	default:
-		// Default to equality
-		sql = fmt.Sprintf("%s = $%d", field, argIndex+1)
-		args = append(args, cond.Value)
+		return "", nil, fmt.Errorf("invalid operator: %s", cond.Operator)
 	}
 
-	return sql, args
+	return sql, args, nil
 }
 
 func getTableName(field string) string {
@@ -299,10 +348,15 @@ func ParseSimple(domain Domain, tableAlias string) (string, []interface{}, error
 				Value:    value,
 			}
 
-			sql, condArgs := buildCondition(condition, tableAlias, argIndex)
+			sql, condArgs, err := buildCondition(condition, tableAlias, argIndex)
+			if err != nil {
+				return "", nil, err
+			}
 			conditions = append(conditions, sql)
 			args = append(args, condArgs...)
 			argIndex += len(condArgs)
+		} else if cond, ok := item.([]interface{}); ok && len(cond) > 0 && len(cond) < 3 {
+			return "", nil, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(cond))
 		}
 	}
 

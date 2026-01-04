@@ -137,7 +137,12 @@ func (v *Validator) validateUnique(ctx context.Context, constraint *Constraint, 
 	for _, field := range constraint.Fields {
 		value, ok := values[field]
 		if !ok {
-			// Field not in values, skip (might be updating other fields)
+			// For multi-field unique constraints, all fields must be present
+			// to validate. If any field is missing, skip the check.
+			if len(constraint.Fields) > 1 {
+				return nil
+			}
+			// Single-field constraint with missing field - skip
 			continue
 		}
 		conditions = append(conditions, fmt.Sprintf(`"%s" = $%d`, field, argIndex))
@@ -159,7 +164,7 @@ func (v *Validator) validateUnique(ctx context.Context, constraint *Constraint, 
 	// Check if record with these values already exists
 	table := strings.ReplaceAll(constraint.Model, ".", "_")
 	sql := fmt.Sprintf(`SELECT COUNT(*) FROM "%s" WHERE %s`, table, strings.Join(conditions, " AND "))
-	
+
 	var count int
 	err := v.dbPool.QueryRow(ctx, sql, args...).Scan(&count)
 	if err != nil {

@@ -2,14 +2,14 @@
 -- This migration creates tables for ir.actions.* models
 
 -- Window Actions Table (ir.actions.act_window)
-CREATE TABLE ir_actions_act_window (
+CREATE TABLE IF NOT EXISTS ir_actions_act_window (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     res_model VARCHAR(255) NOT NULL,
     view_mode VARCHAR(255) DEFAULT 'tree,form',
     domain TEXT, -- JSON domain expression
     context TEXT, -- JSON context
-    limit INTEGER DEFAULT 80,
+    "limit" INTEGER DEFAULT 80, -- quoted because 'limit' is a reserved word
     target VARCHAR(50) DEFAULT 'current',
     auto_refresh INTEGER DEFAULT 0,
     view_ids TEXT, -- JSON array of view IDs

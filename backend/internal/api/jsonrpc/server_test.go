@@ -85,8 +85,9 @@ func TestHandleRequest(t *testing.T) {
 		t.Error("Expected result in response")
 	}
 	
-	if response.ID != 1 {
-		t.Errorf("Expected ID 1, got %v", response.ID)
+	// JSON unmarshals numbers to float64 when target is interface{}
+	if id, ok := response.ID.(float64); !ok || id != 1 {
+		t.Errorf("Expected ID 1, got %v (type %T)", response.ID, response.ID)
 	}
 }
 
@@ -581,8 +582,9 @@ func TestResponseStructure(t *testing.T) {
 		t.Errorf("Expected no error, got: %v", response.Error)
 	}
 	
-	if response.ID != 42 {
-		t.Errorf("Expected ID 42, got %v", response.ID)
+	// JSON unmarshals numbers to float64 when target is interface{}
+	if id, ok := response.ID.(float64); !ok || id != 42 {
+		t.Errorf("Expected ID 42, got %v (type %T)", response.ID, response.ID)
 	}
 }
 
@@ -623,9 +625,10 @@ func TestErrorStructure(t *testing.T) {
 	if response.JSONRPC != "2.0" {
 		t.Errorf("Expected jsonrpc '2.0', got '%s'", response.JSONRPC)
 	}
-	
-	if response.ID != 1 {
-		t.Errorf("Expected ID 1, got %v", response.ID)
+
+	// JSON unmarshals numbers to float64 when target is interface{}
+	if id, ok := response.ID.(float64); !ok || id != 1 {
+		t.Errorf("Expected ID 1, got %v (type %T)", response.ID, response.ID)
 	}
 }
 

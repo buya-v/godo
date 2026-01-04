@@ -1,14 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient from '../services/api';
-import LoadingSpinner from '../components/LoadingSpinner';
 import ErrorAlert from '../components/ErrorAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
-import ThemeToggle from '../components/ThemeToggle';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import { isExpectedError } from '../utils/errorHandler';
 import {
@@ -24,7 +22,6 @@ import {
   MenuItem,
   ListItemIcon,
   Divider,
-  Alert,
   Chip,
 } from '@mui/material';
 import { Logout, Person, Add, Settings } from '@mui/icons-material';
@@ -40,7 +37,6 @@ interface User {
 const Home: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const location = useLocation();
   const { user, error: authError } = useSelector((state: RootState) => state.auth);
   
   // Enable keyboard shortcuts

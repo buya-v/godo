@@ -1,7 +1,5 @@
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDispatch } from 'react-redux';
-import { AppDispatch } from '../store/store';
 
 interface Shortcut {
   key: string;
@@ -54,7 +52,8 @@ export const useKeyboardShortcuts = (shortcuts: Shortcut[]) => {
 // Common shortcuts hook
 export const useCommonShortcuts = () => {
   const navigate = useNavigate();
-  const dispatch = useDispatch<AppDispatch>();
+  // Dispatch is available for future shortcuts that need state updates
+  // const dispatch = useDispatch<AppDispatch>();
 
   useKeyboardShortcuts([
     {

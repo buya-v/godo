@@ -6,7 +6,7 @@ export interface Domain {
   [key: string]: any;
 }
 
-export interface Record {
+export interface ModelRecord {
   id: number;
   [key: string]: any;
 }
@@ -23,32 +23,32 @@ export class ModelService {
   // Use the main apiClient instance
   private client = apiClient;
 
-  async searchRead(model: string, params: SearchReadParams = {}): Promise<Record[]> {
-    const response = await this.client.searchRead<Record>(model, params);
+  async searchRead(model: string, params: SearchReadParams = {}): Promise<ModelRecord[]> {
+    const response = await this.client.searchRead<ModelRecord>(model, params);
     return response.records || [];
   }
 
-  async searchReadWithCount(model: string, params: SearchReadParams = {}): Promise<{ records: Record[]; count: number }> {
-    const response = await this.client.searchRead<Record>(model, params);
+  async searchReadWithCount(model: string, params: SearchReadParams = {}): Promise<{ records: ModelRecord[]; count: number }> {
+    const response = await this.client.searchRead<ModelRecord>(model, params);
     return {
       records: response.records || [],
       count: response.count || response.records.length,
     };
   }
 
-  async read(model: string, id: number, _fields?: string[]): Promise<Record> {
+  async read(model: string, id: number, _fields?: string[]): Promise<ModelRecord> {
     // The main apiClient 'read' doesn't use a 'fields' param in the same way,
     // but we keep it for API consistency for now. It can be added to the apiClient later.
-    const response = await this.client.read<Record>(model, id);
+    const response = await this.client.read<ModelRecord>(model, id);
     return response.record;
   }
 
-  async create(model: string, values: Omit<Record, 'id'>): Promise<Record> {
-    const response = await this.client.create<Record>(model, values);
+  async create(model: string, values: Omit<ModelRecord, 'id'>): Promise<ModelRecord> {
+    const response = await this.client.create<ModelRecord>(model, values);
     return response.record;
   }
 
-  async write(model: string, ids: number[], values: Omit<Record, 'id'>): Promise<void> {
+  async write(model: string, ids: number[], values: Omit<ModelRecord, 'id'>): Promise<void> {
     // This is a bulk update. The main client has a helper for this.
     await this.client.bulkUpdate(model, ids, values);
   }
@@ -61,7 +61,7 @@ export class ModelService {
     await Promise.all(promises);
   }
 
-  async callMethod(model: string, method: string, _args: any[] = [], _kwargs: Partial<Record> = {}): Promise<any> {
+  async callMethod(model: string, method: string, _args: any[] = [], _kwargs: Partial<ModelRecord> = {}): Promise<any> {
     // The main apiClient does not have a 'callMethod' equivalent.
     // This would need to be added to the apiClient and backend router if needed.
     console.error(`Error: callMethod for ${model}.${method} is not implemented.`);
@@ -69,7 +69,7 @@ export class ModelService {
   }
 
   async search(model: string, domain: any[], limit?: number, offset?: number): Promise<number[]> {
-    const response = await this.client.searchRead<Record>(model, {
+    const response = await this.client.searchRead<ModelRecord>(model, {
       domain,
       limit,
       offset,
@@ -79,7 +79,7 @@ export class ModelService {
   }
 
   async count(model: string, domain: any[]): Promise<number> {
-    const response = await this.client.searchRead<Record>(model, {
+    const response = await this.client.searchRead<ModelRecord>(model, {
       domain,
       limit: 1, // We only need the count, not the records
       fields: ['id'],
