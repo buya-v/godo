@@ -44,7 +44,10 @@ Focus: Fix remaining bugs and polish existing features.
 - [x] **Include field names in validation errors** - All validation errors include field names
   - File: `backend/internal/api/rest/validation.go:59,70`
   - File: `backend/internal/orm/operations/create.go:309`
-- [ ] **User-friendly error responses** - Translate internal errors
+- [x] **User-friendly error responses** - Translate internal errors
+  - File: `backend/internal/api/rest/errors.go`
+  - Maps PostgreSQL errors, constraint violations, access denied to user-friendly messages
+  - Includes error codes, field names, and actionable suggestions
 - [x] **Remove panic usage in production code** - Only MustXxx functions panic (idiomatic Go)
   - `config.Get()` has `GetOrNil()` alternative
   - `registry.MustGet()` has `Get()` alternative
