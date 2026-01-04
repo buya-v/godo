@@ -215,6 +215,16 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		return fmt.Errorf("failed to remove window actions: %w", err)
 	}
 
+	// 2b. Remove server actions for module's models (if table exists)
+	_, _ = tx.Exec(ctx, `
+		DELETE FROM ir_actions_server
+		WHERE model_name LIKE $1
+	`, modulePrefix)
+	// Ignore error - table might not exist in older schemas
+
+	// 2c. Remove URL actions (typically not model-specific, but clean up anyway if table exists)
+	// URL actions are generally global, skip for now
+
 	// 3. Remove access rights for module's models
 	_, err = tx.Exec(ctx, `
 		DELETE FROM ir_model_access
@@ -267,7 +277,15 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		return fmt.Errorf("failed to remove model entries: %w", err)
 	}
 
-	// 8. Remove translations for module (if table exists)
+	// 8. Remove views for module's models
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_ui_view WHERE model LIKE $1
+	`, modulePrefix)
+	if err != nil {
+		// Table might not exist, continue
+	}
+
+	// 9. Remove translations for module (if table exists)
 	_, _ = tx.Exec(ctx, `
 		DELETE FROM ir_translation WHERE name LIKE $1
 	`, modulePrefix)
