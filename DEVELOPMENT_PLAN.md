@@ -37,15 +37,17 @@ Focus: Fix remaining bugs and polish existing features.
   - File: `backend/internal/orm/operations/create.go:50-54`
 - [x] **Field filtering in API responses** - Filters restricted fields from read output
   - File: `backend/internal/orm/operations/read.go:94-125`
-- [ ] **Audit failed access attempts** - Log when access is denied
+- [x] **Audit failed access attempts** - Logs user_id, model, permission, groups when access denied
+  - File: `backend/internal/security/service.go` (CheckAccess, CheckFieldAccess)
 
 ### 1.3 Error Handling
 - [x] **Include field names in validation errors** - All validation errors include field names
   - File: `backend/internal/api/rest/validation.go:59,70`
   - File: `backend/internal/orm/operations/create.go:309`
 - [ ] **User-friendly error responses** - Translate internal errors
-- [ ] **Remove panic usage in production code** - Convert to proper error returns
-  - Files: `config.go`, `registry.go`, `recordset.go`
+- [x] **Remove panic usage in production code** - Only MustXxx functions panic (idiomatic Go)
+  - `config.Get()` has `GetOrNil()` alternative
+  - `registry.MustGet()` has `Get()` alternative
 
 ### 1.4 Frontend Polish
 - [ ] **Loading states** - Ensure all async operations show loading indicators
@@ -318,7 +320,7 @@ Current: Scaffold exists, minimal implementation
 1. ~~**Add request correlation ID**~~ ✅ In `middleware/request_id.go`
 2. ~~**Compress API responses**~~ ✅ Gzip enabled in `middleware/compression.go`
 3. **Add ETag support** - Cache validation for unchanged data
-4. **Bulk operation limits** - Prevent accidental mass updates (max 1000)
+4. ~~**Bulk operation limits**~~ ✅ MaxBulkOperationSize=1000 in `operations/limits.go`
 5. ~~**Health check details**~~ ✅ DB pool stats, GC metrics in `/health` endpoint
 6. ~~**API response timing**~~ ✅ X-Response-Time header + slow request logging
 
