@@ -313,13 +313,58 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
     );
   }
 
-  // Permanent drawer
+  // Permanent drawer - responsive: temporary on mobile, permanent on desktop
+  if (isMobile) {
+    return (
+      <>
+        {/* Mobile menu button */}
+        <IconButton
+          color="inherit"
+          aria-label="open drawer"
+          edge="start"
+          onClick={() => setMobileOpen(true)}
+          sx={{
+            position: 'fixed',
+            top: 8,
+            left: 8,
+            zIndex: theme.zIndex.drawer + 1,
+            bgcolor: 'background.paper',
+            boxShadow: 1,
+            '&:hover': {
+              bgcolor: 'background.paper',
+            },
+          }}
+        >
+          <MenuIcon />
+        </IconButton>
+        <Drawer
+          variant="temporary"
+          open={mobileOpen}
+          onClose={() => setMobileOpen(false)}
+          ModalProps={{
+            keepMounted: true, // Better open performance on mobile
+          }}
+          sx={{
+            display: { xs: 'block', sm: 'none' },
+            '& .MuiDrawer-paper': {
+              width: drawerWidth,
+              boxSizing: 'border-box',
+            },
+          }}
+        >
+          {drawerContent}
+        </Drawer>
+      </>
+    );
+  }
+
   return (
     <Drawer
       variant="permanent"
       sx={{
         width: drawerWidth,
         flexShrink: 0,
+        display: { xs: 'none', sm: 'block' },
         '& .MuiDrawer-paper': {
           width: drawerWidth,
           boxSizing: 'border-box',

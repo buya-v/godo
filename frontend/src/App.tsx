@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import CssBaseline from '@mui/material/CssBaseline';
 import { Box } from '@mui/material';
 import ThemeProviderWrapper from './components/ThemeProviderWrapper';
+import ErrorBoundary from './components/ErrorBoundary';
 import Login from './pages/Login';
 import Home from './pages/Home';
 import UserForm from './pages/UserForm';
@@ -26,47 +27,60 @@ const App: React.FC = () => {
   return (
     <ThemeProviderWrapper>
       <CssBaseline />
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
-                  <DynamicNavigation variant="permanent" />
-                  <Box component="main" sx={{ flexGrow: 1, p: 0, width: { xs: '100%', sm: 'calc(100% - 240px)' } }}>
-                    <Routes>
-                      <Route path="/" element={<Home />} />
-                      <Route path="/users/new" element={<UserForm />} />
-                      <Route path="/users/:id/edit" element={<UserForm />} />
-                      <Route path="/partners" element={<Partners />} />
-                      <Route path="/partners/new" element={<PartnerForm />} />
-                      <Route path="/partners/:id/edit" element={<PartnerForm />} />
-                      <Route path="/products" element={<Products />} />
-                      <Route path="/products/new" element={<ProductForm />} />
-                      <Route path="/products/:id/edit" element={<ProductForm />} />
-                      <Route path="/companies" element={<Companies />} />
-                      <Route path="/companies/new" element={<CompanyForm />} />
-                      <Route path="/companies/:id/edit" element={<CompanyForm />} />
-                      <Route path="/access-rights" element={<AccessRights />} />
-                      <Route path="/field-access-rights" element={<FieldAccessRights />} />
-                      <Route path="/record-rules" element={<RecordRules />} />
-                      <Route path="/groups" element={<Groups />} />
-                      <Route path="/groups/new" element={<GroupForm />} />
-                      <Route path="/groups/:id/edit" element={<GroupForm />} />
-                      <Route path="/apps" element={<Apps />} />
-                      {/* Dynamic model routes - must be before catch-all */}
-                      {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
-                      <Route path="*" element={<DynamicModelRoute />} />
-                    </Routes>
+      <ErrorBoundary>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route
+              path="/*"
+              element={
+                <ProtectedRoute>
+                  <Box sx={{ display: 'flex', flexDirection: 'row' }}>
+                    <DynamicNavigation variant="permanent" />
+                    <Box
+                      component="main"
+                      sx={{
+                        flexGrow: 1,
+                        p: { xs: 1, sm: 2 },
+                        pt: { xs: 7, sm: 2 }, // Extra top padding on mobile for menu button
+                        width: { xs: '100%', sm: 'calc(100% - 240px)' },
+                        minHeight: '100vh',
+                      }}
+                    >
+                      <ErrorBoundary>
+                        <Routes>
+                          <Route path="/" element={<Home />} />
+                          <Route path="/users/new" element={<UserForm />} />
+                          <Route path="/users/:id/edit" element={<UserForm />} />
+                          <Route path="/partners" element={<Partners />} />
+                          <Route path="/partners/new" element={<PartnerForm />} />
+                          <Route path="/partners/:id/edit" element={<PartnerForm />} />
+                          <Route path="/products" element={<Products />} />
+                          <Route path="/products/new" element={<ProductForm />} />
+                          <Route path="/products/:id/edit" element={<ProductForm />} />
+                          <Route path="/companies" element={<Companies />} />
+                          <Route path="/companies/new" element={<CompanyForm />} />
+                          <Route path="/companies/:id/edit" element={<CompanyForm />} />
+                          <Route path="/access-rights" element={<AccessRights />} />
+                          <Route path="/field-access-rights" element={<FieldAccessRights />} />
+                          <Route path="/record-rules" element={<RecordRules />} />
+                          <Route path="/groups" element={<Groups />} />
+                          <Route path="/groups/new" element={<GroupForm />} />
+                          <Route path="/groups/:id/edit" element={<GroupForm />} />
+                          <Route path="/apps" element={<Apps />} />
+                          {/* Dynamic model routes - must be before catch-all */}
+                          {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
+                          <Route path="*" element={<DynamicModelRoute />} />
+                        </Routes>
+                      </ErrorBoundary>
+                    </Box>
                   </Box>
-                </Box>
-              </ProtectedRoute>
-            }
-          />
-        </Routes>
-      </BrowserRouter>
+                </ProtectedRoute>
+              }
+            />
+          </Routes>
+        </BrowserRouter>
+      </ErrorBoundary>
     </ThemeProviderWrapper>
   );
 };

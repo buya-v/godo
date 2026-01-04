@@ -96,42 +96,56 @@ const FormView: React.FC<FormViewProps> = ({
     }
   };
 
-  // Email validation regex
+  // Validation patterns
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  
-  // Phone validation regex (supports various formats)
   const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+  const urlRegex = /^(https?:\/\/)?([\da-z.-]+)\.([a-z.]{2,6})([/\w .-]*)*\/?$/i;
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
     fields.forEach((field) => {
       const value = values[field.name];
-      
+
       // Required field validation
       if (field.required && (!value || (typeof value === 'string' && value.trim() === ''))) {
         newErrors[field.name] = `${field.label} is required`;
         return; // Continue to next field
       }
-      
+
       // Skip validation if field is empty and not required
       if (!value || (typeof value === 'string' && value.trim() === '')) {
         return; // Continue to next field
       }
-      
+
       // Email format validation
       if (field.type === 'email' && value && typeof value === 'string') {
         if (!emailRegex.test(value)) {
           newErrors[field.name] = 'Please enter a valid email address';
         }
       }
-      
-      // Phone format validation (for fields named 'phone')
-      if (field.name === 'phone' && value && typeof value === 'string') {
+
+      // URL format validation
+      if (field.type === 'url' && value && typeof value === 'string') {
+        if (!urlRegex.test(value)) {
+          newErrors[field.name] = 'Please enter a valid URL';
+        }
+      }
+
+      // Number validation
+      if ((field.type === 'number' || field.type === 'float') && value !== '' && value !== null) {
+        const numValue = typeof value === 'string' ? parseFloat(value) : value;
+        if (isNaN(numValue)) {
+          newErrors[field.name] = 'Please enter a valid number';
+        }
+      }
+
+      // Phone format validation (for fields of type tel or named 'phone')
+      if ((field.type === 'tel' || field.name === 'phone') && value && typeof value === 'string') {
         const cleanedPhone = value.replace(/[\s\-\(\)]/g, '');
         if (cleanedPhone.length > 0 && !phoneRegex.test(value)) {
           newErrors[field.name] = 'Please enter a valid phone number';
         }
-        // Optional: enforce minimum length for phone numbers
+        // Enforce minimum length for phone numbers
         if (cleanedPhone.length > 0 && cleanedPhone.length < 7) {
           newErrors[field.name] = 'Phone number must be at least 7 digits';
         }
