@@ -1,6 +1,6 @@
 # Makefile for backend development
 
-.PHONY: test test-cover test-cover-html test-cover-package test-verbose clean-coverage
+.PHONY: test test-cover test-cover-html test-cover-package test-verbose clean-coverage dev watch install-tools
 
 # Run all tests
 test:
@@ -90,3 +90,28 @@ test-security:
 # Auto-test: runs tests automatically after significant changes
 auto-test: fmt lint test
 	@echo "✅ All tests passed!"
+
+# Development server with hot reload
+dev:
+	@if command -v air > /dev/null; then \
+		air; \
+	else \
+		echo "Air not installed. Run 'make install-tools' first."; \
+		exit 1; \
+	fi
+
+# Alias for dev
+watch: dev
+
+# Install development tools
+install-tools:
+	@echo "Installing development tools..."
+	go install github.com/air-verse/air@latest
+	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	@echo "✅ Development tools installed!"
+	@echo ""
+	@echo "Available tools:"
+	@echo "  air            - Hot reload for Go applications"
+	@echo "  golangci-lint  - Go linter aggregator"
+	@echo ""
+	@echo "Run 'make dev' to start the server with hot reload"

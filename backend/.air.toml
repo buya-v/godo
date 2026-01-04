@@ -1,0 +1,79 @@
+# Air configuration for Go hot reload
+# Install: go install github.com/air-verse/air@latest
+# Run: air (from backend directory)
+
+root = "."
+testdata_dir = "testdata"
+tmp_dir = "tmp"
+
+[build]
+  # Build arguments - just the server binary
+  args_bin = []
+  # Build binary path
+  bin = "./tmp/main"
+  # Build command
+  cmd = "go build -o ./tmp/main ./cmd/server"
+  # Time to wait before restarting (milliseconds)
+  delay = 1000
+  # Exclude directories
+  exclude_dir = ["assets", "tmp", "vendor", "testdata", "node_modules", ".git"]
+  # Exclude files
+  exclude_file = []
+  # Exclude specific regex patterns
+  exclude_regex = ["_test.go", ".*_test\\.go"]
+  # Exclude unchanged files
+  exclude_unchanged = false
+  # Follow symlinks
+  follow_symlink = false
+  # Full binary path (derived from bin)
+  full_bin = ""
+  # Watch these file extensions
+  include_ext = ["go", "tpl", "tmpl", "html", "yaml", "yml", "json", "xml"]
+  # Additional directories to watch
+  include_dir = []
+  # Additional files to watch
+  include_file = []
+  # Kill delay for graceful shutdown
+  kill_delay = "0s"
+  # Log output to file
+  log = "build-errors.log"
+  # Poll for changes instead of using fsnotify (useful for network drives)
+  poll = false
+  # Poll interval (when poll=true)
+  poll_interval = 0
+  # Rerun command on binary change
+  rerun = false
+  # Rerun delay
+  rerun_delay = 500
+  # Send interrupt signal before kill
+  send_interrupt = true
+  # Stop on error
+  stop_on_error = false
+
+[color]
+  # App output color
+  app = ""
+  # Build output color
+  build = "yellow"
+  # Main output color
+  main = "magenta"
+  # Runner output color
+  runner = "green"
+  # Watcher output color
+  watcher = "cyan"
+
+[log]
+  # Show main log
+  main_only = false
+  # Show timestamp
+  time = false
+
+[misc]
+  # Clean tmp on exit
+  clean_on_exit = true
+
+[screen]
+  # Clear screen on rebuild
+  clear_on_rebuild = true
+  # Keep scroll position
+  keep_scroll = true

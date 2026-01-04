@@ -101,7 +101,11 @@ Current: `backend/cmd/godo/` has comprehensive CLI
   - File: `backend/cmd/godo/user.go`
 
 ### 2.2 Development Workflow
-- [ ] **Hot reload** - Restart backend on code changes (use `air` or `gow`)
+- [x] **Hot reload** - Restart backend on code changes
+  - Uses `air` for automatic rebuilds on file changes
+  - Run `make dev` or `make watch` from backend directory
+  - Install tools with `make install-tools`
+  - Config: `backend/.air.toml`
 - [x] **SQL logging** - Debug mode with query logging
   - `DB_LOG_QUERIES=true` logs all SQL queries at debug level
   - `database.slow_query_threshold` (default 100ms) logs slow queries as warnings
