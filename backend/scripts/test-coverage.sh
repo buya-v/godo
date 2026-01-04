@@ -21,9 +21,18 @@ mkdir -p "$COVERAGE_DIR"
 # Change to backend directory
 cd "$BACKEND_DIR"
 
+# Set test database environment variables (for Docker test database)
+export TEST_DB_HOST="${TEST_DB_HOST:-localhost}"
+export TEST_DB_PORT="${TEST_DB_PORT:-5433}"
+export TEST_DB_USER="${TEST_DB_USER:-godo}"
+export TEST_DB_PASSWORD="${TEST_DB_PASSWORD:-godo}"
+export TEST_DB_NAME="${TEST_DB_NAME:-godo_test}"
+export JWT_SECRET="${JWT_SECRET:-testsecret123}"
+
 # Run tests with coverage
+# Use -p 1 to run packages sequentially and avoid test isolation issues
 echo "Running tests with coverage..."
-go test ./... -coverprofile="$COVERAGE_FILE" -covermode=atomic
+go test ./... -coverprofile="$COVERAGE_FILE" -covermode=atomic -p 1
 
 # Generate text report
 echo ""
