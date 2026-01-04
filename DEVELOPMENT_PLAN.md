@@ -75,16 +75,30 @@ Focus: Fix remaining bugs and polish existing features.
 Focus: Make it easier to develop with and on GODO.
 
 ### 2.1 CLI Tool Enhancement
-Current: `backend/cmd/godo/` has basic scaffolding
+Current: `backend/cmd/godo/` has comprehensive CLI
 
-- [ ] `godo module create <name>` - Create new module structure
-- [ ] `godo model add <module> <model>` - Add model to module
-- [ ] `godo field add <model> <field> <type>` - Add field to model
-- [ ] `godo migrate create <name>` - Create migration files
-- [ ] `godo migrate run` - Run pending migrations
-- [ ] `godo migrate rollback` - Rollback last migration
-- [ ] `godo shell` - Interactive REPL with database access
-- [ ] `godo test [package]` - Run tests with coverage report
+- [x] `godo scaffold <name>` - Create new module structure
+  - File: `backend/cmd/godo/scaffold.go`
+- [x] `godo model add <module> <model>` - Add model to module
+  - File: `backend/cmd/godo/model.go`
+- [x] `godo field add <model> <field> <type>` - Add field to model
+  - File: `backend/cmd/godo/field.go`
+- [x] `godo migrate create <name>` - Create migration files
+- [x] `godo migrate up` - Run pending migrations
+- [x] `godo migrate down <migration>` - Rollback last migration
+  - File: `backend/cmd/godo/migrate.go`
+- [x] `godo shell` - Interactive REPL with database access
+  - File: `backend/cmd/godo/shell.go`
+- [x] `godo test [package]` - Run tests with coverage report
+  - Supports: verbose, coverage, HTML report, watch mode, race detector, functional tests, UAT tests
+  - File: `backend/cmd/godo/test.go`
+- [x] `godo module upgrade [name]` - Upgrade modules (or all)
+- [x] `godo module check-upgrades` - Check for available upgrades
+  - File: `backend/cmd/godo/module.go`
+- [x] `godo db reset` - Reset database
+  - File: `backend/cmd/godo/db.go`
+- [x] `godo user create` - Create users
+  - File: `backend/cmd/godo/user.go`
 
 ### 2.2 Development Workflow
 - [ ] **Hot reload** - Restart backend on code changes (use `air` or `gow`)
