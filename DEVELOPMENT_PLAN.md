@@ -102,9 +102,18 @@ Current: `backend/cmd/godo/` has comprehensive CLI
 
 ### 2.2 Development Workflow
 - [ ] **Hot reload** - Restart backend on code changes (use `air` or `gow`)
-- [ ] **SQL logging** - Debug mode with query logging
-- [ ] **Request inspector** - Log request/response bodies
-- [ ] **Seed data command** - `godo seed` to populate test data
+- [x] **SQL logging** - Debug mode with query logging
+  - `DB_LOG_QUERIES=true` logs all SQL queries at debug level
+  - `database.slow_query_threshold` (default 100ms) logs slow queries as warnings
+  - File: `backend/internal/db/pool.go`
+- [x] **Request inspector** - Log request/response bodies
+  - `LOG_REQUEST_BODY=true` and `LOG_RESPONSE_BODY=true` to enable
+  - Masks sensitive data (passwords, tokens, API keys)
+  - File: `backend/internal/api/middleware/logging.go`
+- [x] **Seed data command** - `godo seed` to populate test data
+  - `godo seed demo` - small demo dataset
+  - `godo seed users/partners/products [count]` - generate specific data
+  - File: `backend/cmd/godo/seed.go`
 
 ### 2.3 Documentation
 - [ ] **Module development guide** - Step-by-step tutorial
