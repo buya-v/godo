@@ -1,6 +1,9 @@
 package middleware
 
 import (
+	"fmt"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -9,6 +12,8 @@ import (
 const (
 	// RequestIDHeader is the header name for the request ID
 	RequestIDHeader = "X-Request-ID"
+	// ResponseTimeHeader is the header name for the response time
+	ResponseTimeHeader = "X-Response-Time"
 	// RequestIDContextKey is the context key for the request ID
 	RequestIDContextKey = "request_id"
 )
@@ -16,8 +21,11 @@ const (
 // RequestIDMiddleware adds a unique request ID to each request for log correlation.
 // It checks for an existing X-Request-ID header and uses it if present,
 // otherwise generates a new UUID.
+// It also adds X-Response-Time header with the request duration.
 func RequestIDMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		start := time.Now()
+
 		// Check for existing request ID from upstream (e.g., load balancer)
 		requestID := c.GetHeader(RequestIDHeader)
 		if requestID == "" {
@@ -39,6 +47,18 @@ func RequestIDMiddleware() gin.HandlerFunc {
 		c.Set("logger", logger)
 
 		c.Next()
+
+		// Add response time header after request is processed
+		duration := time.Since(start)
+		c.Header(ResponseTimeHeader, fmt.Sprintf("%dms", duration.Milliseconds()))
+
+		// Log slow requests (> 500ms)
+		if duration > 500*time.Millisecond {
+			logger.Warn().
+				Dur("duration", duration).
+				Int("status", c.Writer.Status()).
+				Msg("Slow request detected")
+		}
 	}
 }
 

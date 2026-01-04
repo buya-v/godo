@@ -34,6 +34,7 @@ type HealthResponse struct {
 	Version   string           `json:"version"`
 	Checks    map[string]Check `json:"checks"`
 	System    SystemInfo       `json:"system"`
+	DBPool    *DBPoolInfo      `json:"db_pool,omitempty"`
 }
 
 // Check represents a single health check result
@@ -51,6 +52,20 @@ type SystemInfo struct {
 	MemAlloc     string `json:"memory_alloc"`
 	MemTotal     string `json:"memory_total"`
 	MemSys       string `json:"memory_sys"`
+	GCPauseTotal string `json:"gc_pause_total,omitempty"`
+	NumGC        uint32 `json:"num_gc,omitempty"`
+}
+
+// DBPoolInfo contains database pool statistics
+type DBPoolInfo struct {
+	MaxConns          int32 `json:"max_conns"`
+	TotalConns        int32 `json:"total_conns"`
+	IdleConns         int32 `json:"idle_conns"`
+	AcquiredConns     int32 `json:"acquired_conns"`
+	ConstructingConns int32 `json:"constructing_conns"`
+	AcquireCount      int64 `json:"acquire_count"`
+	EmptyAcquireCount int64 `json:"empty_acquire_count"`
+	CanceledAcquires  int64 `json:"canceled_acquires"`
 }
 
 // Health returns detailed health status
@@ -72,6 +87,21 @@ func (h *HealthHandler) Health(c *gin.Context) {
 	var memStats runtime.MemStats
 	runtime.ReadMemStats(&memStats)
 
+	// Get DB pool stats
+	var dbPoolInfo *DBPoolInfo
+	if stats := h.dbPool.Stats(); stats != nil {
+		dbPoolInfo = &DBPoolInfo{
+			MaxConns:          stats.MaxConns(),
+			TotalConns:        stats.TotalConns(),
+			IdleConns:         stats.IdleConns(),
+			AcquiredConns:     stats.AcquiredConns(),
+			ConstructingConns: stats.ConstructingConns(),
+			AcquireCount:      stats.AcquireCount(),
+			EmptyAcquireCount: stats.EmptyAcquireCount(),
+			CanceledAcquires:  stats.CanceledAcquireCount(),
+		}
+	}
+
 	// Build response
 	response := HealthResponse{
 		Status:    overallStatus,
@@ -86,7 +116,10 @@ func (h *HealthHandler) Health(c *gin.Context) {
 			MemAlloc:     formatBytes(memStats.Alloc),
 			MemTotal:     formatBytes(memStats.TotalAlloc),
 			MemSys:       formatBytes(memStats.Sys),
+			GCPauseTotal: time.Duration(memStats.PauseTotalNs).String(),
+			NumGC:        memStats.NumGC,
 		},
+		DBPool: dbPoolInfo,
 	}
 
 	statusCode := http.StatusOK
