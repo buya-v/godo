@@ -25,21 +25,24 @@ GODO is approximately **85% complete** as a core ERP platform. The foundation is
 Focus: Fix remaining bugs and polish existing features.
 
 ### 1.1 Module System Fixes
-- [ ] **Module uninstall data cleanup** - Currently tables/data remain after uninstall
-  - File: `backend/internal/modules/installer.go:170` (TODO exists)
-  - Add: Remove module data files, clean up menus/actions
-- [ ] **Dependency chain validation** - Prevent uninstall if dependents exist (partially done)
+- [x] **Module uninstall data cleanup** - Removes menus, actions, access rights, field access, record rules, fields, models, views, server actions, translations
+  - File: `backend/internal/modules/installer.go` (`removeModuleData` function)
+- [x] **Dependency chain validation** - Prevents uninstall if dependents exist
+  - File: `backend/internal/modules/installer.go` (`findDependents` function)
 - [ ] **Module upgrade workflow** - Detect version changes and run migrations
 
 ### 1.2 Security Enforcement
-- [ ] **Field-level write protection** - Block writes to restricted fields
-  - File: `backend/internal/orm/operations/write.go`
-- [ ] **Field filtering in API responses** - Remove restricted fields from output
-  - File: `backend/internal/api/rest/router.go`
+- [x] **Field-level write protection** - Blocks writes to restricted fields
+  - File: `backend/internal/orm/operations/write.go:52-74`
+  - File: `backend/internal/orm/operations/create.go:50-54`
+- [x] **Field filtering in API responses** - Filters restricted fields from read output
+  - File: `backend/internal/orm/operations/read.go:94-125`
 - [ ] **Audit failed access attempts** - Log when access is denied
 
 ### 1.3 Error Handling
-- [ ] **Include field names in validation errors** - Currently generic messages
+- [x] **Include field names in validation errors** - All validation errors include field names
+  - File: `backend/internal/api/rest/validation.go:59,70`
+  - File: `backend/internal/orm/operations/create.go:309`
 - [ ] **User-friendly error responses** - Translate internal errors
 - [ ] **Remove panic usage in production code** - Convert to proper error returns
   - Files: `config.go`, `registry.go`, `recordset.go`
@@ -312,12 +315,12 @@ Current: Scaffold exists, minimal implementation
 
 ## Quick Wins (Do Anytime)
 
-1. **Add request correlation ID** - Already in middleware, ensure in all logs
-2. **Compress API responses** - Enable gzip for large payloads
+1. ~~**Add request correlation ID**~~ ✅ In `middleware/request_id.go`
+2. ~~**Compress API responses**~~ ✅ Gzip enabled in `middleware/compression.go`
 3. **Add ETag support** - Cache validation for unchanged data
 4. **Bulk operation limits** - Prevent accidental mass updates (max 1000)
-5. **Health check details** - Add DB, Redis, memory stats to /health/detailed
-6. **API response timing** - Add X-Response-Time header
+5. ~~**Health check details**~~ ✅ DB pool stats, GC metrics in `/health` endpoint
+6. ~~**API response timing**~~ ✅ X-Response-Time header + slow request logging
 
 ---
 
