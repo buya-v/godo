@@ -29,7 +29,11 @@ Focus: Fix remaining bugs and polish existing features.
   - File: `backend/internal/modules/installer.go` (`removeModuleData` function)
 - [x] **Dependency chain validation** - Prevents uninstall if dependents exist
   - File: `backend/internal/modules/installer.go` (`findDependents` function)
-- [ ] **Module upgrade workflow** - Detect version changes and run migrations
+- [x] **Module upgrade workflow** - Detect version changes and run migrations
+  - File: `backend/internal/modules/installer.go` (Upgrade, CheckForUpgrades, UpgradeAll)
+  - File: `backend/internal/modules/state.go` (GetInstalledVersion, UpdateLatestVersion)
+  - File: `backend/internal/modules/version.go` (CompareVersions, IsNewerVersion)
+  - File: `backend/internal/modules/hooks.go` (PreUpgrade, PostUpgrade hooks)
 
 ### 1.2 Security Enforcement
 - [x] **Field-level write protection** - Blocks writes to restricted fields
