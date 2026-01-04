@@ -282,3 +282,133 @@ func TestAuthMiddlewareHealthCheck(t *testing.T) {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
 }
+
+func TestAuthMiddlewareAPIInfo(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(AuthMiddleware())
+
+	router.GET("/api/v1", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"version": "1.0"})
+	})
+	router.GET("/api/v1/", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"version": "1.0"})
+	})
+
+	// Test /api/v1 (should skip auth)
+	req := httptest.NewRequest("GET", "/api/v1", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("Expected status 200 for /api/v1, got %d", w.Code)
+	}
+
+	// Test /api/v1/ (should skip auth)
+	req2 := httptest.NewRequest("GET", "/api/v1/", nil)
+	w2 := httptest.NewRecorder()
+	router.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusOK {
+		t.Errorf("Expected status 200 for /api/v1/, got %d", w2.Code)
+	}
+}
+
+func TestAuthMiddlewareStoresAllClaims(t *testing.T) {
+	ensureTestConfig(t)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(AuthMiddleware())
+
+	router.GET("/check-claims", func(c *gin.Context) {
+		uid, _ := c.Get("uid")
+		login, _ := c.Get("login")
+		email, _ := c.Get("email")
+		token, _ := c.Get("token")
+
+		c.JSON(http.StatusOK, gin.H{
+			"uid":   uid,
+			"login": login,
+			"email": email,
+			"token": token,
+		})
+	})
+
+	// Generate token
+	token, err := auth.GenerateToken(42, "testlogin", "test@example.com")
+	if err != nil {
+		t.Fatalf("Failed to generate token: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/check-claims", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("Expected status 200, got %d", w.Code)
+	}
+
+	var response map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	if response["login"] != "testlogin" {
+		t.Errorf("Expected login 'testlogin', got %v", response["login"])
+	}
+	if response["email"] != "test@example.com" {
+		t.Errorf("Expected email 'test@example.com', got %v", response["email"])
+	}
+	if response["token"] != token {
+		t.Error("Expected token to be stored in context")
+	}
+}
+
+func TestOptionalAuthMiddlewareStoresAllClaims(t *testing.T) {
+	ensureTestConfig(t)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(OptionalAuthMiddleware())
+
+	router.GET("/check-claims", func(c *gin.Context) {
+		uid, _ := c.Get("uid")
+		login, _ := c.Get("login")
+		email, _ := c.Get("email")
+		token, _ := c.Get("token")
+
+		c.JSON(http.StatusOK, gin.H{
+			"uid":   uid,
+			"login": login,
+			"email": email,
+			"token": token,
+		})
+	})
+
+	// Generate token
+	token, err := auth.GenerateToken(99, "optionaluser", "optional@example.com")
+	if err != nil {
+		t.Fatalf("Failed to generate token: %v", err)
+	}
+
+	req := httptest.NewRequest("GET", "/check-claims", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("Expected status 200, got %d", w.Code)
+	}
+
+	var response map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	if response["login"] != "optionaluser" {
+		t.Errorf("Expected login 'optionaluser', got %v", response["login"])
+	}
+	if response["email"] != "optional@example.com" {
+		t.Errorf("Expected email 'optional@example.com', got %v", response["email"])
+	}
+}

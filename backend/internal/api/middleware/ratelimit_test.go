@@ -122,3 +122,206 @@ func TestRateLimitMiddlewareAllowsWithinLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRateLimiter(t *testing.T) {
+	rl := NewRateLimiter(10, time.Minute)
+	defer rl.Stop()
+
+	if rl == nil {
+		t.Fatal("expected non-nil rate limiter")
+	}
+	if rl.limit != 10 {
+		t.Errorf("expected limit 10, got %d", rl.limit)
+	}
+	if rl.window != time.Minute {
+		t.Errorf("expected window 1m, got %v", rl.window)
+	}
+	if rl.requests == nil {
+		t.Error("expected requests map to be initialized")
+	}
+}
+
+func TestRateLimiter_Allow(t *testing.T) {
+	rl := NewRateLimiter(3, time.Second)
+	defer rl.Stop()
+
+	key := "test-key"
+
+	// First 3 requests should be allowed
+	for i := 0; i < 3; i++ {
+		if !rl.Allow(key) {
+			t.Errorf("expected request %d to be allowed", i+1)
+		}
+	}
+
+	// 4th request should be denied
+	if rl.Allow(key) {
+		t.Error("expected 4th request to be denied")
+	}
+}
+
+func TestRateLimiter_AllowDifferentKeys(t *testing.T) {
+	rl := NewRateLimiter(1, time.Second)
+	defer rl.Stop()
+
+	// Each key has its own limit
+	if !rl.Allow("key1") {
+		t.Error("expected key1 first request to be allowed")
+	}
+	if !rl.Allow("key2") {
+		t.Error("expected key2 first request to be allowed")
+	}
+	if !rl.Allow("key3") {
+		t.Error("expected key3 first request to be allowed")
+	}
+
+	// Second request for each key should be denied
+	if rl.Allow("key1") {
+		t.Error("expected key1 second request to be denied")
+	}
+}
+
+func TestRateLimiter_Stop(t *testing.T) {
+	rl := NewRateLimiter(10, time.Minute)
+	rl.Stop()
+	// Should not panic
+}
+
+func TestRateLimiter_WindowExpiration(t *testing.T) {
+	rl := NewRateLimiter(1, 50*time.Millisecond)
+	defer rl.Stop()
+
+	key := "test-key"
+
+	// First request allowed
+	if !rl.Allow(key) {
+		t.Error("expected first request to be allowed")
+	}
+
+	// Second request denied
+	if rl.Allow(key) {
+		t.Error("expected second request to be denied")
+	}
+
+	// Wait for window to expire
+	time.Sleep(60 * time.Millisecond)
+
+	// Should be allowed again
+	if !rl.Allow(key) {
+		t.Error("expected request after window expiration to be allowed")
+	}
+}
+
+func TestGetClientKey_WithUserID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/test", nil)
+	c.Set("uid", int64(42))
+
+	key := getClientKey(c)
+	// Should include user ID in key
+	if key == c.ClientIP() {
+		t.Error("expected key to include user ID")
+	}
+}
+
+func TestGetClientKey_WithoutUserID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/test", nil)
+
+	key := getClientKey(c)
+	// Should use IP only
+	if key != c.ClientIP() {
+		t.Errorf("expected key to be client IP, got %s", key)
+	}
+}
+
+func TestGetClientKey_WithInvalidUserID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/test", nil)
+	c.Set("uid", "invalid")
+
+	key := getClientKey(c)
+	// Should fallback to IP only
+	if key != c.ClientIP() {
+		t.Errorf("expected key to be client IP for invalid uid, got %s", key)
+	}
+}
+
+func TestGetClientKey_WithZeroUserID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/test", nil)
+	c.Set("uid", int64(0))
+
+	key := getClientKey(c)
+	// Should fallback to IP only for zero user ID
+	if key != c.ClientIP() {
+		t.Errorf("expected key to be client IP for zero uid, got %s", key)
+	}
+}
+
+func TestAuthRateLimitMiddleware(t *testing.T) {
+	// Set development mode
+	t.Setenv("GO_ENV", "development")
+
+	middleware := AuthRateLimitMiddleware()
+	if middleware == nil {
+		t.Error("expected non-nil middleware")
+	}
+}
+
+func TestAPIRateLimitMiddleware(t *testing.T) {
+	// Set development mode
+	t.Setenv("GO_ENV", "development")
+
+	middleware := APIRateLimitMiddleware()
+	if middleware == nil {
+		t.Error("expected non-nil middleware")
+	}
+}
+
+func TestIsDevelopment(t *testing.T) {
+	tests := []struct {
+		name     string
+		goEnv    string
+		godoDev  string
+		expected bool
+	}{
+		{"development env", "development", "", true},
+		{"test env", "test", "", true},
+		{"godo dev flag", "", "1", true},
+		{"production", "production", "", false},
+		{"empty env", "", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.goEnv != "" {
+				t.Setenv("GO_ENV", tt.goEnv)
+			} else {
+				t.Setenv("GO_ENV", "")
+			}
+			if tt.godoDev != "" {
+				t.Setenv("GODO_DEV", tt.godoDev)
+			} else {
+				t.Setenv("GODO_DEV", "")
+			}
+
+			result := isDevelopment()
+			if result != tt.expected {
+				t.Errorf("expected %v, got %v", tt.expected, result)
+			}
+		})
+	}
+}
