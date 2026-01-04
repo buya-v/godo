@@ -740,3 +740,366 @@ func TestValidatorForeignConstraint(t *testing.T) {
 		t.Errorf("Expected no error for foreign key constraint (handled at DB level), got: %v", err)
 	}
 }
+
+func TestValidatorPythonConstraint(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Add Python-style constraint with custom function
+	constraint := &Constraint{
+		Name:   "python_constraint",
+		Type:   TypePython,
+		Fields: []string{"amount"},
+		CheckFunc: func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
+			amount, ok := values["amount"]
+			if !ok {
+				return nil
+			}
+			if amt, ok := amount.(float64); ok && amt < 0 {
+				return fmt.Errorf("amount must be positive")
+			}
+			return nil
+		},
+	}
+	validator.AddConstraint("sale.order", constraint)
+
+	// Negative amount should fail
+	values := map[string]interface{}{
+		"amount": float64(-100),
+	}
+	err := validator.Validate(ctx, "sale.order", values)
+	if err == nil {
+		t.Error("Expected error for negative amount")
+	}
+
+	// Positive amount should pass
+	values2 := map[string]interface{}{
+		"amount": float64(100),
+	}
+	err = validator.Validate(ctx, "sale.order", values2)
+	if err != nil {
+		t.Errorf("Expected no error for positive amount, got: %v", err)
+	}
+}
+
+func TestValidatorPythonExpression(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Add Python-style constraint with expression
+	constraint := &Constraint{
+		Name:   "amount_positive",
+		Type:   TypePython,
+		Python: "obj.amount > 0",
+	}
+	validator.AddConstraint("sale.order", constraint)
+
+	// Negative amount should fail
+	values := map[string]interface{}{
+		"amount": float64(-100),
+	}
+	err := validator.Validate(ctx, "sale.order", values)
+	if err == nil {
+		t.Error("Expected error for negative amount in Python expression")
+	}
+
+	// Positive amount should pass
+	values2 := map[string]interface{}{
+		"amount": float64(100),
+	}
+	err = validator.Validate(ctx, "sale.order", values2)
+	if err != nil {
+		t.Errorf("Expected no error for positive amount, got: %v", err)
+	}
+}
+
+func TestValidatorPythonExpressionEquality(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Test equality expression
+	constraint := &Constraint{
+		Name:   "state_draft",
+		Type:   TypePython,
+		Python: "obj.state == 'draft'",
+	}
+	validator.AddConstraint("sale.order", constraint)
+
+	// Non-draft should fail
+	values := map[string]interface{}{
+		"state": "confirmed",
+	}
+	err := validator.Validate(ctx, "sale.order", values)
+	if err == nil {
+		t.Error("Expected error for non-draft state")
+	}
+
+	// Draft should pass
+	values2 := map[string]interface{}{
+		"state": "draft",
+	}
+	err = validator.Validate(ctx, "sale.order", values2)
+	if err != nil {
+		t.Errorf("Expected no error for draft state, got: %v", err)
+	}
+}
+
+func TestValidatorPythonExpressionInequality(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Test inequality expression
+	constraint := &Constraint{
+		Name:   "not_cancelled",
+		Type:   TypePython,
+		Python: "obj.state != 'cancelled'",
+	}
+	validator.AddConstraint("sale.order", constraint)
+
+	// Cancelled should fail
+	values := map[string]interface{}{
+		"state": "cancelled",
+	}
+	err := validator.Validate(ctx, "sale.order", values)
+	if err == nil {
+		t.Error("Expected error for cancelled state")
+	}
+
+	// Non-cancelled should pass
+	values2 := map[string]interface{}{
+		"state": "draft",
+	}
+	err = validator.Validate(ctx, "sale.order", values2)
+	if err != nil {
+		t.Errorf("Expected no error for non-cancelled state, got: %v", err)
+	}
+}
+
+func TestValidatorPythonExpressionComparisons(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	tests := []struct {
+		name   string
+		expr   string
+		values map[string]interface{}
+		fails  bool
+	}{
+		{"less than pass", "obj.age < 100", map[string]interface{}{"age": 50}, false},
+		{"less than fail", "obj.age < 100", map[string]interface{}{"age": 150}, true},
+		{"greater equal pass", "obj.count >= 10", map[string]interface{}{"count": 10}, false},
+		{"greater equal fail", "obj.count >= 10", map[string]interface{}{"count": 5}, true},
+		{"less equal pass", "obj.score <= 100", map[string]interface{}{"score": 100}, false},
+		{"less equal fail", "obj.score <= 100", map[string]interface{}{"score": 101}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := NewValidator(pool)
+			v.AddConstraint("test.model", &Constraint{
+				Name:   "test_constraint",
+				Type:   TypePython,
+				Python: tt.expr,
+			})
+
+			err := v.Validate(ctx, "test.model", tt.values)
+			if tt.fails && err == nil {
+				t.Error("Expected error but got none")
+			}
+			if !tt.fails && err != nil {
+				t.Errorf("Expected no error but got: %v", err)
+			}
+		})
+	}
+}
+
+func TestValidatorUnknownConstraintType(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Add constraint with unknown type
+	constraint := &Constraint{
+		Name:   "unknown_constraint",
+		Type:   Type("unknown"),
+		Fields: []string{"name"},
+	}
+	validator.AddConstraint("res.partner", constraint)
+
+	values := map[string]interface{}{
+		"name": "John Doe",
+	}
+
+	err := validator.Validate(ctx, "res.partner", values)
+	if err == nil {
+		t.Error("Expected error for unknown constraint type")
+	}
+	if !strings.Contains(err.Error(), "unknown constraint type") {
+		t.Errorf("Expected 'unknown constraint type' error, got: %v", err)
+	}
+}
+
+func TestSplitExpression(t *testing.T) {
+	tests := []struct {
+		name     string
+		expr     string
+		expected int
+	}{
+		{"single expression", "obj.field > 0", 1},
+		{"with and", "obj.a > 0 and obj.b < 10", 2},
+		{"with or", "obj.a > 0 or obj.b < 10", 2},
+		{"complex", "obj.a > 0 and obj.b < 10 or obj.c == 5", 3},
+		{"empty", "", 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parts := splitExpression(tt.expr)
+			if len(parts) != tt.expected {
+				t.Errorf("expected %d parts, got %d: %v", tt.expected, len(parts), parts)
+			}
+		})
+	}
+}
+
+func TestParseValue(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		isFloat  bool
+	}{
+		{"integer", "42", true},
+		{"float", "3.14", true},
+		{"string", "hello", false},
+		{"negative", "-10", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := parseValue(tt.input)
+			_, isFloat := result.(float64)
+			if isFloat != tt.isFloat {
+				t.Errorf("expected isFloat=%v, got %v for %s", tt.isFloat, isFloat, tt.input)
+			}
+		})
+	}
+}
+
+func TestValuesEqual(t *testing.T) {
+	tests := []struct {
+		name     string
+		a        interface{}
+		b        interface{}
+		expected bool
+	}{
+		{"equal strings", "hello", "hello", true},
+		{"different strings", "hello", "world", false},
+		{"equal ints", 42, 42, true},
+		{"int vs string", 42, "42", true}, // Both convert to "42"
+		{"nil vs nil", nil, nil, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := valuesEqual(tt.a, tt.b)
+			if result != tt.expected {
+				t.Errorf("expected %v, got %v", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestToFloat(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    interface{}
+		expected float64
+		ok       bool
+	}{
+		{"float64", float64(3.14), 3.14, true},
+		{"float32", float32(2.5), 2.5, true},
+		{"int", 42, 42.0, true},
+		{"int64", int64(100), 100.0, true},
+		{"int32", int32(50), 50.0, true},
+		{"string", "not a number", 0, false},
+		{"nil", nil, 0, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, ok := toFloat(tt.input)
+			if ok != tt.ok {
+				t.Errorf("expected ok=%v, got %v", tt.ok, ok)
+			}
+			if ok && result != tt.expected {
+				t.Errorf("expected %v, got %v", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestConstraintTypes(t *testing.T) {
+	// Verify constraint type constants
+	if TypeSQL != "sql" {
+		t.Errorf("expected TypeSQL='sql', got %s", TypeSQL)
+	}
+	if TypePython != "python" {
+		t.Errorf("expected TypePython='python', got %s", TypePython)
+	}
+	if TypeUnique != "unique" {
+		t.Errorf("expected TypeUnique='unique', got %s", TypeUnique)
+	}
+	if TypeCheck != "check" {
+		t.Errorf("expected TypeCheck='check', got %s", TypeCheck)
+	}
+	if TypeForeign != "foreign" {
+		t.Errorf("expected TypeForeign='foreign', got %s", TypeForeign)
+	}
+	if TypeRequired != "required" {
+		t.Errorf("expected TypeRequired='required', got %s", TypeRequired)
+	}
+}
+
+func TestValidatorConstraintWithErrorField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	validator := NewValidator(pool)
+
+	// Add constraint with Error field (instead of Message)
+	constraint := &Constraint{
+		Name:   "required_name",
+		Type:   TypeRequired,
+		Fields: []string{"name"},
+		Error:  "Name field cannot be empty",
+	}
+	validator.AddConstraint("res.partner", constraint)
+
+	values := map[string]interface{}{
+		"email": "test@example.com",
+	}
+
+	err := validator.Validate(ctx, "res.partner", values)
+	if err == nil {
+		t.Error("Expected error for missing required field")
+	}
+	if !strings.Contains(err.Error(), "Name field cannot be empty") {
+		t.Errorf("Expected custom error message, got: %v", err)
+	}
+}
