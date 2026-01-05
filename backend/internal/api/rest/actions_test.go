@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -34,5 +36,70 @@ func TestParseID(t *testing.T) {
 				t.Errorf("parseID(%q) = %d, want %d", tt.input, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestExecuteActionInvalidID tests ExecuteAction with invalid action ID
+func TestExecuteActionInvalidID(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/actions/window/invalid", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestExecuteActionUnknownType tests ExecuteAction with unknown action type
+func TestExecuteActionUnknownType(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/actions/unknown/1", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status 400, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestExecuteWindowActionNotFound tests ExecuteAction when window action doesn't exist
+func TestExecuteWindowActionNotFound(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/actions/window/999999", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected status 404, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestExecuteServerActionNotFound tests ExecuteAction when server action doesn't exist
+func TestExecuteServerActionNotFound(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/actions/server/999999", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected status 404, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestExecuteUrlActionNotFound tests ExecuteAction when URL action doesn't exist
+func TestExecuteUrlActionNotFound(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/actions/url/999999", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected status 404, got %d: %s", w.Code, w.Body.String())
 	}
 }

@@ -215,3 +215,195 @@ func TestGetString(t *testing.T) {
 		})
 	}
 }
+
+// TestBuildMenuTree tests the menu tree building
+func TestBuildMenuTree(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	// Create flat menu list
+	parentID := int64(1)
+	menus := []MenuItem{
+		{ID: 1, Name: "Root Menu", Sequence: 1},
+		{ID: 2, Name: "Child 1", ParentID: &parentID, Sequence: 1},
+		{ID: 3, Name: "Child 2", ParentID: &parentID, Sequence: 2},
+	}
+
+	tree := router.buildMenuTree(menus)
+
+	if len(tree) != 1 {
+		t.Fatalf("Expected 1 root menu, got %d", len(tree))
+	}
+
+	root := tree[0]
+	if root.Name != "Root Menu" {
+		t.Errorf("Expected root name 'Root Menu', got %s", root.Name)
+	}
+
+	if len(root.Children) != 2 {
+		t.Errorf("Expected 2 children, got %d", len(root.Children))
+	}
+}
+
+// TestBuildMenuTreeWithOrphanChildren tests menu tree with orphan children
+func TestBuildMenuTreeWithOrphanChildren(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	// Create menu with non-existent parent
+	nonExistentParent := int64(999)
+	menus := []MenuItem{
+		{ID: 1, Name: "Root Menu", Sequence: 1},
+		{ID: 2, Name: "Orphan Child", ParentID: &nonExistentParent, Sequence: 1},
+	}
+
+	tree := router.buildMenuTree(menus)
+
+	// Root menu should be in tree
+	if len(tree) != 1 {
+		t.Errorf("Expected 1 root menu, got %d", len(tree))
+	}
+
+	// Orphan shouldn't be a root (it has a parent, even if not found)
+	for _, menu := range tree {
+		if menu.Name == "Orphan Child" {
+			t.Error("Orphan child should not be in root level")
+		}
+	}
+}
+
+// TestBuildMenuTreeSorting tests that children are sorted by sequence
+func TestBuildMenuTreeSorting(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	parentID := int64(1)
+	menus := []MenuItem{
+		{ID: 1, Name: "Root", Sequence: 1},
+		{ID: 2, Name: "Third", ParentID: &parentID, Sequence: 30},
+		{ID: 3, Name: "First", ParentID: &parentID, Sequence: 10},
+		{ID: 4, Name: "Second", ParentID: &parentID, Sequence: 20},
+	}
+
+	tree := router.buildMenuTree(menus)
+
+	if len(tree) != 1 || len(tree[0].Children) != 3 {
+		t.Fatalf("Unexpected tree structure")
+	}
+
+	children := tree[0].Children
+	if children[0].Name != "First" || children[1].Name != "Second" || children[2].Name != "Third" {
+		t.Errorf("Children not sorted correctly: %v, %v, %v",
+			children[0].Name, children[1].Name, children[2].Name)
+	}
+}
+
+// TestBuildMenuTreeEmpty tests building tree with no menus
+func TestBuildMenuTreeEmpty(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	tree := router.buildMenuTree([]MenuItem{})
+
+	if len(tree) != 0 {
+		t.Errorf("Expected 0 menus, got %d", len(tree))
+	}
+}
+
+// TestBuildMenuTreeMultipleRoots tests multiple root menus
+func TestBuildMenuTreeMultipleRoots(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	menus := []MenuItem{
+		{ID: 1, Name: "Root 1", Sequence: 1},
+		{ID: 2, Name: "Root 2", Sequence: 2},
+		{ID: 3, Name: "Root 3", Sequence: 3},
+	}
+
+	tree := router.buildMenuTree(menus)
+
+	if len(tree) != 3 {
+		t.Errorf("Expected 3 root menus, got %d", len(tree))
+	}
+}
+
+// TestFilterMenusByModelAvailabilityEmpty tests filtering with no menus
+func TestFilterMenusByModelAvailabilityEmpty(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	result := router.filterMenusByModelAvailability([]MenuItem{})
+	if len(result) != 0 {
+		t.Errorf("Expected 0 menus, got %d", len(result))
+	}
+}
+
+// TestFilterMenusByModelAvailabilityCoreModels tests that core models are always available
+func TestFilterMenusByModelAvailabilityCoreModels(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	menus := []MenuItem{
+		{
+			ID:   1,
+			Name: "Users",
+			Action: map[string]interface{}{
+				"res_model": "res.users",
+			},
+		},
+		{
+			ID:   2,
+			Name: "Partners",
+			Action: map[string]interface{}{
+				"res_model": "res.partner",
+			},
+		},
+	}
+
+	result := router.filterMenusByModelAvailability(menus)
+
+	// Core models should always be available
+	if len(result) != 2 {
+		t.Errorf("Expected 2 menus for core models, got %d", len(result))
+	}
+}
+
+// TestFilterMenusByModelAvailabilityNoAction tests menus without actions
+func TestFilterMenusByModelAvailabilityNoAction(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	menus := []MenuItem{
+		{ID: 1, Name: "Parent Menu"},
+	}
+
+	result := router.filterMenusByModelAvailability(menus)
+
+	// Menus without actions should be kept (they're parent menus)
+	if len(result) != 1 {
+		t.Errorf("Expected 1 menu, got %d", len(result))
+	}
+}
+
+// TestFilterMenusByModelAvailabilityWithChildren tests filtering preserves accessible children
+func TestFilterMenusByModelAvailabilityWithChildren(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	menus := []MenuItem{
+		{
+			ID:   1,
+			Name: "Parent",
+			Children: []MenuItem{
+				{
+					ID:   2,
+					Name: "Child Users",
+					Action: map[string]interface{}{
+						"res_model": "res.users",
+					},
+				},
+			},
+		},
+	}
+
+	result := router.filterMenusByModelAvailability(menus)
+
+	if len(result) != 1 {
+		t.Fatalf("Expected 1 parent menu, got %d", len(result))
+	}
+	if len(result[0].Children) != 1 {
+		t.Errorf("Expected 1 child menu, got %d", len(result[0].Children))
+	}
+}
