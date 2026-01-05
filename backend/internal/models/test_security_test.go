@@ -1,0 +1,245 @@
+package models
+
+import (
+	"context"
+	"testing"
+
+	"godo/internal/testutil"
+)
+
+func TestCreateTestUser(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// First call - should create user
+	err := CreateTestUser(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestUser failed: %v", err)
+	}
+
+	// Verify user exists
+	var login string
+	err = pool.QueryRow(ctx, `SELECT login FROM res_users WHERE login = 'test'`).Scan(&login)
+	if err != nil {
+		t.Fatalf("test user not found: %v", err)
+	}
+	if login != "test" {
+		t.Errorf("expected login 'test', got %s", login)
+	}
+
+	// Second call - should update (not error)
+	err = CreateTestUser(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestUser (second call) failed: %v", err)
+	}
+}
+
+func TestCreateTestGroup(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// Clean up any existing test groups first
+	_, _ = pool.Exec(ctx, `DELETE FROM res_groups WHERE name IN ('Test Group', 'Test User Group')`)
+
+	// First call - should create group
+	groupID1, err := CreateTestGroup(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestGroup failed: %v", err)
+	}
+	if groupID1 == 0 {
+		t.Error("expected non-zero group ID")
+	}
+
+	// Second call - should return existing group
+	groupID2, err := CreateTestGroup(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestGroup (second call) failed: %v", err)
+	}
+	if groupID2 != groupID1 {
+		t.Errorf("expected same group ID %d, got %d", groupID1, groupID2)
+	}
+}
+
+func TestAssignUserToGroup(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// Create test user
+	err := CreateTestUser(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestUser failed: %v", err)
+	}
+
+	// Get user ID
+	var userID int64
+	err = pool.QueryRow(ctx, `SELECT id FROM res_users WHERE login = 'test'`).Scan(&userID)
+	if err != nil {
+		t.Fatalf("failed to get user ID: %v", err)
+	}
+
+	// Create test group
+	groupID, err := CreateTestGroup(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestGroup failed: %v", err)
+	}
+
+	// Assign user to group
+	err = AssignUserToGroup(ctx, pool, userID, groupID)
+	if err != nil {
+		t.Fatalf("AssignUserToGroup failed: %v", err)
+	}
+
+	// Verify assignment
+	var exists bool
+	err = pool.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM res_groups_users_rel WHERE uid = $1 AND gid = $2)
+	`, userID, groupID).Scan(&exists)
+	if err != nil {
+		t.Fatalf("failed to check assignment: %v", err)
+	}
+	if !exists {
+		t.Error("user-group assignment not found")
+	}
+
+	// Second call - should not error (idempotent)
+	err = AssignUserToGroup(ctx, pool, userID, groupID)
+	if err != nil {
+		t.Fatalf("AssignUserToGroup (second call) failed: %v", err)
+	}
+}
+
+func TestCreateLimitedAccessRights(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// Create test group
+	groupID, err := CreateTestGroup(ctx, pool)
+	if err != nil {
+		t.Fatalf("CreateTestGroup failed: %v", err)
+	}
+
+	// Create limited access rights
+	err = CreateLimitedAccessRights(ctx, pool, groupID)
+	if err != nil {
+		t.Fatalf("CreateLimitedAccessRights failed: %v", err)
+	}
+
+	// Verify access rights were created for res.partner (if model exists)
+	var modelID int64
+	err = pool.QueryRow(ctx, `SELECT id FROM ir_model WHERE model = 'res.partner'`).Scan(&modelID)
+	if err == nil {
+		// Model exists, check access rights
+		var permRead, permWrite, permCreate, permUnlink bool
+		err = pool.QueryRow(ctx, `
+			SELECT perm_read, perm_write, perm_create, perm_unlink
+			FROM ir_model_access
+			WHERE model_id = $1 AND group_id = $2
+		`, modelID, groupID).Scan(&permRead, &permWrite, &permCreate, &permUnlink)
+		if err == nil {
+			// res.partner should be read-only
+			if !permRead {
+				t.Error("expected perm_read for res.partner")
+			}
+			if permWrite {
+				t.Error("expected no perm_write for res.partner")
+			}
+			if permCreate {
+				t.Error("expected no perm_create for res.partner")
+			}
+			if permUnlink {
+				t.Error("expected no perm_unlink for res.partner")
+			}
+		}
+	}
+
+	// Second call - should update (not error)
+	err = CreateLimitedAccessRights(ctx, pool, groupID)
+	if err != nil {
+		t.Fatalf("CreateLimitedAccessRights (second call) failed: %v", err)
+	}
+}
+
+func TestSetupTestSecurity(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// Ensure admin user exists for the test
+	var adminExists bool
+	err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM res_users WHERE login = 'admin')`).Scan(&adminExists)
+	if err != nil {
+		t.Fatalf("failed to check admin user: %v", err)
+	}
+	if !adminExists {
+		// Create admin user if it doesn't exist
+		_, err = pool.Exec(ctx, `
+			INSERT INTO res_users (name, login, email, password, active, created_at, updated_at)
+			VALUES ('Admin', 'admin', 'admin@example.com', 'hashed', true, NOW(), NOW())
+		`)
+		if err != nil {
+			t.Fatalf("failed to create admin user: %v", err)
+		}
+	}
+
+	// Run setup
+	err = SetupTestSecurity(ctx, pool)
+	if err != nil {
+		t.Fatalf("SetupTestSecurity failed: %v", err)
+	}
+
+	// Verify test user exists
+	var testLogin string
+	err = pool.QueryRow(ctx, `SELECT login FROM res_users WHERE login = 'test'`).Scan(&testLogin)
+	if err != nil {
+		t.Fatalf("test user not found: %v", err)
+	}
+
+	// Verify test group exists
+	var groupName string
+	err = pool.QueryRow(ctx, `SELECT name FROM res_groups WHERE name IN ('Test Group', 'Test User Group')`).Scan(&groupName)
+	if err != nil {
+		t.Fatalf("test group not found: %v", err)
+	}
+
+	// Verify user is in group
+	var isInGroup bool
+	err = pool.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM res_groups_users_rel r
+			JOIN res_users u ON r.uid = u.id
+			JOIN res_groups g ON r.gid = g.id
+			WHERE u.login = 'test' AND g.name IN ('Test Group', 'Test User Group')
+		)
+	`).Scan(&isInGroup)
+	if err != nil {
+		t.Fatalf("failed to check group membership: %v", err)
+	}
+	if !isInGroup {
+		t.Error("test user not in test group")
+	}
+}
+
+func TestSetupTestSecurity_NoAdmin(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ctx := context.Background()
+
+	// Delete admin user if exists
+	_, _ = pool.Exec(ctx, `DELETE FROM res_users WHERE login = 'admin'`)
+
+	// Should fail without admin user
+	err := SetupTestSecurity(ctx, pool)
+	if err == nil {
+		t.Error("expected error when admin user not found")
+	}
+}
