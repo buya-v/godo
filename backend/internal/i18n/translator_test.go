@@ -1,8 +1,85 @@
 package i18n
 
 import (
+	"context"
+	"fmt"
+	"os"
 	"testing"
+	"time"
+
+	"godo/internal/db"
 )
+
+// setupTestDB creates a test database connection
+func setupTestDB(t *testing.T) *db.Pool {
+	t.Helper()
+
+	ctx := context.Background()
+
+	host := os.Getenv("TEST_DB_HOST")
+	if host == "" {
+		host = "localhost"
+	}
+
+	port := 5433 // Default to docker-compose postgres_test port
+	if portStr := os.Getenv("TEST_DB_PORT"); portStr != "" {
+		fmt.Sscanf(portStr, "%d", &port)
+	}
+
+	user := os.Getenv("TEST_DB_USER")
+	if user == "" {
+		user = "godo"
+	}
+
+	password := os.Getenv("TEST_DB_PASSWORD")
+	if password == "" {
+		password = "godo"
+	}
+
+	dbName := os.Getenv("TEST_DB_NAME")
+	if dbName == "" {
+		dbName = "godo_test"
+	}
+
+	config := &db.Config{
+		Host:            host,
+		Port:            port,
+		User:            user,
+		Password:        password,
+		Name:            dbName,
+		SSLMode:         "disable",
+		MaxConnections:  5,
+		MaxIdleConns:    2,
+		ConnMaxLifetime: 5 * time.Minute,
+	}
+
+	pool, err := db.NewPool(ctx, config)
+	if err != nil {
+		t.Logf("Could not connect to test database: %v", err)
+		return nil
+	}
+
+	// Ensure ir_translation table exists
+	_, _ = pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS ir_translation (
+			id SERIAL PRIMARY KEY,
+			name VARCHAR(255) NOT NULL,
+			lang VARCHAR(10) NOT NULL,
+			type VARCHAR(50),
+			res_id INTEGER,
+			src TEXT,
+			value TEXT,
+			state VARCHAR(50) DEFAULT 'translated',
+			module VARCHAR(255),
+			comments TEXT,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(name, res_id, lang)
+		)
+	`)
+
+	return pool
+}
 
 func TestNewTranslator(t *testing.T) {
 	tr := NewTranslator(nil)
@@ -195,4 +272,198 @@ func TestTranslator_EmptyStrings(t *testing.T) {
 // Helper function to create int pointer
 func intPtr(i int) *int {
 	return &i
+}
+
+// DB-dependent tests
+func TestTranslator_GetTranslation_WithDB(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Set a translation
+	key := TranslationKey{Name: "test.model,name", ResID: nil}
+	err := tr.SetTranslation(ctx, key, "fr_FR", "Nom")
+	if err != nil {
+		t.Fatalf("failed to set translation: %v", err)
+	}
+
+	// Get the translation
+	value, err := tr.GetTranslation(ctx, key, "fr_FR", "Name")
+	if err != nil {
+		t.Fatalf("failed to get translation: %v", err)
+	}
+	if value != "Nom" {
+		t.Errorf("expected 'Nom', got '%s'", value)
+	}
+
+	// Get translation for non-existent language (should return fallback)
+	value, err = tr.GetTranslation(ctx, key, "de_DE", "Name")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if value != "Name" {
+		t.Errorf("expected fallback 'Name', got '%s'", value)
+	}
+}
+
+func TestTranslator_GetTranslation_CacheHit(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Pre-populate cache
+	tr.updateCache("cached.model,field", "en_US", "Cached Value")
+
+	// Get from cache (should not hit DB)
+	key := TranslationKey{Name: "cached.model,field", ResID: nil}
+	value, err := tr.GetTranslation(ctx, key, "en_US", "Fallback")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if value != "Cached Value" {
+		t.Errorf("expected 'Cached Value', got '%s'", value)
+	}
+}
+
+func TestTranslator_Translate(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Translation for en_US should return original value
+	value, err := tr.Translate(ctx, "res.partner", "name", "John", "en_US", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if value != "John" {
+		t.Errorf("expected 'John' for en_US, got '%s'", value)
+	}
+
+	// Translation for empty language should return original value
+	value, err = tr.Translate(ctx, "res.partner", "name", "John", "", nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if value != "John" {
+		t.Errorf("expected 'John' for empty lang, got '%s'", value)
+	}
+}
+
+func TestTranslator_SetTranslation_WithResID(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	resID := 123
+	key := TranslationKey{Name: "res.partner,name", ResID: &resID}
+
+	// Set translation with res_id
+	err := tr.SetTranslation(ctx, key, "es_ES", "Juan")
+	if err != nil {
+		t.Fatalf("failed to set translation with res_id: %v", err)
+	}
+
+	// Verify it's cached
+	cacheKey := tr.buildCacheKey(key.Name, key.ResID)
+	if tr.cache[cacheKey]["es_ES"] != "Juan" {
+		t.Errorf("expected cache to contain 'Juan', got '%s'", tr.cache[cacheKey]["es_ES"])
+	}
+}
+
+func TestTranslator_SetTranslation_EmptyLang(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	key := TranslationKey{Name: "test.empty.lang", ResID: nil}
+
+	// Set translation with empty lang (should default to en_US)
+	err := tr.SetTranslation(ctx, key, "", "Default Value")
+	if err != nil {
+		t.Fatalf("failed to set translation with empty lang: %v", err)
+	}
+}
+
+func TestTranslator_LoadTranslations(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Set some translations first
+	key1 := TranslationKey{Name: "load.test,field1", ResID: nil}
+	tr.SetTranslation(ctx, key1, "pt_BR", "Valor 1")
+
+	key2 := TranslationKey{Name: "load.test,field2", ResID: nil}
+	tr.SetTranslation(ctx, key2, "pt_BR", "Valor 2")
+
+	// Clear cache
+	tr.ClearCache()
+
+	// Load translations
+	err := tr.LoadTranslations(ctx, "pt_BR")
+	if err != nil {
+		t.Fatalf("failed to load translations: %v", err)
+	}
+
+	// Verify cache was populated
+	if tr.cache["load.test,field1"]["pt_BR"] != "Valor 1" {
+		t.Error("expected cache to be populated with field1")
+	}
+}
+
+func TestTranslator_GetAvailableLanguages(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Set translations in different languages
+	key := TranslationKey{Name: "lang.test,field", ResID: nil}
+	tr.SetTranslation(ctx, key, "en_US", "English")
+	tr.SetTranslation(ctx, key, "fr_FR", "French")
+	tr.SetTranslation(ctx, key, "de_DE", "German")
+
+	// Get available languages
+	langs, err := tr.GetAvailableLanguages(ctx)
+	if err != nil {
+		t.Fatalf("failed to get available languages: %v", err)
+	}
+
+	if len(langs) < 3 {
+		t.Errorf("expected at least 3 languages, got %d", len(langs))
+	}
 }
