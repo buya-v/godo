@@ -23,7 +23,7 @@ func TestDB(t *testing.T) *db.Pool {
 		host = "localhost"
 	}
 
-	port := 5432
+	port := 5433 // Default to docker-compose postgres_test port
 	if portStr := os.Getenv("TEST_DB_PORT"); portStr != "" {
 		fmt.Sscanf(portStr, "%d", &port)
 	}
