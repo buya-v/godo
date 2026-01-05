@@ -266,44 +266,7 @@ func TestSearchReadWithFields(t *testing.T) {
 	}
 }
 
-// TestBulkUpdateEmptyIDs tests bulk update with empty IDs
-func TestBulkUpdateEmptyIDs(t *testing.T) {
-	router, _ := setupTestRouter(t)
-
-	updatePayload := map[string]interface{}{
-		"ids":    []int64{},
-		"values": map[string]interface{}{"active": false},
-	}
-	body, _ := json.Marshal(updatePayload)
-	req := httptest.NewRequest("PUT", "/api/v1/res.users/bulk", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.engine.ServeHTTP(w, req)
-
-	// Should return error for empty IDs
-	if w.Code == http.StatusOK {
-		t.Error("Expected error for bulk update with empty IDs")
-	}
-}
-
-// TestBulkDeleteEmptyIDs tests bulk delete with empty IDs
-func TestBulkDeleteEmptyIDs(t *testing.T) {
-	router, _ := setupTestRouter(t)
-
-	deletePayload := map[string]interface{}{
-		"ids": []int64{},
-	}
-	body, _ := json.Marshal(deletePayload)
-	req := httptest.NewRequest("DELETE", "/api/v1/res.users/bulk", bytes.NewBuffer(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.engine.ServeHTTP(w, req)
-
-	// Should return error for empty IDs
-	if w.Code == http.StatusOK {
-		t.Error("Expected error for bulk delete with empty IDs")
-	}
-}
+// Note: Bulk update/delete endpoints are not implemented in the current router
 
 // TestReadWithInvalidID tests read with invalid ID format
 func TestReadWithInvalidID(t *testing.T) {
