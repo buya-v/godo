@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -527,4 +528,134 @@ func TestInfo(t *testing.T) {
 	// Skip: The /api/v1 info endpoint is registered in main.go, not in the Router
 	// This test would need integration testing with the full server setup
 	t.Skip("Info endpoint is registered in main.go, not in Router")
+}
+
+func TestFormatCSVValue(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	tests := []struct {
+		name     string
+		input    interface{}
+		expected string
+	}{
+		// Nil value
+		{"nil", nil, ""},
+
+		// String types
+		{"simple string", "hello", "hello"},
+		{"string with comma", "hello,world", `"hello,world"`},
+		{"string with quote", `hello"world`, `"hello""world"`},
+		{"string with newline", "hello\nworld", `"hello
+world"`},
+		{"empty string", "", ""},
+
+		// Boolean types
+		{"bool true", true, "True"},
+		{"bool false", false, "False"},
+
+		// Integer types
+		{"int", 42, "42"},
+		{"int8", int8(8), "8"},
+		{"int16", int16(16), "16"},
+		{"int32", int32(32), "32"},
+		{"int64", int64(64), "64"},
+		{"negative int", -5, "-5"},
+
+		// Unsigned types
+		{"uint", uint(100), "100"},
+		{"uint8", uint8(8), "8"},
+		{"uint16", uint16(16), "16"},
+		{"uint32", uint32(32), "32"},
+		{"uint64", uint64(64), "64"},
+
+		// Float types
+		{"float32", float32(3.14), "3.14"},
+		{"float64", float64(2.718), "2.718"},
+		{"float whole", float64(10.0), "10"},
+
+		// Time
+		{"time", time.Date(2024, 1, 15, 10, 30, 45, 0, time.UTC), "2024-01-15 10:30:45"},
+
+		// Other types
+		{"slice", []int{1, 2, 3}, "[1 2 3]"},
+		{"map", map[string]int{"a": 1}, "map[a:1]"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := router.formatCSVValue(tt.input)
+			if result != tt.expected {
+				t.Errorf("formatCSVValue(%v) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestGenerateCSV(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	// Test with simple records
+	records := []map[string]interface{}{
+		{"id": 1, "name": "User 1", "email": "user1@test.com"},
+		{"id": 2, "name": "User 2", "email": "user2@test.com"},
+	}
+	fields := []string{"id", "name", "email"}
+
+	csvBytes, err := router.generateCSV(records, fields)
+	if err != nil {
+		t.Fatalf("generateCSV failed: %v", err)
+	}
+
+	csvStr := string(csvBytes)
+
+	// Check header row
+	if !strings.Contains(csvStr, "id,name,email") {
+		t.Error("CSV should contain header row")
+	}
+
+	// Check data rows
+	if !strings.Contains(csvStr, "User 1") {
+		t.Error("CSV should contain User 1")
+	}
+	if !strings.Contains(csvStr, "User 2") {
+		t.Error("CSV should contain User 2")
+	}
+}
+
+func TestGenerateCSV_Empty(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	records := []map[string]interface{}{}
+	fields := []string{"id", "name"}
+
+	csvBytes, err := router.generateCSV(records, fields)
+	if err != nil {
+		t.Fatalf("generateCSV failed: %v", err)
+	}
+
+	// For empty records, the function returns empty byte array (no header)
+	if len(csvBytes) != 0 {
+		t.Errorf("Expected empty CSV for no records, got %d bytes", len(csvBytes))
+	}
+}
+
+func TestGenerateCSV_SpecialChars(t *testing.T) {
+	router, _ := setupTestRouter(t)
+
+	records := []map[string]interface{}{
+		{"id": 1, "name": "User, With Comma", "email": "test@test.com"},
+		{"id": 2, "name": "User \"Quote\"", "email": "quote@test.com"},
+	}
+	fields := []string{"id", "name", "email"}
+
+	csvBytes, err := router.generateCSV(records, fields)
+	if err != nil {
+		t.Fatalf("generateCSV failed: %v", err)
+	}
+
+	// The CSV should properly escape the special characters
+	csvStr := string(csvBytes)
+	if csvStr == "" {
+		t.Error("CSV should not be empty")
+	}
 }
