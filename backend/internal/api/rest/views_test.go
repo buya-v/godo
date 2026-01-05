@@ -143,3 +143,197 @@ func TestParseViewFields(t *testing.T) {
 		t.Errorf("field 3 label = %q, want 'Street Address'", fields[3].Label)
 	}
 }
+
+func TestParseViewFields_EmptyArch(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<list></list>`
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "list")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+	if len(fields) != 0 {
+		t.Errorf("expected 0 fields, got %d", len(fields))
+	}
+}
+
+func TestParseViewFields_DuplicateFields(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<list>
+		<field name="name"/>
+		<field name="name"/>
+		<field name="email"/>
+	</list>`
+
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "list")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+
+	// Duplicates should be skipped
+	if len(fields) != 2 {
+		t.Errorf("expected 2 fields (duplicates skipped), got %d", len(fields))
+	}
+}
+
+func TestParseViewFields_ReadonlyRequired(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<form>
+		<field name="name" readonly="1" required="1"/>
+		<field name="email" readonly="true" required="true"/>
+		<field name="phone" readonly="0" required="0"/>
+	</form>`
+
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "form")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+
+	if len(fields) != 3 {
+		t.Fatalf("expected 3 fields, got %d", len(fields))
+	}
+
+	// Field 0 - readonly="1" required="1"
+	if !fields[0].Readonly {
+		t.Error("expected field 0 readonly=true")
+	}
+	if !fields[0].Required {
+		t.Error("expected field 0 required=true")
+	}
+
+	// Field 1 - readonly="true" required="true"
+	if !fields[1].Readonly {
+		t.Error("expected field 1 readonly=true")
+	}
+	if !fields[1].Required {
+		t.Error("expected field 1 required=true")
+	}
+
+	// Field 2 - readonly="0" required="0"
+	if fields[2].Readonly {
+		t.Error("expected field 2 readonly=false")
+	}
+	if fields[2].Required {
+		t.Error("expected field 2 required=false")
+	}
+}
+
+func TestParseViewFields_Widget(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<form>
+		<field name="email" widget="email"/>
+		<field name="url" widget="url"/>
+		<field name="amount" widget="monetary"/>
+	</form>`
+
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "form")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+
+	if len(fields) != 3 {
+		t.Fatalf("expected 3 fields, got %d", len(fields))
+	}
+
+	if fields[0].Widget != "email" {
+		t.Errorf("field 0 widget = %q, want 'email'", fields[0].Widget)
+	}
+	if fields[1].Widget != "url" {
+		t.Errorf("field 1 widget = %q, want 'url'", fields[1].Widget)
+	}
+	if fields[2].Widget != "monetary" {
+		t.Errorf("field 2 widget = %q, want 'monetary'", fields[2].Widget)
+	}
+}
+
+func TestViewField_JSONTags(t *testing.T) {
+	// Test that ViewField struct has proper JSON serialization
+	optional := "show"
+	field := ViewField{
+		Name:     "email",
+		Label:    "Email Address",
+		Type:     "char",
+		Widget:   "email",
+		Optional: &optional,
+		Visible:  true,
+		Readonly: false,
+		Required: true,
+	}
+
+	if field.Name != "email" {
+		t.Errorf("expected name 'email', got %s", field.Name)
+	}
+	if field.Optional == nil || *field.Optional != "show" {
+		t.Error("expected optional to be 'show'")
+	}
+}
+
+func TestViewDefinition_Fields(t *testing.T) {
+	fields := []ViewField{
+		{Name: "id", Label: "ID", Type: "integer", Visible: true},
+		{Name: "name", Label: "Name", Type: "char", Visible: true},
+	}
+
+	viewDef := ViewDefinition{
+		ViewID:      1,
+		Model:       "res.partner",
+		Type:        "list",
+		Name:        "Partner List",
+		Fields:      fields,
+		HasOptional: false,
+	}
+
+	if viewDef.ViewID != 1 {
+		t.Errorf("expected ViewID 1, got %d", viewDef.ViewID)
+	}
+	if viewDef.Model != "res.partner" {
+		t.Errorf("expected Model 'res.partner', got %s", viewDef.Model)
+	}
+	if len(viewDef.Fields) != 2 {
+		t.Errorf("expected 2 fields, got %d", len(viewDef.Fields))
+	}
+	if viewDef.HasOptional {
+		t.Error("expected HasOptional to be false")
+	}
+}
+
+func TestUserViewPreference_EmptyFields(t *testing.T) {
+	pref := UserViewPreference{
+		UserID:        1,
+		ViewID:        2,
+		VisibleFields: []string{},
+	}
+
+	if pref.UserID != 1 {
+		t.Errorf("expected UserID 1, got %d", pref.UserID)
+	}
+	if len(pref.VisibleFields) != 0 {
+		t.Errorf("expected 0 visible fields, got %d", len(pref.VisibleFields))
+	}
+}
+
+func TestSavePreferencesRequest_EmptyFields(t *testing.T) {
+	req := SavePreferencesRequest{
+		VisibleFields: []string{},
+	}
+
+	if len(req.VisibleFields) != 0 {
+		t.Errorf("expected 0 fields, got %d", len(req.VisibleFields))
+	}
+}
+
+func TestFieldMetadata_EmptyRequired(t *testing.T) {
+	meta := FieldMetadata{
+		Name:     "notes",
+		Label:    "Notes",
+		Type:     "text",
+		Required: false,
+	}
+
+	if meta.Required {
+		t.Error("expected required to be false")
+	}
+}

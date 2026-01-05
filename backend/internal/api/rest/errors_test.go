@@ -240,3 +240,257 @@ func TestNewAccessDeniedError(t *testing.T) {
 		t.Errorf("Expected status %d, got %d", http.StatusForbidden, err.HTTPStatus)
 	}
 }
+
+func TestAPIError_Error(t *testing.T) {
+	apiErr := &APIError{
+		Code:    ErrCodeValidation,
+		Message: "Test error message",
+	}
+	if apiErr.Error() != "Test error message" {
+		t.Errorf("APIError.Error() = %q, want %q", apiErr.Error(), "Test error message")
+	}
+}
+
+func TestTranslateError_AlreadyAPIError(t *testing.T) {
+	original := &APIError{
+		Code:       ErrCodeValidation,
+		Message:    "Original error",
+		HTTPStatus: http.StatusBadRequest,
+	}
+	result := TranslateError(original)
+	if result != original {
+		t.Error("Expected same APIError instance to be returned")
+	}
+}
+
+func TestTranslateError_ValidationErrors(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  ErrorCode
+	}{
+		{"required error", "field name is required", ErrCodeValidation},
+		{"invalid error", "invalid email format", ErrCodeValidation},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := TranslateError(errors.New(tt.input))
+			if result.Code != tt.want {
+				t.Errorf("Expected code %s, got %s", tt.want, result.Code)
+			}
+		})
+	}
+}
+
+func TestTranslateError_CheckViolation(t *testing.T) {
+	tests := []struct {
+		name          string
+		pgErr         *pgconn.PgError
+		wantMessage   string
+	}{
+		{
+			"positive constraint",
+			&pgconn.PgError{
+				Code:    "23514",
+				Message: `violates check constraint "res_partner_age_positive"`,
+			},
+			"Value must be positive",
+		},
+		{
+			"email constraint",
+			&pgconn.PgError{
+				Code:    "23514",
+				Message: `violates check constraint "res_partner_email_check"`,
+			},
+			"Please enter a valid email address",
+		},
+		{
+			"phone constraint",
+			&pgconn.PgError{
+				Code:    "23514",
+				Message: `violates check constraint "res_partner_phone_check"`,
+			},
+			"Please enter a valid phone number",
+		},
+		{
+			"generic constraint",
+			&pgconn.PgError{
+				Code:    "23514",
+				Message: `violates check constraint "some_other_constraint"`,
+			},
+			"Value does not meet requirements",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := TranslateError(tt.pgErr)
+			if result.Message != tt.wantMessage {
+				t.Errorf("Expected message %q, got %q", tt.wantMessage, result.Message)
+			}
+		})
+	}
+}
+
+func TestTranslateError_InvalidTextRepresentation(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "22P02",
+		Message: `invalid input syntax for type integer: "abc"`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Code != ErrCodeInvalidInput {
+		t.Errorf("Expected code %s, got %s", ErrCodeInvalidInput, result.Code)
+	}
+	if result.Message != "Invalid input format" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestTranslateError_UndefinedTable(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "42P01",
+		Message: `relation "non_existent_table" does not exist`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Code != ErrCodeInternalError {
+		t.Errorf("Expected code %s, got %s", ErrCodeInternalError, result.Code)
+	}
+	if result.HTTPStatus != http.StatusNotFound {
+		t.Errorf("Expected status %d, got %d", http.StatusNotFound, result.HTTPStatus)
+	}
+}
+
+func TestTranslateError_UndefinedColumn(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "42703",
+		Message: `column "non_existent" does not exist`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Code != ErrCodeInvalidInput {
+		t.Errorf("Expected code %s, got %s", ErrCodeInvalidInput, result.Code)
+	}
+	if result.Message != "Invalid field specified" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestTranslateError_UnknownPgError(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "12345",
+		Message: `some unknown error`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Code != ErrCodeDatabaseError {
+		t.Errorf("Expected code %s, got %s", ErrCodeDatabaseError, result.Code)
+	}
+	if result.HTTPStatus != http.StatusInternalServerError {
+		t.Errorf("Expected status %d, got %d", http.StatusInternalServerError, result.HTTPStatus)
+	}
+}
+
+func TestTranslateError_UniqueViolationName(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "23505",
+		Message: `duplicate key value violates unique constraint "res_partner_name_key"`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Field != "name" {
+		t.Errorf("Expected field 'name', got '%s'", result.Field)
+	}
+	if result.Message != "A record with this name already exists" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestTranslateError_UniqueViolationGeneric(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "23505",
+		Message: `duplicate key value violates unique constraint "res_partner_unique_code"`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Field != "" {
+		t.Errorf("Expected empty field, got '%s'", result.Field)
+	}
+	if result.Message != "A record with these values already exists" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestTranslateError_ForeignKeyViolation_Insert(t *testing.T) {
+	pgErr := &pgconn.PgError{
+		Code:    "23503",
+		Message: `violates foreign key constraint "res_users_company_id_fkey"`,
+		Detail:  `Key (company_id)=(999) is not present in table "res_company".`,
+	}
+	result := TranslateError(pgErr)
+
+	if result.Code != ErrCodeConstraint {
+		t.Errorf("Expected code %s, got %s", ErrCodeConstraint, result.Code)
+	}
+	if result.Message != "The referenced record does not exist" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestExtractAccessDeniedDetails(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{"with model", "access denied for model res.partner", "You may need additional permissions to access this resource"},
+		{"without model", "access denied", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := extractAccessDeniedDetails(tt.input)
+			if result != tt.expected {
+				t.Errorf("extractAccessDeniedDetails(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestParseConstraintError_ShortFormat(t *testing.T) {
+	result := parseConstraintError("constraint validation failed")
+	if result.Code != ErrCodeConstraint {
+		t.Errorf("Expected code %s, got %s", ErrCodeConstraint, result.Code)
+	}
+	if result.Message != "constraint validation failed" {
+		t.Errorf("Unexpected message: %s", result.Message)
+	}
+}
+
+func TestHumanizeFieldName_EdgeCases(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"", ""},
+		{"a", "A"},
+		{"partner_id", "partner"},
+		{"user_id", "user"},
+		{"model_id", "model"},
+		{"group_id", "group"},
+		{"active", "active status"},
+		{"password", "password"},
+		{"unknown_field", "Unknown Field"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := humanizeFieldName(tt.input)
+			if result != tt.expected {
+				t.Errorf("humanizeFieldName(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
