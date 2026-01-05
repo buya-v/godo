@@ -225,3 +225,167 @@ func TestMemoryCache_DifferentValueTypes(t *testing.T) {
 		t.Error("bool value mismatch")
 	}
 }
+
+func TestMemoryCache_DeleteNonExistent(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Should not panic when deleting non-existent key
+	cache.Delete("nonexistent")
+
+	// Verify cache is still functional
+	cache.Set("key1", "value1", 0)
+	if val, ok := cache.Get("key1"); !ok || val != "value1" {
+		t.Error("cache should still work after deleting non-existent key")
+	}
+}
+
+func TestMemoryCache_InvalidateEmpty(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Invalidate on empty cache should not panic
+	cache.Invalidate("any:")
+
+	// Cache should still be functional
+	cache.Set("key1", "value1", 0)
+	if _, ok := cache.Get("key1"); !ok {
+		t.Error("cache should work after invalidate on empty")
+	}
+}
+
+func TestMemoryCache_InvalidateNoMatch(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	cache.Set("user:1", "value1", 0)
+	cache.Set("user:2", "value2", 0)
+
+	// Invalidate with pattern that doesn't match anything
+	cache.Invalidate("product:")
+
+	// Original keys should still exist
+	if _, ok := cache.Get("user:1"); !ok {
+		t.Error("user:1 should still exist")
+	}
+	if _, ok := cache.Get("user:2"); !ok {
+		t.Error("user:2 should still exist")
+	}
+}
+
+func TestMemoryCache_InvalidateExactMatch(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	cache.Set("user:1", "value1", 0)
+	cache.Set("user:12", "value12", 0)
+	cache.Set("user:123", "value123", 0)
+
+	// Invalidate with prefix "user:1" should match user:1, user:12, user:123
+	cache.Invalidate("user:1")
+
+	if _, ok := cache.Get("user:1"); ok {
+		t.Error("user:1 should be invalidated")
+	}
+	if _, ok := cache.Get("user:12"); ok {
+		t.Error("user:12 should be invalidated")
+	}
+	if _, ok := cache.Get("user:123"); ok {
+		t.Error("user:123 should be invalidated")
+	}
+}
+
+func TestMemoryCache_ClearEmpty(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Clear on empty cache should not panic
+	cache.Clear()
+
+	// Cache should still be functional
+	cache.Set("key1", "value1", 0)
+	if _, ok := cache.Get("key1"); !ok {
+		t.Error("cache should work after clear on empty")
+	}
+}
+
+func TestMemoryCache_StatsEmpty(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	stats := cache.Stats()
+
+	if stats["size"] != 0 {
+		t.Errorf("expected size 0, got %v", stats["size"])
+	}
+}
+
+func TestMemoryCache_NilValue(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Setting nil value
+	cache.Set("nil_key", nil, 0)
+
+	val, ok := cache.Get("nil_key")
+	if !ok {
+		t.Error("expected key to be found")
+	}
+	if val != nil {
+		t.Errorf("expected nil value, got %v", val)
+	}
+}
+
+func TestMemoryCache_EmptyStringKey(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Empty string as key
+	cache.Set("", "empty_key_value", 0)
+
+	val, ok := cache.Get("")
+	if !ok {
+		t.Error("expected empty key to be found")
+	}
+	if val != "empty_key_value" {
+		t.Errorf("expected 'empty_key_value', got %v", val)
+	}
+}
+
+func TestMemoryCache_VeryLongKey(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	// Very long key
+	longKey := ""
+	for i := 0; i < 1000; i++ {
+		longKey += "a"
+	}
+
+	cache.Set(longKey, "long_key_value", 0)
+
+	val, ok := cache.Get(longKey)
+	if !ok {
+		t.Error("expected long key to be found")
+	}
+	if val != "long_key_value" {
+		t.Errorf("expected 'long_key_value', got %v", val)
+	}
+}
+
+func TestMemoryCache_ZeroTTL(t *testing.T) {
+	cache := NewMemoryCache(0)
+
+	// With zero default TTL, entries should expire immediately
+	cache.Set("key1", "value1", 0)
+
+	// The entry might or might not be found depending on timing
+	// Just verify no panic
+	cache.Get("key1")
+}
+
+func TestMemoryCache_MultipleClears(t *testing.T) {
+	cache := NewMemoryCache(5 * time.Minute)
+
+	cache.Set("key1", "value1", 0)
+	cache.Clear()
+	cache.Clear()
+	cache.Clear()
+
+	// Cache should still be functional
+	cache.Set("key2", "value2", 0)
+	if val, ok := cache.Get("key2"); !ok || val != "value2" {
+		t.Error("cache should work after multiple clears")
+	}
+}
