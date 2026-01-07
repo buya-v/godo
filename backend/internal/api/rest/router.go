@@ -77,6 +77,9 @@ func (r *Router) SetupRoutes() {
 
 	// Setup view routes (for optional fields feature)
 	r.SetupViewRoutes()
+
+	// Setup saved filter routes
+	r.SetupFilterRoutes()
 }
 
 // Info returns API information

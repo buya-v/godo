@@ -9,6 +9,7 @@ import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import SavedFilters from '../components/SavedFilters';
 import ThemeToggle from '../components/ThemeToggle';
 import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -431,6 +432,15 @@ const Products: React.FC = () => {
             <SearchBar
               onSearch={handleSearch}
               placeholder="Search products by name, code, or barcode..."
+            />
+            <SavedFilters
+              modelId="product.product"
+              currentDomain={advancedDomain}
+              onApplyFilter={(domain) => {
+                setAdvancedDomain(domain);
+                setActiveFilters(domain.length > 0 ? ['Saved filter applied'] : []);
+                setPage(0);
+              }}
             />
             <Button
               variant="outlined"
