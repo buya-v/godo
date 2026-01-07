@@ -1,0 +1,496 @@
+package db_test
+
+import (
+	"context"
+	"testing"
+
+	"godo/internal/testutil"
+)
+
+// TestBeginTxAndCommit tests the BeginTx wrapper and Commit
+func TestBeginTxAndCommit(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login := uniqueLogin("begintx_commit")
+
+	// Start transaction using BeginTx
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+
+	// Insert using Transaction.Exec
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "BeginTx Test", login, login+"@test.com", true)
+	if err != nil {
+		tx.Rollback()
+		t.Fatalf("Failed to insert in transaction: %v", err)
+	}
+
+	// Commit transaction
+	err = tx.Commit()
+	if err != nil {
+		t.Fatalf("Failed to commit transaction: %v", err)
+	}
+
+	// Verify record was committed
+	var count int
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to check record: %v", err)
+	}
+
+	if count != 1 {
+		t.Errorf("Expected 1 record after commit, got %d", count)
+	}
+}
+
+// TestBeginTxAndRollback tests the BeginTx wrapper and Rollback
+func TestBeginTxAndRollback(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login := uniqueLogin("begintx_rollback")
+
+	// Start transaction using BeginTx
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+
+	// Insert using Transaction.Exec
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "BeginTx Rollback Test", login, login+"@test.com", true)
+	if err != nil {
+		tx.Rollback()
+		t.Fatalf("Failed to insert in transaction: %v", err)
+	}
+
+	// Rollback transaction
+	err = tx.Rollback()
+	if err != nil {
+		t.Fatalf("Failed to rollback transaction: %v", err)
+	}
+
+	// Verify record was not committed
+	var count int
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to check record: %v", err)
+	}
+
+	if count != 0 {
+		t.Error("Record should not exist after rollback")
+	}
+}
+
+// TestTransactionQuery tests Transaction.Query
+func TestTransactionQuery(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Start transaction
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Use Query to get rows
+	rows, err := tx.Query("SELECT id, name FROM res_users WHERE active = $1 LIMIT 5", true)
+	if err != nil {
+		t.Fatalf("Failed to query in transaction: %v", err)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			t.Errorf("Failed to scan row: %v", err)
+		}
+		count++
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Errorf("Rows error: %v", err)
+	}
+
+	// Just verify query executed successfully
+	t.Logf("Found %d active users", count)
+}
+
+// TestTransactionQueryRow tests Transaction.QueryRow
+func TestTransactionQueryRow(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Start transaction
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Use QueryRow to get a single value
+	var count int
+	row := tx.QueryRow("SELECT COUNT(*) FROM res_users")
+	err = row.Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to scan row: %v", err)
+	}
+
+	t.Logf("Total users count: %d", count)
+}
+
+// TestSavepointCommit tests savepoint creation and release
+func TestSavepointCommit(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login1 := uniqueLogin("savepoint_commit1")
+	login2 := uniqueLogin("savepoint_commit2")
+
+	// Start transaction
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Insert first record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Savepoint User 1", login1, login1+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert first record: %v", err)
+	}
+
+	// Create savepoint
+	sp, err := tx.Savepoint()
+	if err != nil {
+		t.Fatalf("Failed to create savepoint: %v", err)
+	}
+
+	// Insert second record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Savepoint User 2", login2, login2+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert second record: %v", err)
+	}
+
+	// Release savepoint (keep both records)
+	err = sp.Release()
+	if err != nil {
+		t.Fatalf("Failed to release savepoint: %v", err)
+	}
+
+	// Commit transaction
+	err = tx.Commit()
+	if err != nil {
+		t.Fatalf("Failed to commit: %v", err)
+	}
+
+	// Verify both records exist
+	var count int
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login IN ($1, $2)", login1, login2).Scan(&count)
+	if err != nil {
+		t.Fatalf("Failed to check records: %v", err)
+	}
+
+	if count != 2 {
+		t.Errorf("Expected 2 records after savepoint release and commit, got %d", count)
+	}
+}
+
+// TestSavepointRollback tests savepoint rollback
+func TestSavepointRollback(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login1 := uniqueLogin("savepoint_rollback1")
+	login2 := uniqueLogin("savepoint_rollback2")
+
+	// Start transaction
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Insert first record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Savepoint Rollback User 1", login1, login1+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert first record: %v", err)
+	}
+
+	// Create savepoint
+	sp, err := tx.Savepoint()
+	if err != nil {
+		t.Fatalf("Failed to create savepoint: %v", err)
+	}
+
+	// Insert second record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Savepoint Rollback User 2", login2, login2+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert second record: %v", err)
+	}
+
+	// Rollback to savepoint (undo second insert)
+	err = sp.Rollback()
+	if err != nil {
+		t.Fatalf("Failed to rollback savepoint: %v", err)
+	}
+
+	// Commit transaction (should only have first record)
+	err = tx.Commit()
+	if err != nil {
+		t.Fatalf("Failed to commit: %v", err)
+	}
+
+	// Verify only first record exists
+	var count1, count2 int
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login1).Scan(&count1)
+	if err != nil {
+		t.Fatalf("Failed to check first record: %v", err)
+	}
+
+	err = pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login2).Scan(&count2)
+	if err != nil {
+		t.Fatalf("Failed to check second record: %v", err)
+	}
+
+	if count1 != 1 {
+		t.Errorf("Expected first record to exist after savepoint rollback, got count %d", count1)
+	}
+
+	if count2 != 0 {
+		t.Errorf("Expected second record to be rolled back, got count %d", count2)
+	}
+}
+
+// TestPoolStats tests pool statistics
+func TestPoolStats(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	stats := pool.Stats()
+	if stats == nil {
+		t.Fatal("Expected non-nil stats")
+	}
+
+	// Stats should show some reasonable values
+	t.Logf("Pool stats - Total: %d, Idle: %d, InUse: %d",
+		stats.TotalConns(), stats.IdleConns(), stats.AcquiredConns())
+
+	if stats.MaxConns() <= 0 {
+		t.Errorf("Expected positive max conns, got %d", stats.MaxConns())
+	}
+}
+
+// TestGetRead tests GetRead method (falls back to main pool when no replica)
+func TestGetRead(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// GetRead should work even without read replica configured
+	conn, err := pool.GetRead(ctx)
+	if err != nil {
+		t.Fatalf("Failed to get read connection: %v", err)
+	}
+	defer conn.Release()
+
+	// Verify connection works
+	var count int
+	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM res_users").Scan(&count)
+	if err != nil {
+		t.Errorf("Failed to query with read connection: %v", err)
+	}
+}
+
+// TestGet tests Get method
+func TestGet(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	conn, err := pool.Get(ctx)
+	if err != nil {
+		t.Fatalf("Failed to get connection: %v", err)
+	}
+	defer conn.Release()
+
+	// Verify connection works
+	var count int
+	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM res_users").Scan(&count)
+	if err != nil {
+		t.Errorf("Failed to query with connection: %v", err)
+	}
+}
+
+// TestPoolExec tests Pool.Exec method directly
+func TestPoolExec(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login := uniqueLogin("pool_exec")
+
+	// Use Pool.Exec directly
+	tag, err := pool.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Pool Exec Test", login, login+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to exec: %v", err)
+	}
+
+	if tag.RowsAffected() != 1 {
+		t.Errorf("Expected 1 row affected, got %d", tag.RowsAffected())
+	}
+
+	// Cleanup
+	_, _ = pool.Exec(ctx, "DELETE FROM res_users WHERE login = $1", login)
+}
+
+// TestPoolQuery tests Pool.Query method directly
+func TestPoolQuery(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	rows, err := pool.Query(ctx, "SELECT id, name FROM res_users LIMIT 3")
+	if err != nil {
+		t.Fatalf("Failed to query: %v", err)
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			t.Errorf("Failed to scan: %v", err)
+		}
+		count++
+	}
+
+	if err := rows.Err(); err != nil {
+		t.Errorf("Rows error: %v", err)
+	}
+
+	t.Logf("Query returned %d rows", count)
+}
+
+// TestNestedSavepoints tests multiple savepoints
+func TestNestedSavepoints(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	login1 := uniqueLogin("nested_sp1")
+	login2 := uniqueLogin("nested_sp2")
+	login3 := uniqueLogin("nested_sp3")
+
+	// Start transaction
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	// Insert first record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Nested SP User 1", login1, login1+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert first record: %v", err)
+	}
+
+	// First savepoint
+	sp1, err := tx.Savepoint()
+	if err != nil {
+		t.Fatalf("Failed to create first savepoint: %v", err)
+	}
+
+	// Insert second record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Nested SP User 2", login2, login2+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert second record: %v", err)
+	}
+
+	// Second savepoint
+	sp2, err := tx.Savepoint()
+	if err != nil {
+		t.Fatalf("Failed to create second savepoint: %v", err)
+	}
+
+	// Insert third record
+	_, err = tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Nested SP User 3", login3, login3+"@test.com", true)
+	if err != nil {
+		t.Fatalf("Failed to insert third record: %v", err)
+	}
+
+	// Rollback to second savepoint (undo third insert)
+	err = sp2.Rollback()
+	if err != nil {
+		t.Fatalf("Failed to rollback to second savepoint: %v", err)
+	}
+
+	// Release first savepoint (keep first and second records)
+	err = sp1.Release()
+	if err != nil {
+		t.Fatalf("Failed to release first savepoint: %v", err)
+	}
+
+	// Commit
+	err = tx.Commit()
+	if err != nil {
+		t.Fatalf("Failed to commit: %v", err)
+	}
+
+	// Verify first and second records exist, third doesn't
+	var count1, count2, count3 int
+	pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login1).Scan(&count1)
+	pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login2).Scan(&count2)
+	pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login3).Scan(&count3)
+
+	if count1 != 1 {
+		t.Errorf("Expected first record to exist, got count %d", count1)
+	}
+	if count2 != 1 {
+		t.Errorf("Expected second record to exist, got count %d", count2)
+	}
+	if count3 != 0 {
+		t.Errorf("Expected third record to not exist, got count %d", count3)
+	}
+}
