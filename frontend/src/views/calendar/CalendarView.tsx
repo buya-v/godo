@@ -53,6 +53,8 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventMenuAnchor, setEventMenuAnchor] = useState<{ el: HTMLElement; event: CalendarEvent } | null>(null);
+  const [draggedEvent, setDraggedEvent] = useState<CalendarEvent | null>(null);
+  const [dropTargetDate, setDropTargetDate] = useState<Date | null>(null);
 
   // Default date field - can be configured via context
   const dateField = context.date_field || 'date';
@@ -132,6 +134,63 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
     setCurrentDate(new Date());
   };
 
+  // Drag and drop handlers
+  const handleEventDragStart = (event: CalendarEvent, e: React.DragEvent) => {
+    setDraggedEvent(event);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(event.id));
+  };
+
+  const handleDayDragOver = (date: Date, e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTargetDate(date);
+  };
+
+  const handleDayDragLeave = () => {
+    setDropTargetDate(null);
+  };
+
+  const handleDayDrop = async (targetDate: Date, e: React.DragEvent) => {
+    e.preventDefault();
+    setDropTargetDate(null);
+
+    if (!draggedEvent) return;
+
+    // Get the current event date
+    const eventDate = draggedEvent[dateField] || draggedEvent[startDateField];
+    if (!eventDate) return;
+
+    try {
+      const parsedDate = typeof eventDate === 'string' ? parseISO(eventDate) : new Date(eventDate);
+
+      // Don't update if dropping on the same day
+      if (isSameDay(parsedDate, targetDate)) {
+        setDraggedEvent(null);
+        return;
+      }
+
+      // Update the event date via API
+      const updateData: Record<string, any> = {
+        [dateField]: dateFnsFormat(targetDate, 'yyyy-MM-dd'),
+      };
+
+      // If there's a start/end date, update those too
+      if (draggedEvent[startDateField]) {
+        updateData[startDateField] = dateFnsFormat(targetDate, 'yyyy-MM-dd');
+      }
+
+      await apiClient.update(model, draggedEvent.id, updateData);
+
+      // Reload events to reflect the change
+      loadEvents();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to move event');
+    } finally {
+      setDraggedEvent(null);
+    }
+  };
+
   // Get events for a specific date
   const getEventsForDate = (date: Date): CalendarEvent[] => {
     return events.filter(event => {
@@ -170,24 +229,38 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
             const isCurrentMonth = isSameMonth(day, currentDate);
             const isCurrentDay = isToday(day);
 
+            const isDropTarget = dropTargetDate && isSameDay(day, dropTargetDate);
+
             return (
               <Paper
                 key={day.toISOString()}
                 sx={{
                   p: 1,
                   minHeight: 100,
-                  bgcolor: isCurrentMonth ? 'background.paper' : 'grey.50',
-                  border: isCurrentDay ? 2 : 1,
-                  borderColor: isCurrentDay ? 'primary.main' : 'divider',
+                  bgcolor: isDropTarget
+                    ? 'primary.light'
+                    : isCurrentMonth
+                    ? 'background.paper'
+                    : 'grey.50',
+                  border: isCurrentDay ? 2 : isDropTarget ? 2 : 1,
+                  borderColor: isCurrentDay
+                    ? 'primary.main'
+                    : isDropTarget
+                    ? 'primary.dark'
+                    : 'divider',
                   cursor: 'pointer',
+                  transition: 'all 0.2s ease',
                   '&:hover': {
-                  bgcolor: 'action.hover',
+                    bgcolor: 'action.hover',
                   },
                 }}
                 onClick={() => {
                   setSelectedDate(day);
                   setEventDialogOpen(true);
                 }}
+                onDragOver={(e) => handleDayDragOver(day, e)}
+                onDragLeave={handleDayDragLeave}
+                onDrop={(e) => handleDayDrop(day, e)}
               >
                 <Typography
                   variant="body2"
@@ -205,6 +278,8 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                       key={event.id}
                       label={event[titleField] || `#${event.id}`}
                       size="small"
+                      draggable
+                      onDragStart={(e) => handleEventDragStart(event, e as unknown as React.DragEvent)}
                       onClick={(e) => {
                         e.stopPropagation();
                         setEventMenuAnchor({ el: e.currentTarget as HTMLElement, event });
@@ -212,7 +287,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                       sx={{
                         fontSize: '0.7rem',
                         height: 20,
-                        cursor: 'pointer',
+                        cursor: 'grab',
+                        opacity: draggedEvent?.id === event.id ? 0.5 : 1,
+                        '&:active': {
+                          cursor: 'grabbing',
+                        },
                       }}
                     />
                   ))}
@@ -241,9 +320,23 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
           {days.map(day => {
             const dayEvents = getEventsForDate(day);
             const isCurrentDay = isToday(day);
+            const isDropTarget = dropTargetDate && isSameDay(day, dropTargetDate);
 
             return (
-              <Box key={day.toISOString()} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, p: 1 }}>
+              <Box
+                key={day.toISOString()}
+                sx={{
+                  border: 1,
+                  borderColor: isDropTarget ? 'primary.dark' : 'divider',
+                  borderRadius: 1,
+                  p: 1,
+                  bgcolor: isDropTarget ? 'primary.light' : 'background.paper',
+                  transition: 'all 0.2s ease',
+                }}
+                onDragOver={(e) => handleDayDragOver(day, e)}
+                onDragLeave={handleDayDragLeave}
+                onDrop={(e) => handleDayDrop(day, e)}
+              >
                 <Typography
                   variant="subtitle2"
                   sx={{
@@ -258,10 +351,14 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                   {dayEvents.map(event => (
                     <Card
                       key={event.id}
+                      draggable
+                      onDragStart={(e) => handleEventDragStart(event, e as unknown as React.DragEvent)}
                       sx={{
                         p: 0.5,
-                        cursor: 'pointer',
+                        cursor: 'grab',
+                        opacity: draggedEvent?.id === event.id ? 0.5 : 1,
                         '&:hover': { bgcolor: 'action.hover' },
+                        '&:active': { cursor: 'grabbing' },
                       }}
                       onClick={(e) => {
                         setEventMenuAnchor({ el: e.currentTarget as HTMLElement, event });

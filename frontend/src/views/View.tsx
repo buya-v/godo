@@ -6,8 +6,9 @@ import KanbanView from './kanban/KanbanView'
 import CalendarView from './calendar/CalendarView'
 import GraphView from './graph/GraphView'
 import PivotView from './pivot/PivotView'
+import GanttView from './gantt/GanttView'
 
-export type ViewType = 'form' | 'list' | 'kanban' | 'calendar' | 'graph' | 'pivot'
+export type ViewType = 'form' | 'list' | 'kanban' | 'calendar' | 'graph' | 'pivot' | 'gantt'
 
 export interface ViewProps {
   model: string
@@ -52,6 +53,8 @@ const View: React.FC<ViewProps> = ({ model, type, viewId, domain, context }) => 
       return <GraphView {...commonProps} />
     case 'pivot':
       return <PivotView {...commonProps} />
+    case 'gantt':
+      return <GanttView {...commonProps} />
     default:
       return <div>Unknown view type: {type}</div>
   }

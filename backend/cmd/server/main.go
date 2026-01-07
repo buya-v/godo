@@ -357,5 +357,17 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		c.JSON(200, manifest)
 	})
 
+	// API endpoint to get asset statistics
+	api.GET("/assets/stats", func(c *gin.Context) {
+		stats := staticHandler.GetAssetStats()
+		c.JSON(200, stats)
+	})
+
+	// API endpoint to clear asset cache (useful after module updates)
+	api.POST("/assets/clear-cache", func(c *gin.Context) {
+		staticHandler.ClearCache()
+		c.JSON(200, gin.H{"success": true, "message": "Asset cache cleared"})
+	})
+
 	return router
 }

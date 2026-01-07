@@ -18,7 +18,7 @@ import {
   Grid,
   Chip,
 } from '@mui/material'
-import { Refresh } from '@mui/icons-material'
+import { Refresh, Download, TableChart } from '@mui/icons-material'
 import { modelService } from '@/services/model/modelService'
 import { locale } from '@/i18n/locale'
 
@@ -137,6 +137,93 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     }
   }, [rowFields, colFields, measures, model, domain])
 
+  // Export to CSV
+  const exportToCsv = () => {
+    if (data.length === 0) return
+
+    const headers = [...rowFields, ...colFields, ...measures]
+    const csvContent = [
+      headers.join(','),
+      ...data.map(row =>
+        headers.map(h => {
+          const value = row[h]
+          // Escape values containing commas or quotes
+          if (typeof value === 'string' && (value.includes(',') || value.includes('"'))) {
+            return `"${value.replace(/"/g, '""')}"`
+          }
+          return value ?? ''
+        }).join(',')
+      )
+    ].join('\n')
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${model}_pivot_${new Date().toISOString().split('T')[0]}.csv`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+
+  // Export to Excel (XLSX format)
+  const exportToExcel = () => {
+    if (data.length === 0) return
+
+    const headers = [...rowFields, ...colFields, ...measures]
+
+    // Create XML-based Excel file (Excel 2003 XML format - widely compatible)
+    const xmlHeader = '<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>'
+    const workbook = `
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Header">
+   <Font ss:Bold="1"/>
+   <Interior ss:Color="#CCCCCC" ss:Pattern="Solid"/>
+  </Style>
+  <Style ss:ID="Number">
+   <NumberFormat ss:Format="#,##0.00"/>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="Pivot Data">
+  <Table>
+   <Row>
+    ${headers.map(h => `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`).join('')}
+   </Row>
+   ${data.map(row => `
+   <Row>
+    ${headers.map(h => {
+      const value = row[h]
+      if (typeof value === 'number') {
+        return `<Cell ss:StyleID="Number"><Data ss:Type="Number">${value}</Data></Cell>`
+      }
+      return `<Cell><Data ss:Type="String">${escapeXml(String(value ?? ''))}</Data></Cell>`
+    }).join('')}
+   </Row>
+   `).join('')}
+  </Table>
+ </Worksheet>
+</Workbook>`
+
+    const blob = new Blob([xmlHeader + workbook], {
+      type: 'application/vnd.ms-excel;charset=utf-8;'
+    })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${model}_pivot_${new Date().toISOString().split('T')[0]}.xls`
+    link.click()
+    URL.revokeObjectURL(link.href)
+  }
+
+  // Helper to escape XML special characters
+  const escapeXml = (str: string): string => {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;')
+  }
+
   if (loading && data.length === 0) {
     return (
       <Paper sx={{ p: 3 }}>
@@ -151,14 +238,34 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     <Paper sx={{ p: 3 }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Typography variant="h6">Pivot View: {model}</Typography>
-        <Button
-          startIcon={<Refresh />}
-          onClick={loadPivotData}
-          variant="outlined"
-          size="small"
-        >
-          Refresh
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button
+            startIcon={<Refresh />}
+            onClick={loadPivotData}
+            variant="outlined"
+            size="small"
+          >
+            Refresh
+          </Button>
+          <Button
+            startIcon={<TableChart />}
+            onClick={exportToCsv}
+            variant="outlined"
+            size="small"
+            disabled={data.length === 0}
+          >
+            Export CSV
+          </Button>
+          <Button
+            startIcon={<Download />}
+            onClick={exportToExcel}
+            variant="contained"
+            size="small"
+            disabled={data.length === 0}
+          >
+            Export Excel
+          </Button>
+        </Box>
       </Box>
 
       <Grid container spacing={2} mb={3}>

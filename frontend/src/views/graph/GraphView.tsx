@@ -21,6 +21,13 @@ import {
   PieChart,
   Pie,
   Cell,
+  AreaChart,
+  Area,
+  RadarChart,
+  Radar,
+  PolarGrid,
+  PolarAngleAxis,
+  PolarRadiusAxis,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -37,7 +44,7 @@ interface GraphViewProps {
   context?: { [key: string]: any };
 }
 
-type ChartType = 'line' | 'bar' | 'pie';
+type ChartType = 'line' | 'bar' | 'pie' | 'donut' | 'area' | 'radar';
 
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#ffc658'];
 
@@ -174,6 +181,7 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
                   outerRadius={120}
                   fill="#8884d8"
                   dataKey={yField}
+                  nameKey={xField}
                 >
                   {data.map((_, index) => (
                     <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
@@ -182,6 +190,78 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
                 <Tooltip />
                 <Legend />
               </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+
+      case 'donut':
+        return (
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={data}
+                  cx="50%"
+                  cy="50%"
+                  labelLine={false}
+                  label={(props: any) => `${props[xField]}: ${props[yField]}`}
+                  innerRadius={60}
+                  outerRadius={120}
+                  fill="#8884d8"
+                  dataKey={yField}
+                  nameKey={xField}
+                >
+                  {data.map((_, index) => (
+                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                  ))}
+                </Pie>
+                <Tooltip />
+                <Legend />
+              </PieChart>
+            </ResponsiveContainer>
+          </div>
+        );
+
+      case 'area':
+        return (
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={data}>
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis dataKey={xField} />
+                <YAxis />
+                <Tooltip />
+                <Legend />
+                <Area
+                  type="monotone"
+                  dataKey={yField}
+                  stroke="#8884d8"
+                  fill="#8884d8"
+                  fillOpacity={0.3}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        );
+
+      case 'radar':
+        return (
+          <div style={chartWrapperStyle}>
+            <ResponsiveContainer width="100%" height="100%">
+              <RadarChart cx="50%" cy="50%" outerRadius="80%" data={data}>
+                <PolarGrid />
+                <PolarAngleAxis dataKey={xField} />
+                <PolarRadiusAxis />
+                <Radar
+                  name={yField}
+                  dataKey={yField}
+                  stroke="#8884d8"
+                  fill="#8884d8"
+                  fillOpacity={0.6}
+                />
+                <Legend />
+                <Tooltip />
+              </RadarChart>
             </ResponsiveContainer>
           </div>
         );
@@ -229,7 +309,10 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
               >
                 <MenuItem value="line">Line Chart</MenuItem>
                 <MenuItem value="bar">Bar Chart</MenuItem>
+                <MenuItem value="area">Area Chart</MenuItem>
                 <MenuItem value="pie">Pie Chart</MenuItem>
+                <MenuItem value="donut">Donut Chart</MenuItem>
+                <MenuItem value="radar">Radar Chart</MenuItem>
               </Select>
             </FormControl>
           </Grid>
