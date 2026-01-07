@@ -1,9 +1,30 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Box, Button, CircularProgress, Paper, Typography, Alert } from '@mui/material';
-import { Add as AddIcon } from '@mui/icons-material';
+import {
+  Box,
+  Button,
+  CircularProgress,
+  Paper,
+  Typography,
+  Alert,
+  ToggleButtonGroup,
+  ToggleButton,
+  Tooltip,
+} from '@mui/material';
+import {
+  Add as AddIcon,
+  ViewList,
+  BarChart,
+  ViewKanban,
+  TableChart,
+} from '@mui/icons-material';
 import apiClient from '../services/api';
 import ListView from '../components/ListView';
+import GraphView from '../views/graph/GraphView';
+import KanbanView from '../views/kanban/KanbanView';
+import PivotView from '../views/pivot/PivotView';
+
+type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 
 interface ModelViewProps {
   modelPath: string;
@@ -23,6 +44,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const [rowsPerPage, setRowsPerPage] = useState(25);
   const [totalCount, setTotalCount] = useState(0);
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
+  const [viewType, setViewType] = useState<ViewType>('list');
 
   useEffect(() => {
     if (model) {
@@ -110,12 +132,54 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     );
   }
 
+  // Determine a good grouping field for kanban based on available columns
+  const getKanbanGroupField = () => {
+    // Try common grouping fields
+    const possibleFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active'];
+    for (const field of possibleFields) {
+      if (columns.some(c => c.id === field)) {
+        return field;
+      }
+    }
+    // Fall back to first boolean or selection field if available
+    return columns.find(c => c.id.startsWith('is_') || c.id.endsWith('_type'))?.id || 'active';
+  };
+
   return (
     <Box sx={{ p: 3 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-        <Typography variant="h5" component="h1">
-          {model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
-        </Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Typography variant="h5" component="h1">
+            {model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
+          </Typography>
+          <ToggleButtonGroup
+            value={viewType}
+            exclusive
+            onChange={(_, newView) => newView && setViewType(newView)}
+            size="small"
+          >
+            <ToggleButton value="list">
+              <Tooltip title="List View">
+                <ViewList />
+              </Tooltip>
+            </ToggleButton>
+            <ToggleButton value="kanban">
+              <Tooltip title="Kanban View">
+                <ViewKanban />
+              </Tooltip>
+            </ToggleButton>
+            <ToggleButton value="graph">
+              <Tooltip title="Graph View">
+                <BarChart />
+              </Tooltip>
+            </ToggleButton>
+            <ToggleButton value="pivot">
+              <Tooltip title="Pivot Table">
+                <TableChart />
+              </Tooltip>
+            </ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
         <Button
           variant="contained"
           startIcon={<AddIcon />}
@@ -131,24 +195,56 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
         </Alert>
       )}
 
-      <ListView
-        title=""
-        columns={columns}
-        data={data}
-        loading={loading}
-        page={page}
-        rowsPerPage={rowsPerPage}
-        totalCount={totalCount}
-        onPageChange={(newPage) => setPage(newPage)}
-        onRowsPerPageChange={(newRowsPerPage) => {
-          setRowsPerPage(newRowsPerPage);
-          setPage(0);
-        }}
-        onEdit={handleEdit}
-        onDelete={handleDelete}
-        onView={handleView}
-        model={model}
-      />
+      {/* Render view based on viewType */}
+      {viewType === 'list' && (
+        <ListView
+          title=""
+          columns={columns}
+          data={data}
+          loading={loading}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          totalCount={totalCount}
+          onPageChange={(newPage) => setPage(newPage)}
+          onRowsPerPageChange={(newRowsPerPage) => {
+            setRowsPerPage(newRowsPerPage);
+            setPage(0);
+          }}
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+          onView={handleView}
+          model={model}
+        />
+      )}
+
+      {viewType === 'kanban' && (
+        <KanbanView
+          model={model}
+          domain={[]}
+          context={{
+            group_by_field: getKanbanGroupField(),
+            title_field: 'name',
+          }}
+        />
+      )}
+
+      {viewType === 'graph' && (
+        <GraphView
+          model={model}
+          domain={[]}
+          context={{
+            chart_type: 'bar',
+          }}
+        />
+      )}
+
+      {viewType === 'pivot' && (
+        <PivotView
+          model={model}
+          domain={[]}
+          context={{}}
+        />
+      )}
     </Box>
   );
 };
