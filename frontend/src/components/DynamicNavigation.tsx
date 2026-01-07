@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { useDispatch, useSelector } from 'react-redux';
 import {
   Drawer,
   List,
@@ -16,6 +17,9 @@ import {
   useTheme,
   Collapse,
   CircularProgress,
+  Avatar,
+  Menu,
+  MenuItem as MuiMenuItem,
 } from '@mui/material';
 import {
   People as PeopleIcon,
@@ -29,7 +33,10 @@ import {
   Folder as FolderIcon,
   ExpandLess,
   ExpandMore,
+  Logout as LogoutIcon,
 } from '@mui/icons-material';
+import { AppDispatch, RootState } from '../store/store';
+import { logout } from '../store/slices/authSlice';
 import apiClient, { MenuItem } from '../services/api';
 import ThemeToggle from './ThemeToggle';
 
@@ -65,15 +72,18 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
   onClose,
   variant = 'permanent',
 }) => {
+  const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  const { user } = useSelector((state: RootState) => state.auth);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<{ [key: number]: boolean }>({});
   const [menus, setMenus] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [userMenuAnchor, setUserMenuAnchor] = useState<null | HTMLElement>(null);
 
   // Load menus from API
   useEffect(() => {
@@ -231,8 +241,29 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
   // Use controlled open if provided, otherwise use mobile state
   const open = controlledOpen !== undefined ? controlledOpen : isMobile ? mobileOpen : true;
 
+  const handleUserMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
+    setUserMenuAnchor(event.currentTarget);
+  };
+
+  const handleUserMenuClose = () => {
+    setUserMenuAnchor(null);
+  };
+
+  const handleMyProfile = () => {
+    handleUserMenuClose();
+    if (user?.id) {
+      navigate(`/users/${user.id}/edit`);
+    }
+  };
+
+  const handleLogout = async () => {
+    handleUserMenuClose();
+    await dispatch(logout());
+    navigate('/login');
+  };
+
   const drawerContent = (
-    <Box>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <Toolbar
         sx={{
           display: 'flex',
@@ -249,25 +280,90 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         )}
       </Toolbar>
       <Divider />
-      {loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
-          <CircularProgress size={24} />
-        </Box>
-      ) : error ? (
-        <Box sx={{ p: 2 }}>
-          <Typography variant="caption" color="error">
-            {error}
+      <Box sx={{ flexGrow: 1, overflow: 'auto' }}>
+        {loading ? (
+          <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
+            <CircularProgress size={24} />
+          </Box>
+        ) : error ? (
+          <Box sx={{ p: 2 }}>
+            <Typography variant="caption" color="error">
+              {error}
+            </Typography>
+          </Box>
+        ) : menus.length === 0 ? (
+          <Box sx={{ p: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              No menus available
+            </Typography>
+          </Box>
+        ) : (
+          <List>{renderMenuItems(menus)}</List>
+        )}
+      </Box>
+      {/* User menu section - always at bottom */}
+      <Divider />
+      <Box sx={{ p: 1 }}>
+        <ListItemButton
+          onClick={handleUserMenuOpen}
+          sx={{
+            borderRadius: 1,
+            '&:hover': {
+              backgroundColor: theme.palette.action.hover,
+            },
+          }}
+        >
+          <ListItemIcon>
+            <Avatar sx={{ width: 32, height: 32, bgcolor: theme.palette.primary.main }}>
+              {user?.name?.[0]?.toUpperCase() || 'U'}
+            </Avatar>
+          </ListItemIcon>
+          <ListItemText
+            primary={user?.name || 'User'}
+            secondary={user?.email || user?.login}
+            primaryTypographyProps={{ noWrap: true }}
+            secondaryTypographyProps={{ noWrap: true, variant: 'caption' }}
+          />
+        </ListItemButton>
+      </Box>
+      <Menu
+        anchorEl={userMenuAnchor}
+        open={Boolean(userMenuAnchor)}
+        onClose={handleUserMenuClose}
+        anchorOrigin={{
+          vertical: 'top',
+          horizontal: 'center',
+        }}
+        transformOrigin={{
+          vertical: 'bottom',
+          horizontal: 'center',
+        }}
+      >
+        <MuiMenuItem disabled>
+          <ListItemIcon>
+            <PersonIcon fontSize="small" />
+          </ListItemIcon>
+          <Typography variant="body2">{user?.name || 'User'}</Typography>
+        </MuiMenuItem>
+        <MuiMenuItem disabled>
+          <Typography variant="caption" color="text.secondary" sx={{ pl: 4.5 }}>
+            {user?.email || user?.login}
           </Typography>
-        </Box>
-      ) : menus.length === 0 ? (
-        <Box sx={{ p: 2 }}>
-          <Typography variant="body2" color="text.secondary">
-            No menus available
-          </Typography>
-        </Box>
-      ) : (
-        <List>{renderMenuItems(menus)}</List>
-      )}
+        </MuiMenuItem>
+        <Divider />
+        <MuiMenuItem onClick={handleMyProfile}>
+          <ListItemIcon>
+            <SettingsIcon fontSize="small" />
+          </ListItemIcon>
+          My Profile
+        </MuiMenuItem>
+        <MuiMenuItem onClick={handleLogout}>
+          <ListItemIcon>
+            <LogoutIcon fontSize="small" />
+          </ListItemIcon>
+          Logout
+        </MuiMenuItem>
+      </Menu>
     </Box>
   );
 

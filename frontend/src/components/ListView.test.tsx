@@ -64,14 +64,15 @@ describe('ListView', () => {
     expect(screen.getByText('Test List')).toBeInTheDocument();
   });
 
-  it('should handle create action', () => {
+  it('should handle edit action', () => {
     render(<ListView {...defaultProps} />);
 
-    const createButton = screen.getByRole('button', { name: /create|add|new/i });
-    if (createButton) {
-      fireEvent.click(createButton);
-      expect(mockOnCreate).toHaveBeenCalled();
-    }
+    // Find the first Edit button
+    const editButtons = screen.getAllByRole('button', { name: /edit/i });
+    expect(editButtons.length).toBeGreaterThan(0);
+
+    fireEvent.click(editButtons[0]);
+    expect(mockOnEdit).toHaveBeenCalled();
   });
 });
 

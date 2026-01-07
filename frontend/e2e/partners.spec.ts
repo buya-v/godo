@@ -58,7 +58,7 @@ test.describe('Partners Management', () => {
     await expect(table).toBeVisible({ timeout: 5000 });
 
     // Find search input - try multiple selectors
-    let searchInput = page.getByPlaceholderText(/search/i).first();
+    let searchInput = page.getByPlaceholder(/search/i).first();
     if (!await searchInput.isVisible({ timeout: 2000 }).catch(() => false)) {
       searchInput = page.locator('input[type="text"]').first();
     }
