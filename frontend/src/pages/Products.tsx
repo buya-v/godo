@@ -14,6 +14,9 @@ import ThemeToggle from '../components/ThemeToggle';
 import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 import { locale } from '../i18n/locale';
+import GraphView from '../views/graph/GraphView';
+import KanbanView from '../views/kanban/KanbanView';
+import PivotView from '../views/pivot/PivotView';
 import {
   Container,
   Typography,
@@ -28,8 +31,23 @@ import {
   ListItemIcon,
   Divider,
   Chip,
+  ToggleButtonGroup,
+  ToggleButton,
+  Tooltip,
 } from '@mui/material';
-import { Logout, Person, Add, FilterList, Close } from '@mui/icons-material';
+import {
+  Logout,
+  Person,
+  Add,
+  FilterList,
+  Close,
+  ViewList,
+  BarChart,
+  ViewKanban,
+  TableChart,
+} from '@mui/icons-material';
+
+type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 
 interface Product {
   id: number;
@@ -72,6 +90,7 @@ const Products: React.FC = () => {
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [viewFields, setViewFields] = useState<ViewField[]>([]);
   const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
+  const [viewType, setViewType] = useState<ViewType>('list');
 
   useEffect(() => {
     setError(null);
@@ -416,9 +435,38 @@ const Products: React.FC = () => {
 
         <Paper sx={{ p: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-            <Typography variant="h5" component="h1">
-              Products
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Typography variant="h5" component="h1">
+                Products
+              </Typography>
+              <ToggleButtonGroup
+                value={viewType}
+                exclusive
+                onChange={(_, newView) => newView && setViewType(newView)}
+                size="small"
+              >
+                <ToggleButton value="list">
+                  <Tooltip title="List View">
+                    <ViewList />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="kanban">
+                  <Tooltip title="Kanban View">
+                    <ViewKanban />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="graph">
+                  <Tooltip title="Graph View">
+                    <BarChart />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="pivot">
+                  <Tooltip title="Pivot Table">
+                    <TableChart />
+                  </Tooltip>
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
             <Button
               variant="contained"
               startIcon={<Add />}
@@ -468,30 +516,66 @@ const Products: React.FC = () => {
           </Box>
 
 
-          <ListView
-            title="Products"
-            columns={columns}
-            data={products}
-            loading={loading}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            page={page}
-            rowsPerPage={rowsPerPage}
-            totalCount={totalCount}
-            onPageChange={setPage}
-            onRowsPerPageChange={setRowsPerPage}
-            onBulkDelete={handleBulkDelete}
-            onBulkUpdate={handleBulkUpdate}
-            model="product.product"
-            fields={[
-              { name: 'name', label: 'Product Name', type: 'text' },
-              { name: 'list_price', label: 'Sales Price', type: 'float' },
-              { name: 'standard_price', label: 'Cost', type: 'float' },
-              { name: 'active', label: 'Active', type: 'boolean' },
-            ]}
-            viewFields={viewFields}
-            onColumnsChange={handleColumnsChange}
-          />
+          {/* Render view based on viewType */}
+          {viewType === 'list' && (
+            <ListView
+              title="Products"
+              columns={columns}
+              data={products}
+              loading={loading}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+              page={page}
+              rowsPerPage={rowsPerPage}
+              totalCount={totalCount}
+              onPageChange={setPage}
+              onRowsPerPageChange={setRowsPerPage}
+              onBulkDelete={handleBulkDelete}
+              onBulkUpdate={handleBulkUpdate}
+              model="product.product"
+              fields={[
+                { name: 'name', label: 'Product Name', type: 'text' },
+                { name: 'list_price', label: 'Sales Price', type: 'float' },
+                { name: 'standard_price', label: 'Cost', type: 'float' },
+                { name: 'active', label: 'Active', type: 'boolean' },
+              ]}
+              viewFields={viewFields}
+              onColumnsChange={handleColumnsChange}
+            />
+          )}
+
+          {viewType === 'kanban' && (
+            <KanbanView
+              model="product.product"
+              domain={advancedDomain}
+              context={{
+                group_by_field: 'type',
+                title_field: 'name',
+                fields: ['list_price', 'default_code', 'active'],
+              }}
+            />
+          )}
+
+          {viewType === 'graph' && (
+            <GraphView
+              model="product.product"
+              domain={advancedDomain}
+              context={{
+                chart_type: 'bar',
+                x_field: 'type',
+                y_field: 'list_price',
+                measure: 'sum',
+              }}
+            />
+          )}
+
+          {viewType === 'pivot' && (
+            <PivotView
+              model="product.product"
+              domain={advancedDomain}
+              context={{}}
+            />
+          )}
         </Paper>
       </Container>
 

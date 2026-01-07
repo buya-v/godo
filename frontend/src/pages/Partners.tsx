@@ -13,6 +13,9 @@ import SavedFilters from '../components/SavedFilters';
 import ThemeToggle from '../components/ThemeToggle';
 import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+import GraphView from '../views/graph/GraphView';
+import KanbanView from '../views/kanban/KanbanView';
+import PivotView from '../views/pivot/PivotView';
 import {
   Container,
   Typography,
@@ -27,8 +30,23 @@ import {
   ListItemIcon,
   Divider,
   Chip,
+  ToggleButtonGroup,
+  ToggleButton,
+  Tooltip,
 } from '@mui/material';
-import { Logout, Person, Add, FilterList, Close } from '@mui/icons-material';
+import {
+  Logout,
+  Person,
+  Add,
+  FilterList,
+  Close,
+  ViewList,
+  BarChart,
+  ViewKanban,
+  TableChart,
+} from '@mui/icons-material';
+
+type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 
 interface Partner {
   id: number;
@@ -64,6 +82,7 @@ const Partners: React.FC = () => {
   const [activeFilters, setActiveFilters] = useState<string[]>([]);
   const [viewFields, setViewFields] = useState<ViewField[]>([]);
   const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
+  const [viewType, setViewType] = useState<ViewType>('list');
 
   useEffect(() => {
     setError(null);
@@ -358,9 +377,38 @@ const Partners: React.FC = () => {
         
         <Paper sx={{ p: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-            <Typography variant="h6">
-              Partners
-            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+              <Typography variant="h6">
+                Partners
+              </Typography>
+              <ToggleButtonGroup
+                value={viewType}
+                exclusive
+                onChange={(_, newView) => newView && setViewType(newView)}
+                size="small"
+              >
+                <ToggleButton value="list">
+                  <Tooltip title="List View">
+                    <ViewList />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="kanban">
+                  <Tooltip title="Kanban View">
+                    <ViewKanban />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="graph">
+                  <Tooltip title="Graph View">
+                    <BarChart />
+                  </Tooltip>
+                </ToggleButton>
+                <ToggleButton value="pivot">
+                  <Tooltip title="Pivot Table">
+                    <TableChart />
+                  </Tooltip>
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Box>
             <Box>
               <Button
                 variant="outlined"
@@ -409,33 +457,69 @@ const Partners: React.FC = () => {
               </Button>
             )}
           </Box>
-          <ListView
-            title=""
-            columns={columns}
-            data={partners}
-            loading={loading}
-            page={page}
-            rowsPerPage={rowsPerPage}
-            totalCount={totalCount}
-            onPageChange={setPage}
-            onRowsPerPageChange={(newRowsPerPage) => {
-              setRowsPerPage(newRowsPerPage);
-              setPage(0);
-            }}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            onView={handleView}
-            model="res.partner"
-            emptyMessage="No partners found"
-            onBulkDelete={handleBulkDelete}
-            onBulkUpdate={handleBulkUpdate}
-            enableBulkOperations={true}
-            fields={bulkUpdateFields}
-            exportDomain={advancedDomain.length > 0 ? advancedDomain : (searchQuery ? ['|', ['name', 'ilike', `%${searchQuery}%`], ['email', 'ilike', `%${searchQuery}%`], ['phone', 'ilike', `%${searchQuery}%`]] : [])}
-            exportFields={columns.map(col => col.id)}
-            viewFields={viewFields}
-            onColumnsChange={handleColumnsChange}
-          />
+          {/* Render view based on viewType */}
+          {viewType === 'list' && (
+            <ListView
+              title=""
+              columns={columns}
+              data={partners}
+              loading={loading}
+              page={page}
+              rowsPerPage={rowsPerPage}
+              totalCount={totalCount}
+              onPageChange={setPage}
+              onRowsPerPageChange={(newRowsPerPage) => {
+                setRowsPerPage(newRowsPerPage);
+                setPage(0);
+              }}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
+              onView={handleView}
+              model="res.partner"
+              emptyMessage="No partners found"
+              onBulkDelete={handleBulkDelete}
+              onBulkUpdate={handleBulkUpdate}
+              enableBulkOperations={true}
+              fields={bulkUpdateFields}
+              exportDomain={advancedDomain.length > 0 ? advancedDomain : (searchQuery ? ['|', ['name', 'ilike', `%${searchQuery}%`], ['email', 'ilike', `%${searchQuery}%`], ['phone', 'ilike', `%${searchQuery}%`]] : [])}
+              exportFields={columns.map(col => col.id)}
+              viewFields={viewFields}
+              onColumnsChange={handleColumnsChange}
+            />
+          )}
+
+          {viewType === 'kanban' && (
+            <KanbanView
+              model="res.partner"
+              domain={advancedDomain}
+              context={{
+                group_by_field: 'is_company',
+                title_field: 'name',
+                fields: ['email', 'phone', 'city'],
+              }}
+            />
+          )}
+
+          {viewType === 'graph' && (
+            <GraphView
+              model="res.partner"
+              domain={advancedDomain}
+              context={{
+                chart_type: 'bar',
+                x_field: 'is_company',
+                y_field: 'id',
+                measure: 'count',
+              }}
+            />
+          )}
+
+          {viewType === 'pivot' && (
+            <PivotView
+              model="res.partner"
+              domain={advancedDomain}
+              context={{}}
+            />
+          )}
         </Paper>
         
         {/* Advanced Search Dialog */}
