@@ -5,6 +5,7 @@ import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
+import { trackRecordView } from '../components/RecentRecords';
 
 interface Partner {
   id: number;
@@ -40,6 +41,8 @@ const PartnerForm: React.FC = () => {
       setLoading(true);
       const response = await apiClient.read<Partner>('res.partner', partnerId);
       setInitialValues(response.record);
+      // Track record view
+      trackRecordView('res.partner', partnerId, response.record?.name);
     } catch (err: any) {
       setError(err?.message || 'Failed to load partner');
     } finally {

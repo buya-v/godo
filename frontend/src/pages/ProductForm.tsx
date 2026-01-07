@@ -5,6 +5,7 @@ import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
+import { trackRecordView } from '../components/RecentRecords';
 
 interface Product {
   id: number;
@@ -47,6 +48,8 @@ const ProductForm: React.FC = () => {
       setLoading(true);
       const response = await apiClient.read<Product>('product.product', productId);
       setInitialValues(response.record);
+      // Track record view
+      trackRecordView('product.product', productId, response.record?.name);
     } catch (err: any) {
       setError(err?.message || 'Failed to load product');
     } finally {

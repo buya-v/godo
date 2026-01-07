@@ -83,6 +83,9 @@ func (r *Router) SetupRoutes() {
 
 	// Setup global search routes
 	r.SetupSearchRoutes()
+
+	// Setup recent records routes
+	r.SetupRecentRoutes()
 }
 
 // Info returns API information

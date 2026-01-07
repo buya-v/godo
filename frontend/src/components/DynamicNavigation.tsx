@@ -40,6 +40,7 @@ import { logout } from '../store/slices/authSlice';
 import apiClient, { MenuItem } from '../services/api';
 import ThemeToggle from './ThemeToggle';
 import GlobalSearch from './GlobalSearch';
+import RecentRecords from './RecentRecords';
 
 const drawerWidth = 240;
 
@@ -307,6 +308,9 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
           <List>{renderMenuItems(menus)}</List>
         )}
       </Box>
+      {/* Recent Records section */}
+      <Divider />
+      <RecentRecords maxItems={5} collapsible defaultExpanded={false} />
       {/* User menu section - always at bottom */}
       <Divider />
       <Box sx={{ p: 1 }}>

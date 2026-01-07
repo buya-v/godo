@@ -7,6 +7,7 @@ import FormView, { Field } from '../components/FormView';
 import apiClient from '../services/api';
 import ErrorAlert from '../components/ErrorAlert';
 import { i18n } from '../i18n';
+import { trackRecordView } from '../components/RecentRecords';
 
 interface User {
   id: number;
@@ -77,6 +78,8 @@ const UserForm: React.FC = () => {
         }
       }
       setSelectedGroups(groupIds);
+      // Track record view
+      trackRecordView('res.users', userId, user?.name || user?.login);
     } catch (err: any) {
       setError(err?.message || 'Failed to load user');
     } finally {
