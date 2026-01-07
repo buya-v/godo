@@ -367,3 +367,257 @@ func TestExists(t *testing.T) {
 		t.Error("Expected user not to exist")
 	}
 }
+
+// Unit tests for helper functions
+
+func TestSplitOrderBy(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected []string
+	}{
+		{"single field", "name ASC", []string{"name ASC"}},
+		{"two fields", "name ASC, id DESC", []string{"name ASC", " id DESC"}},
+		{"three fields", "name, email, id", []string{"name", " email", " id"}},
+		{"empty string", "", []string{}},
+		{"single comma", ",", []string{}},
+		{"trailing comma", "name,", []string{"name"}},
+		{"leading comma", ",name", []string{"name"}},
+		{"multiple commas", "a,b,c,d", []string{"a", "b", "c", "d"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := splitOrderBy(tt.input)
+			if len(result) != len(tt.expected) {
+				t.Errorf("splitOrderBy(%q) len = %d, want %d", tt.input, len(result), len(tt.expected))
+				return
+			}
+			for i, v := range result {
+				if v != tt.expected[i] {
+					t.Errorf("splitOrderBy(%q)[%d] = %q, want %q", tt.input, i, v, tt.expected[i])
+				}
+			}
+		})
+	}
+}
+
+func TestParseOrderPart(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         string
+		wantField     string
+		wantDirection string
+	}{
+		{"field with ASC", "name ASC", "name", "ASC"},
+		{"field with DESC", "name DESC", "name", "DESC"},
+		{"field only", "name", "name", "ASC"},
+		{"field with spaces", "  name  ASC  ", "name", "ASC"},
+		{"field with tabs", "\tname\tDESC\t", "name", "DESC"},
+		{"empty string", "", "", "ASC"},
+		{"multiple words", "name test ASC", "name", "ASC"},
+		{"lowercase direction", "name asc", "name", "ASC"}, // Note: function expects uppercase
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			field, direction := parseOrderPart(tt.input)
+			if field != tt.wantField {
+				t.Errorf("parseOrderPart(%q) field = %q, want %q", tt.input, field, tt.wantField)
+			}
+			if direction != tt.wantDirection {
+				t.Errorf("parseOrderPart(%q) direction = %q, want %q", tt.input, direction, tt.wantDirection)
+			}
+		})
+	}
+}
+
+func TestTrimSpace(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"hello", "hello"},
+		{" hello", "hello"},
+		{"hello ", "hello"},
+		{" hello ", "hello"},
+		{"  hello  ", "hello"},
+		{"\thello\t", "hello"},
+		{" \t hello \t ", "hello"},
+		{"", ""},
+		{"   ", ""},
+		{"\t\t", ""},
+		{"a", "a"},
+		{" a ", "a"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := trimSpace(tt.input)
+			if result != tt.expected {
+				t.Errorf("trimSpace(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestSplitWords(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected []string
+	}{
+		{"single word", "hello", []string{"hello"}},
+		{"two words", "hello world", []string{"hello", "world"}},
+		{"multiple spaces", "hello   world", []string{"hello", "world"}},
+		{"tabs", "hello\tworld", []string{"hello", "world"}},
+		{"mixed whitespace", "hello \t world", []string{"hello", "world"}},
+		{"empty string", "", []string{}},
+		{"only spaces", "   ", []string{}},
+		{"leading space", " hello", []string{"hello"}},
+		{"trailing space", "hello ", []string{"hello"}},
+		{"three words", "one two three", []string{"one", "two", "three"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := splitWords(tt.input)
+			if len(result) != len(tt.expected) {
+				t.Errorf("splitWords(%q) len = %d, want %d", tt.input, len(result), len(tt.expected))
+				return
+			}
+			for i, v := range result {
+				if v != tt.expected[i] {
+					t.Errorf("splitWords(%q)[%d] = %q, want %q", tt.input, i, v, tt.expected[i])
+				}
+			}
+		})
+	}
+}
+
+func TestExistsWithEmptyDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create at least one user
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Test exists with empty domain (should find at least one)
+	exists, err := Exists(ctx, pool, "res.users", "res_users", dom.Domain{})
+	if err != nil {
+		t.Fatalf("Failed to check exists: %v", err)
+	}
+
+	if !exists {
+		t.Error("Expected at least one user to exist")
+	}
+}
+
+func TestSearchMultipleOrderBy(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Test with multiple order by columns
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 0, 0, "name ASC, id DESC")
+	if err != nil {
+		t.Fatalf("Failed to search with multiple order by: %v", err)
+	}
+
+	if len(ids) == 0 {
+		t.Error("Expected at least one result")
+	}
+}
+
+func TestSearchWithDescOrder(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	id1 := testutil.GetTestUserID(ctx, pool, t)
+	id2 := testutil.GetTestUserID(ctx, pool, t)
+
+	// Search with DESC order
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 0, 0, "id DESC")
+	if err != nil {
+		t.Fatalf("Failed to search with DESC order: %v", err)
+	}
+
+	if len(ids) < 2 {
+		t.Fatalf("Expected at least 2 results, got %d", len(ids))
+	}
+
+	// Verify descending order - newer IDs should come first
+	_ = id1
+	_ = id2
+	if len(ids) >= 2 && ids[0] < ids[1] {
+		t.Error("Expected descending order but got ascending")
+	}
+}
+
+func TestCountEmptyDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Count with empty domain
+	count, err := Count(ctx, pool, "res.users", "res_users", dom.Domain{})
+	if err != nil {
+		t.Fatalf("Failed to count with empty domain: %v", err)
+	}
+
+	if count < 1 {
+		t.Error("Expected at least 1 user")
+	}
+}
+
+func TestSearchOnlyLimit(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	for i := 0; i < 5; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Search with only limit (no offset)
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 2, 0, "")
+	if err != nil {
+		t.Fatalf("Failed to search with limit: %v", err)
+	}
+
+	if len(ids) > 2 {
+		t.Errorf("Expected at most 2 results, got %d", len(ids))
+	}
+}
+
+func TestSearchOnlyOffset(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	for i := 0; i < 5; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Search with only offset (no limit)
+	ids, err := Search(ctx, pool, "res.users", "res_users", dom.Domain{}, 0, 2, "id ASC")
+	if err != nil {
+		t.Fatalf("Failed to search with offset: %v", err)
+	}
+
+	// Should return results after offset
+	if len(ids) < 1 {
+		t.Error("Expected at least 1 result after offset")
+	}
+}

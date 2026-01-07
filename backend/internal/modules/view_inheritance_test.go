@@ -378,3 +378,88 @@ func findStringIndex(s, substr string) int {
 	}
 	return -1
 }
+
+func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	vim := NewViewInheritanceManager(pool)
+
+	tests := []struct {
+		name       string
+		xml        string
+		startIndex int
+		wantEnd    int
+	}{
+		{
+			name:       "self-closing field",
+			xml:        `<form><field name="name"/></form>`,
+			startIndex: 6,
+			wantEnd:    26,
+		},
+		{
+			name:       "field with closing tag",
+			xml:        `<form><field name="name">content</field></form>`,
+			startIndex: 6,
+			wantEnd:    40,
+		},
+		{
+			name:       "no closing found",
+			xml:        `<form><field name="name">`,
+			startIndex: 6,
+			wantEnd:    25, // fallback to len(xml)
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := vim.findFieldEnd(tt.xml, tt.startIndex)
+			if got != tt.wantEnd {
+				t.Errorf("findFieldEnd() = %d, want %d", got, tt.wantEnd)
+			}
+		})
+	}
+}
+
+func TestViewInheritanceManager_ExtractFieldName(t *testing.T) {
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	vim := NewViewInheritanceManager(pool)
+
+	tests := []struct {
+		name         string
+		fieldElement string
+		wantName     string
+	}{
+		{
+			name:         "simple field",
+			fieldElement: `<field name="test_field"/>`,
+			wantName:     "test_field",
+		},
+		{
+			name:         "field with other attributes",
+			fieldElement: `<field name="user_id" class="oe_edit_only" required="1"/>`,
+			wantName:     "user_id",
+		},
+		{
+			name:         "no name attribute",
+			fieldElement: `<field class="test"/>`,
+			wantName:     "",
+		},
+		{
+			name:         "malformed name attribute",
+			fieldElement: `<field name="incomplete`,
+			wantName:     "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := vim.extractFieldName(tt.fieldElement)
+			if got != tt.wantName {
+				t.Errorf("extractFieldName() = %q, want %q", got, tt.wantName)
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	dom "godo/internal/orm/domain"
 	"godo/internal/orm/registry"
 	"godo/internal/testutil"
 )
@@ -252,5 +253,412 @@ func TestReadWithAllFields(t *testing.T) {
 		if _, ok := record[fieldName]; !ok {
 			t.Errorf("Expected field '%s' not found in record", fieldName)
 		}
+	}
+}
+
+func TestReadOneNotFound(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Try to read non-existent record
+	_, err := ReadOne(ctx, pool, reg, "res.users", "res_users", 999999, nil)
+	if err == nil {
+		t.Error("ReadOne should fail for non-existent record")
+	}
+}
+
+func TestReadGroup(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users with different active states
+	for i := 0; i < 5; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Read group by active status
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	if err != nil {
+		t.Fatalf("ReadGroup failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadGroupWithDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group with domain filter
+	domain := []interface{}{
+		[]interface{}{"active", "=", true},
+	}
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	if err != nil {
+		t.Fatalf("ReadGroup with domain failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadGroupWithOrderBy(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group with order by
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "active DESC")
+	if err != nil {
+		t.Fatalf("ReadGroup with order by failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadGroupNoAggregates(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group without aggregates (should select grouped fields)
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, nil, "")
+	if err != nil {
+		t.Fatalf("ReadGroup without aggregates failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadGroupNoGroupBy(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group without group by (should select all)
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, nil, nil, "")
+	if err != nil {
+		t.Fatalf("ReadGroup without group by failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one result")
+	}
+}
+
+// Unit tests for helper functions
+
+func TestInferInverseFieldNameForRead(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"line_ids", "line_id"},
+		{"order_line_ids", "order_line_id"},
+		{"tag_ids", "tag_id"},
+		{"groups_ids", "groups_id"},
+		{"category_ids", "category_id"},
+		{"ids", "ids_id"},   // Too short
+		{"id", "id_id"},     // No _ids suffix
+		{"name", "name_id"}, // No _ids suffix
+		{"x_ids", "x_id"},   // Minimum valid _ids
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferInverseFieldNameForRead(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferInverseFieldNameForRead(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestGetJunctionTableNameForRead(t *testing.T) {
+	tests := []struct {
+		name      string
+		model1    string
+		model2    string
+		fieldName string
+		expected  string
+	}{
+		{
+			name:      "basic models",
+			model1:    "res.users",
+			model2:    "res.groups",
+			fieldName: "groups_ids",
+			expected:  "res_users_res_groups_groups_ids_rel",
+		},
+		{
+			name:      "simple model names",
+			model1:    "product.product",
+			model2:    "product.category",
+			fieldName: "category_ids",
+			expected:  "product_product_product_category_category_ids_rel",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := getJunctionTableNameForRead(tt.model1, tt.model2, tt.fieldName)
+			if result != tt.expected {
+				t.Errorf("getJunctionTableNameForRead(%q, %q, %q) = %q, want %q",
+					tt.model1, tt.model2, tt.fieldName, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestReadNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with nil registry should still work
+	records, err := Read(ctx, pool, nil, "res.users", "res_users", []int64{id}, nil)
+	if err != nil {
+		t.Fatalf("Read with nil registry should work: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+}
+
+func TestReadGroupEmptyAggregates(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group with empty aggregates map
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{}, "")
+	if err != nil {
+		t.Fatalf("ReadGroup with empty aggregates failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadGroupWithDomainDomain(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group with dom.Domain type
+	domain := dom.Domain{
+		[]interface{}{"active", "=", true},
+	}
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	if err != nil {
+		t.Fatalf("ReadGroup with dom.Domain failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one group result")
+	}
+}
+
+func TestReadMultipleRecords(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create multiple test users
+	var ids []int64
+	for i := 0; i < 5; i++ {
+		ids = append(ids, testutil.GetTestUserID(ctx, pool, t))
+	}
+
+	// Read all at once
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", ids, nil)
+	if err != nil {
+		t.Fatalf("Read multiple records failed: %v", err)
+	}
+
+	if len(records) != 5 {
+		t.Errorf("Expected 5 records, got %d", len(records))
+	}
+}
+
+func TestReadWithEmptyFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with empty fields list (should return all fields)
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{id}, []string{})
+	if err != nil {
+		t.Fatalf("Read with empty fields failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+
+	// Should have returned all fields
+	if records[0]["name"] == nil {
+		t.Error("Expected name field")
+	}
+}
+
+func TestReadGroupMultipleAggregates(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	for i := 0; i < 3; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Read group with multiple aggregates
+	aggregates := map[string]string{
+		"id": "COUNT",
+	}
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, aggregates, "")
+	if err != nil {
+		t.Fatalf("ReadGroup with multiple aggregates failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one result")
+	}
+}
+
+func TestReadGroupWithSliceInterface(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	testutil.GetTestUserID(ctx, pool, t)
+
+	// Read group with []interface{} domain
+	domain := []interface{}{
+		[]interface{}{"active", "=", true},
+	}
+	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	if err != nil {
+		t.Fatalf("ReadGroup with []interface{} domain failed: %v", err)
+	}
+
+	if len(results) == 0 {
+		t.Error("Expected at least one result")
+	}
+}
+
+func TestReadSpecificFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with specific fields
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{id}, []string{"name", "email"})
+	if err != nil {
+		t.Fatalf("Read with specific fields failed: %v", err)
+	}
+
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+
+	// Check that at least the requested fields are present
+	if records[0]["name"] == nil {
+		t.Error("Expected name field")
+	}
+}
+
+func TestReadOneWithNilFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// ReadOne with nil fields
+	record, err := ReadOne(ctx, pool, reg, "res.users", "res_users", id, nil)
+	if err != nil {
+		t.Fatalf("ReadOne with nil fields failed: %v", err)
+	}
+
+	if record == nil {
+		t.Fatal("Expected record, got nil")
+	}
+
+	if record["name"] == nil {
+		t.Error("Expected name field")
+	}
+}
+
+func TestInferInverseFieldNameForReadEdgeCases(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		{"a_ids", "a_id"},
+		{"ab_ids", "ab_id"},
+		{"abc_ids", "abc_id"},
+		{"abcd_ids", "abcd_id"},
+		{"abcde_ids", "abcde_id"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			result := inferInverseFieldNameForRead(tt.input)
+			if result != tt.expected {
+				t.Errorf("inferInverseFieldNameForRead(%q) = %q, want %q", tt.input, result, tt.expected)
+			}
+		})
 	}
 }

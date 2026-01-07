@@ -274,3 +274,425 @@ func TestCreateRequiredField(t *testing.T) {
 	}
 	// TODO: Enhance validation error checking to assert specific error message
 }
+
+// ValidateCreate tests
+
+func TestValidateCreateNilRegistry(t *testing.T) {
+	values := map[string]interface{}{
+		"name":  "Test",
+		"login": "test",
+	}
+
+	// With nil registry, should return nil (no validation)
+	err := ValidateCreate(context.Background(), nil, "res.users", values)
+	if err != nil {
+		t.Errorf("ValidateCreate with nil registry should not error: %v", err)
+	}
+}
+
+func TestValidateCreateModelNotFound(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	values := map[string]interface{}{
+		"name": "Test",
+	}
+
+	// Non-existent model should fail
+	err := ValidateCreate(context.Background(), reg, "non.existent.model", values)
+	if err == nil {
+		t.Error("ValidateCreate should fail for non-existent model")
+	}
+	if !strings.Contains(err.Error(), "model") && !strings.Contains(err.Error(), "not found") {
+		t.Errorf("Expected 'model not found' error, got: %v", err)
+	}
+}
+
+func TestValidateCreateWithRequiredField(t *testing.T) {
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(nil, reg)
+
+	// Missing required field 'name'
+	values := map[string]interface{}{
+		"login": "test",
+	}
+
+	err := ValidateCreate(context.Background(), reg, "res.users", values)
+	if err == nil {
+		t.Error("ValidateCreate should fail for missing required field")
+	}
+	if !strings.Contains(err.Error(), "required") {
+		t.Errorf("Expected 'required' error, got: %v", err)
+	}
+}
+
+func TestValidateCreateWithEmptyValue(t *testing.T) {
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(nil, reg)
+
+	// Empty required field
+	values := map[string]interface{}{
+		"name":  "", // Empty string for required field
+		"login": "test",
+	}
+
+	err := ValidateCreate(context.Background(), reg, "res.users", values)
+	if err == nil {
+		t.Error("ValidateCreate should fail for empty required field")
+	}
+}
+
+func TestValidateCreateWithNilValue(t *testing.T) {
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(nil, reg)
+
+	// Nil required field
+	values := map[string]interface{}{
+		"name":  nil, // Nil for required field
+		"login": "test",
+	}
+
+	err := ValidateCreate(context.Background(), reg, "res.users", values)
+	if err == nil {
+		t.Error("ValidateCreate should fail for nil required field")
+	}
+}
+
+func TestValidateCreateValid(t *testing.T) {
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(nil, reg)
+
+	// All required fields present
+	values := map[string]interface{}{
+		"name":  "Test User",
+		"login": "testuser",
+	}
+
+	err := ValidateCreate(context.Background(), reg, "res.users", values)
+	if err != nil {
+		t.Errorf("ValidateCreate should succeed for valid values: %v", err)
+	}
+}
+
+// allSameFields tests
+
+func TestAllSameFieldsEmpty(t *testing.T) {
+	records := []map[string]interface{}{}
+	result := allSameFields(records)
+	if !result {
+		t.Error("allSameFields should return true for empty slice")
+	}
+}
+
+func TestAllSameFieldsSingle(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": 2},
+	}
+	result := allSameFields(records)
+	if !result {
+		t.Error("allSameFields should return true for single record")
+	}
+}
+
+func TestAllSameFieldsSame(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": 2},
+		{"a": 3, "b": 4},
+		{"a": 5, "b": 6},
+	}
+	result := allSameFields(records)
+	if !result {
+		t.Error("allSameFields should return true for records with same fields")
+	}
+}
+
+func TestAllSameFieldsDifferentCount(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": 2},
+		{"a": 3, "b": 4, "c": 5}, // Extra field
+	}
+	result := allSameFields(records)
+	if result {
+		t.Error("allSameFields should return false for records with different field counts")
+	}
+}
+
+func TestAllSameFieldsDifferentKeys(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": 2},
+		{"a": 3, "c": 4}, // Different key 'c' instead of 'b'
+	}
+	result := allSameFields(records)
+	if result {
+		t.Error("allSameFields should return false for records with different keys")
+	}
+}
+
+// Test CreateBatch with different record fields (non-optimized path)
+func TestCreateBatchNonOptimized(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	ts := time.Now().UnixNano()
+	// Records with different fields - forces non-optimized path
+	records := []map[string]interface{}{
+		{
+			"name":  "User 1",
+			"login": fmt.Sprintf("user1_%d", ts),
+			"email": "user1@test.com",
+		},
+		{
+			"name":  "User 2",
+			"login": fmt.Sprintf("user2_%d", ts),
+			// No email field - different field set
+		},
+	}
+
+	ids, err := CreateBatch(ctx, pool, reg, nil, nil, "res.users", "res_users", records)
+	if err != nil {
+		t.Fatalf("Failed to create batch with different fields: %v", err)
+	}
+
+	if len(ids) != 2 {
+		t.Errorf("Expected 2 IDs, got %d", len(ids))
+	}
+}
+
+// Test Create with nil registry
+func TestCreateNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	uniqueLogin := fmt.Sprintf("nilreg_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "NilReg User",
+		"login":    uniqueLogin,
+		"password": "test",
+	}
+
+	// Create with nil registry should still work
+	id, err := Create(ctx, pool, nil, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Create with nil registry should work: %v", err)
+	}
+
+	if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+// Test CreateBatch empty
+func TestCreateBatchEmpty(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+
+	// Empty batch should return empty slice without error
+	ids, err := CreateBatch(ctx, pool, reg, nil, nil, "res.users", "res_users", []map[string]interface{}{})
+	if err != nil {
+		t.Fatalf("CreateBatch with empty records should not error: %v", err)
+	}
+
+	if len(ids) != 0 {
+		t.Errorf("Expected 0 IDs for empty batch, got %d", len(ids))
+	}
+}
+
+// Test CreateBatch with single record (uses optimized path)
+func TestCreateBatchSingle(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	ts := time.Now().UnixNano()
+	records := []map[string]interface{}{
+		{
+			"name":  "Single Batch User",
+			"login": fmt.Sprintf("singlebatch_%d", ts),
+		},
+	}
+
+	ids, err := CreateBatch(ctx, pool, reg, nil, nil, "res.users", "res_users", records)
+	if err != nil {
+		t.Fatalf("CreateBatch with single record failed: %v", err)
+	}
+
+	if len(ids) != 1 {
+		t.Errorf("Expected 1 ID, got %d", len(ids))
+	}
+
+	if ids[0] <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+// Test CreateBatch optimized path (same fields)
+func TestCreateBatchOptimized(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	ts := time.Now().UnixNano()
+	// All records have the same fields - uses optimized batch insert
+	records := []map[string]interface{}{
+		{"name": "Opt1", "login": fmt.Sprintf("opt1_%d", ts)},
+		{"name": "Opt2", "login": fmt.Sprintf("opt2_%d", ts)},
+		{"name": "Opt3", "login": fmt.Sprintf("opt3_%d", ts)},
+		{"name": "Opt4", "login": fmt.Sprintf("opt4_%d", ts)},
+	}
+
+	ids, err := CreateBatch(ctx, pool, reg, nil, nil, "res.users", "res_users", records)
+	if err != nil {
+		t.Fatalf("CreateBatch optimized failed: %v", err)
+	}
+
+	if len(ids) != 4 {
+		t.Errorf("Expected 4 IDs, got %d", len(ids))
+	}
+
+	// Verify all IDs are unique
+	seen := make(map[int64]bool)
+	for _, id := range ids {
+		if seen[id] {
+			t.Error("Duplicate ID returned from batch insert")
+		}
+		seen[id] = true
+	}
+}
+
+// Test Create with all field types
+func TestCreateWithAllFieldTypes(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	ts := time.Now().UnixNano()
+	values := map[string]interface{}{
+		"name":     "All Types User",
+		"login":    fmt.Sprintf("alltypes_%d", ts),
+		"email":    "alltypes@test.com",
+		"password": "secret",
+		"active":   true,
+	}
+
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Create with all field types failed: %v", err)
+	}
+
+	if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+
+	// Verify all fields
+	var name, login, email, password string
+	var active bool
+	err = pool.QueryRow(ctx, "SELECT name, login, email, password, active FROM res_users WHERE id = $1", id).Scan(&name, &login, &email, &password, &active)
+	if err != nil {
+		t.Fatalf("Failed to read created record: %v", err)
+	}
+
+	if name != "All Types User" {
+		t.Errorf("Expected name 'All Types User', got '%s'", name)
+	}
+	if email != "alltypes@test.com" {
+		t.Errorf("Expected email 'alltypes@test.com', got '%s'", email)
+	}
+	if !active {
+		t.Error("Expected active to be true")
+	}
+}
+
+// Test Create without registry
+func TestCreateWithoutRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ts := time.Now().UnixNano()
+	values := map[string]interface{}{
+		"name":     "No Registry User",
+		"login":    fmt.Sprintf("noreg_%d", ts),
+		"password": "test",
+	}
+
+	// Create without registry - skips validation
+	id, err := Create(ctx, pool, nil, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Create without registry failed: %v", err)
+	}
+
+	if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+// Test CreateBatch with nil registry
+func TestCreateBatchNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	ts := time.Now().UnixNano()
+	records := []map[string]interface{}{
+		{"name": "NoReg1", "login": fmt.Sprintf("noreg1_%d", ts), "password": "test"},
+		{"name": "NoReg2", "login": fmt.Sprintf("noreg2_%d", ts), "password": "test"},
+	}
+
+	ids, err := CreateBatch(ctx, pool, nil, nil, nil, "res.users", "res_users", records)
+	if err != nil {
+		t.Fatalf("CreateBatch with nil registry failed: %v", err)
+	}
+
+	if len(ids) != 2 {
+		t.Errorf("Expected 2 IDs, got %d", len(ids))
+	}
+}
+
+// Test allSameFields with various scenarios
+func TestAllSameFieldsNilValue(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": nil},
+		{"a": 2, "b": nil},
+	}
+	result := allSameFields(records)
+	if !result {
+		t.Error("allSameFields should return true for records with same fields including nil values")
+	}
+}
+
+func TestAllSameFieldsManyRecords(t *testing.T) {
+	records := make([]map[string]interface{}, 100)
+	for i := 0; i < 100; i++ {
+		records[i] = map[string]interface{}{
+			"field1": i,
+			"field2": fmt.Sprintf("value%d", i),
+		}
+	}
+	result := allSameFields(records)
+	if !result {
+		t.Error("allSameFields should return true for many records with same fields")
+	}
+}
+
+func TestAllSameFieldsLastDifferent(t *testing.T) {
+	records := []map[string]interface{}{
+		{"a": 1, "b": 2},
+		{"a": 3, "b": 4},
+		{"a": 5, "c": 6}, // Last one has different field
+	}
+	result := allSameFields(records)
+	if result {
+		t.Error("allSameFields should return false when last record has different fields")
+	}
+}

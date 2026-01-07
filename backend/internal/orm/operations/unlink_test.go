@@ -159,3 +159,157 @@ func TestUnlinkWithCascade(t *testing.T) {
 	}
 }
 
+func TestCanUnlinkEmpty(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// CanUnlink with empty IDs should return true
+	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{})
+	if err != nil {
+		t.Fatalf("CanUnlink with empty IDs should not error: %v", err)
+	}
+	if !canUnlink {
+		t.Error("CanUnlink with empty IDs should return true")
+	}
+}
+
+func TestCanUnlinkSimple(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Check if user can be deleted
+	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{id})
+	if err != nil {
+		t.Fatalf("CanUnlink failed: %v", err)
+	}
+	if !canUnlink {
+		t.Error("User without references should be unlinkable")
+	}
+}
+
+func TestCheckForeignKeyConstraintsEmpty(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Check with empty IDs should return nil
+	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{})
+	if err != nil {
+		t.Fatalf("checkForeignKeyConstraints with empty IDs should not error: %v", err)
+	}
+}
+
+func TestCheckForeignKeyConstraintsNonExistent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Check non-existent record should return nil (no constraints)
+	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{999999})
+	if err != nil {
+		t.Fatalf("checkForeignKeyConstraints for non-existent record should not error: %v", err)
+	}
+}
+
+func TestCheckForeignKeyConstraintsExistingRecord(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Check existing record without FK references should be okay
+	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{id})
+	if err != nil {
+		t.Fatalf("checkForeignKeyConstraints for unreferenced record should not error: %v", err)
+	}
+}
+
+func TestCanUnlinkMultiple(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create multiple test users
+	id1 := testutil.GetTestUserID(ctx, pool, t)
+	id2 := testutil.GetTestUserID(ctx, pool, t)
+
+	// Check if both users can be deleted
+	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{id1, id2})
+	if err != nil {
+		t.Fatalf("CanUnlink failed: %v", err)
+	}
+	if !canUnlink {
+		t.Error("Users without references should be unlinkable")
+	}
+}
+
+func TestUnlinkPartialSuccess(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create two test users
+	id1 := testutil.GetTestUserID(ctx, pool, t)
+	id2 := testutil.GetTestUserID(ctx, pool, t)
+
+	// Delete both at once
+	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id1, id2})
+	if err != nil {
+		t.Fatalf("Unlink failed: %v", err)
+	}
+
+	// Verify both are deleted
+	for _, id := range []int64{id1, id2} {
+		var count int
+		pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE id = $1", id).Scan(&count)
+		if count != 0 {
+			t.Errorf("User %d should have been deleted", id)
+		}
+	}
+}
+
+func TestUnlinkBulkLimit(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Try to delete more than the bulk limit (1000)
+	ids := make([]int64, 1001)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+
+	err := Unlink(ctx, pool, "res.users", "res_users", ids)
+	if err == nil {
+		t.Error("Expected error for exceeding bulk limit")
+	}
+}
+
+func TestUnlinkMixedExistNonExist(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create one test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Delete both existing and non-existing IDs (should succeed for existing, no error for non-existing)
+	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id, 999999})
+	if err != nil {
+		t.Fatalf("Unlink should not error for mixed IDs: %v", err)
+	}
+
+	// Verify the existing one was deleted
+	var count int
+	pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE id = $1", id).Scan(&count)
+	if count != 0 {
+		t.Error("User should have been deleted")
+	}
+}

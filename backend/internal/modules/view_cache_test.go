@@ -246,3 +246,85 @@ func TestViewCache_Stats(t *testing.T) {
 		t.Errorf("Hit rate should be between 0 and 100, got %f", stats.HitRate)
 	}
 }
+
+func TestViewCache_Clear(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	cache := NewViewCache(pool, 5*time.Minute)
+
+	// Create a test view
+	var viewID int
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_ui_view (name, model, type, arch, active)
+		VALUES ('Test View', 'test.clear', 'form', '<form><field name="name"/></form>', true)
+		RETURNING id
+	`).Scan(&viewID)
+	if err != nil {
+		t.Fatalf("Failed to create test view: %v", err)
+	}
+
+	// Load view into cache
+	_, err = cache.GetByID(ctx, viewID)
+	if err != nil {
+		t.Fatalf("Failed to get view: %v", err)
+	}
+
+	// Verify cache has entry
+	stats := cache.GetStats()
+	if stats.Size == 0 {
+		t.Error("Expected cache to have entries")
+	}
+
+	// Clear the cache
+	cache.Clear()
+
+	// Verify cache is empty
+	stats = cache.GetStats()
+	if stats.Size != 0 {
+		t.Errorf("Expected cache to be empty after Clear(), got size=%d", stats.Size)
+	}
+}
+
+func TestViewCache_InvalidateWithParams(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	cache := NewViewCache(pool, 5*time.Minute)
+
+	// Create a test view
+	var viewID int
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_ui_view (name, model, type, arch, active)
+		VALUES ('Test View Inv', 'test.invalidate', 'form', '<form><field name="name"/></form>', true)
+		RETURNING id
+	`).Scan(&viewID)
+	if err != nil {
+		t.Fatalf("Failed to create test view: %v", err)
+	}
+
+	// Load view into cache
+	_, err = cache.GetByID(ctx, viewID)
+	if err != nil {
+		t.Fatalf("Failed to get view: %v", err)
+	}
+
+	// Invalidate the entry using Invalidate with all params
+	cache.Invalidate("test.invalidate", "form", &viewID)
+
+	// Verify it was invalidated - next lookup should be a miss
+	// Check stats before and after
+	statsBefore := cache.GetStats()
+	_, err = cache.GetByID(ctx, viewID)
+	if err != nil {
+		t.Fatalf("Failed to get view after invalidate: %v", err)
+	}
+	statsAfter := cache.GetStats()
+
+	// Should have one more miss
+	if statsAfter.Misses <= statsBefore.Misses {
+		t.Error("Expected cache miss after invalidation")
+	}
+}

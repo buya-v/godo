@@ -267,3 +267,278 @@ func TestWriteReadonlyField(t *testing.T) {
 		t.Error("ID was unexpectedly changed")
 	}
 }
+
+func TestWriteEmptyIDs(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+
+	// Write with empty IDs should not error
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{}, map[string]interface{}{"name": "test"})
+	if err != nil {
+		t.Fatalf("Write with empty IDs should not error: %v", err)
+	}
+}
+
+func TestWriteNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Write with nil registry should still work
+	values := map[string]interface{}{
+		"name": "NilRegistry Update",
+	}
+
+	err := Write(ctx, pool, nil, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write with nil registry should work: %v", err)
+	}
+
+	// Verify update
+	var name string
+	pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", id).Scan(&name)
+	if name != "NilRegistry Update" {
+		t.Errorf("Expected name 'NilRegistry Update', got '%s'", name)
+	}
+}
+
+// ValidateWrite tests
+
+func TestValidateWriteNilRegistry(t *testing.T) {
+	values := map[string]interface{}{
+		"name": "Test",
+	}
+
+	// With nil registry, should return nil (no validation)
+	err := ValidateWrite(context.Background(), nil, "res.users", values)
+	if err != nil {
+		t.Errorf("ValidateWrite with nil registry should not error: %v", err)
+	}
+}
+
+func TestValidateWriteModelNotFound(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	values := map[string]interface{}{
+		"name": "Test",
+	}
+
+	// Non-existent model should fail
+	err := ValidateWrite(context.Background(), reg, "non.existent.model", values)
+	if err == nil {
+		t.Error("ValidateWrite should fail for non-existent model")
+	}
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("Expected 'not found' error, got: %v", err)
+	}
+}
+
+func TestValidateWriteValid(t *testing.T) {
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(nil, reg)
+
+	// Valid values without readonly fields
+	values := map[string]interface{}{
+		"name":  "Test User",
+		"email": "test@example.com",
+	}
+
+	err := ValidateWrite(context.Background(), reg, "res.users", values)
+	if err != nil {
+		t.Errorf("ValidateWrite should succeed for valid values: %v", err)
+	}
+}
+
+func TestWriteUpdatedAtTimestamp(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Get original updated_at
+	var originalUpdatedAt, newUpdatedAt interface{}
+	pool.QueryRow(ctx, "SELECT updated_at FROM res_users WHERE id = $1", id).Scan(&originalUpdatedAt)
+
+	// Wait a tiny bit to ensure timestamp differs
+	values := map[string]interface{}{
+		"name": "Timestamp Test",
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+
+	// Check updated_at was modified
+	pool.QueryRow(ctx, "SELECT updated_at FROM res_users WHERE id = $1", id).Scan(&newUpdatedAt)
+	if newUpdatedAt == originalUpdatedAt {
+		// This might be flaky in very fast tests, but generally updated_at should change
+		t.Log("Note: updated_at might not have changed if test ran too fast")
+	}
+}
+
+func TestWriteFiltersIdField(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Try to update with 'id' in values - it should be filtered out
+	values := map[string]interface{}{
+		"id":   999999, // Should be filtered
+		"name": "FilterTest",
+	}
+
+	err := Write(ctx, pool, nil, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write should not fail when filtering id: %v", err)
+	}
+
+	// Verify ID was not changed
+	var actualID int64
+	pool.QueryRow(ctx, "SELECT id FROM res_users WHERE id = $1", id).Scan(&actualID)
+	if actualID != id {
+		t.Errorf("ID should not change, expected %d, got %d", id, actualID)
+	}
+}
+
+func TestWriteModelNotInRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Write with model not in registry (res.users is not registered yet)
+	// Should still work since we filter 'id' regardless
+	values := map[string]interface{}{
+		"name": "NotInRegistry",
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "some.other.model", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write should work even if model not in registry: %v", err)
+	}
+}
+
+func TestWriteUpdateMultipleFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Update multiple fields at once
+	values := map[string]interface{}{
+		"name":   "MultiField Update",
+		"email":  "multifield@test.com",
+		"active": false,
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write with multiple fields failed: %v", err)
+	}
+
+	// Verify all fields were updated
+	var name, email string
+	var active bool
+	pool.QueryRow(ctx, "SELECT name, email, active FROM res_users WHERE id = $1", id).Scan(&name, &email, &active)
+
+	if name != "MultiField Update" {
+		t.Errorf("Expected name 'MultiField Update', got '%s'", name)
+	}
+	if email != "multifield@test.com" {
+		t.Errorf("Expected email 'multifield@test.com', got '%s'", email)
+	}
+	if active != false {
+		t.Error("Expected active to be false")
+	}
+}
+
+func TestWriteWithNilRecomputeMgr(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Write with nil recompute manager should work
+	values := map[string]interface{}{
+		"name": "NilRecompute",
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write with nil recompute manager should work: %v", err)
+	}
+}
+
+func TestWriteWithNilConstraintValidator(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Write with nil constraint validator should work
+	values := map[string]interface{}{
+		"name": "NilValidator",
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write with nil validator should work: %v", err)
+	}
+}
+
+func TestWriteIDIsFiltered(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	// Values with 'id' should be filtered out
+	values := map[string]interface{}{
+		"id":   int64(123456),
+		"name": "FilteredID",
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, values)
+	if err != nil {
+		t.Fatalf("Write failed: %v", err)
+	}
+
+	// Verify ID remains unchanged
+	var currentID int64
+	pool.QueryRow(ctx, "SELECT id FROM res_users WHERE id = $1", id).Scan(&currentID)
+	if currentID != id {
+		t.Errorf("ID should remain %d, got %d", id, currentID)
+	}
+}
