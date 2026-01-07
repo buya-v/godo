@@ -1,10 +1,13 @@
 package rest
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -492,5 +495,100 @@ func TestHumanizeFieldName_EdgeCases(t *testing.T) {
 				t.Errorf("humanizeFieldName(%q) = %q, want %q", tt.input, result, tt.expected)
 			}
 		})
+	}
+}
+
+func TestRespondWithError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name           string
+		err            error
+		expectedStatus int
+		expectedCode   string
+	}{
+		{
+			name:           "not found error",
+			err:            pgx.ErrNoRows,
+			expectedStatus: http.StatusNotFound,
+			expectedCode:   string(ErrCodeNotFound),
+		},
+		{
+			name:           "access denied error",
+			err:            errors.New("access denied for model res.partner"),
+			expectedStatus: http.StatusForbidden,
+			expectedCode:   string(ErrCodeAccessDenied),
+		},
+		{
+			name:           "internal error",
+			err:            errors.New("some internal error"),
+			expectedStatus: http.StatusInternalServerError,
+			expectedCode:   string(ErrCodeInternalError),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+
+			RespondWithError(c, tt.err)
+
+			if w.Code != tt.expectedStatus {
+				t.Errorf("Expected status %d, got %d", tt.expectedStatus, w.Code)
+			}
+
+			var response map[string]interface{}
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatalf("Failed to parse response: %v", err)
+			}
+
+			if response["code"] != tt.expectedCode {
+				t.Errorf("Expected code %s, got %v", tt.expectedCode, response["code"])
+			}
+		})
+	}
+}
+
+func TestRespondWithErrorStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	// Use a custom status that overrides the default
+	RespondWithErrorStatus(c, http.StatusServiceUnavailable, errors.New("service temporarily unavailable"))
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("Expected status %d, got %d", http.StatusServiceUnavailable, w.Code)
+	}
+
+	var response map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatalf("Failed to parse response: %v", err)
+	}
+
+	// Should have error field
+	if _, ok := response["error"]; !ok {
+		t.Error("Expected 'error' field in response")
+	}
+
+	// Should have code field
+	if _, ok := response["code"]; !ok {
+		t.Error("Expected 'code' field in response")
+	}
+}
+
+func TestRespondWithErrorStatus_OverridesTranslatedStatus(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+
+	// pgx.ErrNoRows normally returns 404, but we override to 400
+	RespondWithErrorStatus(c, http.StatusBadRequest, pgx.ErrNoRows)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("Expected status %d, got %d", http.StatusBadRequest, w.Code)
 	}
 }
