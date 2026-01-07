@@ -39,6 +39,7 @@ import { AppDispatch, RootState } from '../store/store';
 import { logout } from '../store/slices/authSlice';
 import apiClient, { MenuItem } from '../services/api';
 import ThemeToggle from './ThemeToggle';
+import GlobalSearch from './GlobalSearch';
 
 const drawerWidth = 240;
 
@@ -279,6 +280,11 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
           </IconButton>
         )}
       </Toolbar>
+      <Divider />
+      {/* Global Search */}
+      <Box sx={{ p: 1 }}>
+        <GlobalSearch placeholder="Search..." />
+      </Box>
       <Divider />
       <Box sx={{ flexGrow: 1, overflow: 'auto' }}>
         {loading ? (

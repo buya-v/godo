@@ -80,6 +80,9 @@ func (r *Router) SetupRoutes() {
 
 	// Setup saved filter routes
 	r.SetupFilterRoutes()
+
+	// Setup global search routes
+	r.SetupSearchRoutes()
 }
 
 // Info returns API information
