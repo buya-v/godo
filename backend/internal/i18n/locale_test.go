@@ -32,16 +32,16 @@ func TestGetLocale_KnownLocales(t *testing.T) {
 }
 
 func TestGetLocale_UnknownLocale(t *testing.T) {
-	locale := GetLocale("ja_JP")
+	locale := GetLocale("ko_KR") // Korean - not in default locales
 
-	if locale.Code != "ja_JP" {
-		t.Errorf("expected code ja_JP, got %s", locale.Code)
+	if locale.Code != "ko_KR" {
+		t.Errorf("expected code ko_KR, got %s", locale.Code)
 	}
-	if locale.Language != "ja" {
-		t.Errorf("expected language ja, got %s", locale.Language)
+	if locale.Language != "ko" {
+		t.Errorf("expected language ko, got %s", locale.Language)
 	}
-	if locale.Country != "JP" {
-		t.Errorf("expected country JP, got %s", locale.Country)
+	if locale.Country != "KR" {
+		t.Errorf("expected country KR, got %s", locale.Country)
 	}
 	// Should use en_US defaults
 	if locale.Currency != "USD" {

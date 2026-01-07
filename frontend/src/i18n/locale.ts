@@ -105,6 +105,46 @@ class LocaleManager {
         thousandsSep: '.',
         currency: 'EUR',
       },
+      'pt_BR': {
+        dateFormat: 'DD/MM/YYYY',
+        timeFormat: 'HH:mm',
+        dateTimeFormat: 'DD/MM/YYYY HH:mm',
+        decimalPoint: ',',
+        thousandsSep: '.',
+        currency: 'BRL',
+      },
+      'ja_JP': {
+        dateFormat: 'YYYY/MM/DD',
+        timeFormat: 'HH:mm',
+        dateTimeFormat: 'YYYY/MM/DD HH:mm',
+        decimalPoint: '.',
+        thousandsSep: ',',
+        currency: 'JPY',
+      },
+      'zh_CN': {
+        dateFormat: 'YYYY-MM-DD',
+        timeFormat: 'HH:mm',
+        dateTimeFormat: 'YYYY-MM-DD HH:mm',
+        decimalPoint: '.',
+        thousandsSep: ',',
+        currency: 'CNY',
+      },
+      'nl_NL': {
+        dateFormat: 'DD-MM-YYYY',
+        timeFormat: 'HH:mm',
+        dateTimeFormat: 'DD-MM-YYYY HH:mm',
+        decimalPoint: ',',
+        thousandsSep: '.',
+        currency: 'EUR',
+      },
+      'ru_RU': {
+        dateFormat: 'DD.MM.YYYY',
+        timeFormat: 'HH:mm',
+        dateTimeFormat: 'DD.MM.YYYY HH:mm',
+        decimalPoint: ',',
+        thousandsSep: ' ',
+        currency: 'RUB',
+      },
     };
 
     const defaultData = defaults[lang] || defaults['en_US'] || {
