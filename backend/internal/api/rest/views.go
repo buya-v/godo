@@ -62,9 +62,9 @@ func (r *Router) GetViewDefinition(c *gin.Context) {
 	model := c.Param("model")
 	viewType := c.Param("viewType")
 
-	// Get user ID from context (set by auth middleware)
+	// Get user ID from context (set by auth middleware as "uid")
 	userID := int64(0)
-	if uid, ok := c.Get("user_id"); ok {
+	if uid, ok := c.Get("uid"); ok {
 		switch v := uid.(type) {
 		case int64:
 			userID = v
@@ -97,9 +97,9 @@ func (r *Router) SaveViewPreferences(c *gin.Context) {
 	model := c.Param("model")
 	viewType := c.Param("viewType")
 
-	// Get user ID from context
+	// Get user ID from context (set by auth middleware as "uid")
 	userID := int64(0)
-	if uid, ok := c.Get("user_id"); ok {
+	if uid, ok := c.Get("uid"); ok {
 		switch v := uid.(type) {
 		case int64:
 			userID = v
@@ -151,9 +151,9 @@ func (r *Router) ResetViewPreferences(c *gin.Context) {
 	model := c.Param("model")
 	viewType := c.Param("viewType")
 
-	// Get user ID from context
+	// Get user ID from context (set by auth middleware as "uid")
 	userID := int64(0)
-	if uid, ok := c.Get("user_id"); ok {
+	if uid, ok := c.Get("uid"); ok {
 		switch v := uid.(type) {
 		case int64:
 			userID = v

@@ -19,6 +19,8 @@ import RecordRules from './pages/RecordRules';
 import Groups from './pages/Groups';
 import GroupForm from './pages/GroupForm';
 import Apps from './pages/Apps';
+import Menus from './pages/Menus';
+import MenuForm from './pages/MenuForm';
 import DynamicNavigation from './components/DynamicNavigation';
 import ProtectedRoute from './components/ProtectedRoute';
 import DynamicModelRoute from './pages/DynamicModelRoute';
@@ -68,6 +70,9 @@ const App: React.FC = () => {
                           <Route path="/groups/new" element={<GroupForm />} />
                           <Route path="/groups/:id/edit" element={<GroupForm />} />
                           <Route path="/apps" element={<Apps />} />
+                          <Route path="/menus" element={<Menus />} />
+                          <Route path="/menus/new" element={<MenuForm />} />
+                          <Route path="/menus/:id/edit" element={<MenuForm />} />
                           {/* Dynamic model routes - must be before catch-all */}
                           {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
                           <Route path="*" element={<DynamicModelRoute />} />

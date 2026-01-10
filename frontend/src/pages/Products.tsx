@@ -266,15 +266,17 @@ const Products: React.FC = () => {
     setPage(0);
   };
 
-  // All available columns
+  // All available columns with inline editing support
   const allColumns: Column[] = [
-    { id: 'name', label: 'Product Name', minWidth: 200 },
-    { id: 'default_code', label: 'Internal Reference', minWidth: 150 },
+    { id: 'name', label: 'Product Name', minWidth: 200, editable: true, type: 'char', required: true },
+    { id: 'default_code', label: 'Internal Reference', minWidth: 150, editable: true, type: 'char' },
     {
       id: 'list_price',
       label: 'Sales Price',
       minWidth: 120,
       align: 'right',
+      editable: true,
+      type: 'float',
       format: (value: number | undefined) => formatCurrency(value),
     },
     {
@@ -282,6 +284,8 @@ const Products: React.FC = () => {
       label: 'Cost',
       minWidth: 120,
       align: 'right',
+      editable: true,
+      type: 'float',
       format: (value: number | undefined) => formatCurrency(value),
     },
     {
@@ -299,12 +303,19 @@ const Products: React.FC = () => {
       format: (value: number | undefined) => value !== undefined && value !== null ? `${formatFloat(value)}%` : '-',
     },
     { id: 'categ_id', label: 'Category', minWidth: 150 },
-    { id: 'barcode', label: 'Barcode', minWidth: 120 },
+    { id: 'barcode', label: 'Barcode', minWidth: 120, editable: true, type: 'char' },
     { id: 'uom_id', label: 'Unit of Measure', minWidth: 120 },
     {
       id: 'type',
       label: 'Type',
       minWidth: 100,
+      editable: true,
+      type: 'selection',
+      options: [
+        { value: 'consu', label: 'Consumable' },
+        { value: 'service', label: 'Service' },
+        { value: 'product', label: 'Storable' },
+      ],
       format: (value: string) => {
         const typeMap: Record<string, string> = {
           'consu': 'Consumable',
@@ -318,6 +329,8 @@ const Products: React.FC = () => {
       id: 'active',
       label: 'Active',
       minWidth: 100,
+      editable: true,
+      type: 'boolean',
       format: (value: boolean) => (
         <Chip
           label={value ? 'Active' : 'Inactive'}
@@ -541,6 +554,8 @@ const Products: React.FC = () => {
               ]}
               viewFields={viewFields}
               onColumnsChange={handleColumnsChange}
+              enableInlineEdit={true}
+              onDataChange={loadProducts}
             />
           )}
 

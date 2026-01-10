@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   Box,
   Paper,
@@ -41,12 +41,10 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
   const [measures, setMeasures] = useState<string[]>([])
   const [availableFields, setAvailableFields] = useState<string[]>([])
 
-  useEffect(() => {
-    // Load initial data to determine available fields
-    loadData()
-  }, [model, domain])
+  // Memoize domain for stable dependency
+  const domainKey = useMemo(() => JSON.stringify(domain), [domain])
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setLoading(true)
       // For now, load a sample of records to determine fields
@@ -55,7 +53,7 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
         limit: 10,
         offset: 0,
       })
-      
+
       if (response.records.length > 0) {
         const fields = Object.keys(response.records[0]).filter(f => f !== 'id')
         setAvailableFields(fields)
@@ -65,9 +63,15 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     } finally {
       setLoading(false)
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, domainKey])
 
-  const loadPivotData = async () => {
+  useEffect(() => {
+    // Load initial data to determine available fields
+    loadData()
+  }, [loadData])
+
+  const loadPivotData = useCallback(async () => {
     if (rowFields.length === 0 && colFields.length === 0 && measures.length === 0) {
       setData([])
       return
@@ -128,14 +132,14 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     } finally {
       setLoading(false)
     }
-  }
-
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rowFields, colFields, measures, model, domainKey])
 
   useEffect(() => {
     if (rowFields.length > 0 || colFields.length > 0 || measures.length > 0) {
       loadPivotData()
     }
-  }, [rowFields, colFields, measures, model, domain])
+  }, [loadPivotData, rowFields, colFields, measures])
 
   // Export to CSV
   const exportToCsv = () => {

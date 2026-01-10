@@ -263,6 +263,23 @@ class ApiClient {
     await Promise.all(promises);
   }
 
+  // Reorder records by updating their sequence field
+  async reorder(model: string, recordIds: number[], options?: {
+    sequenceField?: string;
+    startSequence?: number;
+    increment?: number;
+  }): Promise<{ success: boolean; updated_count: number; message: string }> {
+    return this.request(`/${model}/reorder`, {
+      method: 'POST',
+      body: JSON.stringify({
+        record_ids: recordIds,
+        sequence_field: options?.sequenceField || 'sequence',
+        start_sequence: options?.startSequence || 10,
+        increment: options?.increment || 10,
+      }),
+    });
+  }
+
   async searchRead<T = any>(model: string, params: {
     domain?: any[];
     fields?: string[];
@@ -276,6 +293,51 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(params),
     });
+  }
+
+  // Read group - aggregate records by group
+  async readGroup(model: string, params: {
+    domain?: any[];
+    group_by: string[];
+    aggregates?: Record<string, string>;
+    order?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<ReadGroupResponse> {
+    const endpoint = `/${model}/read_group`;
+    return this.request(endpoint, {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
+  // Import records from CSV file
+  async importCSV(model: string, file: File): Promise<ImportResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    const url = this.baseURL ? `${this.baseURL}/${model}/import` : `/${model}/import`;
+    const headers: Record<string, string> = {};
+
+    const currentToken = localStorage.getItem('auth_token') || this.token;
+    if (currentToken) {
+      headers['Authorization'] = `Bearer ${currentToken}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({
+        error: `HTTP ${response.status}: ${response.statusText}`,
+      }));
+      throw new Error(errorData.error || `HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.json();
   }
 
   // Get menus
@@ -359,6 +421,46 @@ class ApiClient {
       method: 'DELETE',
     });
   }
+
+  // Model metadata
+  async getModelInfo(model: string): Promise<{ model: string; name: string; description?: string }> {
+    return this.request(`/meta/models/${model}`);
+  }
+
+  // Favorites API
+  async getFavorites(params?: {
+    model?: string;
+    limit?: number;
+  }): Promise<FavoritesResponse> {
+    const queryParams = new URLSearchParams();
+    if (params?.model) {
+      queryParams.append('model', params.model);
+    }
+    if (params?.limit) {
+      queryParams.append('limit', params.limit.toString());
+    }
+    const query = queryParams.toString();
+    const endpoint = query ? `/favorites?${query}` : '/favorites';
+    return this.request(endpoint);
+  }
+
+  async addFavorite(resModel: string, resId: number): Promise<AddFavoriteResponse> {
+    return this.request('/favorites', {
+      method: 'POST',
+      body: JSON.stringify({ res_model: resModel, res_id: resId }),
+    });
+  }
+
+  async removeFavorite(resModel: string, resId: number): Promise<RemoveFavoriteResponse> {
+    return this.request('/favorites', {
+      method: 'DELETE',
+      body: JSON.stringify({ res_model: resModel, res_id: resId }),
+    });
+  }
+
+  async checkFavorite(resModel: string, resId: number): Promise<CheckFavoriteResponse> {
+    return this.request(`/favorites/check?res_model=${encodeURIComponent(resModel)}&res_id=${resId}`);
+  }
 }
 
 // Menu action types
@@ -403,6 +505,65 @@ export interface ViewDefinition {
   name: string;
   fields: ViewField[];
   has_optional: boolean;
+}
+
+// Read group response types
+export interface GroupData {
+  [key: string]: any;  // Group field values and aggregates
+  __count?: number;    // Record count in group
+  __domain?: any[];    // Domain to fetch records in this group
+}
+
+export interface ReadGroupResponse {
+  model: string;
+  count: number;
+  group_by: string[];
+  groups: GroupData[];
+}
+
+// Import response types
+export interface ImportResponse {
+  model: string;
+  total_rows: number;
+  imported: number;
+  failed: number;
+  created_ids: number[];
+  errors?: string[];
+  more_errors?: number;
+  parse_errors?: string[];
+}
+
+// Favorites types
+export interface Favorite {
+  id: number;
+  user_id: number;
+  res_model: string;
+  res_id: number;
+  res_name?: string;
+  created_at: string;
+  model_name?: string;
+}
+
+export interface FavoritesResponse {
+  favorites: Favorite[];
+  count: number;
+}
+
+export interface AddFavoriteResponse {
+  id: number;
+  success: boolean;
+  existing?: boolean;
+}
+
+export interface RemoveFavoriteResponse {
+  deleted: number;
+  success: boolean;
+}
+
+export interface CheckFavoriteResponse {
+  is_favorite: boolean;
+  res_model: string;
+  res_id: number;
 }
 
 export const apiClient = new ApiClient();

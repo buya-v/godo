@@ -50,13 +50,24 @@ func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Rou
 func (r *Router) SetupRoutes() {
 	// Note: /api/v1 info endpoint is registered in main.go
 
+	// Setup specific routes BEFORE parameterized model routes to avoid conflicts
+	// These create their own /api/v1 sub-paths that need priority
+	r.SetupI18nRoutes()
+	r.SetupI18nFormatRoutes()
+	r.SetupViewRoutes()        // /views/:model/:viewType/*
+	r.SetupFilterRoutes()      // /filters/*
+	r.SetupSearchRoutes()      // /search/*
+	r.SetupRecentRoutes()      // /recent/*
+	r.SetupModelInfoRoutes()   // /model_info/:model
+	r.SetupFavoritesRoutes()   // /favorites/*
+
 	// Create API group for model operations
 	api := r.engine.Group("/api/v1")
 	{
 		// Specific routes must come BEFORE parameterized routes to avoid conflicts
 		// Menus API
 		api.GET("/menus", r.GetMenus)
-		
+
 		// Actions API
 		api.GET("/actions/:type/:id", r.ExecuteAction)
 
@@ -67,25 +78,12 @@ func (r *Router) SetupRoutes() {
 		api.PUT("/:model/:id", r.Update)
 		api.DELETE("/:model/:id", r.Delete)
 		api.POST("/:model/search_read", r.SearchRead)
+		api.POST("/:model/read_group", r.ReadGroupAPI)
+		api.POST("/:model/reorder", r.Reorder)
 		api.GET("/:model/export", r.Export)
+		api.POST("/:model/import", r.Import)
 		api.POST("/:model/call_kw/:method", r.CallMethod)
 	}
-
-	// Setup i18n routes
-	r.SetupI18nRoutes()
-	r.SetupI18nFormatRoutes()
-
-	// Setup view routes (for optional fields feature)
-	r.SetupViewRoutes()
-
-	// Setup saved filter routes
-	r.SetupFilterRoutes()
-
-	// Setup global search routes
-	r.SetupSearchRoutes()
-
-	// Setup recent records routes
-	r.SetupRecentRoutes()
 }
 
 // Info returns API information
@@ -548,6 +546,71 @@ func (r *Router) SearchRead(c *gin.Context) {
 	})
 }
 
+// ReadGroupAPI groups and aggregates records
+func (r *Router) ReadGroupAPI(c *gin.Context) {
+	modelName := c.Param("model")
+
+	// Get model from registry
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
+		return
+	}
+
+	// Check read permission
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermRead) {
+		return
+	}
+
+	// Parse request body
+	var req struct {
+		Domain     dom.Domain        `json:"domain"`
+		GroupBy    []string          `json:"group_by"`
+		Aggregates map[string]string `json:"aggregates"` // field -> aggregate function (count, sum, avg, min, max)
+		OrderBy    string            `json:"order"`
+		Limit      int               `json:"limit"`
+		Offset     int               `json:"offset"`
+	}
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		req.Domain = dom.Domain{}
+		req.GroupBy = []string{}
+		req.Aggregates = map[string]string{}
+	}
+
+	// Default aggregates: always include count
+	if req.Aggregates == nil {
+		req.Aggregates = map[string]string{}
+	}
+	if _, hasCount := req.Aggregates["id"]; !hasCount {
+		req.Aggregates["id"] = "count"
+	}
+
+	// Call ReadGroup operation
+	groups, err := operations.ReadGroup(ctx, r.dbPool, modelName, model.Table(), req.Domain, req.GroupBy, req.Aggregates, req.OrderBy)
+	if err != nil {
+		r.respondWithError(c, 500, err)
+		return
+	}
+
+	// Apply limit and offset if specified
+	total := len(groups)
+	if req.Offset > 0 && req.Offset < len(groups) {
+		groups = groups[req.Offset:]
+	}
+	if req.Limit > 0 && req.Limit < len(groups) {
+		groups = groups[:req.Limit]
+	}
+
+	c.JSON(200, gin.H{
+		"model":    modelName,
+		"count":    total,
+		"group_by": req.GroupBy,
+		"groups":   groups,
+	})
+}
+
 // Export exports records to CSV format
 func (r *Router) Export(c *gin.Context) {
 	modelName := c.Param("model")
@@ -710,6 +773,216 @@ func (r *Router) formatCSVValue(value interface{}) string {
 	default:
 		// For arrays, slices, maps, etc., convert to string
 		return fmt.Sprintf("%v", v)
+	}
+}
+
+// Import imports records from CSV format
+func (r *Router) Import(c *gin.Context) {
+	modelName := c.Param("model")
+
+	// Get model from registry
+	model, ok := r.registry.Get(modelName)
+	if !ok {
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
+		return
+	}
+
+	// Check create permission
+	ctx := c.Request.Context()
+	if !r.checkPermission(ctx, c, modelName, security.PermCreate) {
+		return // Error response already sent
+	}
+
+	// Parse multipart form
+	file, header, err := c.Request.FormFile("file")
+	if err != nil {
+		r.respondWithError(c, 400, fmt.Errorf("no file uploaded: %w", err))
+		return
+	}
+	defer file.Close()
+
+	// Validate file type
+	filename := header.Filename
+	if !strings.HasSuffix(strings.ToLower(filename), ".csv") {
+		r.respondWithError(c, 400, fmt.Errorf("only CSV files are supported"))
+		return
+	}
+
+	// Parse CSV
+	reader := csv.NewReader(file)
+
+	// Read header row
+	headers, err := reader.Read()
+	if err != nil {
+		r.respondWithError(c, 400, fmt.Errorf("failed to read CSV header: %w", err))
+		return
+	}
+
+	// Clean headers (trim whitespace, lowercase for matching)
+	cleanHeaders := make([]string, len(headers))
+	for i, h := range headers {
+		cleanHeaders[i] = strings.TrimSpace(h)
+	}
+
+	// Get model fields for validation and type conversion
+	modelFields := model.Fields()
+	fieldTypes := make(map[string]string)
+	for _, f := range modelFields {
+		fieldTypes[f.Name()] = f.Type()
+	}
+
+	// Read all rows
+	var records []map[string]interface{}
+	lineNum := 1 // Start after header
+	var errors []string
+
+	for {
+		lineNum++
+		row, err := reader.Read()
+		if err != nil {
+			if err.Error() == "EOF" {
+				break
+			}
+			errors = append(errors, fmt.Sprintf("line %d: %v", lineNum, err))
+			continue
+		}
+
+		// Build record from row
+		record := make(map[string]interface{})
+		for i, value := range row {
+			if i >= len(cleanHeaders) {
+				break
+			}
+			fieldName := cleanHeaders[i]
+
+			// Skip empty values
+			value = strings.TrimSpace(value)
+			if value == "" {
+				continue
+			}
+
+			// Skip 'id' field - we'll create new records
+			if fieldName == "id" {
+				continue
+			}
+
+			// Convert value based on field type
+			fieldType := fieldTypes[fieldName]
+			convertedValue, err := r.convertCSVValue(value, fieldType)
+			if err != nil {
+				errors = append(errors, fmt.Sprintf("line %d, field '%s': %v", lineNum, fieldName, err))
+				continue
+			}
+			record[fieldName] = convertedValue
+		}
+
+		// Only add records with at least one field
+		if len(record) > 0 {
+			records = append(records, record)
+		}
+	}
+
+	// If there were parsing errors and no valid records, return error
+	if len(records) == 0 {
+		if len(errors) > 0 {
+			r.respondWithError(c, 400, fmt.Errorf("no valid records found. Errors: %s", strings.Join(errors[:min(5, len(errors))], "; ")))
+		} else {
+			r.respondWithError(c, 400, fmt.Errorf("no records found in CSV"))
+		}
+		return
+	}
+
+	// Import records
+	var createdIDs []int64
+	var importErrors []string
+
+	for i, record := range records {
+		id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), record)
+		if err != nil {
+			importErrors = append(importErrors, fmt.Sprintf("record %d: %v", i+1, err))
+			continue
+		}
+		createdIDs = append(createdIDs, id)
+	}
+
+	// Return result
+	result := gin.H{
+		"model":          modelName,
+		"total_rows":     len(records),
+		"imported":       len(createdIDs),
+		"failed":         len(importErrors),
+		"created_ids":    createdIDs,
+	}
+
+	if len(importErrors) > 0 {
+		// Return first 10 errors
+		maxErrors := min(10, len(importErrors))
+		result["errors"] = importErrors[:maxErrors]
+		if len(importErrors) > maxErrors {
+			result["more_errors"] = len(importErrors) - maxErrors
+		}
+	}
+
+	if len(errors) > 0 {
+		// Return first 5 parsing errors
+		maxParseErrors := min(5, len(errors))
+		result["parse_errors"] = errors[:maxParseErrors]
+	}
+
+	c.JSON(200, result)
+}
+
+// convertCSVValue converts a CSV string value to the appropriate Go type
+func (r *Router) convertCSVValue(value string, fieldType string) (interface{}, error) {
+	switch fieldType {
+	case "integer", "many2one":
+		if value == "" {
+			return nil, nil
+		}
+		return strconv.ParseInt(value, 10, 64)
+	case "float", "monetary":
+		if value == "" {
+			return nil, nil
+		}
+		return strconv.ParseFloat(value, 64)
+	case "boolean":
+		lower := strings.ToLower(value)
+		return lower == "true" || lower == "1" || lower == "yes", nil
+	case "date":
+		if value == "" {
+			return nil, nil
+		}
+		// Try common date formats
+		formats := []string{"2006-01-02", "01/02/2006", "02/01/2006", "2006/01/02"}
+		for _, format := range formats {
+			if t, err := time.Parse(format, value); err == nil {
+				return t.Format("2006-01-02"), nil
+			}
+		}
+		return value, nil // Return as-is if no format matches
+	case "datetime":
+		if value == "" {
+			return nil, nil
+		}
+		// Try common datetime formats
+		formats := []string{
+			"2006-01-02 15:04:05",
+			"2006-01-02T15:04:05",
+			"2006-01-02T15:04:05Z",
+			"01/02/2006 15:04:05",
+		}
+		for _, format := range formats {
+			if t, err := time.Parse(format, value); err == nil {
+				return t.Format("2006-01-02 15:04:05"), nil
+			}
+		}
+		return value, nil // Return as-is if no format matches
+	case "selection":
+		// Selection values are stored as strings
+		return value, nil
+	default:
+		// String types (char, text, html, etc.)
+		return value, nil
 	}
 }
 

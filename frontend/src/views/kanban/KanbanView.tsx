@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Box,
   Paper,
@@ -58,7 +58,21 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
   // Default state field - can be configured via context
   const stateField = context.state_field || 'state';
   const titleField = context.title_field || 'name';
-  const defaultStates = context.states || ['draft', 'in_progress', 'done'];
+
+  // Memoize defaultStates to prevent re-renders
+  const defaultStates = useMemo(() =>
+    context.states || ['draft', 'in_progress', 'done'],
+    [context.states]
+  );
+
+  // Memoize fields array to prevent re-renders
+  const fieldsToFetch = useMemo(() =>
+    ['id', titleField, stateField, ...(context.fields || [])],
+    [titleField, stateField, context.fields]
+  );
+
+  // Stringify domain for stable dependency comparison
+  const domainKey = useMemo(() => JSON.stringify(domain), [domain]);
 
   // Load records
   const loadRecords = useCallback(async () => {
@@ -67,8 +81,8 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
       setError(null);
 
       const response = await apiClient.searchRead<any>(model, {
-        domain: domain.length > 0 ? domain : [],
-        fields: ['id', titleField, stateField, ...(context.fields || [])],
+        domain: domain,
+        fields: fieldsToFetch,
         limit: 1000, // Load more records for kanban
       });
 
@@ -100,7 +114,8 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
     } finally {
       setLoading(false);
     }
-  }, [model, domain, stateField, titleField, defaultStates, context.fields]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, domainKey, stateField, titleField, defaultStates, fieldsToFetch]);
 
   useEffect(() => {
     loadRecords();

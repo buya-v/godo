@@ -193,6 +193,8 @@ const PartnerForm: React.FC = () => {
         loading={loading}
         submitLabel={isEdit ? 'Update' : 'Create'}
         serverErrors={serverErrors}
+        model="res.partner"
+        recordId={isEdit && id ? parseInt(id, 10) : undefined}
       />
     </Container>
   );

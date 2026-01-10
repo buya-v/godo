@@ -41,6 +41,7 @@ import apiClient, { MenuItem } from '../services/api';
 import ThemeToggle from './ThemeToggle';
 import GlobalSearch from './GlobalSearch';
 import RecentRecords from './RecentRecords';
+import FavoritesList from './FavoritesList';
 
 const drawerWidth = 240;
 
@@ -308,6 +309,9 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
           <List>{renderMenuItems(menus)}</List>
         )}
       </Box>
+      {/* Favorites section */}
+      <Divider />
+      <FavoritesList maxItems={10} collapsible defaultExpanded={false} />
       {/* Recent Records section */}
       <Divider />
       <RecentRecords maxItems={5} collapsible defaultExpanded={false} />

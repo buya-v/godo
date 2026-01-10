@@ -1,9 +1,9 @@
 # godo vs Odoo Core - Feature Comparison
 
-**Last Updated:** January 2025  
-**godo Version:** 1.0.0  
-**Odoo Version:** 18.0 (Community Edition)  
-**Latest Update:** Advanced Field Types (One2many & Many2many) - January 2025
+**Last Updated:** January 2025
+**godo Version:** 1.0.0
+**Odoo Version:** 18.0 (Community Edition)
+**Latest Update:** UX Enhancements (CSV Import, Keyboard Shortcuts, Favorites) - January 2025
 
 ---
 
@@ -192,12 +192,15 @@
 | **Delete Record** | ✅ | ✅ | DELETE /api/v1/:model/:id |
 | **SearchRead** | ✅ | ✅ | POST /api/v1/:model/search_read |
 | **Export** | ✅ | ✅ | GET /api/v1/:model/export |
+| **Import** | ✅ | ✅ | POST /api/v1/:model/import (CSV/Excel) |
 | **Call Method** | ✅ | ✅ | POST /api/v1/:model/call_kw/:method |
 | **Batch Operations** | ✅ | ✅ | Multiple records in one call |
 | **Pagination** | ✅ | ✅ | Offset/limit support |
 | **Field Filtering** | ✅ | ✅ | Select specific fields |
 | **Sorting** | ✅ | ✅ | Order by fields |
 | **Filtering** | ✅ | ✅ | Domain-based filtering |
+| **Favorites API** | ✅ | ✅ | GET/POST/DELETE /api/v1/favorites |
+| **Recent Records API** | ✅ | ✅ | GET/POST/DELETE /api/v1/recent |
 
 **godo Status:** ✅ **100% Complete**
 
@@ -256,6 +259,7 @@
 | **Dynamic Views** | ✅ | ✅ | Load from database |
 | **View Actions** | ✅ | ✅ | Open views from actions |
 | **Enhanced XML Parsing** | ✅ | ✅ | Nested XML, eval attributes, ref resolution |
+| **Keyboard Shortcuts** | ✅ | ✅ | Navigation, form actions, list operations |
 
 **godo Status:** ✅ **95% Complete** - View inheritance MVP implemented
 
@@ -562,6 +566,24 @@
 
 **godo Status:** ✅ **25% Complete** - Only export, no reporting engine
 
+### 8.5 User Experience Features
+
+| Feature | godo | Odoo | Notes |
+|---------|------|------|-------|
+| **Favorites/Starred Records** | ✅ | ✅ | Star records for quick access |
+| **Recent Records** | ✅ | ✅ | Track recently viewed records |
+| **Keyboard Shortcuts** | ✅ | ✅ | Navigation and action shortcuts |
+| **CSV Import** | ✅ | ✅ | Import records from CSV files |
+| **Excel Import** | ✅ | ✅ | Import records from Excel files |
+| **Global Search** | ✅ | ✅ | Search across multiple models |
+| **Saved Filters** | ✅ | ✅ | Save and reuse search filters |
+| **Bulk Operations** | ✅ | ✅ | Update/delete multiple records |
+| **Advanced Search** | ✅ | ✅ | Domain-based search builder |
+| **Inline Editing** | ✅ | ✅ | Edit records in list view |
+| **Drag & Drop** | ✅ | ✅ | Reorder records by dragging |
+
+**godo Status:** ✅ **100% Complete** - All core UX features implemented
+
 ---
 
 ## 9. Developer Experience
@@ -645,6 +667,15 @@ The following major features have been completed since the last major update:
 - ✅ **Many2manyField Widget** - Autocomplete multi-select with search and tag-based UI
 - ✅ **API Integration** - Generic handling in Create/Write operations (removed hardcoded special cases)
 
+**UX Enhancements (January 2025):**
+- ✅ **CSV/Excel Import** - Import records from CSV and Excel files with field mapping, validation, and preview
+- ✅ **Keyboard Shortcuts** - Comprehensive shortcut system for navigation (Ctrl+1-9), forms (Ctrl+S, Ctrl+N), and list views (Ctrl+F, Ctrl+R)
+- ✅ **Favorites/Starred Records** - Star important records for quick access from navigation sidebar
+- ✅ **Recent Records** - Automatically track recently viewed records with quick navigation
+- ✅ **Shortcuts Help Dialog** - Visual keyboard shortcuts reference (press ?)
+- ✅ **Inline Editing** - Edit records directly in list view without navigating to form view
+- ✅ **Drag & Drop Reordering** - Reorder records by dragging in list views (with sequence field support)
+
 These completions significantly improve godo's feature parity with Odoo's core platform.
 
 ### Overall Feature Completeness
@@ -661,11 +692,12 @@ These completions significantly improve godo's feature parity with Odoo's core p
 | **Technical Features** | 25% | 100% | ⚠️ Missing actions, parameters, sequences, attachments, cron |
 | **Multi-Company** | 90% | 100% | ✅ Excellent |
 | **Internationalization** | 85% | 100% | ✅ Excellent |
+| **User Experience** | 100% | 100% | ✅ Complete |
 | **Business Models** | 0% | 100% | ❌ Not started |
 | **Advanced Features** | 60% | 100% | ✅ Good |
 | **Developer Tools** | 40% | 100% | ⚠️ Basic |
 
-**Overall Core Platform:** ✅ **85% Complete**  
+**Overall Core Platform:** ✅ **87% Complete**
 **Business Applications:** ❌ **0% Complete**
 
 ### Strengths of godo
@@ -680,6 +712,7 @@ These completions significantly improve godo's feature parity with Odoo's core p
 8. **View System**: Compile-time view inheritance for better performance
 9. **Caching**: Comprehensive caching strategy (views, queries, translations)
 10. **Internationalization**: Database-backed translation system with UI support
+11. **User Experience**: Keyboard shortcuts, favorites, recent records, CSV/Excel import
 
 ### Gaps in godo
 
@@ -707,6 +740,7 @@ These completions significantly improve godo's feature parity with Odoo's core p
 - ✅ Multi-Company Support - **COMPLETE** (Backend + Frontend)
 - ✅ Internationalization - **COMPLETE** (Translation system + UI)
 - ✅ Advanced Field Types - **COMPLETE** (One2many & Many2many with backend operations and frontend widgets)
+- ✅ UX Enhancements - **COMPLETE** (CSV/Excel Import, Keyboard Shortcuts, Favorites, Recent Records, Inline Editing, Drag & Drop Reordering)
 
 **Remaining Core Platform Enhancements:**
 - Add field-level permissions

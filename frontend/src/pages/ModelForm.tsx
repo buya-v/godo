@@ -7,13 +7,14 @@ import FormView from '../components/FormView';
 interface ModelFormProps {
   modelPath: string;
   id?: string;
+  readOnly?: boolean;
 }
 
-const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idProp }) => {
+const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idProp, readOnly = false }) => {
   const navigate = useNavigate();
   const modelPath = modelPathProp || '';
   const id = idProp;
-  
+
   // Convert path back to model name (e.g., "ir/ui/menu" -> "ir.ui.menu")
   const model = modelPath.replace(/\//g, '.');
   const recordId = id ? parseInt(id, 10) : undefined;
@@ -23,6 +24,22 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Array<{ name: string; label: string; type: string; required?: boolean; relation?: string }>>([]);
   const [initialValues, setInitialValues] = useState<Record<string, any>>({});
+  const [modelDisplayName, setModelDisplayName] = useState<string>('');
+
+  // Load model display name
+  useEffect(() => {
+    const loadModelInfo = async () => {
+      if (!model) return;
+      try {
+        const info = await apiClient.getModelInfo(model);
+        setModelDisplayName(info.name);
+      } catch (err) {
+        // Fall back to formatted model name
+        setModelDisplayName(model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()));
+      }
+    };
+    loadModelInfo();
+  }, [model]);
 
   useEffect(() => {
     if (model) {
@@ -54,13 +71,14 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
 
   const loadRecord = async () => {
     if (!model || !recordId) return;
-    
+
     try {
       setLoading(true);
       setError(null);
-      
-      const record: any = await apiClient.read(model, recordId);
-      
+
+      const response = await apiClient.read(model, recordId);
+      const record = response.record;
+
       // Generate fields from record keys
       const fieldNames = Object.keys(record).filter(key => key !== 'id');
       const generatedFields = fieldNames.map(field => ({
@@ -126,10 +144,21 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
     );
   }
 
+  const getTitle = () => {
+    const displayName = modelDisplayName || model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase());
+    if (isNew) return `New ${displayName}`;
+    if (readOnly) return displayName;
+    return `Edit ${displayName}`;
+  };
+
+  const handleEdit = () => {
+    navigate(`/${modelPath}/${id}/edit`);
+  };
+
   return (
     <Box sx={{ p: 3 }}>
       <Typography variant="h5" component="h1" sx={{ mb: 3 }}>
-        {isNew ? 'New' : 'Edit'} {model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
+        {getTitle()}
       </Typography>
 
       {error && (
@@ -143,9 +172,11 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
           title=""
           fields={fields as any}
           initialValues={initialValues}
-          onSubmit={handleSubmit}
+          onSubmit={readOnly ? undefined : handleSubmit}
           onCancel={handleCancel}
           loading={loading}
+          readOnly={readOnly}
+          onEdit={readOnly ? handleEdit : undefined}
         />
       </Paper>
     </Box>

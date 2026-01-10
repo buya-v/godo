@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Box,
   Paper,
@@ -57,6 +57,9 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
   const [yField, setYField] = useState<string>(context.y_field || 'id');
   const [_groupBy, _setGroupBy] = useState<string>(context.group_by || '');
 
+  // Memoize domain for stable dependency
+  const domainKey = useMemo(() => JSON.stringify(domain), [domain]);
+
   // Load data
   const loadData = useCallback(async () => {
     try {
@@ -64,7 +67,7 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
       setError(null);
 
       const response = await apiClient.searchRead<any>(model, {
-        domain: domain.length > 0 ? domain : [],
+        domain: domain,
         fields: ['id', xField, yField, _groupBy].filter(Boolean),
         limit: 1000,
       });
@@ -99,7 +102,8 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
     } finally {
       setLoading(false);
     }
-  }, [model, domain, xField, yField, _groupBy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, domainKey, xField, yField, _groupBy]);
 
   useEffect(() => {
     loadData();

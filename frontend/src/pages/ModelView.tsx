@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Box,
@@ -10,6 +10,15 @@ import {
   ToggleButtonGroup,
   ToggleButton,
   Tooltip,
+  TextField,
+  InputAdornment,
+  IconButton,
+  Chip,
+  Menu,
+  MenuItem,
+  ListItemIcon,
+  ListItemText,
+  Divider,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -17,12 +26,23 @@ import {
   BarChart,
   ViewKanban,
   TableChart,
+  Search as SearchIcon,
+  Clear as ClearIcon,
+  FilterList as FilterListIcon,
+  GroupWork as GroupWorkIcon,
+  Check as CheckIcon,
+  Upload as UploadIcon,
 } from '@mui/icons-material';
-import apiClient from '../services/api';
+import apiClient, { ViewField } from '../services/api';
 import ListView from '../components/ListView';
+import GroupedListView from '../components/GroupedListView';
 import GraphView from '../views/graph/GraphView';
 import KanbanView from '../views/kanban/KanbanView';
 import PivotView from '../views/pivot/PivotView';
+import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
+import ImportDialog from '../components/ImportDialog';
+import KeyboardShortcutsDialog from '../components/KeyboardShortcutsDialog';
+import { useKeyboardShortcuts, getListViewShortcuts, useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
 
 type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 
@@ -33,10 +53,10 @@ interface ModelViewProps {
 const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const navigate = useNavigate();
   const modelPath = modelPathProp || '';
-  
+
   // Convert path back to model name (e.g., "ir/ui/menu" -> "ir.ui.menu")
   const model = modelPath.replace(/\//g, '.');
-  
+
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,25 +65,145 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const [totalCount, setTotalCount] = useState(0);
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
   const [viewType, setViewType] = useState<ViewType>('list');
+  const [viewFields, setViewFields] = useState<ViewField[]>([]);
+  const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
+  const [modelDisplayName, setModelDisplayName] = useState<string>('');
+  const [sortBy, setSortBy] = useState<string>('id');
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+
+  // Search state
+  const [searchText, setSearchText] = useState<string>('');
+  const [searchDomain, setSearchDomain] = useState<any[]>([]);
+  const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
+  const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Grouping state
+  const [groupBy, setGroupBy] = useState<string | null>(null);
+  const [groupMenuAnchor, setGroupMenuAnchor] = useState<null | HTMLElement>(null);
+
+  // Import dialog state
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+
+  // Keyboard shortcuts help dialog
+  const [shortcutsDialogOpen, setShortcutsDialogOpen] = useState(false);
+
+  // Determine a good grouping field for kanban based on available columns
+  // Must be before any conditional returns to satisfy React hooks rules
+  const kanbanGroupField = useMemo(() => {
+    // Try common grouping fields
+    const possibleFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active'];
+    for (const field of possibleFields) {
+      if (columns.some(c => c.id === field)) {
+        return field;
+      }
+    }
+    // Fall back to first boolean or selection field if available
+    return columns.find(c => c.id.startsWith('is_') || c.id.endsWith('_type'))?.id || 'active';
+  }, [columns]);
+
+  // Memoize props to prevent unnecessary re-renders
+  // Must be before any conditional returns to satisfy React hooks rules
+  const kanbanContext = useMemo(() => ({
+    group_by_field: kanbanGroupField,
+    title_field: 'name',
+  }), [kanbanGroupField]);
+  const graphContext = useMemo(() => ({ chart_type: 'bar' }), []);
+  const pivotContext = useMemo(() => ({}), []);
+
+  // Compute groupable fields (selection-like fields that make sense for grouping)
+  const groupableFields = useMemo(() => {
+    // Common grouping fields that usually make sense
+    const preferredFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active', 'company_id', 'user_id', 'partner_id', 'parent_id'];
+    const available: Array<{ id: string; label: string }> = [];
+
+    columns.forEach((col) => {
+      // Include preferred fields and boolean fields
+      if (preferredFields.includes(col.id) || col.id.startsWith('is_') || col.id.endsWith('_type') || col.id.endsWith('_id')) {
+        available.push({ id: col.id, label: col.label });
+      }
+    });
+
+    // Sort preferred fields first
+    available.sort((a, b) => {
+      const aIdx = preferredFields.indexOf(a.id);
+      const bIdx = preferredFields.indexOf(b.id);
+      if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
+      if (aIdx !== -1) return -1;
+      if (bIdx !== -1) return 1;
+      return a.label.localeCompare(b.label);
+    });
+
+    return available;
+  }, [columns]);
+
+  // Search input ref for focus
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  // Load model info for display name
+  useEffect(() => {
+    const loadModelInfo = async () => {
+      if (!model) return;
+      try {
+        const info = await apiClient.getModelInfo(model);
+        setModelDisplayName(info.name);
+      } catch (err) {
+        // Fall back to formatted model name
+        setModelDisplayName(model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()));
+      }
+    };
+    loadModelInfo();
+  }, [model]);
+
+  // Load view definition for optional columns
+  useEffect(() => {
+    const loadViewDefinition = async () => {
+      if (!model) return;
+      try {
+        const viewDef = await apiClient.getViewDefinition(model, 'list');
+        setViewFields(viewDef.fields);
+        // Initialize visible columns based on view definition
+        const visible = new Set<string>();
+        viewDef.fields.forEach((f: ViewField) => {
+          if (f.visible) {
+            visible.add(f.name);
+          }
+        });
+        setVisibleColumnNames(visible);
+      } catch (err) {
+        // View definition not available - use all columns
+        console.log('View definition not available, using default columns');
+      }
+    };
+    loadViewDefinition();
+  }, [model]);
+
+  // Handle column visibility changes from ColumnPicker
+  const handleColumnsChange = useCallback((visibleFields: string[]) => {
+    setVisibleColumnNames(new Set(visibleFields));
+  }, []);
 
   useEffect(() => {
     if (model) {
       loadData();
     }
-  }, [model, page, rowsPerPage]);
+  }, [model, page, rowsPerPage, sortBy, sortDirection, searchDomain]);
 
   const loadData = async () => {
     if (!model) return;
-    
+
     try {
       setLoading(true);
       setError(null);
-      
+
+      // Build order string (e.g., "name asc" or "created_at desc")
+      const order = sortBy ? `${sortBy} ${sortDirection}` : undefined;
+
       const response = await apiClient.searchRead<any>(model, {
-        domain: [],
+        domain: searchDomain,
         fields: [], // Empty means get all fields
         limit: rowsPerPage,
         offset: page * rowsPerPage,
+        order,
       });
       
       setData(response.records || []);
@@ -79,6 +219,11 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           minWidth: 150,
         }));
         setColumns(generatedColumns);
+
+        // If no view definition, initialize visibleColumnNames with all fields
+        if (viewFields.length === 0) {
+          setVisibleColumnNames(new Set(fieldNames));
+        }
       }
     } catch (err: any) {
       const errorMessage = err?.message || 'Failed to load records';
@@ -106,12 +251,180 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   };
 
   const handleView = (record: any) => {
-    navigate(`/${modelPath}/${record.id}/edit`);
+    navigate(`/${modelPath}/${record.id}`);
   };
 
-  const handleNew = () => {
+  const handleNew = useCallback(() => {
     navigate(`/${modelPath}/new`);
-  };
+  }, [navigate, modelPath]);
+
+  // Keyboard shortcuts - common app-wide shortcuts
+  useCommonShortcuts(() => setShortcutsDialogOpen(true));
+
+  // List view specific shortcuts
+  const listShortcuts = useMemo(() => getListViewShortcuts({
+    onNew: handleNew,
+    onSearch: () => searchInputRef.current?.focus(),
+    onRefresh: loadData,
+    onNextPage: () => {
+      if ((page + 1) * rowsPerPage < totalCount) {
+        setPage(page + 1);
+      }
+    },
+    onPrevPage: () => {
+      if (page > 0) {
+        setPage(page - 1);
+      }
+    },
+    onEscape: () => {
+      setSearchText('');
+      setSearchDomain([]);
+      setAdvancedSearchOpen(false);
+      setImportDialogOpen(false);
+      setShortcutsDialogOpen(false);
+    },
+  }), [handleNew, loadData, page, rowsPerPage, totalCount]);
+
+  useKeyboardShortcuts(listShortcuts);
+
+  // Handle sort change
+  const handleSortChange = useCallback((column: string, direction: 'asc' | 'desc') => {
+    setSortBy(column);
+    setSortDirection(direction);
+    setPage(0); // Reset to first page when sorting changes
+  }, []);
+
+  // Handle quick search with debouncing
+  const handleSearchTextChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const value = e.target.value;
+    setSearchText(value);
+
+    // Clear existing timeout
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+
+    // Debounce search
+    searchTimeoutRef.current = setTimeout(() => {
+      if (value.trim()) {
+        // Build a simple ilike domain for common searchable fields
+        const searchableFields = ['name', 'display_name', 'email', 'phone', 'reference', 'code'];
+        const availableSearchFields = searchableFields.filter(f =>
+          columns.some(c => c.id === f)
+        );
+
+        if (availableSearchFields.length > 0) {
+          // Create OR domain: ['|', ['name', 'ilike', value], ['email', 'ilike', value]]
+          const domain: any[] = [];
+          if (availableSearchFields.length > 1) {
+            // Add OR operators for multiple fields
+            for (let i = 0; i < availableSearchFields.length - 1; i++) {
+              domain.push('|');
+            }
+          }
+          availableSearchFields.forEach(field => {
+            domain.push([field, 'ilike', value.trim()]);
+          });
+          setSearchDomain(domain);
+        } else {
+          // Fall back to searching 'name' field
+          setSearchDomain([['name', 'ilike', value.trim()]]);
+        }
+      } else {
+        setSearchDomain([]);
+      }
+      setPage(0);
+    }, 300);
+  }, [columns]);
+
+  // Handle advanced search domain apply
+  const handleAdvancedSearchApply = useCallback((domain: any[]) => {
+    setSearchDomain(domain);
+    setSearchText(''); // Clear quick search when advanced filter is applied
+    setPage(0);
+  }, []);
+
+  // Clear all filters
+  const handleClearFilters = useCallback(() => {
+    setSearchText('');
+    setSearchDomain([]);
+    setPage(0);
+  }, []);
+
+  // Get searchable fields for advanced search dialog
+  const searchableFieldsForDialog = useMemo(() => {
+    return columns.map(col => ({
+      name: col.id,
+      label: col.label,
+      type: 'text', // Default to text, could be enhanced with actual field types
+    }));
+  }, [columns]);
+
+  // Filter columns based on visibility from view definition and add editable/type info
+  const filteredColumns = useMemo(() => {
+    // Build a map of viewField info by name
+    const viewFieldMap = new Map(viewFields.map(f => [f.name, f]));
+
+    // Helper to determine if a field is editable
+    const isFieldEditable = (fieldId: string): boolean => {
+      // ID is never editable
+      if (fieldId === 'id') return false;
+      // created_at, updated_at are not editable
+      if (fieldId === 'created_at' || fieldId === 'updated_at') return false;
+      // Check if viewField says readonly
+      const vf = viewFieldMap.get(fieldId);
+      if (vf?.readonly) return false;
+      // Default to editable for basic types
+      const type = vf?.type || inferTypeFromValue(fieldId);
+      return ['char', 'text', 'integer', 'float', 'boolean', 'date', 'datetime', 'selection'].includes(type);
+    };
+
+    // Helper to infer type from field name (fallback)
+    const inferTypeFromValue = (fieldId: string): string => {
+      if (fieldId.endsWith('_id')) return 'many2one';
+      if (fieldId.endsWith('_ids')) return 'many2many';
+      if (fieldId.includes('date')) return 'date';
+      if (fieldId.includes('time')) return 'datetime';
+      if (fieldId === 'active' || fieldId.startsWith('is_') || fieldId.startsWith('has_')) return 'boolean';
+      if (fieldId === 'sequence' || fieldId.endsWith('_count') || fieldId === 'quantity') return 'integer';
+      if (fieldId.includes('price') || fieldId.includes('amount') || fieldId.includes('cost')) return 'float';
+      return 'char';
+    };
+
+    // Enhance columns with editable and type info
+    const enhanceColumn = (col: { id: string; label: string; minWidth?: number }) => {
+      const vf = viewFieldMap.get(col.id);
+      const type = vf?.type || inferTypeFromValue(col.id);
+      return {
+        ...col,
+        editable: isFieldEditable(col.id),
+        type,
+        required: vf?.required,
+      };
+    };
+
+    // If no view definition, show all columns with inferred types
+    if (viewFields.length === 0) {
+      return columns.map(enhanceColumn);
+    }
+
+    // Get all field names defined in the view
+    const viewFieldNames = new Set(viewFields.map(f => f.name));
+
+    // Get non-optional fields (always show)
+    const alwaysVisible = viewFields
+      .filter(f => f.optional === null || f.optional === undefined)
+      .map(f => f.name);
+
+    return columns.filter(col => {
+      // First, column must be defined in view definition
+      if (!viewFieldNames.has(col.id)) return false;
+      // Always show non-optional fields from view definition
+      if (alwaysVisible.includes(col.id)) return true;
+      // Show optional fields based on user preference
+      return visibleColumnNames.has(col.id);
+    }).map(enhanceColumn);
+  }, [columns, viewFields, visibleColumnNames]);
 
   if (loading && data.length === 0) {
     return (
@@ -132,25 +445,12 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     );
   }
 
-  // Determine a good grouping field for kanban based on available columns
-  const getKanbanGroupField = () => {
-    // Try common grouping fields
-    const possibleFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active'];
-    for (const field of possibleFields) {
-      if (columns.some(c => c.id === field)) {
-        return field;
-      }
-    }
-    // Fall back to first boolean or selection field if available
-    return columns.find(c => c.id.startsWith('is_') || c.id.endsWith('_type'))?.id || 'active';
-  };
-
   return (
     <Box sx={{ p: 3 }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <Typography variant="h5" component="h1">
-            {model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
+            {modelDisplayName || model.replace(/\./g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase())}
           </Typography>
           <ToggleButtonGroup
             value={viewType}
@@ -180,14 +480,123 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
             </ToggleButton>
           </ToggleButtonGroup>
         </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={handleNew}
-        >
-          New
-        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <TextField
+            inputRef={searchInputRef}
+            size="small"
+            placeholder="Search... (/)"
+            value={searchText}
+            onChange={handleSearchTextChange}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon color="action" />
+                </InputAdornment>
+              ),
+              endAdornment: searchText && (
+                <InputAdornment position="end">
+                  <IconButton size="small" onClick={() => { setSearchText(''); setSearchDomain([]); setPage(0); }}>
+                    <ClearIcon fontSize="small" />
+                  </IconButton>
+                </InputAdornment>
+              ),
+            }}
+            sx={{ width: 220 }}
+          />
+          <Tooltip title="Advanced Search">
+            <IconButton onClick={() => setAdvancedSearchOpen(true)} color={searchDomain.length > 0 && !searchText ? 'primary' : 'default'}>
+              <FilterListIcon />
+            </IconButton>
+          </Tooltip>
+          {viewType === 'list' && groupableFields.length > 0 && (
+            <>
+              <Tooltip title="Group By">
+                <IconButton
+                  onClick={(e) => setGroupMenuAnchor(e.currentTarget)}
+                  color={groupBy ? 'primary' : 'default'}
+                >
+                  <GroupWorkIcon />
+                </IconButton>
+              </Tooltip>
+              <Menu
+                anchorEl={groupMenuAnchor}
+                open={Boolean(groupMenuAnchor)}
+                onClose={() => setGroupMenuAnchor(null)}
+              >
+                <MenuItem
+                  onClick={() => { setGroupBy(null); setGroupMenuAnchor(null); }}
+                  selected={!groupBy}
+                >
+                  <ListItemIcon>
+                    {!groupBy && <CheckIcon fontSize="small" />}
+                  </ListItemIcon>
+                  <ListItemText>No Grouping</ListItemText>
+                </MenuItem>
+                <Divider />
+                {groupableFields.map((field) => (
+                  <MenuItem
+                    key={field.id}
+                    onClick={() => { setGroupBy(field.id); setGroupMenuAnchor(null); }}
+                    selected={groupBy === field.id}
+                  >
+                    <ListItemIcon>
+                      {groupBy === field.id && <CheckIcon fontSize="small" />}
+                    </ListItemIcon>
+                    <ListItemText>{field.label}</ListItemText>
+                  </MenuItem>
+                ))}
+              </Menu>
+            </>
+          )}
+          <Tooltip title="Import from CSV">
+            <IconButton onClick={() => setImportDialogOpen(true)}>
+              <UploadIcon />
+            </IconButton>
+          </Tooltip>
+          <Button
+            variant="contained"
+            startIcon={<AddIcon />}
+            onClick={handleNew}
+          >
+            New
+          </Button>
+        </Box>
       </Box>
+
+      {/* Active filter and grouping indicators */}
+      {(searchDomain.length > 0 || groupBy) && (
+        <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+          {searchDomain.length > 0 && (
+            <>
+              <Typography variant="body2" color="text.secondary">
+                Active filters:
+              </Typography>
+              <Chip
+                label={searchText ? `Search: "${searchText}"` : `${searchDomain.filter(Array.isArray).length} condition(s)`}
+                size="small"
+                onDelete={handleClearFilters}
+                color="primary"
+                variant="outlined"
+              />
+            </>
+          )}
+          {groupBy && (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ ml: searchDomain.length > 0 ? 2 : 0 }}>
+                Grouped by:
+              </Typography>
+              <Chip
+                icon={<GroupWorkIcon />}
+                label={groupableFields.find(f => f.id === groupBy)?.label || groupBy}
+                size="small"
+                onDelete={() => setGroupBy(null)}
+                color="secondary"
+                variant="outlined"
+              />
+            </>
+          )}
+        </Box>
+      )}
 
       {error && (
         <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setError(null)}>
@@ -196,10 +605,10 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       )}
 
       {/* Render view based on viewType */}
-      {viewType === 'list' && (
+      {viewType === 'list' && !groupBy && (
         <ListView
           title=""
-          columns={columns}
+          columns={filteredColumns}
           data={data}
           loading={loading}
           page={page}
@@ -214,37 +623,77 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           onDelete={handleDelete}
           onView={handleView}
           model={model}
+          viewFields={viewFields}
+          onColumnsChange={handleColumnsChange}
+          sortBy={sortBy}
+          sortDirection={sortDirection}
+          onSortChange={handleSortChange}
+          enableInlineEdit={true}
+          onDataChange={loadData}
+        />
+      )}
+
+      {viewType === 'list' && groupBy && (
+        <GroupedListView
+          title=""
+          columns={filteredColumns}
+          model={model}
+          domain={searchDomain}
+          groupBy={groupBy}
+          groupByLabel={groupableFields.find(f => f.id === groupBy)?.label}
+          onEdit={handleEdit}
+          onDelete={handleDelete}
+          onView={handleView}
         />
       )}
 
       {viewType === 'kanban' && (
         <KanbanView
           model={model}
-          domain={[]}
-          context={{
-            group_by_field: getKanbanGroupField(),
-            title_field: 'name',
-          }}
+          domain={searchDomain}
+          context={kanbanContext}
         />
       )}
 
       {viewType === 'graph' && (
         <GraphView
           model={model}
-          domain={[]}
-          context={{
-            chart_type: 'bar',
-          }}
+          domain={searchDomain}
+          context={graphContext}
         />
       )}
 
       {viewType === 'pivot' && (
         <PivotView
           model={model}
-          domain={[]}
-          context={{}}
+          domain={searchDomain}
+          context={pivotContext}
         />
       )}
+
+      {/* Advanced Search Dialog */}
+      <AdvancedSearchDialog
+        open={advancedSearchOpen}
+        onClose={() => setAdvancedSearchOpen(false)}
+        onApply={handleAdvancedSearchApply}
+        fields={searchableFieldsForDialog}
+        currentDomain={searchDomain}
+      />
+
+      {/* Import Dialog */}
+      <ImportDialog
+        open={importDialogOpen}
+        onClose={() => setImportDialogOpen(false)}
+        model={model}
+        modelDisplayName={modelDisplayName}
+        onImportComplete={loadData}
+      />
+
+      {/* Keyboard Shortcuts Help Dialog */}
+      <KeyboardShortcutsDialog
+        open={shortcutsDialogOpen}
+        onClose={() => setShortcutsDialogOpen(false)}
+      />
     </Box>
   );
 };

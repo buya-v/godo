@@ -164,8 +164,9 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		columns[i] = string(fd.Name)
 	}
 
-	// Collect results
+	// Collect results - PHASE 1: Scan all rows first
 	results := []map[string]interface{}{}
+	var recordIDs []int64
 	for rows.Next() {
 		values := make([]interface{}, len(columns))
 		valuePtrs := make([]interface{}, len(columns))
@@ -212,140 +213,105 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			record[col] = val
 		}
 
-		// Load one2many fields if requested or if no fields specified
-		if reg != nil {
-			if modelDef, ok := reg.Get(model); ok {
-				var recordID int64
-				if idVal, ok := record["id"]; ok {
-					switch v := idVal.(type) {
-					case int64:
-						recordID = v
-					case int:
-						recordID = int64(v)
-					case float64:
-						recordID = int64(v)
+		// Extract record ID for batch loading later
+		if idVal, ok := record["id"]; ok {
+			recordID := extractRecordID(idVal)
+			if recordID > 0 {
+				recordIDs = append(recordIDs, recordID)
+			}
+		}
+
+		results = append(results, record)
+	}
+
+	// PHASE 2: Batch load relational fields (N+1 optimization)
+	if reg != nil && len(results) > 0 {
+		if modelDef, ok := reg.Get(model); ok {
+			// Determine which one2many fields to load
+			var one2manyFieldsToLoad []string
+			shouldLoadOne2many := len(fields) == 0
+			if len(fields) > 0 {
+				for _, f := range fields {
+					if field, ok := modelDef.Fields()[f]; ok && field.Type() == "one2many" {
+						shouldLoadOne2many = true
+						one2manyFieldsToLoad = append(one2manyFieldsToLoad, f)
 					}
 				}
+			}
+			if shouldLoadOne2many && len(one2manyFieldsToLoad) == 0 {
+				// Load all one2many fields if no specific fields requested
+				for fieldName, field := range modelDef.Fields() {
+					if field.Type() == "one2many" {
+						one2manyFieldsToLoad = append(one2manyFieldsToLoad, fieldName)
+					}
+				}
+			}
 
-				if recordID > 0 {
-					// Check if we should load one2many fields
-					shouldLoadOne2many := len(fields) == 0 // Load all if no fields specified
-					if len(fields) > 0 {
-						// Check if any one2many field is requested
-						for _, f := range fields {
-							if field, ok := modelDef.Fields()[f]; ok && field.Type() == "one2many" {
-								shouldLoadOne2many = true
-								break
+			// Batch load one2many fields
+			if len(one2manyFieldsToLoad) > 0 {
+				one2manyData, _ := batchLoadOne2manyFields(ctx, dbPool, reg, model, recordIDs, one2manyFieldsToLoad)
+				// Assign to records
+				for i, record := range results {
+					recordID := extractRecordID(record["id"])
+					if recordID > 0 {
+						for fieldName, fieldData := range one2manyData {
+							if relatedRecords, ok := fieldData[recordID]; ok && len(relatedRecords) > 0 {
+								results[i][fieldName] = relatedRecords
 							}
 						}
 					}
+				}
+			}
 
-					if shouldLoadOne2many {
-						// Load all one2many fields
-						for fieldName, field := range modelDef.Fields() {
-							if field.Type() == "one2many" {
-								// Skip if specific fields requested and this field not in list
-								if len(fields) > 0 {
-									found := false
-									for _, f := range fields {
-										if f == fieldName {
-											found = true
-											break
-										}
-									}
-									if !found {
-										continue
-									}
-								}
-
-								// Load related records
-								relatedRecords, err := loadOne2manyField(ctx, dbPool, reg, model, fieldName, field, recordID)
-								if err == nil && len(relatedRecords) > 0 {
-									record[fieldName] = relatedRecords
-								}
-							}
+			// Determine which many2many fields to load
+			var many2manyFieldsToLoad []string
+			shouldLoadMany2many := len(fields) == 0
+			if len(fields) > 0 {
+				for _, f := range fields {
+					if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2many" {
+						shouldLoadMany2many = true
+						// Skip ir.ui.menu.groups_ids - stored as PostgreSQL array, already loaded
+						if !(model == "ir.ui.menu" && f == "groups_ids") {
+							many2manyFieldsToLoad = append(many2manyFieldsToLoad, f)
 						}
 					}
-
-					// Check if we should load many2many fields
-					shouldLoadMany2many := len(fields) == 0 // Load all if no fields specified
-					if len(fields) > 0 {
-						// Check if any many2many field is requested
-						for _, f := range fields {
-							if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2many" {
-								shouldLoadMany2many = true
-								break
-							}
+				}
+			}
+			if shouldLoadMany2many && len(many2manyFieldsToLoad) == 0 {
+				// Load all many2many fields if no specific fields requested
+				for fieldName, field := range modelDef.Fields() {
+					if field.Type() == "many2many" {
+						// Skip ir.ui.menu.groups_ids - stored as PostgreSQL array
+						if !(model == "ir.ui.menu" && fieldName == "groups_ids") {
+							many2manyFieldsToLoad = append(many2manyFieldsToLoad, fieldName)
 						}
 					}
+				}
+			}
 
-					if shouldLoadMany2many {
-						// Load all many2many fields
-						for fieldName, field := range modelDef.Fields() {
-							if field.Type() == "many2many" {
-								// Skip if specific fields requested and this field not in list
-								if len(fields) > 0 {
-									found := false
-									for _, f := range fields {
-										if f == fieldName {
-											found = true
-											break
-										}
-									}
-									if !found {
-										continue
-									}
-								}
-
-								// Special case: ir.ui.menu.groups_ids is stored as PostgreSQL INTEGER[] array, not a junction table
-								// It's already loaded during the initial SELECT, so skip junction table loading
-								if model == "ir.ui.menu" && fieldName == "groups_ids" {
-									// Value is already in the record from the initial SELECT
-									continue
-								}
-
-								// Load related IDs from junction table
-								relatedIDs, err := loadMany2manyField(ctx, dbPool, model, fieldName, field, recordID)
-								if err == nil && len(relatedIDs) > 0 {
-									record[fieldName] = relatedIDs
-								}
+			// Batch load many2many fields (including res.users.groups_ids)
+			if len(many2manyFieldsToLoad) > 0 {
+				many2manyData, _ := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, many2manyFieldsToLoad)
+				// Assign to records
+				for i, record := range results {
+					recordID := extractRecordID(record["id"])
+					if recordID > 0 {
+						for fieldName, fieldData := range many2manyData {
+							if relatedIDs, ok := fieldData[recordID]; ok && len(relatedIDs) > 0 {
+								results[i][fieldName] = relatedIDs
 							}
 						}
 					}
 				}
 			}
 		}
+	}
 
-		// For res.users, load groups_ids from many-to-many table
-		if model == "res.users" {
-			if idVal, ok := record["id"]; ok {
-				var userID int64
-				switch v := idVal.(type) {
-				case int64:
-					userID = v
-				case int:
-					userID = int64(v)
-				case float64:
-					userID = int64(v)
-				}
-				if userID > 0 {
-					groupsQuery := "SELECT gid FROM res_groups_users_rel WHERE uid = $1"
-					groupRows, err := dbPool.Query(ctx, groupsQuery, userID)
-					if err == nil {
-						var groupIDs []int64
-						for groupRows.Next() {
-							var gid int64
-							if err := groupRows.Scan(&gid); err == nil {
-								groupIDs = append(groupIDs, gid)
-							}
-						}
-						groupRows.Close()
-						if len(groupIDs) > 0 {
-							record["groups_ids"] = groupIDs
-						}
-					}
-				}
-			}
+	// PHASE 3: Compute non-stored computed fields
+	for i, record := range results {
+		recordID := extractRecordID(record["id"])
+		if recordID == 0 {
+			continue
 		}
 
 		// Compute non-stored computed fields on-the-fly
@@ -362,21 +328,8 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 						if !ok {
 							continue
 						}
-						var recordID int64
-						if idVal, ok := record["id"]; ok {
-							switch v := idVal.(type) {
-							case int64:
-								recordID = v
-							case int:
-								recordID = int64(v)
-							case float64:
-								recordID = int64(v)
-							}
-						}
-						if recordID > 0 {
-							if value, err := computeFunc(ctx, recordID, record); err == nil {
-								record[fieldName] = value
-							}
+						if value, err := computeFunc(ctx, recordID, record); err == nil {
+							results[i][fieldName] = value
 						}
 					}
 				}
@@ -384,7 +337,6 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 
 		// Also compute computed fields if no fields were specified (compute all)
-		// This ensures all computed fields are computed even if not explicitly requested
 		if reg != nil {
 			if modelDef, ok := reg.Get(model); ok {
 				methodRegistry := computed.GetMethodRegistry()
@@ -415,28 +367,13 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 						if !ok {
 							continue
 						}
-						var recordID int64
-						if idVal, ok := record["id"]; ok {
-							switch v := idVal.(type) {
-							case int64:
-								recordID = v
-							case int:
-								recordID = int64(v)
-							case float64:
-								recordID = int64(v)
-							}
-						}
-						if recordID > 0 {
-							if value, err := computeFunc(ctx, recordID, record); err == nil {
-								record[fieldName] = value
-							}
+						if value, err := computeFunc(ctx, recordID, record); err == nil {
+							results[i][fieldName] = value
 						}
 					}
 				}
 			}
 		}
-
-		results = append(results, record)
 	}
 
 	if err := rows.Err(); err != nil {
@@ -650,6 +587,264 @@ func getJunctionTableNameForRead(model1, model2, fieldName string) string {
 	return fmt.Sprintf("%s_%s_%s_rel", table1, table2, fieldNameClean)
 }
 
+// buildInClause builds an IN clause with numbered placeholders starting at startIdx
+// Returns the clause "(val IN ($1, $2, ...))" and args slice
+func buildInClause(ids []int64, startIdx int) (string, []interface{}) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = fmt.Sprintf("$%d", startIdx+i)
+		args[i] = id
+	}
+	return strings.Join(placeholders, ", "), args
+}
+
+// extractRecordID extracts int64 ID from various types
+func extractRecordID(idVal interface{}) int64 {
+	switch v := idVal.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case int32:
+		return int64(v)
+	}
+	return 0
+}
+
+// batchLoadOne2manyFields loads one2many relations for multiple records in a single query
+// Returns a map: fieldName -> parentID -> []relatedRecords
+func batchLoadOne2manyFields(
+	ctx context.Context,
+	dbPool *db.Pool,
+	reg *registry.Registry,
+	model string,
+	recordIDs []int64,
+	fieldsToLoad []string,
+) (map[string]map[int64][]map[string]interface{}, error) {
+	result := make(map[string]map[int64][]map[string]interface{})
+
+	if len(recordIDs) == 0 || len(fieldsToLoad) == 0 {
+		return result, nil
+	}
+
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return result, nil
+	}
+
+	for _, fieldName := range fieldsToLoad {
+		field, ok := modelDef.Fields()[fieldName]
+		if !ok || field.Type() != "one2many" {
+			continue
+		}
+
+		// Get relation model
+		relationModel := field.Relation()
+		if relationModel == "" {
+			continue
+		}
+
+		relationModelDef, ok := reg.Get(relationModel)
+		if !ok {
+			continue
+		}
+
+		// Find inverse field
+		inverseFieldName := inferInverseFieldNameForRead(fieldName)
+		inverseField, ok := relationModelDef.Fields()[inverseFieldName]
+		if !ok || inverseField.Type() != "many2one" {
+			continue
+		}
+
+		// Build batch query
+		table := relationModelDef.Table()
+		inClause, args := buildInClause(recordIDs, 1)
+		if inClause == "" {
+			continue
+		}
+
+		query := fmt.Sprintf(`SELECT * FROM "%s" WHERE "%s" IN (%s) ORDER BY "%s", id`,
+			table, inverseFieldName, inClause, inverseFieldName)
+
+		rows, err := dbPool.Query(ctx, query, args...)
+		if err != nil {
+			// Log and continue - don't fail the whole read
+			continue
+		}
+
+		// Get column names
+		fieldDescriptions := rows.FieldDescriptions()
+		columns := make([]string, len(fieldDescriptions))
+		for i, fd := range fieldDescriptions {
+			columns[i] = string(fd.Name)
+		}
+
+		// Initialize result map for this field
+		fieldResults := make(map[int64][]map[string]interface{})
+
+		// Process rows and group by parent ID
+		for rows.Next() {
+			values := make([]interface{}, len(columns))
+			valuePtrs := make([]interface{}, len(columns))
+			for i := range values {
+				valuePtrs[i] = &values[i]
+			}
+
+			if err := rows.Scan(valuePtrs...); err != nil {
+				rows.Close()
+				continue
+			}
+
+			// Convert to map
+			record := make(map[string]interface{})
+			var parentID int64
+			for i, col := range columns {
+				val := values[i]
+				// Handle pgx specific types
+				if v, ok := val.(driver.Valuer); ok {
+					if val, err := v.Value(); err == nil {
+						record[col] = val
+						if col == inverseFieldName {
+							parentID = extractRecordID(val)
+						}
+						continue
+					}
+				}
+				record[col] = val
+				if col == inverseFieldName {
+					parentID = extractRecordID(val)
+				}
+			}
+
+			if parentID > 0 {
+				fieldResults[parentID] = append(fieldResults[parentID], record)
+			}
+		}
+		rows.Close()
+
+		result[fieldName] = fieldResults
+	}
+
+	return result, nil
+}
+
+// batchLoadMany2manyFields loads many2many relations for multiple records in a single query
+// Returns a map: fieldName -> parentID -> []relatedIDs
+func batchLoadMany2manyFields(
+	ctx context.Context,
+	dbPool *db.Pool,
+	reg *registry.Registry,
+	model string,
+	recordIDs []int64,
+	fieldsToLoad []string,
+) (map[string]map[int64][]int64, error) {
+	result := make(map[string]map[int64][]int64)
+
+	if len(recordIDs) == 0 || len(fieldsToLoad) == 0 {
+		return result, nil
+	}
+
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return result, nil
+	}
+
+	for _, fieldName := range fieldsToLoad {
+		field, ok := modelDef.Fields()[fieldName]
+		if !ok || field.Type() != "many2many" {
+			continue
+		}
+
+		// Skip PostgreSQL array-stored fields (like ir.ui.menu.groups_ids)
+		if model == "ir.ui.menu" && fieldName == "groups_ids" {
+			continue
+		}
+
+		// Get relation model
+		relationModel := field.Relation()
+		if relationModel == "" {
+			continue
+		}
+
+		// Special case for res.users.groups_ids
+		if model == "res.users" && fieldName == "groups_ids" {
+			inClause, args := buildInClause(recordIDs, 1)
+			if inClause == "" {
+				continue
+			}
+
+			query := fmt.Sprintf("SELECT uid, gid FROM res_groups_users_rel WHERE uid IN (%s)", inClause)
+			rows, err := dbPool.Query(ctx, query, args...)
+			if err != nil {
+				continue
+			}
+
+			fieldResults := make(map[int64][]int64)
+			for rows.Next() {
+				var uid, gid int64
+				if err := rows.Scan(&uid, &gid); err == nil {
+					fieldResults[uid] = append(fieldResults[uid], gid)
+				}
+			}
+			rows.Close()
+
+			result[fieldName] = fieldResults
+			continue
+		}
+
+		// Generic junction table lookup
+		junctionTable := getJunctionTableNameForRead(model, relationModel, fieldName)
+		inClause, args := buildInClause(recordIDs, 1)
+		if inClause == "" {
+			continue
+		}
+
+		// Try different column naming patterns
+		columnPatterns := []struct{ parentCol, relatedCol string }{
+			{"first_id", "second_id"},
+			{"id1", "id2"},
+			{"second_id", "first_id"}, // reverse
+			{"id2", "id1"},            // reverse
+		}
+
+		var fieldResults map[int64][]int64
+		for _, pattern := range columnPatterns {
+			query := fmt.Sprintf(`SELECT "%s", "%s" FROM "%s" WHERE "%s" IN (%s)`,
+				pattern.parentCol, pattern.relatedCol, junctionTable, pattern.parentCol, inClause)
+
+			rows, err := dbPool.Query(ctx, query, args...)
+			if err != nil {
+				continue
+			}
+
+			fieldResults = make(map[int64][]int64)
+			for rows.Next() {
+				var parentID, relatedID int64
+				if err := rows.Scan(&parentID, &relatedID); err == nil {
+					fieldResults[parentID] = append(fieldResults[parentID], relatedID)
+				}
+			}
+			rows.Close()
+
+			if len(fieldResults) > 0 {
+				break
+			}
+		}
+
+		if fieldResults != nil {
+			result[fieldName] = fieldResults
+		}
+	}
+
+	return result, nil
+}
+
 // ReadOne reads a single record by ID
 func ReadOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, table string, id int64, fields []string) (map[string]interface{}, error) {
 	records, err := Read(ctx, dbPool, reg, model, table, []int64{id}, fields)
@@ -702,18 +897,22 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		builder.GroupBy(quotedGroups...)
 	}
 
-	// Add aggregates
+	// Build SELECT columns
 	selectCols := make([]string, 0)
-	for field, agg := range aggregates {
-		selectCols = append(selectCols, fmt.Sprintf("%s(%s) as %s_%s", agg, field, agg, field))
-	}
-	if len(selectCols) > 0 {
-		builder.Select(selectCols...)
-	} else if len(groupBy) > 0 {
-		// If grouping but no aggregates, select the grouped fields
+
+	// Always include grouped fields first
+	if len(groupBy) > 0 {
 		for _, g := range groupBy {
 			selectCols = append(selectCols, fmt.Sprintf(`"%s"`, g))
 		}
+	}
+
+	// Add aggregates
+	for field, agg := range aggregates {
+		selectCols = append(selectCols, fmt.Sprintf("%s(%s) as %s_%s", agg, field, agg, field))
+	}
+
+	if len(selectCols) > 0 {
 		builder.Select(selectCols...)
 	} else {
 		// Default: select all

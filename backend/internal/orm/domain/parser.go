@@ -271,11 +271,21 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 
 	case OpLike:
 		sql = fmt.Sprintf("%s LIKE $%d", field, argIndex+1)
-		args = append(args, cond.Value)
+		// Wrap value with % for pattern matching if it doesn't already have wildcards
+		valueStr := fmt.Sprintf("%v", cond.Value)
+		if !strings.Contains(valueStr, "%") && !strings.Contains(valueStr, "_") {
+			valueStr = "%" + valueStr + "%"
+		}
+		args = append(args, valueStr)
 
 	case OpILike:
 		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
-		args = append(args, cond.Value)
+		// Wrap value with % for pattern matching if it doesn't already have wildcards
+		valueStr := fmt.Sprintf("%v", cond.Value)
+		if !strings.Contains(valueStr, "%") && !strings.Contains(valueStr, "_") {
+			valueStr = "%" + valueStr + "%"
+		}
+		args = append(args, valueStr)
 
 	case OpIn:
 		if values, ok := cond.Value.([]interface{}); ok && len(values) > 0 {
