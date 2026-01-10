@@ -16,10 +16,12 @@ import {
   Tooltip,
   Chip,
 } from '@mui/material';
-import { Save, Cancel, Calculate } from '@mui/icons-material';
+import { Save, Cancel, Calculate, Edit } from '@mui/icons-material';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
 import One2manyField from './One2manyField';
 import Many2manyField from './Many2manyField';
+import Many2oneSelect from './Many2oneSelect';
+import FavoriteButton from './FavoriteButton';
 
 export interface Field {
   name: string;
@@ -45,13 +47,18 @@ interface FormViewProps {
   title: string;
   fields: Field[];
   initialValues?: Record<string, any>;
-  onSubmit: (values: Record<string, any>) => Promise<void>;
+  onSubmit?: (values: Record<string, any>) => Promise<void>;
   onCancel: () => void;
   loading?: boolean;
   submitLabel?: string;
   cancelLabel?: string;
   customFields?: React.ReactNode;
   serverErrors?: Record<string, string>; // Server-side validation errors (e.g., from constraints)
+  readOnly?: boolean;
+  onEdit?: () => void;
+  // Favorites support
+  model?: string; // Model name for favorites
+  recordId?: number; // Record ID for favorites
 }
 
 const FormView: React.FC<FormViewProps> = ({
@@ -65,6 +72,10 @@ const FormView: React.FC<FormViewProps> = ({
   cancelLabel = 'Cancel',
   customFields,
   serverErrors = {},
+  readOnly = false,
+  onEdit,
+  model,
+  recordId,
 }) => {
   const [values, setValues] = useState<Record<string, any>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -159,6 +170,9 @@ const FormView: React.FC<FormViewProps> = ({
     if (e) {
       e.preventDefault();
     }
+    if (readOnly || !onSubmit) {
+      return;
+    }
     // Clear previous server errors
     setErrors({});
     if (!validate()) {
@@ -212,7 +226,7 @@ const FormView: React.FC<FormViewProps> = ({
     const hasError = !!errors[field.name];
     const errorText = errors[field.name];
     const isComputed = field.computed || false;
-    const isReadonly = field.readonly || isComputed; // Computed fields are always readonly
+    const isReadonly = readOnly || field.readonly || isComputed; // Form readOnly or computed fields are always readonly
 
     // Field label with computed indicator and required indicator
     const fieldLabel = (
@@ -253,7 +267,47 @@ const FormView: React.FC<FormViewProps> = ({
         );
 
       case 'select':
+        return (
+          <FormControl fullWidth error={hasError} disabled={isReadonly || loading}>
+            <InputLabel>{field.label}</InputLabel>
+            <Select
+              value={values[field.name] || ''}
+              label={field.label}
+              onChange={(e) => handleChange(field.name, e.target.value)}
+            >
+              {!field.required && <MenuItem value="">None</MenuItem>}
+              {field.options?.map((option) => (
+                <MenuItem key={String(option.value)} value={option.value}>
+                  {option.label}
+                </MenuItem>
+              ))}
+            </Select>
+            {hasError && <Typography variant="caption" color="error" sx={{ mt: 0.5, ml: 1.75 }}>
+              {errorText}
+            </Typography>}
+          </FormControl>
+        );
+
       case 'many2one':
+        // If relation is specified, use the enhanced Many2oneSelect with quick create
+        if (field.relation) {
+          return (
+            <Many2oneSelect
+              label={fieldLabel}
+              value={values[field.name] || null}
+              onChange={(value) => handleChange(field.name, value)}
+              model={field.relation}
+              required={field.required}
+              disabled={isReadonly || loading}
+              error={hasError}
+              helperText={errorText}
+              displayField={field.displayField || 'name'}
+              enableQuickCreate={!isReadonly}
+              enableOpenRecord={true}
+            />
+          );
+        }
+        // Fallback to simple select if no relation specified (legacy behavior)
         return (
           <FormControl fullWidth error={hasError} disabled={isReadonly || loading}>
             <InputLabel>{field.label}</InputLabel>
@@ -373,9 +427,18 @@ const FormView: React.FC<FormViewProps> = ({
 
   return (
     <Paper sx={{ p: 3 }}>
-      <Typography variant="h5" gutterBottom>
-        {title}
-      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
+        <Typography variant="h5">
+          {title}
+        </Typography>
+        {model && recordId && (
+          <FavoriteButton
+            model={model}
+            recordId={recordId}
+            size="medium"
+          />
+        )}
+      </Box>
       <form onSubmit={handleSubmit}>
         <Grid container spacing={2} sx={{ mt: 1 }}>
           {fields.map((field) => (
@@ -396,16 +459,28 @@ const FormView: React.FC<FormViewProps> = ({
             onClick={onCancel}
             disabled={loading}
           >
-            {cancelLabel}
+            {readOnly ? 'Back' : cancelLabel}
           </Button>
-          <Button
-            type="submit"
-            variant="contained"
-            startIcon={loading ? <CircularProgress size={20} /> : <Save />}
-            disabled={loading}
-          >
-            {submitLabel}
-          </Button>
+          {readOnly ? (
+            onEdit && (
+              <Button
+                variant="contained"
+                startIcon={<Edit />}
+                onClick={onEdit}
+              >
+                Edit
+              </Button>
+            )
+          ) : (
+            <Button
+              type="submit"
+              variant="contained"
+              startIcon={loading ? <CircularProgress size={20} /> : <Save />}
+              disabled={loading}
+            >
+              {submitLabel}
+            </Button>
+          )}
         </Box>
       </form>
     </Paper>

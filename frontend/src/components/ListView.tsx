@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   Paper,
   Table,
@@ -8,6 +8,7 @@ import {
   TableHead,
   TableRow,
   TablePagination,
+  TableSortLabel,
   Typography,
   Box,
   IconButton,
@@ -19,12 +20,19 @@ import {
   Checkbox,
   Toolbar,
   Chip,
+  Switch,
+  FormControlLabel,
 } from '@mui/material';
-import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep, Edit as EditIcon } from '@mui/icons-material';
+import { Edit, Delete, Visibility, FileDownload, GetApp, DeleteSweep, Edit as EditIcon, EditOff } from '@mui/icons-material';
 import PermissionGuard from './PermissionGuard';
 import apiClient, { ViewField } from '../services/api';
 import BulkUpdateDialog from './BulkUpdateDialog';
 import ColumnPicker from './ColumnPicker';
+import FavoriteButton from './FavoriteButton';
+import InlineEditCell from './InlineEditCell';
+import ActiveFilterChips, { Domain } from './ActiveFilterChips';
+
+export type SortDirection = 'asc' | 'desc';
 
 export interface Column {
   id: string;
@@ -32,6 +40,12 @@ export interface Column {
   minWidth?: number;
   align?: 'right' | 'left' | 'center';
   format?: (value: any) => React.ReactNode;
+  sortable?: boolean; // Whether this column is sortable (default: true)
+  // Inline editing properties
+  editable?: boolean; // Whether this column is editable inline
+  type?: string; // Field type: char, integer, float, boolean, selection, date, datetime, text
+  options?: Array<{ value: any; label: string }>; // For selection fields
+  required?: boolean; // Whether the field is required
 }
 
 interface ListViewProps<T> {
@@ -57,6 +71,21 @@ interface ListViewProps<T> {
   fields?: Array<{ name: string; label: string; type: string; required?: boolean; options?: Array<{ value: any; label: string }> }>; // Fields for bulk update dialog
   viewFields?: ViewField[]; // Optional field definitions from view for column picker
   onColumnsChange?: (visibleFields: string[]) => void; // Called when column visibility changes
+  // Sorting props
+  sortBy?: string; // Current sort column
+  sortDirection?: SortDirection; // Current sort direction
+  onSortChange?: (column: string, direction: SortDirection) => void; // Called when sort changes
+  // Favorites
+  enableFavorites?: boolean; // Show favorite button for each row (requires model)
+  // Inline editing
+  enableInlineEdit?: boolean; // Enable inline editing mode (default: false)
+  onInlineEdit?: (recordId: number, field: string, value: any) => Promise<void>; // Callback for inline edit
+  onDataChange?: () => void; // Callback to refresh data after inline edit
+  // Active filters display
+  activeDomain?: Domain; // Current search domain to display as chips
+  onRemoveFilter?: (index: number) => void; // Called when a filter chip is removed
+  onClearFilters?: () => void; // Called when all filters are cleared
+  fieldLabels?: Record<string, string>; // Field name to label mapping for filter chips
 }
 
 function ListView<T extends { id: number }>({
@@ -82,11 +111,35 @@ function ListView<T extends { id: number }>({
   fields = [],
   viewFields = [],
   onColumnsChange,
+  sortBy,
+  sortDirection = 'asc',
+  onSortChange,
+  enableFavorites = false,
+  enableInlineEdit = false,
+  onInlineEdit,
+  onDataChange,
+  activeDomain,
+  onRemoveFilter,
+  onClearFilters,
+  fieldLabels,
 }: ListViewProps<T>) {
   const [exportAnchorEl, setExportAnchorEl] = useState<null | HTMLElement>(null);
   const [exporting, setExporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [inlineEditMode, setInlineEditMode] = useState(enableInlineEdit);
+
+  // Handler for inline cell edits
+  const handleInlineCellSave = useCallback(async (recordId: number, field: string, value: any) => {
+    if (!onInlineEdit) {
+      // Default: use apiClient to update
+      if (!model) throw new Error('Model required for inline editing');
+      await apiClient.update(model, recordId, { [field]: value });
+      onDataChange?.();
+    } else {
+      await onInlineEdit(recordId, field, value);
+    }
+  }, [model, onInlineEdit, onDataChange]);
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkUpdateDialogOpen, setBulkUpdateDialogOpen] = useState(false);
 
@@ -211,6 +264,18 @@ function ListView<T extends { id: number }>({
   const isAllSelected = data.length > 0 && selectedCount === data.length;
   const isIndeterminate = selectedCount > 0 && selectedCount < data.length;
 
+  // Handle sort click
+  const handleSortClick = (columnId: string) => {
+    if (!onSortChange) return;
+
+    // If clicking the same column, toggle direction
+    // If clicking a different column, default to ascending
+    const newDirection: SortDirection =
+      sortBy === columnId && sortDirection === 'asc' ? 'desc' : 'asc';
+
+    onSortChange(columnId, newDirection);
+  };
+
   return (
     <Paper sx={{ width: '100%', overflow: 'hidden' }}>
       <Box sx={{ p: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -218,7 +283,31 @@ function ListView<T extends { id: number }>({
           {title}
         </Typography>
         {model && (
-          <Box sx={{ display: 'flex', gap: 1 }}>
+          <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+            {/* Inline Edit Toggle - only show if there are editable columns */}
+            {columns.some(c => c.editable) && (
+              <Tooltip title={inlineEditMode ? 'Disable inline editing' : 'Enable inline editing'}>
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={inlineEditMode}
+                      onChange={(e) => setInlineEditMode(e.target.checked)}
+                      disabled={loading}
+                    />
+                  }
+                  label={
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                      {inlineEditMode ? <EditIcon fontSize="small" /> : <EditOff fontSize="small" />}
+                      <Box component="span" sx={{ display: { xs: 'none', md: 'inline' }, fontSize: '0.875rem' }}>
+                        Inline Edit
+                      </Box>
+                    </Box>
+                  }
+                  sx={{ mr: 1 }}
+                />
+              </Tooltip>
+            )}
             {/* Column Picker - only show if viewFields has optional fields */}
             {viewFields.length > 0 && viewFields.some(f => f.optional !== null && f.optional !== undefined) && onColumnsChange && (
               <ColumnPicker
@@ -252,7 +341,17 @@ function ListView<T extends { id: number }>({
           </Box>
         )}
       </Box>
-      
+
+      {/* Active filter chips */}
+      {activeDomain && activeDomain.length > 0 && onRemoveFilter && onClearFilters && (
+        <ActiveFilterChips
+          domain={activeDomain}
+          onRemoveFilter={onRemoveFilter}
+          onClearAll={onClearFilters}
+          fieldLabels={fieldLabels}
+        />
+      )}
+
       {/* Bulk operations toolbar */}
       {enableBulkOperations && selectedCount > 0 && (
         <Toolbar
@@ -332,16 +431,32 @@ function ListView<T extends { id: number }>({
                   />
                 </TableCell>
               )}
-              {columns.map((column) => (
-                <TableCell
-                  key={column.id}
-                  align={column.align}
-                  style={{ minWidth: column.minWidth }}
-                >
-                  {column.label}
-                </TableCell>
-              ))}
-              {(onEdit || onDelete || onView) && (
+              {columns.map((column) => {
+                const isSortable = column.sortable !== false && onSortChange;
+                const isActive = sortBy === column.id;
+
+                return (
+                  <TableCell
+                    key={column.id}
+                    align={column.align}
+                    style={{ minWidth: column.minWidth }}
+                    sortDirection={isActive ? sortDirection : false}
+                  >
+                    {isSortable ? (
+                      <TableSortLabel
+                        active={isActive}
+                        direction={isActive ? sortDirection : 'asc'}
+                        onClick={() => handleSortClick(column.id)}
+                      >
+                        {column.label}
+                      </TableSortLabel>
+                    ) : (
+                      column.label
+                    )}
+                  </TableCell>
+                );
+              })}
+              {(onEdit || onDelete || onView || enableFavorites) && (
                 <TableCell align="right" style={{ minWidth: 120 }}>
                   Actions
                 </TableCell>
@@ -355,8 +470,8 @@ function ListView<T extends { id: number }>({
                   colSpan={
                     columns.length + 
                     (enableBulkOperations ? 1 : 0) + 
-                    (onEdit || onDelete || onView ? 1 : 0)
-                  } 
+                    (onEdit || onDelete || onView || enableFavorites ? 1 : 0)
+                  }
                   align="center"
                 >
                   <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', py: 2 }}>
@@ -367,12 +482,12 @@ function ListView<T extends { id: number }>({
               </TableRow>
             ) : data.length === 0 ? (
               <TableRow>
-                <TableCell 
+                <TableCell
                   colSpan={
-                    columns.length + 
-                    (enableBulkOperations ? 1 : 0) + 
-                    (onEdit || onDelete || onView ? 1 : 0)
-                  } 
+                    columns.length +
+                    (enableBulkOperations ? 1 : 0) +
+                    (onEdit || onDelete || onView || enableFavorites ? 1 : 0)
+                  }
                   align="center"
                 >
                   <Typography color="text.secondary">{emptyMessage}</Typography>
@@ -397,15 +512,37 @@ function ListView<T extends { id: number }>({
                   )}
                   {columns.map((column) => {
                     const value = (row as any)[column.id];
+                    const isEditable = inlineEditMode && column.editable && column.type;
+
                     return (
                       <TableCell key={column.id} align={column.align}>
-                        {column.format ? column.format(value) : value}
+                        {isEditable ? (
+                          <InlineEditCell
+                            value={value}
+                            field={column.id}
+                            type={column.type!}
+                            options={column.options}
+                            required={column.required}
+                            onSave={(field, newValue) => handleInlineCellSave(row.id, field, newValue)}
+                            formatDisplay={column.format}
+                            align={column.align}
+                          />
+                        ) : (
+                          column.format ? column.format(value) : (value ?? '-')
+                        )}
                       </TableCell>
                     );
                   })}
-                  {(onEdit || onDelete || onView) && (
+                  {(onEdit || onDelete || onView || enableFavorites) && (
                     <TableCell align="right">
                       <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+                        {enableFavorites && model && (
+                          <FavoriteButton
+                            model={model}
+                            recordId={row.id}
+                            size="small"
+                          />
+                        )}
                         {onView && model && (
                           <PermissionGuard model={model} permission="read" showError={false}>
                             <Tooltip title="View">

@@ -258,19 +258,51 @@ const Partners: React.FC = () => {
     setPage(0);
   };
 
-  // All available columns
+  // Handle removing a single filter from the domain
+  const handleRemoveFilter = useCallback((index: number) => {
+    setAdvancedDomain(prev => {
+      const newDomain = [...prev];
+      // Remove the filter at the given index
+      newDomain.splice(index, 1);
+      // Also remove any orphaned logical operators
+      // (this is a simplified cleanup - a full implementation would be more complex)
+      return newDomain.filter((item, i) => {
+        // Keep non-string items (tuples)
+        if (typeof item !== 'string') return true;
+        // Keep operators only if they have adjacent tuples
+        const hasNext = i < newDomain.length - 1 && typeof newDomain[i + 1] !== 'string';
+        const hasPrev = i > 0 && typeof newDomain[i - 1] !== 'string';
+        return hasNext && hasPrev;
+      });
+    });
+    setActiveFilters(prev => prev.filter((_, i) => i !== index));
+    setPage(0);
+  }, []);
+
+  // Field labels for filter chips
+  const fieldLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    bulkUpdateFields.forEach(f => {
+      labels[f.name] = f.label;
+    });
+    return labels;
+  }, []);
+
+  // All available columns with inline editing support
   const allColumns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 50 },
-    { id: 'name', label: 'Name', minWidth: 200 },
-    { id: 'email', label: 'Email', minWidth: 200 },
-    { id: 'phone', label: 'Phone', minWidth: 150 },
-    { id: 'mobile', label: 'Mobile', minWidth: 150 },
-    { id: 'city', label: 'City', minWidth: 120 },
+    { id: 'name', label: 'Name', minWidth: 200, editable: true, type: 'char', required: true },
+    { id: 'email', label: 'Email', minWidth: 200, editable: true, type: 'char' },
+    { id: 'phone', label: 'Phone', minWidth: 150, editable: true, type: 'char' },
+    { id: 'mobile', label: 'Mobile', minWidth: 150, editable: true, type: 'char' },
+    { id: 'city', label: 'City', minWidth: 120, editable: true, type: 'char' },
     { id: 'country_id', label: 'Country', minWidth: 120 },
     {
       id: 'is_company',
       label: 'Type',
       minWidth: 100,
+      editable: true,
+      type: 'boolean',
       format: (value: boolean) => (
         <Chip
           label={value ? 'Company' : 'Individual'}
@@ -283,6 +315,8 @@ const Partners: React.FC = () => {
       id: 'active',
       label: 'Status',
       minWidth: 100,
+      editable: true,
+      type: 'boolean',
       format: (value: boolean) => (
         <Chip
           label={value ? 'Active' : 'Inactive'}
@@ -485,6 +519,13 @@ const Partners: React.FC = () => {
               exportFields={columns.map(col => col.id)}
               viewFields={viewFields}
               onColumnsChange={handleColumnsChange}
+              enableFavorites={true}
+              enableInlineEdit={true}
+              onDataChange={loadPartners}
+              activeDomain={advancedDomain}
+              onRemoveFilter={handleRemoveFilter}
+              onClearFilters={handleClearFilters}
+              fieldLabels={fieldLabels}
             />
           )}
 
