@@ -54,12 +54,12 @@ func (r *Router) SetupRoutes() {
 	// These create their own /api/v1 sub-paths that need priority
 	r.SetupI18nRoutes()
 	r.SetupI18nFormatRoutes()
-	r.SetupViewRoutes()        // /views/:model/:viewType/*
-	r.SetupFilterRoutes()      // /filters/*
-	r.SetupSearchRoutes()      // /search/*
-	r.SetupRecentRoutes()      // /recent/*
-	r.SetupModelInfoRoutes()   // /model_info/:model
-	r.SetupFavoritesRoutes()   // /favorites/*
+	r.SetupViewRoutes()      // /views/:model/:viewType/*
+	r.SetupFilterRoutes()    // /filters/*
+	r.SetupSearchRoutes()    // /search/* (includes global search)
+	r.SetupRecentRoutes()    // /recent/*
+	r.SetupModelInfoRoutes() // /model_info/:model
+	r.SetupFavoritesRoutes() // /favorites/*
 
 	// Create API group for model operations
 	api := r.engine.Group("/api/v1")
@@ -381,7 +381,7 @@ func (r *Router) Update(c *gin.Context) {
 
 			values["password"] = hashedPassword
 		}
-		
+
 		// Extract groups_ids before it gets passed to Write (it's a many2many, not a table column)
 		if gids, exists := values["groups_ids"]; exists {
 			groupsIDs = gids
@@ -907,11 +907,11 @@ func (r *Router) Import(c *gin.Context) {
 
 	// Return result
 	result := gin.H{
-		"model":          modelName,
-		"total_rows":     len(records),
-		"imported":       len(createdIDs),
-		"failed":         len(importErrors),
-		"created_ids":    createdIDs,
+		"model":       modelName,
+		"total_rows":  len(records),
+		"imported":    len(createdIDs),
+		"failed":      len(importErrors),
+		"created_ids": createdIDs,
 	}
 
 	if len(importErrors) > 0 {

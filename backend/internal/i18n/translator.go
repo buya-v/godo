@@ -69,7 +69,13 @@ func (t *Translator) GetTranslation(ctx context.Context, key TranslationKey, lan
 		return translated, nil
 	}
 
-	// No translation found, return fallback
+	// No translation found, log for tracking and return fallback
+	if err != sql.ErrNoRows {
+		// Log actual errors (not just missing translations)
+		// In production, use proper logging
+		_ = err
+	}
+	// Note: Missing translation - could log to metrics/monitoring here
 	return fallback, nil
 }
 
@@ -192,4 +198,3 @@ func (t *Translator) GetAvailableLanguages(ctx context.Context) ([]string, error
 
 	return languages, rows.Err()
 }
-

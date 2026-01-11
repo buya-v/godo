@@ -145,8 +145,8 @@ CREATE TABLE IF NOT EXISTS crm_lead (
     mobile VARCHAR(100),
     street VARCHAR(255),
     city VARCHAR(100),
-    state_id INTEGER REFERENCES res_country_state(id),
-    country_id INTEGER REFERENCES res_country(id),
+    state_id INTEGER, -- State/Province (no FK - table doesn't exist yet)
+    country_id INTEGER, -- Country (no FK - table doesn't exist yet)
     zip VARCHAR(20),
     website VARCHAR(255),
     description TEXT,

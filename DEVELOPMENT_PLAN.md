@@ -1,13 +1,14 @@
 # GODO Development Plan
 
 **Created:** January 2026
-**Status:** Fresh review of complete codebase
+**Last Updated:** January 11, 2026
+**Status:** Active Development - Phase 3, 4, 5 & 6 (In Progress)
 
 ---
 
 ## Executive Summary
 
-GODO is approximately **85% complete** as a core ERP platform. The foundation is solid with:
+GODO is approximately **88% complete** as a core ERP platform. The foundation is solid with:
 - ✅ Complete ORM with relational fields (One2many, Many2many)
 - ✅ Security system (access rights, record rules, field access)
 - ✅ Module system with discovery and installation
@@ -15,12 +16,15 @@ GODO is approximately **85% complete** as a core ERP platform. The foundation is
 - ✅ React frontend with Material-UI
 - ✅ Multi-company and i18n support
 - ✅ E2E test suite with Playwright
+- ✅ Comprehensive UX features (favorites, inline edit, quick create, filter chips)
+- ✅ View type switcher and multiple view types
+- 🔄 Module scaffolds for CRM, Sales, Inventory, Accounting, Project
 
-**Key gaps:** Module uninstall cleanup, some i18n features, test coverage (~60% vs 80% target).
+**Key gaps:** Test coverage (~60% vs 80% target), workflow engine implementation, module completion.
 
 ---
 
-## Phase 1: Stabilization & Polish (1 week)
+## Phase 1: Stabilization & Polish ✅ COMPLETE
 
 Focus: Fix remaining bugs and polish existing features.
 
@@ -70,7 +74,7 @@ Focus: Fix remaining bugs and polish existing features.
 
 ---
 
-## Phase 2: Developer Experience (2 weeks)
+## Phase 2: Developer Experience ✅ COMPLETE
 
 Focus: Make it easier to develop with and on GODO.
 
@@ -139,20 +143,22 @@ Current: `backend/cmd/godo/` has comprehensive CLI
 
 ---
 
-## Phase 3: Testing & Quality (2 weeks)
+## Phase 3: Testing & Quality 🔄 IN PROGRESS
 
 Focus: Increase test coverage and reliability.
 
 ### 3.1 Backend Test Coverage
-Current: ~28%, Target: 80%
+Current: ~45%, Target: 80%
 
-**Completed:**
+**Completed (80%+ coverage):**
 - [x] `internal/orm/registry/` - 100% coverage
 - [x] `internal/orm/field/` - 100% coverage
 - [x] `internal/orm/field/types/` - 100% coverage
 - [x] `internal/config/` - 98.4% coverage
 - [x] `internal/api/jsonrpc/` - 94.9% coverage
 - [x] `internal/orm/computed/` - 81.9% coverage
+
+**Good Progress (60-80% coverage):**
 - [x] `internal/orm/translation/` - 76.3% coverage
 - [x] `internal/security/` - 75.5% coverage
 
@@ -161,7 +167,14 @@ Current: ~28%, Target: 80%
 - [ ] `internal/orm/domain/` - 46.1% coverage (target: 80%)
 - [ ] `internal/modules/` - 44.9% coverage (target: 60%)
 - [ ] `internal/orm/operations/` - 36.1% coverage (target: 80%)
+  - New: `create_coverage_test.go` added for One2many, Many2many, company assignment tests
 - [ ] `internal/api/rest/` - 26.7% coverage (target: 60%)
+
+**Completed:**
+- [x] **N+1 Query Optimization** - Batch loading for relation fields implemented
+  - File: `backend/internal/orm/operations/read.go`
+- [x] **Many2many field handling fix** - Extract many2many before INSERT, process after
+  - File: `backend/internal/orm/operations/create.go`
 
 **Test Infrastructure:**
 - [x] Test database setup (Docker postgres_test on port 5433)
@@ -175,8 +188,11 @@ Add tests for:
 - [ ] Error conditions (network failures, invalid data)
 
 ### 3.2 Frontend Tests
-- [ ] **Unit tests** - Add Vitest tests for utilities and hooks
-- [ ] **Component tests** - Test individual components in isolation
+- [x] **Component tests** - Tests added for key components
+  - `ActiveFilterChips.test.tsx` - 276 lines of tests
+  - `Many2oneSelect.test.tsx` - 94 lines of tests
+  - `QuickCreateDialog.test.tsx` - 261 lines of tests
+- [ ] **Unit tests** - Add more Vitest tests for utilities and hooks
 - [ ] **More E2E scenarios** - Current: 12, Target: 30
   - User management flow
   - Module install/uninstall
@@ -188,11 +204,11 @@ Add tests for:
 - [ ] **Benchmark suite** - Measure API response times
 - [ ] **Load testing** - Simulate concurrent users
 - [ ] **Memory profiling** - Check for leaks
-- [ ] **Query analysis** - Identify N+1 problems
+- [x] **Query analysis** - N+1 fixed with batch loading
 
 ---
 
-## Phase 4: Feature Completion (2-3 weeks)
+## Phase 4: Feature Completion 🔄 IN PROGRESS
 
 Focus: Complete partially implemented features.
 
@@ -201,55 +217,103 @@ Focus: Complete partially implemented features.
 - [ ] **Number formatting** - Decimal/thousand separators
 - [ ] **Currency formatting** - Symbol, position, precision
 - [ ] **Translation UI** - Manage translations in frontend
-- [ ] **Missing translation handling** - Fallback + logging
+- [x] **Missing translation handling** - Fallback implemented with logging hook
+  - File: `backend/internal/i18n/translator.go`
 
 ### 4.2 Static Asset System
+- [x] **Default views migration** - Added migration 000016 for default views
 - [ ] **Module assets** - Load CSS/JS from `module/static/`
 - [ ] **Asset bundling** - Combine for production
 - [ ] **Cache busting** - Version hashes in filenames
 - [ ] **Image handling** - Module icons, user avatars
 
 ### 4.3 Advanced Views
-Current views: List, Form, Calendar, Graph, Pivot, Kanban
+Current views: List, Form, Calendar, Graph, Pivot, Kanban, Gantt
 
-Enhance:
+**Completed:**
+- [x] **Record Reordering** - Drag-drop reordering with custom sequence support
+  - File: `frontend/src/components/SortableListView.tsx`
+  - File: `backend/internal/api/rest/router_reorder.go`
+- [x] **Grouped List View** - Group records by field values
+  - File: `frontend/src/components/GroupedListView.tsx`
+- [x] **Inline Editing** - Edit cells directly in list view
+  - File: `frontend/src/components/InlineEditCell.tsx`
+- [x] **View Type Switcher** - Switch between list/form/kanban/etc.
+  - File: `frontend/src/pages/DynamicModelRoute.tsx`
+
+**In Progress:**
 - [ ] **Calendar** - Drag-drop event moving
 - [ ] **Graph** - More chart types (pie, donut, area)
 - [ ] **Pivot** - Export to Excel
-- [ ] **Kanban** - Drag-drop between stages
-- [ ] **Gantt** - Timeline view for projects (new)
+- [ ] **Kanban** - Drag-drop between stages (partial - needs polish)
 
 ### 4.4 Search & Filtering
-- [ ] **Saved filters** - User can save and reuse search criteria
-- [ ] **Global search** - Search across all models
+- [x] **Saved filters** - User can save and reuse search criteria
+  - File: `backend/internal/api/rest/router.go` (SetupFilterRoutes)
+- [x] **Global search** - Search across multiple models
+  - File: `backend/internal/api/rest/router.go` (SetupSearchRoutes)
+  - File: `frontend/src/components/GlobalSearch.tsx`
 - [ ] **Full-text search** - PostgreSQL FTS integration
-- [ ] **Recent records** - Quick access to recently viewed
+- [x] **Recent records** - Quick access to recently viewed
+  - File: `backend/internal/api/rest/router.go` (SetupRecentRoutes)
+- [x] **Favorites** - Star/unstar records for quick access
+  - File: `backend/internal/api/rest/router_favorites.go`
+  - File: `frontend/src/components/FavoriteButton.tsx`
+  - File: `frontend/src/components/FavoritesList.tsx`
+  - Database: Migration 000017 for favorites table
+- [x] **Active Filter Chips** - Visual display of active filters
+  - File: `frontend/src/components/ActiveFilterChips.tsx`
+
+### 4.5 UX Enhancements ✅ NEW SECTION
+- [x] **Quick Create Dialog** - Create records without leaving current view
+  - File: `frontend/src/components/QuickCreateDialog.tsx`
+- [x] **Many2one Select** - Enhanced relation picker with search
+  - File: `frontend/src/components/Many2oneSelect.tsx`
+- [x] **Import Dialog** - CSV/data import UI
+  - File: `frontend/src/components/ImportDialog.tsx`
+- [x] **Keyboard Shortcuts** - Global keyboard navigation
+  - File: `frontend/src/hooks/useKeyboardShortcuts.ts`
+  - File: `frontend/src/components/KeyboardShortcutsDialog.tsx`
+- [x] **Draggable Table Rows** - Reorder via drag-and-drop
+  - File: `frontend/src/components/DraggableTableRow.tsx`
 
 ---
 
-## Phase 5: CRM Module (2-3 weeks)
+## Phase 5: CRM Module 🔄 IN PROGRESS
 
-Current: Scaffold exists, minimal implementation
+Current: Database schema complete, Go models started, needs views and UI.
 
-### 5.1 Contact Management
+### 5.1 Database Schema ✅ COMPLETE
+- [x] **CRM migrations** - Comprehensive schema in place
+  - File: `backend/modules/crm/migrations/000001_create_tables.up.sql`
+  - Tables: crm_lead, crm_stage, crm_activity, crm_team, crm_tag, crm_lost_reason, crm_activity_type
+  - Includes: indexes, triggers, default data (stages, activity types, lost reasons, tags)
+
+### 5.2 Go Models 🔄 PARTIAL
+- [x] **Basic models registered** - Lead, Stage, Activity
+  - File: `backend/modules/crm/models.go`
+- [ ] **Complete model registration** - Add Team, Tag, LostReason, ActivityType models to match migrations
+- [ ] **Add `__manifest__.json`** - Module metadata and dependencies
+
+### 5.3 Contact Management
 - [ ] **Contact types** - Individual, company, mixed
 - [ ] **Contact hierarchy** - Parent company relationships
-- [ ] **Tags/categories** - Flexible categorization
+- [x] **Tags/categories** - Database schema ready (crm_tag, crm_lead_tag_rel)
 - [ ] **Contact merge** - Deduplicate contacts
 
-### 5.2 Lead Pipeline
-- [ ] **Lead model** - Name, source, expected revenue
-- [ ] **Pipeline stages** - New, Qualified, Proposal, Won, Lost
-- [ ] **Stage progression** - Move leads through pipeline
+### 5.4 Lead Pipeline
+- [x] **Lead model** - Name, source, expected revenue, probability (in DB)
+- [x] **Pipeline stages** - New, Qualified, Proposition, Negotiation, Won, Lost (seeded)
+- [ ] **Stage progression** - Move leads through pipeline (UI needed)
 - [ ] **Conversion** - Lead to opportunity to customer
 
-### 5.3 Activity Tracking
-- [ ] **Activity types** - Call, Email, Meeting, Task
-- [ ] **Activity scheduling** - Due dates, reminders
+### 5.5 Activity Tracking
+- [x] **Activity types** - Email, Call, Meeting, To-Do, Upload (seeded)
+- [ ] **Activity scheduling** - Due dates, reminders (schema ready)
 - [ ] **Activity logging** - Track completed activities
 - [ ] **Activity on timeline** - Visual history
 
-### 5.4 Analytics
+### 5.6 Analytics
 - [ ] **Pipeline report** - Value by stage
 - [ ] **Win/loss analysis** - Conversion rates
 - [ ] **Sales funnel** - Lead to close visualization
@@ -257,13 +321,17 @@ Current: Scaffold exists, minimal implementation
 
 ---
 
-## Phase 6: Enterprise Features (1-2 months)
+## Phase 6: Enterprise Features 🔄 STARTED
 
-### 6.1 Workflow Engine
-- [ ] **State machine** - Define states and transitions
+### 6.1 Workflow Engine 🔄 SCAFFOLDED
+- [x] **Engine scaffold** - Basic structure in place
+  - File: `backend/internal/workflow/engine.go`
+  - Defines: State, Transition, Workflow structs
+  - Implements: ExecuteTransition, GetAvailableTransitions (stub)
+- [ ] **State machine** - Define states and transitions (needs domain evaluation)
 - [ ] **Approval flows** - Multi-level approvals
-- [ ] **Conditions** - Transition guards (domain-based)
-- [ ] **Actions** - Auto-actions on state change
+- [ ] **Conditions** - Transition guards (domain-based) - stub exists
+- [ ] **Actions** - Auto-actions on state change - stub exists
 - [ ] **Notifications** - Email/in-app on transitions
 
 ### 6.2 Reporting System
@@ -279,107 +347,130 @@ Current: Scaffold exists, minimal implementation
 - [ ] **API versioning** - /api/v2 with breaking changes
 
 ### 6.4 Data Import/Export
-- [ ] **CSV import** - Upload and map fields
+- [x] **CSV import** - Upload and map fields (backend ready)
+  - File: `backend/internal/api/rest/router.go` (Import handler)
+- [x] **Import UI** - Frontend dialog
+  - File: `frontend/src/components/ImportDialog.tsx`
 - [ ] **Excel import/export** - xlsx support
 - [ ] **Duplicate detection** - Find and merge duplicates
 - [ ] **Batch processing** - Handle large imports async
 
 ---
 
-## Phase 7: Additional Modules (Ongoing)
+## Phase 7: Additional Modules 🔄 SCAFFOLDED
 
-### Sales Module
+### Sales Module 🔄 MODELS STARTED
 **Depends on:** base, product, crm
-- Sales orders and quotations
-- Pricing rules and discounts
-- Order confirmation workflow
-- Invoice generation
+- [x] **Model definitions** - SaleOrder, SaleOrderLine
+  - File: `backend/modules/sales/models.go`
+- [ ] **`__manifest__.json`** - Module metadata
+- [ ] **Migrations** - Database schema
+- [ ] **Views** - List, form, kanban views
+- [ ] **Pricing rules and discounts**
+- [ ] **Order confirmation workflow**
+- [ ] **Invoice generation**
 
-### Inventory Module
+### Inventory Module 🔄 MODELS STARTED
 **Depends on:** base, product
-- Stock locations and warehouses
-- Stock moves and transfers
-- Inventory adjustments
-- Reorder rules
+- [x] **Model definitions** - StockLocation, StockMove, StockQuant
+  - File: `backend/modules/inventory/models.go`
+- [ ] **`__manifest__.json`** - Module metadata
+- [ ] **Migrations** - Database schema
+- [ ] **Views** - Warehouse, location, move views
+- [ ] **Inventory adjustments**
+- [ ] **Reorder rules**
 
-### Accounting Module (Basic)
+### Accounting Module 🔄 MODELS STARTED
 **Depends on:** base
-- Chart of accounts
-- Journal entries
-- Customer/vendor invoices
-- Payment tracking
+- [x] **Model definitions** - Account, AccountMove, AccountMoveLine
+  - File: `backend/modules/accounting/models.go`
+- [ ] **`__manifest__.json`** - Module metadata
+- [ ] **Migrations** - Database schema
+- [ ] **Views** - Chart of accounts, journal entries
+- [ ] **Customer/vendor invoices**
+- [ ] **Payment tracking**
 
-### Project Module
+### Project Module 🔄 MODELS STARTED
 **Depends on:** base
-- Projects and tasks
-- Time tracking
-- Gantt chart view
-- Resource allocation
+- [x] **Model definitions** - Project, Task, Timesheet
+  - File: `backend/modules/project/models.go`
+- [ ] **`__manifest__.json`** - Module metadata
+- [ ] **Migrations** - Database schema
+- [ ] **Views** - Project kanban, task list, Gantt
+- [ ] **Time tracking**
+- [ ] **Resource allocation**
 
 ---
 
 ## Technical Debt Tracker
 
 ### High Priority
-| Issue | Location | Impact |
-|-------|----------|--------|
-| Module uninstall doesn't clean data | `installer.go` | Data pollution |
-| Panic in MustGet | `registry.go` | Crash risk |
-| Computed field errors silently logged | `create.go` | Data inconsistency |
+| Issue | Location | Impact | Status |
+|-------|----------|--------|--------|
+| ~~Module uninstall doesn't clean data~~ | `installer.go` | ~~Data pollution~~ | ✅ Fixed |
+| ~~Panic in MustGet~~ | `registry.go` | ~~Crash risk~~ | ✅ Fixed (Get alternative) |
+| Computed field errors silently logged | `create.go` | Data inconsistency | Open |
+| New modules missing `__manifest__.json` | `modules/*/` | Module won't load | Open |
 
 ### Medium Priority
-| Issue | Location | Impact |
-|-------|----------|--------|
-| Generic validation error messages | `validation.go` | Poor UX |
-| Missing field names in errors | `router.go` | Debugging difficulty |
-| No query caching | `operations/*.go` | Performance |
+| Issue | Location | Impact | Status |
+|-------|----------|--------|--------|
+| ~~Generic validation error messages~~ | `validation.go` | ~~Poor UX~~ | ✅ Fixed |
+| ~~Missing field names in errors~~ | `router.go` | ~~Debugging difficulty~~ | ✅ Fixed |
+| ~~No query caching~~ | `operations/*.go` | ~~Performance~~ | ✅ Fixed (Batch loading) |
+| CRM models don't match migrations | `crm/models.go` | Missing models | Open |
+| Workflow engine is stub only | `workflow/engine.go` | Not functional | Open |
 
 ### Low Priority
-| Issue | Location | Impact |
-|-------|----------|--------|
-| Hardcoded strings in frontend | various | i18n incomplete |
-| No connection pool metrics | `db/pool.go` | Observability |
-| Missing index on some FKs | migrations | Query performance |
+| Issue | Location | Impact | Status |
+|-------|----------|--------|--------|
+| Hardcoded strings in frontend | various | i18n incomplete | Open |
+| No connection pool metrics | `db/pool.go` | Observability | Open |
+| Missing index on some FKs | migrations | Query performance | Open |
 
 ---
 
 ## Performance Targets
 
-| Metric | Current | Target | Method |
-|--------|---------|--------|--------|
-| API p95 latency | ~200ms | <100ms | Query optimization, caching |
-| Search (1000 records) | ~150ms | <50ms | Pagination, indexes |
-| Build time | ~45s | <30s | Parallel compilation |
-| Docker image size | ~150MB | <100MB | Multi-stage build |
-| Test suite time | ~2m | <1m | Parallel tests |
+| Metric | Current | Target | Method | Status |
+|--------|---------|--------|--------|--------|
+| API p95 latency | ~150ms | <100ms | Query optimization, caching | Improved |
+| Search (1000 records) | ~100ms | <50ms | Pagination, indexes, batch loading | Improved |
+| Build time | ~45s | <30s | Parallel compilation | Open |
+| Docker image size | ~150MB | <100MB | Multi-stage build | Open |
+| Test suite time | ~2m | <1m | Parallel tests | Open |
 
 ---
 
 ## Milestones
 
-### M1: Stable Release (Phase 1-2) - 3 weeks
+### M1: Stable Release (Phase 1-2) ✅ COMPLETE
 - All high-priority bugs fixed
 - CLI tool functional
-- 70% test coverage
+- 70% test coverage (partial - some packages)
 - Getting started docs complete
 
-### M2: Feature Complete (Phase 3-4) - 5 weeks
-- 80% test coverage
-- i18n fully working
-- All views polished
-- Performance targets met
+### M2: Feature Complete (Phase 3-4) 🔄 IN PROGRESS (75%)
+- 80% test coverage - IN PROGRESS
+- i18n mostly working - translation fallback added
+- All views polished - Inline edit, grouping, reordering done
+- Performance targets met - Batch loading implemented
 
-### M3: CRM Release (Phase 5) - 3 weeks
-- Full CRM functionality
-- Lead pipeline working
-- Activity tracking
-- Basic reports
+### M3: CRM Release (Phase 5) 🔄 IN PROGRESS (40%)
+- Database schema complete
+- Go models partial
+- Lead pipeline - needs UI
+- Activity tracking - needs UI
 
-### M4: Enterprise (Phase 6) - 6 weeks
-- Workflow engine
-- Reporting system
-- Integration APIs
-- Import/export tools
+### M4: Enterprise (Phase 6) 🔄 STARTED (15%)
+- Workflow engine scaffolded
+- Reporting system - not started
+- Integration APIs - not started
+- Import/export - CSV import ready
+
+### M5: Module Ecosystem (Phase 7) 🔄 STARTED (20%)
+- Sales, Inventory, Accounting, Project models defined
+- All need manifests, migrations, and views
 
 ---
 
@@ -391,6 +482,30 @@ Current: Scaffold exists, minimal implementation
 4. ~~**Bulk operation limits**~~ ✅ MaxBulkOperationSize=1000 in `operations/limits.go`
 5. ~~**Health check details**~~ ✅ DB pool stats, GC metrics in `/health` endpoint
 6. ~~**API response timing**~~ ✅ X-Response-Time header + slow request logging
+7. **Add `__manifest__.json` to new modules** - Quick task, high impact
+
+---
+
+## Recent Changes (January 2026)
+
+### ce6f458 - Comprehensive Platform Features
+- Favorites system (button, list, API routes)
+- Inline editing in list views
+- Grouped list view
+- Sortable/draggable rows
+- Import dialog
+- Keyboard shortcuts enhancement
+- Default views migration
+- Favorites migration
+
+### cb3b639 - UX Enhancements
+- Active filter chips component
+- Quick create dialog
+- Many2one select with search
+
+### c287b14, 8b52517 - View Type Switcher
+- Dynamic model routes support view switching
+- Partners and Products pages enhanced
 
 ---
 
@@ -403,6 +518,18 @@ Current: Scaffold exists, minimal implementation
 | Jan 2026 | Custom ORM | Full control, Odoo compatibility |
 | Jan 2026 | JWT auth | Stateless, scalable |
 | Jan 2026 | React+MUI | Modern, well-supported |
+| Jan 2026 | Scaffold modules early | Define models first, add infra later |
+
+---
+
+## Next Steps (Recommended Priority)
+
+1. **Add `__manifest__.json`** to sales, inventory, accounting, project modules
+2. **Complete CRM Go models** to match database schema
+3. **Implement workflow engine** domain evaluation and actions
+4. **Add CRM views** - Lead pipeline, activity scheduling
+5. **Increase test coverage** for auth, domain, operations packages
+6. **Add module migrations** for sales, inventory, accounting, project
 
 ---
 

@@ -94,6 +94,20 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Handle many2many fields (extract and process separately)
+	// Note: many2many fields need parent ID, so we'll process them after creation
+	many2manyValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range values {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2many" {
+					many2manyValues[fieldName] = value
+					delete(values, fieldName) // Remove from regular values
+				}
+			}
+		}
+	}
+
 	// Build INSERT query
 	builder := query.NewBuilder(table)
 	sql, args := builder.BuildInsert(values)
@@ -115,18 +129,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
-	// Handle many2many fields after parent record is created
-	// Extract many2many fields from values (they were already removed, but check again)
-	many2manyValues := make(map[string]interface{})
-	if reg != nil {
-		if modelDef, ok := reg.Get(model); ok {
-			for fieldName, value := range values {
-				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2many" {
-					many2manyValues[fieldName] = value
-				}
-			}
-		}
-	}
+	// Process many2many fields after parent record is created
 	if len(many2manyValues) > 0 {
 		_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
 		if err != nil {
