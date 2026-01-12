@@ -5,8 +5,11 @@
   "website": "https://github.com/godo",
   "description": "Product Management Module - Products, Categories, and Units of Measure",
   "depends": ["base"],
-  "data": [],
-  "auto_install": false,
+  "data": [
+    "data/actions.xml",
+    "data/menus.xml"
+  ],
+  "auto_install": true,
   "category": "Sales",
   "license": "LGPL-3",
   "application": false

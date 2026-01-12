@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Products Window Action -->
+        <record id="action_products" model="ir.actions.act_window">
+            <field name="name">Products</field>
+            <field name="res_model">product.product</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+</odoo>

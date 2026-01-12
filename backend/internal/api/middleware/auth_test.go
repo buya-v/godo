@@ -234,14 +234,14 @@ func TestAuthMiddlewareNoToken(t *testing.T) {
 		c.JSON(http.StatusOK, gin.H{"message": "should not reach here"})
 	})
 
-	// Make request without token (should use default user ID 1 in dev mode)
+	// Make request without token - should require authentication
 	req := httptest.NewRequest("GET", "/protected", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	// In development mode, should allow without token (defaults to user 1)
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d", w.Code)
+	// Authentication is now required - should return 401 Unauthorized
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("Expected status 401, got %d", w.Code)
 	}
 }
 

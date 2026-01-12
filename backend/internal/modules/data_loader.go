@@ -14,6 +14,7 @@ import (
 	"godo/internal/orm/registry"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/rs/zerolog/log"
 )
 
 // DataLoader handles loading data files (CSV, XML) into the database
@@ -168,10 +169,16 @@ func (dl *DataLoader) loadXML(ctx context.Context, xmlPath string, moduleName st
 		return fmt.Errorf("failed to parse XML: %w", err)
 	}
 
+	// Get records from both direct children and nested <data> elements
+	allRecords := xmlData.Records
+	for _, dataBlock := range xmlData.DataBlocks {
+		allRecords = append(allRecords, dataBlock.Records...)
+	}
+
 	// Insert records
-	for _, record := range xmlData.Records {
+	for _, record := range allRecords {
 		if err := dl.insertXMLRecord(ctx, record, moduleName); err != nil {
-			return fmt.Errorf("failed to insert XML record: %w", err)
+			return fmt.Errorf("failed to insert XML record (id=%s, model=%s): %w", record.ID, record.Model, err)
 		}
 	}
 
@@ -180,15 +187,32 @@ func (dl *DataLoader) loadXML(ctx context.Context, xmlPath string, moduleName st
 
 // XMLData represents the root element of a data XML file
 type XMLData struct {
-	XMLName xml.Name    `xml:"odoo"`
-	Records []XMLRecord `xml:"record"`
+	XMLName    xml.Name       `xml:"odoo"`
+	Records    []XMLRecord    `xml:"record"`
+	DataBlocks []XMLDataBlock `xml:"data"`
+}
+
+// XMLDataBlock represents a <data> element that contains records
+type XMLDataBlock struct {
+	NoUpdate string      `xml:"noupdate,attr"`
+	Records  []XMLRecord `xml:"record"`
 }
 
 // XMLRecord represents a single data record
 type XMLRecord struct {
-	ID     string            `xml:"id,attr"`
-	Model  string            `xml:"model,attr"`
-	Fields map[string]string `xml:",any"`
+	ID     string     `xml:"id,attr"`
+	Model  string     `xml:"model,attr"`
+	Fields []XMLField `xml:"field"`
+}
+
+// XMLField represents a field in an XML record
+type XMLField struct {
+	Name     string `xml:"name,attr"`
+	Ref      string `xml:"ref,attr"`
+	Eval     string `xml:"eval,attr"`
+	Type     string `xml:"type,attr"`
+	Value    string `xml:",chardata"`
+	InnerXML string `xml:",innerxml"`
 }
 
 // getModelFromFilename extracts model name from CSV filename
@@ -512,11 +536,35 @@ func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, mod
 	// Get table name from model
 	tableName := strings.ReplaceAll(record.Model, ".", "_")
 
-	// Build field-value map
+	// Build field-value map from XMLField slice
 	fields := make(map[string]interface{})
-	for key, value := range record.Fields {
-		// Parse value based on type hints in XML (simplified)
-		fields[key] = dl.parseFieldValue(value)
+	for _, field := range record.Fields {
+		var value interface{}
+
+		if field.Ref != "" {
+			// Resolve reference to another record
+			resolvedID, err := dl.resolveXMLRef(ctx, field.Ref, moduleName)
+			if err != nil {
+				return fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
+			}
+			value = resolvedID
+		} else if field.Eval != "" {
+			// Evaluate expression (simplified - handle common cases)
+			value = dl.evaluateExpr(field.Eval)
+		} else if field.Type == "xml" {
+			// For type="xml", use the inner XML content (nested elements)
+			value = strings.TrimSpace(field.InnerXML)
+		} else {
+			// Parse value based on type hints
+			// Use InnerXML if Value is empty (handles mixed content)
+			textValue := strings.TrimSpace(field.Value)
+			if textValue == "" && field.InnerXML != "" {
+				textValue = strings.TrimSpace(field.InnerXML)
+			}
+			value = dl.parseFieldValue(textValue)
+		}
+
+		fields[field.Name] = value
 	}
 
 	// Extract external ID
@@ -576,6 +624,62 @@ func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, mod
 	return nil
 }
 
+// resolveXMLRef resolves an XML ref attribute to a database record ID
+func (dl *DataLoader) resolveXMLRef(ctx context.Context, ref string, currentModule string) (*int, error) {
+	// Parse ref format: "module.name" or just "name"
+	var refModule, refName string
+	parts := strings.SplitN(ref, ".", 2)
+	if len(parts) == 2 {
+		refModule = parts[0]
+		refName = parts[1]
+	} else {
+		refModule = currentModule
+		refName = ref
+	}
+
+	// Look up in ir_model_data
+	var resID int
+	err := dl.dbPool.QueryRow(ctx, `
+		SELECT res_id FROM ir_model_data
+		WHERE module = $1 AND name = $2
+	`, refModule, refName).Scan(&resID)
+
+	if err != nil {
+		// Reference not found - log warning and return nil (will be set to NULL)
+		log.Warn().Str("ref", ref).Str("module", refModule).Str("name", refName).Msg("External ID reference not found")
+		return nil, nil
+	}
+
+	log.Debug().Str("ref", ref).Int("res_id", resID).Msg("Resolved external ID reference")
+	return &resID, nil
+}
+
+// evaluateExpr evaluates a simple expression from XML eval attribute
+func (dl *DataLoader) evaluateExpr(expr string) interface{} {
+	expr = strings.TrimSpace(expr)
+
+	// Handle integer first (before boolean)
+	if intVal, err := strconv.Atoi(expr); err == nil {
+		return intVal
+	}
+
+	// Handle float
+	if floatVal, err := strconv.ParseFloat(expr, 64); err == nil {
+		return floatVal
+	}
+
+	// Handle boolean (only exact string matches)
+	if expr == "True" || expr == "true" {
+		return true
+	}
+	if expr == "False" || expr == "false" {
+		return false
+	}
+
+	// Return as string
+	return expr
+}
+
 // parseFieldValue parses a field value from XML/CSV string
 func (dl *DataLoader) parseFieldValue(value string) interface{} {
 	value = strings.TrimSpace(value)
@@ -585,15 +689,7 @@ func (dl *DataLoader) parseFieldValue(value string) interface{} {
 		return nil
 	}
 
-	// Try to parse as boolean
-	if value == "True" || value == "true" || value == "1" {
-		return true
-	}
-	if value == "False" || value == "false" || value == "0" {
-		return false
-	}
-
-	// Try to parse as integer
+	// Try to parse as integer first (before boolean to avoid "1" becoming true)
 	if intVal, err := strconv.Atoi(value); err == nil {
 		return intVal
 	}
@@ -601,6 +697,14 @@ func (dl *DataLoader) parseFieldValue(value string) interface{} {
 	// Try to parse as float
 	if floatVal, err := strconv.ParseFloat(value, 64); err == nil {
 		return floatVal
+	}
+
+	// Try to parse as boolean (only exact string matches)
+	if value == "True" || value == "true" {
+		return true
+	}
+	if value == "False" || value == "false" {
+		return false
 	}
 
 	// Return as string

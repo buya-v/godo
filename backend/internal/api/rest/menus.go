@@ -429,7 +429,8 @@ func (r *Router) getInstalledModuleModels() map[string]bool {
 	// This is a simplified mapping - in production, use ir_model.module_id
 	moduleModelMapping := map[string][]string{
 		"product": {"product.product", "product.category", "product.uom", "product.uom.categ"},
-		// Add more module -> models mappings as needed
+		"crm":     {"crm.lead", "crm.stage", "crm.team", "crm.tag", "crm.activity", "crm.lost.reason"},
+		"sales":   {"sale.order", "sale.order.line"},
 	}
 
 	for moduleName, models := range moduleModelMapping {
@@ -454,20 +455,37 @@ func (r *Router) buildMenuTree(menus []MenuItem) []MenuItem {
 		menuMap[menus[i].ID] = &menus[i]
 	}
 
-	// Second pass: build hierarchy by adding children to parents
+	// Second pass: identify root menus and build parent-child relationships
 	var rootMenus []*MenuItem
+	childrenByParent := make(map[int64][]*MenuItem)
+
 	for i := range menus {
 		menu := menuMap[menus[i].ID]
 		if menus[i].ParentID != nil {
-			// Has parent - add to parent's children
+			// Has parent - track this relationship
 			parentID := *menus[i].ParentID
-			if parent, ok := menuMap[parentID]; ok {
-				parent.Children = append(parent.Children, *menu)
-			}
+			childrenByParent[parentID] = append(childrenByParent[parentID], menu)
 		} else {
 			// Root menu
 			rootMenus = append(rootMenus, menu)
 		}
+	}
+
+	// Third pass: recursively build the tree from leaves up
+	var buildChildren func(parentID int64) []MenuItem
+	buildChildren = func(parentID int64) []MenuItem {
+		children := childrenByParent[parentID]
+		result := make([]MenuItem, len(children))
+		for i, child := range children {
+			result[i] = *child
+			result[i].Children = buildChildren(child.ID)
+		}
+		return result
+	}
+
+	// Build children for all root menus
+	for _, root := range rootMenus {
+		root.Children = buildChildren(root.ID)
 	}
 
 	// Sort children by sequence for each menu recursively
@@ -494,13 +512,10 @@ func (r *Router) buildMenuTree(menus []MenuItem) []MenuItem {
 		sortChildren(menu)
 	}
 
-	// Convert pointers to values for return (JSON serialization works with values)
+	// Convert pointers to values for return
 	result := make([]MenuItem, len(rootMenus))
 	for i, menu := range rootMenus {
 		result[i] = *menu
-		// Deep copy children recursively
-		result[i].Children = make([]MenuItem, len(menu.Children))
-		copy(result[i].Children, menu.Children)
 	}
 
 	return result

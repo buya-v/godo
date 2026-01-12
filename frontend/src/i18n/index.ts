@@ -2,6 +2,9 @@
  * Internationalization (i18n) support for godo
  */
 
+// Get API base URL from environment
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1';
+
 export type LanguageCode = string;
 
 export interface Translations {
@@ -79,7 +82,7 @@ class I18nManager {
   async loadTranslations(lang: LanguageCode): Promise<void> {
     try {
       // Fetch translations from API
-      const response = await fetch(`/api/v1/i18n/${lang}`);
+      const response = await fetch(`${API_BASE_URL}/i18n/${lang}`);
       if (!response.ok) {
         // Silently fail - translations are optional
         // Only log if it's not a 500 error (which indicates a real problem)

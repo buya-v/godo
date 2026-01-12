@@ -166,8 +166,11 @@ func (sm *SchemaManager) findDownMigrations(migrationsPath string) ([]Migration,
 
 		// Look for .down.sql files
 		if strings.HasSuffix(info.Name(), ".down.sql") {
+			// Use the corresponding .up.sql filename as the migration name
+			// This ensures consistency with how up migrations are recorded
+			baseName := strings.TrimSuffix(info.Name(), ".down.sql")
 			migrations = append(migrations, Migration{
-				Name: strings.TrimSuffix(info.Name(), ".down.sql"),
+				Name: baseName + ".up.sql",
 				Path: path,
 			})
 		}
@@ -231,6 +234,14 @@ func (sm *SchemaManager) dropTablesFromUpMigrations(ctx context.Context, module 
 			// Log but continue - some tables might not exist
 			fmt.Printf("Warning: failed to drop table %s: %v\n", tables[i], err)
 		}
+	}
+
+	// Also remove migration records since we're dropping the tables
+	for _, migration := range migrations {
+		_, _ = sm.dbPool.Exec(ctx, `
+			DELETE FROM ir_module_migration
+			WHERE module_name = $1 AND migration_name = $2
+		`, module.Name, migration.Name)
 	}
 
 	return nil

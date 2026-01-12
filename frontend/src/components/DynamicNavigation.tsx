@@ -187,6 +187,15 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
   const handleActionExecution = (action: any) => {
     // Window action - has res_model field
     if (action.res_model) {
+      // Special handling for certain models that have dedicated pages
+      const specialModelRoutes: { [key: string]: string } = {
+        'ir.module.module': '/apps',
+      };
+      const specialRoute = specialModelRoutes[action.res_model];
+      if (specialRoute) {
+        navigate(specialRoute);
+        return;
+      }
       // Navigate to model list view
       const modelPath = action.res_model.replace(/\./g, '/');
       navigate(`/${modelPath}`);

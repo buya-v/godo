@@ -169,6 +169,19 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           }
         });
         setVisibleColumnNames(visible);
+
+        // If no columns yet (no data records), generate columns from view definition
+        // This ensures columns are shown even when there are no records
+        setColumns((prevColumns) => {
+          if (prevColumns.length === 0 && viewDef.fields.length > 0) {
+            return viewDef.fields.map(field => ({
+              id: field.name,
+              label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+              minWidth: 150,
+            }));
+          }
+          return prevColumns;
+        });
       } catch (err) {
         // View definition not available - use all columns
         console.log('View definition not available, using default columns');
@@ -208,8 +221,8 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       
       setData(response.records || []);
       setTotalCount(response.count || response.records?.length || 0);
-      
-      // Generate columns from first record
+
+      // Generate columns from first record if available
       if (response.records && response.records.length > 0) {
         const firstRecord = response.records[0];
         const fieldNames = Object.keys(firstRecord).filter(key => key !== 'id');
@@ -224,6 +237,14 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
         if (viewFields.length === 0) {
           setVisibleColumnNames(new Set(fieldNames));
         }
+      } else if (columns.length === 0 && viewFields.length > 0) {
+        // No records but we have view definition - generate columns from view fields
+        const generatedColumns = viewFields.map(field => ({
+          id: field.name,
+          label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+          minWidth: 150,
+        }));
+        setColumns(generatedColumns);
       }
     } catch (err: any) {
       const errorMessage = err?.message || 'Failed to load records';

@@ -157,8 +157,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		for _, id := range ids {
 			_, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues)
 			if err != nil {
-				// Log error but continue with other IDs
-				_ = err
+				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process one2many fields during write")
 			}
 		}
 	}
@@ -179,8 +178,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		for _, id := range ids {
 			_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
 			if err != nil {
-				// Log error but continue with other IDs
-				_ = err
+				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process many2many fields during write")
 			}
 		}
 	}

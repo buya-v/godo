@@ -23,10 +23,8 @@ func AuthMiddleware() gin.HandlerFunc {
 		// Get authorization header
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
-			// For now, allow requests without auth (development mode)
-			// In production, this should return 401
-			c.Set("uid", int64(1)) // Default user ID
-			c.Next()
+			// Require authentication - return 401 Unauthorized
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
 			return
 		}
 

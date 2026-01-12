@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Products Menu -->
+        <record id="menu_products" model="ir.ui.menu">
+            <field name="name">Products</field>
+            <field name="action_type">window</field>
+            <field name="action_id" ref="product.action_products"/>
+            <field name="sequence">40</field>
+            <field name="active">true</field>
+        </record>
+    </data>
+</odoo>

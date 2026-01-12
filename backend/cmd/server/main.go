@@ -28,7 +28,9 @@ import (
 	// Import modules to trigger their init() functions
 	// This registers models in the registry, but they won't be used until the module is installed
 	_ "godo/modules/base"
+	_ "godo/modules/crm"
 	_ "godo/modules/product"
+	_ "godo/modules/sales"
 )
 
 func main() {
@@ -117,6 +119,18 @@ func main() {
 	// Bootstrap default access rights
 	if err := models.BootstrapDefaultAccessRights(ctx, dbPool, reg); err != nil {
 		log.Warn().Err(err).Msg("Failed to bootstrap default access rights")
+	}
+
+	// Auto-install modules marked with auto_install: true
+	for _, module := range discoverer.ListModules() {
+		if module.Manifest != nil && module.Manifest.AutoInstall {
+			log.Info().Str("module", module.Name).Msg("Auto-installing module")
+			if err := moduleInstaller.Install(ctx, module.Name); err != nil {
+				log.Warn().Err(err).Str("module", module.Name).Msg("Failed to auto-install module")
+			} else {
+				log.Info().Str("module", module.Name).Msg("Module installed successfully")
+			}
+		}
 	}
 
 	// Initialize security service first (needed for test security setup)

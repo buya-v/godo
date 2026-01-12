@@ -13,6 +13,8 @@ import (
 	"godo/internal/orm/env"
 	"godo/internal/orm/registry"
 	"godo/internal/security"
+
+	"github.com/rs/zerolog/log"
 )
 
 // Create creates a new record
@@ -123,9 +125,8 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	if len(one2manyValues) > 0 {
 		_, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues)
 		if err != nil {
-			// Log error but don't fail - parent record is already created
-			// In production, you might want to rollback or handle this differently
-			_ = err
+			// Log error - parent record is already created
+			log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process one2many fields after create")
 		}
 	}
 
@@ -133,8 +134,8 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	if len(many2manyValues) > 0 {
 		_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
 		if err != nil {
-			// Log error but don't fail - parent record is already created
-			_ = err
+			// Log error - parent record is already created
+			log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process many2many fields after create")
 		}
 	}
 
@@ -147,8 +148,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 				}
 			}
 			if err := recomputeMgr.ProcessPending(ctx, model, table, 10); err != nil {
-				// TODO: add logging hook; do not fail create on recompute errors
-				_ = err
+				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process computed fields after create")
 			}
 		}
 	}

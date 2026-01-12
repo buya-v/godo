@@ -15,6 +15,9 @@ import {
   CircularProgress,
   Tooltip,
   Chip,
+  Tabs,
+  Tab,
+  Divider,
 } from '@mui/material';
 import { Save, Cancel, Calculate, Edit } from '@mui/icons-material';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -22,6 +25,7 @@ import One2manyField from './One2manyField';
 import Many2manyField from './Many2manyField';
 import Many2oneSelect from './Many2oneSelect';
 import FavoriteButton from './FavoriteButton';
+import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from '../services/api';
 
 export interface Field {
   name: string;
@@ -59,6 +63,8 @@ interface FormViewProps {
   // Favorites support
   model?: string; // Model name for favorites
   recordId?: number; // Record ID for favorites
+  // Structured layout support (for Odoo-style grouped/tabbed forms)
+  layout?: FormLayout;
 }
 
 const FormView: React.FC<FormViewProps> = ({
@@ -76,9 +82,11 @@ const FormView: React.FC<FormViewProps> = ({
   onEdit,
   model,
   recordId,
+  layout,
 }) => {
   const [values, setValues] = useState<Record<string, any>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [activeTab, setActiveTab] = useState(0);
 
   useEffect(() => {
     const defaultValues: Record<string, any> = {};
@@ -425,6 +433,193 @@ const FormView: React.FC<FormViewProps> = ({
     }
   };
 
+  // Convert ViewField from API to Field type used by renderField
+  const viewFieldToField = (vf: ViewField): Field => {
+    // Map backend field types to form field types
+    let fieldType: Field['type'] = 'text';
+
+    // Widget takes precedence for special displays
+    if (vf.widget === 'many2many_tags') fieldType = 'many2many';
+    else if (vf.widget === 'statusbar') fieldType = 'select';
+    else if (vf.widget === 'priority') fieldType = 'select';
+    else {
+      switch (vf.type?.toLowerCase()) {
+        case 'char':
+        case 'varchar':
+          fieldType = 'text';
+          break;
+        case 'text':
+          fieldType = 'textarea';
+          break;
+        case 'integer':
+        case 'int':
+          fieldType = 'number';
+          break;
+        case 'float':
+        case 'decimal':
+        case 'numeric':
+          fieldType = 'float';
+          break;
+        case 'boolean':
+        case 'bool':
+          fieldType = 'boolean';
+          break;
+        case 'date':
+          fieldType = 'date';
+          break;
+        case 'datetime':
+        case 'timestamp':
+          fieldType = 'datetime';
+          break;
+        case 'many2one':
+          fieldType = 'many2one';
+          break;
+        case 'one2many':
+          fieldType = 'one2many';
+          break;
+        case 'many2many':
+          fieldType = 'many2many';
+          break;
+        case 'selection':
+          fieldType = 'select';
+          break;
+        default:
+          fieldType = 'text';
+      }
+    }
+
+    return {
+      name: vf.name,
+      label: vf.label || vf.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+      type: fieldType,
+      required: vf.required,
+      readonly: vf.readonly,
+    };
+  };
+
+  // Render a group of fields with optional header
+  const renderGroup = (group: FormGroupType, index: number) => {
+    const cols = group.cols || 2;
+    const smSize = cols === 1 ? 12 : 6;
+
+    return (
+      <Box key={`group-${index}`} sx={{ mb: 3 }}>
+        {group.label && (
+          <>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600, color: 'text.secondary', mb: 1 }}>
+              {group.label}
+            </Typography>
+            <Divider sx={{ mb: 2 }} />
+          </>
+        )}
+        <Grid container spacing={2}>
+          {group.fields.map((vf) => {
+            const field = viewFieldToField(vf);
+            return (
+              <Grid item xs={12} sm={smSize} key={field.name}>
+                {renderField(field)}
+              </Grid>
+            );
+          })}
+        </Grid>
+      </Box>
+    );
+  };
+
+  // Render notebook tabs
+  const renderNotebook = (notebook: FormNotebook) => {
+    return (
+      <Box sx={{ mt: 3 }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, newValue) => setActiveTab(newValue)}
+          sx={{ borderBottom: 1, borderColor: 'divider' }}
+        >
+          {notebook.pages.map((page, idx) => (
+            <Tab key={idx} label={page.label} id={`tab-${idx}`} />
+          ))}
+        </Tabs>
+        {notebook.pages.map((page, idx) => (
+          <Box
+            key={idx}
+            role="tabpanel"
+            hidden={activeTab !== idx}
+            sx={{ pt: 2 }}
+          >
+            {activeTab === idx && (
+              <>
+                {/* Render page groups */}
+                {page.groups?.map((group, gIdx) => renderGroup(group, gIdx))}
+                {/* Render page direct fields */}
+                {page.fields && page.fields.length > 0 && (
+                  <Grid container spacing={2}>
+                    {page.fields.map((vf) => {
+                      const field = viewFieldToField(vf);
+                      return (
+                        <Grid item xs={12} sm={6} key={field.name}>
+                          {renderField(field)}
+                        </Grid>
+                      );
+                    })}
+                  </Grid>
+                )}
+              </>
+            )}
+          </Box>
+        ))}
+      </Box>
+    );
+  };
+
+  // Render structured layout (groups + notebook)
+  const renderLayout = () => {
+    if (!layout) return null;
+
+    return (
+      <>
+        {/* Header fields (e.g., statusbar) */}
+        {layout.header && layout.header.length > 0 && (
+          <Box sx={{ mb: 3 }}>
+            <Grid container spacing={2}>
+              {layout.header.map((vf) => {
+                const field = viewFieldToField(vf);
+                return (
+                  <Grid item xs={12} key={field.name}>
+                    {renderField(field)}
+                  </Grid>
+                );
+              })}
+            </Grid>
+          </Box>
+        )}
+
+        {/* Sheet groups */}
+        {layout.sheet?.map((group, idx) => renderGroup(group, idx))}
+
+        {/* Notebook (tabs) */}
+        {layout.notebook && renderNotebook(layout.notebook)}
+      </>
+    );
+  };
+
+  // Render flat field list (fallback when no layout)
+  const renderFlatFields = () => {
+    return (
+      <Grid container spacing={2} sx={{ mt: 1 }}>
+        {fields.map((field) => (
+          <Grid item xs={12} sm={6} key={field.name}>
+            {renderField(field)}
+          </Grid>
+        ))}
+        {customFields && (
+          <Grid item xs={12}>
+            {customFields}
+          </Grid>
+        )}
+      </Grid>
+    );
+  };
+
   return (
     <Paper sx={{ p: 3 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
@@ -440,18 +635,9 @@ const FormView: React.FC<FormViewProps> = ({
         )}
       </Box>
       <form onSubmit={handleSubmit}>
-        <Grid container spacing={2} sx={{ mt: 1 }}>
-          {fields.map((field) => (
-            <Grid item xs={12} sm={6} key={field.name}>
-              {renderField(field)}
-            </Grid>
-          ))}
-          {customFields && (
-            <Grid item xs={12}>
-              {customFields}
-            </Grid>
-          )}
-        </Grid>
+        {/* Use structured layout if available, otherwise render flat fields */}
+        {layout && (layout.sheet || layout.notebook) ? renderLayout() : renderFlatFields()}
+
         <Box sx={{ display: 'flex', gap: 2, mt: 3, justifyContent: 'flex-end' }}>
           <Button
             variant="outlined"

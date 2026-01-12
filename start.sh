@@ -12,12 +12,15 @@ pkill -f "npm run dev" 2>/dev/null
 lsof -ti:8080 | xargs kill -9 2>/dev/null
 lsof -ti:3000 | xargs kill -9 2>/dev/null
 
-# Set environment variables
+# Set environment variables (matching docker-compose port mapping)
 export DB_HOST=localhost
-export DB_PORT=5432
+export DB_PORT=5434
 export DB_USER=godo
 export DB_PASSWORD=godo
 export DB_NAME=godo
+export REDIS_HOST=localhost
+export REDIS_PORT=6380
+export GODO_DEV=1
 
 # Start backend
 echo "Starting backend server..."
@@ -48,7 +51,7 @@ cd ..
 echo ""
 echo "✅ GODO is running!"
 echo "   Backend:  http://localhost:8080"
-echo "   Frontend: http://localhost:3000"
+echo "   Frontend: http://localhost:4000"
 echo ""
 echo "Logs:"
 echo "   Backend:  tail -f /tmp/godo-backend.log"

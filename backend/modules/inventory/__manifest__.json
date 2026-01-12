@@ -1,0 +1,10 @@
+{
+    "name": "Inventory",
+    "version": "1.0.0",
+    "description": "Inventory management with stock locations and moves",
+    "author": "GODO",
+    "depends": ["base", "product"],
+    "auto_install": false,
+    "installable": false,
+    "data": []
+}

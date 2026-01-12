@@ -26,11 +26,14 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 
+// Get API base URL from environment
+const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '/api/v1';
+
 // API helper for recent endpoint
 const recentApi = {
   async get(url: string) {
     const token = localStorage.getItem('auth_token');
-    const response = await fetch(`/api/v1${url}`, {
+    const response = await fetch(`${API_BASE_URL}${url}`, {
       headers: {
         'Content-Type': 'application/json',
         ...(token && { Authorization: `Bearer ${token}` }),
@@ -41,7 +44,7 @@ const recentApi = {
   },
   async post(url: string, data: unknown) {
     const token = localStorage.getItem('auth_token');
-    const response = await fetch(`/api/v1${url}`, {
+    const response = await fetch(`${API_BASE_URL}${url}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -54,7 +57,7 @@ const recentApi = {
   },
   async delete(url: string) {
     const token = localStorage.getItem('auth_token');
-    const response = await fetch(`/api/v1${url}`, {
+    const response = await fetch(`${API_BASE_URL}${url}`, {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',

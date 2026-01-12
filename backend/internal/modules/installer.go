@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"godo/internal/db"
 	"godo/internal/orm/registry"
@@ -87,6 +88,12 @@ func (i *Installer) installModule(ctx context.Context, moduleName string) error 
 		return fmt.Errorf("failed to create schema: %w", err)
 	}
 
+	// Bootstrap models for this module (add to ir_model table with external IDs)
+	// This needs to be done BEFORE loading data so model references can be resolved
+	if err := i.BootstrapModuleModels(ctx, moduleName); err != nil {
+		return fmt.Errorf("failed to bootstrap module models: %w", err)
+	}
+
 	// Load module assets (views, data files)
 	if err := i.loader.LoadModuleAssets(ctx, moduleName); err != nil {
 		return fmt.Errorf("failed to load module assets: %w", err)
@@ -101,12 +108,6 @@ func (i *Installer) installModule(ctx context.Context, moduleName string) error 
 	// Run post-install hooks
 	if err := i.postInstall(ctx, module); err != nil {
 		return fmt.Errorf("post-install failed: %w", err)
-	}
-
-	// Bootstrap models for this module (add to ir_model table)
-	// This needs to be done after installation so models are available for use
-	if err := i.BootstrapModuleModels(ctx, moduleName); err != nil {
-		return fmt.Errorf("failed to bootstrap module models: %w", err)
 	}
 
 	// Update module state in database
@@ -488,15 +489,30 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 		}
 
 		// Insert model into ir_model table if it doesn't exist
-		// Use ON CONFLICT to avoid duplicate key errors
-		_, err := i.dbPool.Exec(ctx, `
+		// Use ON CONFLICT to avoid duplicate key errors and get the ID
+		var modelID int
+		err := i.dbPool.QueryRow(ctx, `
 			INSERT INTO ir_model (model, name, state, created_at, updated_at)
 			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
-			ON CONFLICT (model) DO NOTHING
-		`, modelName, model.Description())
+			ON CONFLICT (model) DO UPDATE SET updated_at = NOW()
+			RETURNING id
+		`, modelName, model.Description()).Scan(&modelID)
 
 		if err != nil {
 			return fmt.Errorf("failed to bootstrap model %s: %w", modelName, err)
+		}
+
+		// Create external ID for the model (e.g., "model_crm_lead" for "crm.lead")
+		// The external ID format follows Odoo convention: model_<model_name_with_underscores>
+		externalID := "model_" + strings.ReplaceAll(modelName, ".", "_")
+		_, err = i.dbPool.Exec(ctx, `
+			INSERT INTO ir_model_data (module, name, model, res_id, created_at)
+			VALUES ($1, $2, 'ir.model', $3, NOW())
+			ON CONFLICT (module, name) DO UPDATE SET res_id = $3
+		`, moduleName, externalID, modelID)
+
+		if err != nil {
+			return fmt.Errorf("failed to create external ID for model %s: %w", modelName, err)
 		}
 	}
 

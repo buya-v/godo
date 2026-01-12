@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, CircularProgress, Paper, Typography, Alert } from '@mui/material';
-import apiClient from '../services/api';
+import apiClient, { FormLayout } from '../services/api';
 import FormView from '../components/FormView';
 
 interface ModelFormProps {
@@ -25,6 +25,7 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
   const [fields, setFields] = useState<Array<{ name: string; label: string; type: string; required?: boolean; relation?: string }>>([]);
   const [initialValues, setInitialValues] = useState<Record<string, any>>({});
   const [modelDisplayName, setModelDisplayName] = useState<string>('');
+  const [formLayout, setFormLayout] = useState<FormLayout | undefined>(undefined);
 
   // Load model display name
   useEffect(() => {
@@ -53,20 +54,116 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
 
   const loadModelFields = async () => {
     if (!model) return;
-    
+
     try {
       setLoading(true);
       setError(null);
-      
-      // For now, we'll create an empty form
-      // In a full implementation, you'd fetch model metadata
-      setFields([]);
+
+      // Fetch view definition from backend
+      const viewDef = await apiClient.getViewDefinition(model, 'form');
+
+      if (viewDef && viewDef.fields && viewDef.fields.length > 0) {
+        // Convert view fields to form fields format
+        const formFields = viewDef.fields.map(field => ({
+          name: field.name,
+          label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+          type: mapFieldType(field.type, field.widget),
+          required: field.required || false,
+          readonly: field.readonly || false,
+          relation: getRelationFromType(field.type, field.name),
+        }));
+        setFields(formFields);
+
+        // Extract layout for structured form rendering
+        if (viewDef.layout) {
+          setFormLayout(viewDef.layout);
+        }
+      } else {
+        // Fallback: If no view definition exists, try to get fields from model info
+        setFields([]);
+        setFormLayout(undefined);
+      }
       setInitialValues({});
     } catch (err: any) {
-      setError(err?.message || 'Failed to load model fields');
+      console.error('Failed to load model fields:', err);
+      // Even if view loading fails, try to show empty form
+      setFields([]);
+      setInitialValues({});
     } finally {
       setLoading(false);
     }
+  };
+
+  // Map backend field types to form field types
+  const mapFieldType = (type?: string, widget?: string): string => {
+    // Widget takes precedence for special displays
+    if (widget === 'many2many_tags') return 'many2many';
+    if (widget === 'statusbar') return 'select';
+    if (widget === 'priority') return 'select';
+
+    // Map field types
+    switch (type?.toLowerCase()) {
+      case 'char':
+      case 'varchar':
+        return 'text';
+      case 'text':
+        return 'textarea';
+      case 'integer':
+      case 'int':
+        return 'number';
+      case 'float':
+      case 'decimal':
+      case 'numeric':
+        return 'float';
+      case 'boolean':
+      case 'bool':
+        return 'boolean';
+      case 'date':
+        return 'date';
+      case 'datetime':
+      case 'timestamp':
+        return 'datetime';
+      case 'many2one':
+        return 'many2one';
+      case 'one2many':
+        return 'one2many';
+      case 'many2many':
+        return 'many2many';
+      case 'selection':
+        return 'select';
+      default:
+        return 'text';
+    }
+  };
+
+  // Extract relation model from field type or name
+  const getRelationFromType = (type?: string, fieldName?: string): string | undefined => {
+    if (!type || !['many2one', 'one2many', 'many2many'].includes(type.toLowerCase())) {
+      return undefined;
+    }
+
+    // Common relation patterns based on field names
+    const relationMap: { [key: string]: string } = {
+      'user_id': 'res.users',
+      'partner_id': 'res.partner',
+      'company_id': 'res.company',
+      'stage_id': 'crm.stage',
+      'team_id': 'crm.team',
+      'tag_ids': 'crm.tag',
+      'country_id': 'res.country',
+      'state_id': 'res.country.state',
+      'source_id': 'utm.source',
+      'medium_id': 'utm.medium',
+      'campaign_id': 'utm.campaign',
+      'activity_type_id': 'crm.activity.type',
+      'lost_reason_id': 'crm.lost.reason',
+      'activity_ids': 'crm.activity',
+      'category_id': 'product.category',
+      'uom_id': 'product.uom',
+      'uom_categ_id': 'product.uom.categ',
+    };
+
+    return fieldName ? relationMap[fieldName] : undefined;
   };
 
   const loadRecord = async () => {
@@ -177,6 +274,7 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
           loading={loading}
           readOnly={readOnly}
           onEdit={readOnly ? handleEdit : undefined}
+          layout={formLayout}
         />
       </Paper>
     </Box>

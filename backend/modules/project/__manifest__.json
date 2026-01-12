@@ -1,0 +1,10 @@
+{
+    "name": "Project",
+    "version": "1.0.0",
+    "description": "Project and task management",
+    "author": "GODO",
+    "depends": ["base"],
+    "auto_install": false,
+    "installable": false,
+    "data": []
+}

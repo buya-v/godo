@@ -4,8 +4,9 @@ import (
 	"godo/internal/orm/registry"
 )
 
-// RegisterModels registers Sales models
-func RegisterModels(reg *registry.Registry) {
+func init() {
+	reg := registry.GetRegistry()
+
 	// Sale Order model
 	orderFields := map[string]*registry.Field{
 		"name":         registry.NewField("name", "char", "Order Reference", true, false, true, "", "", "", "", []string{}),

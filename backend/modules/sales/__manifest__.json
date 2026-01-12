@@ -1,0 +1,10 @@
+{
+    "name": "Sales",
+    "version": "1.0.0",
+    "description": "Sales orders and quotations",
+    "author": "GODO",
+    "depends": ["base", "product", "crm"],
+    "auto_install": false,
+    "installable": false,
+    "data": []
+}

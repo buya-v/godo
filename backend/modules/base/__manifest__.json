@@ -6,7 +6,6 @@
   "description": "The base module.",
   "depends": [],
   "data": [
-    "data/ir_model_access.xml",
     "data/actions.xml",
     "data/menus.xml"
   ],

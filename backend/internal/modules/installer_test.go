@@ -146,3 +146,67 @@ func TestBootstrapModuleModelsFiltersByModule(t *testing.T) {
 	}
 }
 
+func TestBootstrapModuleModelsCreatesExternalIDs(t *testing.T) {
+	ctx := context.Background()
+	dbPool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, dbPool)
+
+	reg := registry.GetRegistry()
+
+	// Register a test model
+	testModel := registry.NewModel(
+		"crm.lead",
+		"crm_lead",
+		"CRM Lead",
+		"manual",
+		map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		},
+	)
+	reg.Register(testModel)
+
+	discoverer := NewDiscoverer("./test_modules")
+	loader := NewLoader(discoverer, reg, dbPool)
+	installer := NewInstaller(discoverer, loader, dbPool, reg)
+
+	// Bootstrap CRM module
+	err := installer.BootstrapModuleModels(ctx, "crm")
+	if err != nil {
+		t.Fatalf("BootstrapModuleModels failed: %v", err)
+	}
+
+	// Verify external ID was created (format: model_crm_lead)
+	var extID, modelName string
+	var resID int
+	err = dbPool.QueryRow(ctx, `
+		SELECT name, model, res_id FROM ir_model_data
+		WHERE module = 'crm' AND name = 'model_crm_lead'
+	`).Scan(&extID, &modelName, &resID)
+	if err != nil {
+		t.Fatalf("Failed to query external ID: %v", err)
+	}
+
+	if extID != "model_crm_lead" {
+		t.Errorf("Expected external ID 'model_crm_lead', got '%s'", extID)
+	}
+	if modelName != "ir.model" {
+		t.Errorf("Expected model 'ir.model', got '%s'", modelName)
+	}
+	if resID <= 0 {
+		t.Errorf("Expected positive res_id, got %d", resID)
+	}
+
+	// Verify the res_id points to the correct ir_model entry
+	var modelModelName string
+	err = dbPool.QueryRow(ctx, `
+		SELECT model FROM ir_model WHERE id = $1
+	`, resID).Scan(&modelModelName)
+	if err != nil {
+		t.Fatalf("Failed to query ir_model: %v", err)
+	}
+	if modelModelName != "crm.lead" {
+		t.Errorf("Expected model 'crm.lead', got '%s'", modelModelName)
+	}
+}
+

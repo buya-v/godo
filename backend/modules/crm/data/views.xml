@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<data>
+<odoo>
+<data noupdate="0">
     <!-- CRM Lead/Opportunity Views -->
     <record id="crm_lead_view_list" model="ir.ui.view">
         <field name="name">crm.lead.list</field>
@@ -303,86 +304,13 @@
         </field>
     </record>
 
-    <!-- Menu Items -->
-    <record id="crm_menu_root" model="ir.ui.menu">
-        <field name="name">CRM</field>
-        <field name="sequence">20</field>
-    </record>
-
-    <record id="crm_menu_sales" model="ir.ui.menu">
-        <field name="name">Sales</field>
-        <field name="parent_id" ref="crm_menu_root"/>
-        <field name="sequence">10</field>
-    </record>
-
-    <record id="crm_menu_pipeline" model="ir.ui.menu">
-        <field name="name">Pipeline</field>
-        <field name="parent_id" ref="crm_menu_sales"/>
-        <field name="action">crm_lead_action_pipeline</field>
-        <field name="sequence">10</field>
-    </record>
-
-    <record id="crm_menu_leads" model="ir.ui.menu">
-        <field name="name">Leads</field>
-        <field name="parent_id" ref="crm_menu_sales"/>
-        <field name="action">crm_lead_action</field>
-        <field name="sequence">20</field>
-    </record>
-
-    <record id="crm_menu_activities" model="ir.ui.menu">
-        <field name="name">Activities</field>
-        <field name="parent_id" ref="crm_menu_sales"/>
-        <field name="action">crm_activity_action</field>
-        <field name="sequence">30</field>
-    </record>
-
-    <record id="crm_menu_config" model="ir.ui.menu">
-        <field name="name">Configuration</field>
-        <field name="parent_id" ref="crm_menu_root"/>
-        <field name="sequence">100</field>
-    </record>
-
-    <record id="crm_menu_teams" model="ir.ui.menu">
-        <field name="name">Sales Teams</field>
-        <field name="parent_id" ref="crm_menu_config"/>
-        <field name="action">crm_team_action</field>
-        <field name="sequence">10</field>
-    </record>
-
-    <record id="crm_menu_stages" model="ir.ui.menu">
-        <field name="name">Stages</field>
-        <field name="parent_id" ref="crm_menu_config"/>
-        <field name="action">crm_stage_action</field>
-        <field name="sequence">20</field>
-    </record>
-
-    <record id="crm_menu_tags" model="ir.ui.menu">
-        <field name="name">Tags</field>
-        <field name="parent_id" ref="crm_menu_config"/>
-        <field name="action">crm_tag_action</field>
-        <field name="sequence">30</field>
-    </record>
-
-    <record id="crm_menu_activity_types" model="ir.ui.menu">
-        <field name="name">Activity Types</field>
-        <field name="parent_id" ref="crm_menu_config"/>
-        <field name="action">crm_activity_type_action</field>
-        <field name="sequence">40</field>
-    </record>
-
-    <record id="crm_menu_lost_reasons" model="ir.ui.menu">
-        <field name="name">Lost Reasons</field>
-        <field name="parent_id" ref="crm_menu_config"/>
-        <field name="action">crm_lost_reason_action</field>
-        <field name="sequence">50</field>
-    </record>
-
-    <!-- Actions -->
+    <!-- Actions (MUST come before Menus that reference them) -->
     <record id="crm_lead_action" model="ir.actions.act_window">
         <field name="name">Leads</field>
         <field name="res_model">crm.lead</field>
         <field name="view_mode">list,form</field>
         <field name="domain">[("type", "=", "lead")]</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_lead_action_pipeline" model="ir.actions.act_window">
@@ -390,112 +318,213 @@
         <field name="res_model">crm.lead</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="domain">[("type", "=", "opportunity")]</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_stage_action" model="ir.actions.act_window">
         <field name="name">Stages</field>
         <field name="res_model">crm.stage</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_team_action" model="ir.actions.act_window">
         <field name="name">Sales Teams</field>
         <field name="res_model">crm.team</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_activity_action" model="ir.actions.act_window">
         <field name="name">Activities</field>
         <field name="res_model">crm.activity</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_activity_type_action" model="ir.actions.act_window">
         <field name="name">Activity Types</field>
         <field name="res_model">crm.activity.type</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_tag_action" model="ir.actions.act_window">
         <field name="name">Tags</field>
         <field name="res_model">crm.tag</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
     </record>
 
     <record id="crm_lost_reason_action" model="ir.actions.act_window">
         <field name="name">Lost Reasons</field>
         <field name="res_model">crm.lost.reason</field>
         <field name="view_mode">list,form</field>
+        <field name="active">true</field>
+    </record>
+
+    <!-- Menu Items (come after Actions so refs can be resolved) -->
+    <record id="crm_menu_root" model="ir.ui.menu">
+        <field name="name">CRM</field>
+        <field name="sequence">20</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_sales" model="ir.ui.menu">
+        <field name="name">Sales</field>
+        <field name="parent_id" ref="crm.crm_menu_root"/>
+        <field name="sequence">10</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_pipeline" model="ir.ui.menu">
+        <field name="name">Pipeline</field>
+        <field name="parent_id" ref="crm.crm_menu_sales"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_lead_action_pipeline"/>
+        <field name="sequence">10</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_leads" model="ir.ui.menu">
+        <field name="name">Leads</field>
+        <field name="parent_id" ref="crm.crm_menu_sales"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_lead_action"/>
+        <field name="sequence">20</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_activities" model="ir.ui.menu">
+        <field name="name">Activities</field>
+        <field name="parent_id" ref="crm.crm_menu_sales"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_activity_action"/>
+        <field name="sequence">30</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_config" model="ir.ui.menu">
+        <field name="name">Configuration</field>
+        <field name="parent_id" ref="crm.crm_menu_root"/>
+        <field name="sequence">100</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_teams" model="ir.ui.menu">
+        <field name="name">Sales Teams</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_team_action"/>
+        <field name="sequence">10</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_stages" model="ir.ui.menu">
+        <field name="name">Stages</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_stage_action"/>
+        <field name="sequence">20</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_tags" model="ir.ui.menu">
+        <field name="name">Tags</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_tag_action"/>
+        <field name="sequence">30</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_activity_types" model="ir.ui.menu">
+        <field name="name">Activity Types</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_activity_type_action"/>
+        <field name="sequence">40</field>
+        <field name="active">true</field>
+    </record>
+
+    <record id="crm_menu_lost_reasons" model="ir.ui.menu">
+        <field name="name">Lost Reasons</field>
+        <field name="parent_id" ref="crm.crm_menu_config"/>
+        <field name="action_type">window</field>
+        <field name="action_id" ref="crm.crm_lost_reason_action"/>
+        <field name="sequence">50</field>
+        <field name="active">true</field>
     </record>
 
     <!-- Access Rights -->
     <record id="access_crm_lead_all" model="ir.model.access">
         <field name="name">crm.lead full access</field>
         <field name="model_id" ref="model_crm_lead"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_stage_all" model="ir.model.access">
         <field name="name">crm.stage full access</field>
         <field name="model_id" ref="model_crm_stage"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_team_all" model="ir.model.access">
         <field name="name">crm.team full access</field>
         <field name="model_id" ref="model_crm_team"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_activity_all" model="ir.model.access">
         <field name="name">crm.activity full access</field>
         <field name="model_id" ref="model_crm_activity"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_activity_type_all" model="ir.model.access">
         <field name="name">crm.activity.type full access</field>
         <field name="model_id" ref="model_crm_activity_type"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_tag_all" model="ir.model.access">
         <field name="name">crm.tag full access</field>
         <field name="model_id" ref="model_crm_tag"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 
     <record id="access_crm_lost_reason_all" model="ir.model.access">
         <field name="name">crm.lost.reason full access</field>
         <field name="model_id" ref="model_crm_lost_reason"/>
-        <field name="perm_read">1</field>
-        <field name="perm_write">1</field>
-        <field name="perm_create">1</field>
-        <field name="perm_unlink">1</field>
-        <field name="active">1</field>
+        <field name="perm_read">true</field>
+        <field name="perm_write">true</field>
+        <field name="perm_create">true</field>
+        <field name="perm_unlink">true</field>
+        <field name="active">true</field>
     </record>
 </data>
+</odoo>

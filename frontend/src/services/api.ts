@@ -498,12 +498,36 @@ export interface ViewField {
   required?: boolean;
 }
 
+// Form layout types (for structured form views like Odoo)
+export interface FormGroup {
+  label?: string;
+  fields: ViewField[];
+  cols?: number; // number of columns (default 2)
+}
+
+export interface FormPage {
+  label: string;
+  groups?: FormGroup[];
+  fields?: ViewField[];
+}
+
+export interface FormNotebook {
+  pages: FormPage[];
+}
+
+export interface FormLayout {
+  header?: ViewField[];    // statusbar fields
+  sheet?: FormGroup[];     // top-level groups
+  notebook?: FormNotebook; // tabs if present
+}
+
 export interface ViewDefinition {
   view_id: number;
   model: string;
   type: string;
   name: string;
   fields: ViewField[];
+  layout?: FormLayout;     // structured layout (for form views)
   has_optional: boolean;
 }
 

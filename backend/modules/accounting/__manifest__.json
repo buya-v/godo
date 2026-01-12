@@ -1,0 +1,10 @@
+{
+    "name": "Accounting",
+    "version": "1.0.0",
+    "description": "Basic accounting module with chart of accounts and journal entries",
+    "author": "GODO",
+    "depends": ["base"],
+    "auto_install": false,
+    "installable": false,
+    "data": []
+}
