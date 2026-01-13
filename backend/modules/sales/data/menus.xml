@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Sales Root Menu -->
+        <record id="menu_sales_root" model="ir.ui.menu">
+            <field name="name">Sales</field>
+            <field name="sequence" eval="20"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Sales Orders Menu -->
+        <record id="menu_sale_orders" model="ir.ui.menu">
+            <field name="name">Orders</field>
+            <field name="parent_id" ref="menu_sales_root"/>
+            <field name="action" ref="action_sale_orders"/>
+            <field name="sequence" eval="10"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Quotations Menu -->
+        <record id="menu_quotations" model="ir.ui.menu">
+            <field name="name">Quotations</field>
+            <field name="parent_id" ref="menu_sales_root"/>
+            <field name="action" ref="action_quotations"/>
+            <field name="sequence" eval="5"/>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+</odoo>

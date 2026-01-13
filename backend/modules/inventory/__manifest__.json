@@ -1,10 +1,17 @@
 {
     "name": "Inventory",
     "version": "1.0.0",
-    "description": "Inventory management with stock locations and moves",
+    "description": "Inventory management with stock locations, warehouses, and moves",
     "author": "GODO",
+    "category": "Inventory",
     "depends": ["base", "product"],
     "auto_install": false,
-    "installable": false,
-    "data": []
+    "installable": true,
+    "application": true,
+    "data": [
+        "data/security.xml",
+        "data/views.xml",
+        "data/actions.xml",
+        "data/menus.xml"
+    ]
 }

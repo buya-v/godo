@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Stock Location List View -->
+        <record id="view_stock_location_list" model="ir.ui.view">
+            <field name="name">stock.location.list</field>
+            <field name="model">stock.location</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Locations">
+                    <field name="complete_name"/>
+                    <field name="usage"/>
+                    <field name="company_id"/>
+                    <field name="active"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Stock Location Form View -->
+        <record id="view_stock_location_form" model="ir.ui.view">
+            <field name="name">stock.location.form</field>
+            <field name="model">stock.location</field>
+            <field name="type">form</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <form string="Location">
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="name"/>
+                                <field name="parent_id"/>
+                                <field name="company_id"/>
+                            </group>
+                            <group>
+                                <field name="usage"/>
+                                <field name="active"/>
+                            </group>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Stock Warehouse List View -->
+        <record id="view_stock_warehouse_list" model="ir.ui.view">
+            <field name="name">stock.warehouse.list</field>
+            <field name="model">stock.warehouse</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Warehouses">
+                    <field name="name"/>
+                    <field name="code"/>
+                    <field name="company_id"/>
+                    <field name="active"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Stock Warehouse Form View -->
+        <record id="view_stock_warehouse_form" model="ir.ui.view">
+            <field name="name">stock.warehouse.form</field>
+            <field name="model">stock.warehouse</field>
+            <field name="type">form</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <form string="Warehouse">
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="name"/>
+                                <field name="code"/>
+                            </group>
+                            <group>
+                                <field name="company_id"/>
+                                <field name="partner_id"/>
+                                <field name="active"/>
+                            </group>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Stock Move List View -->
+        <record id="view_stock_move_list" model="ir.ui.view">
+            <field name="name">stock.move.list</field>
+            <field name="model">stock.move</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Stock Moves">
+                    <field name="date"/>
+                    <field name="reference"/>
+                    <field name="product_id"/>
+                    <field name="location_id"/>
+                    <field name="location_dest_id"/>
+                    <field name="product_uom_qty"/>
+                    <field name="quantity_done"/>
+                    <field name="state"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Stock Move Form View -->
+        <record id="view_stock_move_form" model="ir.ui.view">
+            <field name="name">stock.move.form</field>
+            <field name="model">stock.move</field>
+            <field name="type">form</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <form string="Stock Move">
+                    <header>
+                        <field name="state" widget="statusbar" statusbar_visible="draft,confirmed,done"/>
+                    </header>
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="product_id"/>
+                                <field name="product_uom_qty"/>
+                                <field name="quantity_done"/>
+                            </group>
+                            <group>
+                                <field name="location_id"/>
+                                <field name="location_dest_id"/>
+                                <field name="date"/>
+                            </group>
+                        </group>
+                        <group>
+                            <field name="name"/>
+                            <field name="reference"/>
+                            <field name="company_id"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Stock Quant List View -->
+        <record id="view_stock_quant_list" model="ir.ui.view">
+            <field name="name">stock.quant.list</field>
+            <field name="model">stock.quant</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Inventory">
+                    <field name="product_id"/>
+                    <field name="location_id"/>
+                    <field name="quantity"/>
+                    <field name="reserved_quantity"/>
+                    <field name="company_id"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Stock Quant Form View -->
+        <record id="view_stock_quant_form" model="ir.ui.view">
+            <field name="name">stock.quant.form</field>
+            <field name="model">stock.quant</field>
+            <field name="type">form</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <form string="Inventory">
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="product_id"/>
+                                <field name="location_id"/>
+                            </group>
+                            <group>
+                                <field name="quantity"/>
+                                <field name="reserved_quantity"/>
+                                <field name="company_id"/>
+                            </group>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+    </data>
+</odoo>

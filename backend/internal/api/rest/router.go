@@ -990,10 +990,13 @@ func (r *Router) convertCSVValue(value string, fieldType string) (interface{}, e
 func (r *Router) CallMethod(c *gin.Context) {
 	model := c.Param("model")
 	method := c.Param("method")
-	_ = model
-	_ = method
-	// TODO: Implement
-	c.JSON(200, gin.H{"message": "CallMethod not implemented"})
+	// TODO: Implement model method calls
+	c.JSON(501, gin.H{
+		"error":   "not_implemented",
+		"message": "CallMethod is not yet implemented",
+		"model":   model,
+		"method":  method,
+	})
 }
 
 // checkPermission checks if the current user has permission on a model

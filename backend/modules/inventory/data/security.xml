@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Inventory User Group -->
+        <record id="group_stock_user" model="res.groups">
+            <field name="name">Inventory / User</field>
+        </record>
+
+        <!-- Inventory Manager Group -->
+        <record id="group_stock_manager" model="res.groups">
+            <field name="name">Inventory / Manager</field>
+        </record>
+
+        <!-- Access Rights for Inventory User -->
+        <record id="access_stock_location_user" model="ir.model.access">
+            <field name="name">stock.location user</field>
+            <field name="model_id" ref_model="stock.location"/>
+            <field name="group_id" ref="group_stock_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_stock_warehouse_user" model="ir.model.access">
+            <field name="name">stock.warehouse user</field>
+            <field name="model_id" ref_model="stock.warehouse"/>
+            <field name="group_id" ref="group_stock_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_stock_move_user" model="ir.model.access">
+            <field name="name">stock.move user</field>
+            <field name="model_id" ref_model="stock.move"/>
+            <field name="group_id" ref="group_stock_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_stock_quant_user" model="ir.model.access">
+            <field name="name">stock.quant user</field>
+            <field name="model_id" ref_model="stock.quant"/>
+            <field name="group_id" ref="group_stock_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <!-- Access Rights for Inventory Manager -->
+        <record id="access_stock_location_manager" model="ir.model.access">
+            <field name="name">stock.location manager</field>
+            <field name="model_id" ref_model="stock.location"/>
+            <field name="group_id" ref="group_stock_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+
+        <record id="access_stock_warehouse_manager" model="ir.model.access">
+            <field name="name">stock.warehouse manager</field>
+            <field name="model_id" ref_model="stock.warehouse"/>
+            <field name="group_id" ref="group_stock_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+
+        <record id="access_stock_move_manager" model="ir.model.access">
+            <field name="name">stock.move manager</field>
+            <field name="model_id" ref_model="stock.move"/>
+            <field name="group_id" ref="group_stock_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+
+        <record id="access_stock_quant_manager" model="ir.model.access">
+            <field name="name">stock.quant manager</field>
+            <field name="model_id" ref_model="stock.quant"/>
+            <field name="group_id" ref="group_stock_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+    </data>
+</odoo>

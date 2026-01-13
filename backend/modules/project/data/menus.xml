@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Project Root Menu -->
+        <record id="menu_project_root" model="ir.ui.menu">
+            <field name="name">Project</field>
+            <field name="sequence" eval="40"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Projects Menu -->
+        <record id="menu_projects" model="ir.ui.menu">
+            <field name="name">Projects</field>
+            <field name="parent_id" ref="menu_project_root"/>
+            <field name="action" ref="action_projects"/>
+            <field name="sequence" eval="10"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- All Tasks Menu -->
+        <record id="menu_all_tasks" model="ir.ui.menu">
+            <field name="name">All Tasks</field>
+            <field name="parent_id" ref="menu_project_root"/>
+            <field name="action" ref="action_tasks"/>
+            <field name="sequence" eval="20"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- My Tasks Menu -->
+        <record id="menu_my_tasks" model="ir.ui.menu">
+            <field name="name">My Tasks</field>
+            <field name="parent_id" ref="menu_project_root"/>
+            <field name="action" ref="action_my_tasks"/>
+            <field name="sequence" eval="5"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Configuration Submenu -->
+        <record id="menu_project_config" model="ir.ui.menu">
+            <field name="name">Configuration</field>
+            <field name="parent_id" ref="menu_project_root"/>
+            <field name="sequence" eval="100"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Task Stages Menu -->
+        <record id="menu_task_stages" model="ir.ui.menu">
+            <field name="name">Task Stages</field>
+            <field name="parent_id" ref="menu_project_config"/>
+            <field name="action" ref="action_task_stages"/>
+            <field name="sequence" eval="10"/>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+</odoo>

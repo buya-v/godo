@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Projects Window Action -->
+        <record id="action_projects" model="ir.actions.act_window">
+            <field name="name">Projects</field>
+            <field name="res_model">project.project</field>
+            <field name="view_mode">kanban,list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+            <field name="domain">[["active", "=", true]]</field>
+        </record>
+
+        <!-- Tasks Window Action -->
+        <record id="action_tasks" model="ir.actions.act_window">
+            <field name="name">Tasks</field>
+            <field name="res_model">project.task</field>
+            <field name="view_mode">kanban,list,form,calendar,gantt</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+            <field name="domain">[["active", "=", true]]</field>
+        </record>
+
+        <!-- My Tasks Window Action -->
+        <record id="action_my_tasks" model="ir.actions.act_window">
+            <field name="name">My Tasks</field>
+            <field name="res_model">project.task</field>
+            <field name="view_mode">kanban,list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+            <field name="domain">[["user_id", "=", uid], ["active", "=", true]]</field>
+        </record>
+
+        <!-- Task Stages Window Action -->
+        <record id="action_task_stages" model="ir.actions.act_window">
+            <field name="name">Task Stages</field>
+            <field name="res_model">project.task.stage</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+</odoo>

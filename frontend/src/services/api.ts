@@ -2,9 +2,14 @@
  * API Client for godo
  */
 
+import type { Domain, ListParams, SearchParams, ModelRecord, ApiErrorWithResponse } from '../types';
+
+// Vite import.meta.env type
+declare const import_meta_env: { VITE_API_BASE_URL?: string };
+
 // API Base URL - use proxy in development (empty string = relative URLs)
 // For production, set VITE_API_BASE_URL environment variable
-const API_BASE_URL = (import.meta as any).env?.VITE_API_BASE_URL || '';
+const API_BASE_URL = (import.meta as typeof import_meta_env & { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL || '';
 
 export interface LoginRequest {
   login: string;
@@ -144,7 +149,7 @@ class ApiClient {
         }
         
         // Create error with response data for constraint errors
-        const error = new Error(errorMessage) as any;
+        const error = new Error(errorMessage) as ApiErrorWithResponse;
         error.response = { data: errorData, status: response.status };
         error.isExpected = isExpectedError; // Flag expected errors
         throw error;
@@ -158,16 +163,18 @@ class ApiClient {
 
       return response.json();
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       // Only log unexpected errors (network errors, etc.)
       // Expected errors (404, model not found, etc.) are already handled above
-      if (!error?.isExpected) {
+      const apiError = error as ApiErrorWithResponse;
+      if (!apiError?.isExpected) {
         // Check if it's a network/fetch error (not an API error response)
-        const isNetworkError = error?.message?.includes('fetch') || 
-                              error?.message?.includes('network') ||
-                              error?.name === 'TypeError';
+        const errorMessage = apiError?.message || '';
+        const isNetworkError = errorMessage.includes('fetch') ||
+                              errorMessage.includes('network') ||
+                              apiError?.name === 'TypeError';
         if (isNetworkError) {
-          console.warn(`[API] Network error for ${url}:`, error?.message);
+          console.warn(`[API] Network error for ${url}:`, errorMessage);
         } else {
           // Other unexpected errors
           console.error(`[API] Request to ${url} failed:`, error);
@@ -211,12 +218,7 @@ class ApiClient {
   }
 
   // CRUD Operations
-  async list<T = any>(model: string, params?: {
-    limit?: number;
-    offset?: number;
-    order?: string;
-    [key: string]: any;
-  }): Promise<{ model: string; count: number; records: T[] }> {
+  async list<T = ModelRecord>(model: string, params?: ListParams): Promise<{ model: string; count: number; records: T[] }> {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -232,18 +234,18 @@ class ApiClient {
     return this.request(endpoint);
   }
 
-  async read<T = any>(model: string, id: number): Promise<{ model: string; id: number; record: T }> {
+  async read<T = ModelRecord>(model: string, id: number): Promise<{ model: string; id: number; record: T }> {
     return this.request(`/${model}/${id}`);
   }
 
-  async create<T = any>(model: string, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
+  async create<T = ModelRecord>(model: string, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
     return this.request(`/${model}`, {
       method: 'POST',
       body: JSON.stringify(values),
     });
   }
 
-  async update<T = any>(model: string, id: number, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
+  async update<T = ModelRecord>(model: string, id: number, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
     return this.request(`/${model}/${id}`, {
       method: 'PUT',
       body: JSON.stringify(values),
@@ -257,7 +259,7 @@ class ApiClient {
   }
 
   // Bulk update multiple records
-  async bulkUpdate(model: string, ids: number[], values: Record<string, any>): Promise<void> {
+  async bulkUpdate(model: string, ids: number[], values: Record<string, unknown>): Promise<void> {
     // In the future, we could add a dedicated bulk update endpoint
     const promises = ids.map(id => this.update(model, id, values));
     await Promise.all(promises);
@@ -280,13 +282,7 @@ class ApiClient {
     });
   }
 
-  async searchRead<T = any>(model: string, params: {
-    domain?: any[];
-    fields?: string[];
-    limit?: number;
-    offset?: number;
-    order?: string;
-  }): Promise<{ model: string; count: number; records: T[] }> {
+  async searchRead<T = ModelRecord>(model: string, params: SearchParams): Promise<{ model: string; count: number; records: T[] }> {
     // Suppress request logging for product.product to reduce console noise
     const endpoint = `/${model}/search_read`;
     return this.request(endpoint, {
@@ -297,7 +293,7 @@ class ApiClient {
 
   // Read group - aggregate records by group
   async readGroup(model: string, params: {
-    domain?: any[];
+    domain?: Domain;
     group_by: string[];
     aggregates?: Record<string, string>;
     order?: string;
@@ -346,13 +342,13 @@ class ApiClient {
   }
 
   // Execute action
-  async executeAction(type: string, id: number): Promise<any> {
+  async executeAction(type: string, id: number): Promise<MenuAction> {
     return this.request(`/actions/${type}/${id}`);
   }
 
   // Export records to CSV
   async export(model: string, params?: {
-    domain?: any[];
+    domain?: Domain;
     fields?: string[];
     limit?: number;
     order?: string;
@@ -470,8 +466,8 @@ export interface MenuAction {
   type: string;
   res_model?: string;
   view_mode?: string;
-  domain?: any[];
-  context?: Record<string, any>;
+  domain?: Domain;
+  context?: Record<string, unknown>;
 }
 
 // Menu types
@@ -533,9 +529,9 @@ export interface ViewDefinition {
 
 // Read group response types
 export interface GroupData {
-  [key: string]: any;  // Group field values and aggregates
-  __count?: number;    // Record count in group
-  __domain?: any[];    // Domain to fetch records in this group
+  [key: string]: unknown;  // Group field values and aggregates
+  __count?: number;        // Record count in group
+  __domain?: Domain;       // Domain to fetch records in this group
 }
 
 export interface ReadGroupResponse {

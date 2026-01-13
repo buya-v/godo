@@ -4,8 +4,9 @@ import (
 	"godo/internal/orm/registry"
 )
 
-// RegisterModels registers Project models
-func RegisterModels(reg *registry.Registry) {
+func init() {
+	reg := registry.GetRegistry()
+
 	// Project model
 	projectFields := map[string]*registry.Field{
 		"name":        registry.NewField("name", "char", "Project Name", true, false, true, "", "", "", "", []string{}),
@@ -15,21 +16,39 @@ func RegisterModels(reg *registry.Registry) {
 		"date_end":    registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"description": registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
+		"color":       registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
+		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
-	projectModel := registry.NewModel("project.project", "project_project", "Project", "base", projectFields)
+	projectModel := registry.NewModel("project.project", "project_project", "Project", "project", projectFields)
 	reg.Register(projectModel)
+
+	// Project Stage model
+	stageFields := map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Stage Name", true, false, true, "", "", "", "", []string{}),
+		"sequence":   registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"fold":       registry.NewField("fold", "boolean", "Folded in Kanban", false, false, true, "", "", "", "", []string{}),
+		"project_id": registry.NewField("project_id", "many2one", "Project", false, false, true, "project.project", "", "", "", []string{}),
+	}
+	stageModel := registry.NewModel("project.task.stage", "project_task_stage", "Task Stage", "project", stageFields)
+	reg.Register(stageModel)
 
 	// Task model
 	taskFields := map[string]*registry.Field{
-		"name":        registry.NewField("name", "char", "Task Title", true, false, true, "", "", "", "", []string{}),
-		"project_id":  registry.NewField("project_id", "many2one", "Project", true, false, true, "project.project", "", "", "", []string{}),
-		"user_id":     registry.NewField("user_id", "many2one", "Assigned To", false, false, true, "res.users", "", "", "", []string{}),
-		"date_start":  registry.NewField("date_start", "datetime", "Start Date", false, false, true, "", "", "", "", []string{}),
-		"date_end":    registry.NewField("date_end", "datetime", "End Date", false, false, true, "", "", "", "", []string{}),
-		"state":       registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}),      // todo, in_progress, done
-		"priority":    registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}), // low, normal, high
-		"description": registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
+		"name":            registry.NewField("name", "char", "Task Title", true, false, true, "", "", "", "", []string{}),
+		"project_id":      registry.NewField("project_id", "many2one", "Project", true, false, true, "project.project", "", "", "", []string{}),
+		"stage_id":        registry.NewField("stage_id", "many2one", "Stage", false, false, true, "project.task.stage", "", "", "", []string{}),
+		"user_id":         registry.NewField("user_id", "many2one", "Assigned To", false, false, true, "res.users", "", "", "", []string{}),
+		"partner_id":      registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
+		"date_deadline":   registry.NewField("date_deadline", "date", "Deadline", false, false, true, "", "", "", "", []string{}),
+		"planned_hours":   registry.NewField("planned_hours", "float", "Initially Planned Hours", false, false, true, "", "", "", "", []string{}),
+		"priority":        registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),
+		"sequence":        registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"kanban_state":    registry.NewField("kanban_state", "selection", "Kanban State", false, false, true, "", "", "", "", []string{}),
+		"description":     registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
+		"active":          registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"color":           registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
+		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
-	taskModel := registry.NewModel("project.task", "project_task", "Task", "base", taskFields)
+	taskModel := registry.NewModel("project.task", "project_task", "Task", "project", taskFields)
 	reg.Register(taskModel)
 }

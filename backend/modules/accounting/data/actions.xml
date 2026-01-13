@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Chart of Accounts Window Action -->
+        <record id="action_account_list" model="ir.actions.act_window">
+            <field name="name">Chart of Accounts</field>
+            <field name="res_model">account.account</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Journals Window Action -->
+        <record id="action_journal_list" model="ir.actions.act_window">
+            <field name="name">Journals</field>
+            <field name="res_model">account.journal</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Journal Entries Window Action -->
+        <record id="action_move_list" model="ir.actions.act_window">
+            <field name="name">Journal Entries</field>
+            <field name="res_model">account.move</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Journal Items Window Action -->
+        <record id="action_move_line_list" model="ir.actions.act_window">
+            <field name="name">Journal Items</field>
+            <field name="res_model">account.move.line</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+
+        <!-- Account Types Window Action -->
+        <record id="action_account_type_list" model="ir.actions.act_window">
+            <field name="name">Account Types</field>
+            <field name="res_model">account.account.type</field>
+            <field name="view_mode">list,form</field>
+            <field name="target">current</field>
+            <field name="limit" eval="80"/>
+            <field name="active" eval="True"/>
+        </record>
+    </data>
+</odoo>

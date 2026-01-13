@@ -400,7 +400,7 @@ function GroupedListView<T extends { id: number }>({
       <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider' }}>
         <Typography variant="body2" color="text.secondary">
           {groups.length} group{groups.length !== 1 ? 's' : ''} |{' '}
-          {groups.reduce((sum, g) => sum + (g.__count || g.count_id || g.id_count || 0), 0)} total records
+          {groups.reduce((sum, g) => sum + (Number(g.__count) || Number(g.count_id) || Number(g.id_count) || 0), 0)} total records
         </Typography>
       </Box>
     </Paper>

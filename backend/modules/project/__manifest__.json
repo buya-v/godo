@@ -1,10 +1,17 @@
 {
     "name": "Project",
     "version": "1.0.0",
-    "description": "Project and task management",
+    "description": "Project and task management with kanban boards",
     "author": "GODO",
+    "category": "Project",
     "depends": ["base"],
     "auto_install": false,
-    "installable": false,
-    "data": []
+    "installable": true,
+    "application": true,
+    "data": [
+        "data/security.xml",
+        "data/views.xml",
+        "data/actions.xml",
+        "data/menus.xml"
+    ]
 }

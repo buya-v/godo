@@ -1,10 +1,17 @@
 {
     "name": "Accounting",
     "version": "1.0.0",
-    "description": "Basic accounting module with chart of accounts and journal entries",
+    "description": "Accounting module with chart of accounts, journals, and journal entries",
     "author": "GODO",
+    "category": "Accounting",
     "depends": ["base"],
     "auto_install": false,
-    "installable": false,
-    "data": []
+    "installable": true,
+    "application": true,
+    "data": [
+        "data/security.xml",
+        "data/views.xml",
+        "data/actions.xml",
+        "data/menus.xml"
+    ]
 }

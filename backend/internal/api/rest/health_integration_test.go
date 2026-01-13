@@ -230,7 +230,7 @@ func TestListWithDomainFilter(t *testing.T) {
 	}
 }
 
-// TestCallMethodReturnsNotImplemented tests that CallMethod endpoint returns not implemented
+// TestCallMethodReturnsNotImplemented tests that CallMethod endpoint returns 501 Not Implemented
 func TestCallMethodReturnsNotImplemented(t *testing.T) {
 	router, pool := setupTestRouter(t)
 	defer testutil.CleanupTestDB(t, pool)
@@ -240,14 +240,14 @@ func TestCallMethodReturnsNotImplemented(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.engine.ServeHTTP(w, req)
 
-	// CallMethod is currently a TODO and returns 200 with "not implemented"
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200, got %d: %s", w.Code, w.Body.String())
+	// CallMethod returns 501 Not Implemented
+	if w.Code != http.StatusNotImplemented {
+		t.Errorf("Expected status 501, got %d: %s", w.Code, w.Body.String())
 	}
 
 	var response map[string]interface{}
 	json.Unmarshal(w.Body.Bytes(), &response)
-	if response["message"] != "CallMethod not implemented" {
-		t.Errorf("Expected 'CallMethod not implemented' message, got '%v'", response["message"])
+	if response["error"] != "not_implemented" {
+		t.Errorf("Expected 'not_implemented' error, got '%v'", response["error"])
 	}
 }

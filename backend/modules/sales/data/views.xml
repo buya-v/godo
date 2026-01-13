@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- Sales Order List View -->
+        <record id="view_sale_order_list" model="ir.ui.view">
+            <field name="name">sale.order.list</field>
+            <field name="model">sale.order</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Sales Orders">
+                    <field name="name"/>
+                    <field name="partner_id"/>
+                    <field name="date_order"/>
+                    <field name="user_id"/>
+                    <field name="amount_total"/>
+                    <field name="state"/>
+                </list>
+            </field>
+        </record>
+
+        <!-- Sales Order Form View -->
+        <record id="view_sale_order_form" model="ir.ui.view">
+            <field name="name">sale.order.form</field>
+            <field name="model">sale.order</field>
+            <field name="type">form</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <form string="Sales Order">
+                    <header>
+                        <field name="state" widget="statusbar" statusbar_visible="draft,sent,sale,done"/>
+                    </header>
+                    <sheet>
+                        <group>
+                            <group>
+                                <field name="name"/>
+                                <field name="partner_id"/>
+                                <field name="date_order"/>
+                            </group>
+                            <group>
+                                <field name="user_id"/>
+                                <field name="company_id"/>
+                                <field name="validity_date"/>
+                            </group>
+                        </group>
+                        <notebook>
+                            <page string="Order Lines">
+                                <field name="order_lines">
+                                    <list editable="bottom">
+                                        <field name="sequence" widget="handle"/>
+                                        <field name="product_id"/>
+                                        <field name="name"/>
+                                        <field name="quantity"/>
+                                        <field name="price_unit"/>
+                                        <field name="discount"/>
+                                        <field name="price_subtotal"/>
+                                    </list>
+                                </field>
+                            </page>
+                            <page string="Other Info">
+                                <group>
+                                    <field name="note"/>
+                                </group>
+                            </page>
+                        </notebook>
+                        <group class="oe_subtotal_footer">
+                            <field name="amount_untaxed"/>
+                            <field name="amount_tax"/>
+                            <field name="amount_total" class="oe_subtotal_footer_separator"/>
+                        </group>
+                    </sheet>
+                </form>
+            </field>
+        </record>
+
+        <!-- Sales Order Kanban View -->
+        <record id="view_sale_order_kanban" model="ir.ui.view">
+            <field name="name">sale.order.kanban</field>
+            <field name="model">sale.order</field>
+            <field name="type">kanban</field>
+            <field name="priority" eval="20"/>
+            <field name="arch" type="xml">
+                <kanban default_group_by="state">
+                    <field name="name"/>
+                    <field name="partner_id"/>
+                    <field name="amount_total"/>
+                    <field name="state"/>
+                    <field name="user_id"/>
+                    <templates>
+                        <t t-name="kanban-box">
+                            <div class="oe_kanban_card">
+                                <div class="oe_kanban_content">
+                                    <strong><field name="name"/></strong>
+                                    <div><field name="partner_id"/></div>
+                                    <div class="oe_kanban_bottom_right">
+                                        <field name="amount_total" widget="monetary"/>
+                                    </div>
+                                </div>
+                            </div>
+                        </t>
+                    </templates>
+                </kanban>
+            </field>
+        </record>
+
+        <!-- Sales Order Line List View -->
+        <record id="view_sale_order_line_list" model="ir.ui.view">
+            <field name="name">sale.order.line.list</field>
+            <field name="model">sale.order.line</field>
+            <field name="type">list</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <list string="Order Lines" editable="bottom">
+                    <field name="sequence" widget="handle"/>
+                    <field name="order_id"/>
+                    <field name="product_id"/>
+                    <field name="name"/>
+                    <field name="quantity"/>
+                    <field name="price_unit"/>
+                    <field name="discount"/>
+                    <field name="price_subtotal"/>
+                    <field name="price_total"/>
+                </list>
+            </field>
+        </record>
+    </data>
+</odoo>
