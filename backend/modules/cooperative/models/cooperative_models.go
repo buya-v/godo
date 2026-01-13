@@ -24,7 +24,7 @@ func init() {
 		"parent_cooperative_id":  registry.NewField("parent_cooperative_id", "many2one", "Parent Cooperative", false, false, false, "coop.cooperative", "", "Parent cooperative for Joint membership", "", nil),
 		"child_cooperative_ids":  registry.NewField("child_cooperative_ids", "one2many", "Member Cooperatives", false, false, false, "coop.cooperative,parent_cooperative_id", "", "Child cooperatives (members if Joint type)", "", nil),
 		"member_ids":              registry.NewField("member_ids", "one2many", "Members", false, false, false, "coop.member,cooperative_id", "", "Membership records", "", nil),
-		"total_members":          registry.NewField("total_members", "integer", "Total Members", false, true, true, "", "", "Count of active members", "_compute_total_members", []string{"member_ids"}),
+		"total_members":          registry.NewField("total_members", "integer", "Total Members", false, true, false, "", "", "Count of active members", "_compute_total_members", []string{"member_ids"}),
 		"manager_id":              registry.NewField("manager_id", "many2one", "Manager", false, false, false, "res.users", "", "Primary manager", "", nil),
 	}
 	reg.Register(registry.NewModel("coop.cooperative", "coop_cooperative", "Cooperatives", "", cooperativeFields))
