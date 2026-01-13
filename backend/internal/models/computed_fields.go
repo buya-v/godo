@@ -3,7 +3,6 @@ package models
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"godo/internal/db"
@@ -287,9 +286,6 @@ func getFloat64(v interface{}) (float64, bool) {
 		return float64(val), true
 	case int32:
 		return float64(val), true
-	case string:
-		f, err := strconv.ParseFloat(val, 64)
-		return f, err == nil
 	case pgtype.Numeric:
 		f, err := val.Float64Value()
 		if err != nil {
@@ -297,9 +293,6 @@ func getFloat64(v interface{}) (float64, bool) {
 		}
 		return f.Float64, true
 	default:
-		// Try string conversion as last resort
-		s := fmt.Sprintf("%v", val)
-		f, err := strconv.ParseFloat(s, 64)
-		return f, err == nil
+		return 0.0, false
 	}
 }
