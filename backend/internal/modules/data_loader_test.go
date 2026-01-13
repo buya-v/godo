@@ -250,6 +250,11 @@ func TestDataLoader_LoadData_XMLWithNestedData(t *testing.T) {
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
 
+	// Clean up any existing test data from previous runs
+	_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
+	_, _ = pool.Exec(ctx, `DELETE FROM ir_actions_act_window WHERE res_model = 'test.model'`)
+	_, _ = pool.Exec(ctx, `DELETE FROM ir_ui_menu WHERE name = 'Test Menu'`)
+
 	tempDir, err := os.MkdirTemp("", "godo_data_test")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
@@ -337,6 +342,10 @@ func TestDataLoader_LoadData_XMLWithEval(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SetupTestDB(t)
 	defer testutil.CleanupTestDB(t, pool)
+
+	// Clean up any existing test data from previous runs
+	_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
+	_, _ = pool.Exec(ctx, `DELETE FROM ir_actions_act_window WHERE res_model = 'test.model' OR name = 'Partners Window'`)
 
 	tempDir, err := os.MkdirTemp("", "godo_data_test")
 	if err != nil {

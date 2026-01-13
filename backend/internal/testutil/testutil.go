@@ -307,6 +307,43 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	);
 	CREATE INDEX idx_ir_translation_name_lang ON ir_translation(name, lang);
 	CREATE INDEX idx_ir_translation_type ON ir_translation(type);
+
+	-- UI Menus Table
+	CREATE TABLE IF NOT EXISTS ir_ui_menu (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		parent_id INTEGER REFERENCES ir_ui_menu(id) ON DELETE CASCADE,
+		action VARCHAR(255),
+		action_id INTEGER,
+		action_type VARCHAR(50),
+		sequence INTEGER DEFAULT 10,
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_parent ON ir_ui_menu(parent_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_action ON ir_ui_menu(action_id, action_type);
+
+	-- Window Actions Table (ir.actions.act_window)
+	CREATE TABLE IF NOT EXISTS ir_actions_act_window (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		res_model VARCHAR(255) NOT NULL,
+		view_mode VARCHAR(255) DEFAULT 'tree,form',
+		domain TEXT,
+		context TEXT,
+		"limit" INTEGER DEFAULT 80,
+		target VARCHAR(50) DEFAULT 'current',
+		auto_refresh INTEGER DEFAULT 0,
+		view_ids TEXT,
+		view_id INTEGER,
+		views TEXT,
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_model ON ir_actions_act_window(res_model);
+	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_active ON ir_actions_act_window(active);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)
