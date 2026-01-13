@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"godo/internal/db"
+
+	"github.com/rs/zerolog/log"
 )
 
 // RecomputeManager manages field recomputation
@@ -103,14 +105,13 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 	}
 
 	// Read records directly from DB to avoid recursion
-	// Build a simple SELECT query
 	placeholders := make([]string, len(recordIDs))
 	args := make([]interface{}, len(recordIDs))
 	for i, id := range recordIDs {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	
+
 	sql := fmt.Sprintf(`SELECT * FROM "%s" WHERE id IN (%s)`, table, strings.Join(placeholders, ", "))
 	rows, err := rm.dbPool.Query(ctx, sql, args...)
 	if err != nil {
@@ -162,6 +163,7 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 		case float64:
 			recordID = int64(id)
 		default:
+			log.Warn().Interface("id", record["id"]).Msg("Recompute: unknown id type, skipping")
 			continue
 		}
 
@@ -172,15 +174,14 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 		updates[recordID] = value
 	}
 
-		// Update records with computed values
-		// Use direct SQL update to avoid triggering recomputation again
-		for recordID, value := range updates {
-			// Direct SQL update to avoid recursion
-			_, err := rm.dbPool.Exec(ctx, fmt.Sprintf(`UPDATE "%s" SET "%s" = $1 WHERE id = $2`, table, field), value, recordID)
-			if err != nil {
-				return fmt.Errorf("failed to update computed field %s for record %d: %w", field, recordID, err)
-			}
+	// Update records with computed values
+	for recordID, value := range updates {
+		updateSQL := fmt.Sprintf(`UPDATE "%s" SET "%s" = $1 WHERE id = $2`, table, field)
+		_, err := rm.dbPool.Exec(ctx, updateSQL, value, recordID)
+		if err != nil {
+			return fmt.Errorf("failed to update computed field %s for record %d: %w", field, recordID, err)
 		}
+	}
 
 	return nil
 }

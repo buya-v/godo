@@ -303,7 +303,7 @@ func BenchmarkUnlink(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		err := Unlink(ctx, pool, "res.partner", "res_partner", []int64{ids[i]})
+		err := Unlink(ctx, pool, nil, nil, "res.partner", "res_partner", []int64{ids[i]})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -336,7 +336,7 @@ func BenchmarkUnlinkBatch(b *testing.B) {
 		}
 
 		// Delete batch
-		err := Unlink(ctx, pool, "res.partner", "res_partner", ids)
+		err := Unlink(ctx, pool, reg, recomputeMgr, "res.partner", "res_partner", ids)
 		if err != nil {
 			b.Fatal(err)
 		}

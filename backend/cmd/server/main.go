@@ -27,9 +27,12 @@ import (
 
 	// Import modules to trigger their init() functions
 	// This registers models in the registry, but they won't be used until the module is installed
+	_ "godo/modules/accounting"
 	_ "godo/modules/base"
 	_ "godo/modules/crm"
+	_ "godo/modules/inventory"
 	_ "godo/modules/product"
+	_ "godo/modules/project"
 	_ "godo/modules/sales"
 )
 

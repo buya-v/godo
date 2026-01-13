@@ -37,6 +37,7 @@ func (r *Router) GetConstraintValidator() *constraint.Validator {
 
 // NewRouter creates a new REST router
 func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Router {
+	log.Info().Int("registry_count", reg.Count()).Msg("Creating REST router")
 	return &Router{
 		engine:              engine,
 		dbPool:              dbPool,
@@ -459,7 +460,7 @@ func (r *Router) Delete(c *gin.Context) {
 	}
 
 	// Delete record (permission already checked above)
-	err = operations.UnlinkOne(ctx, r.dbPool, modelName, model.Table(), id)
+	err = operations.UnlinkOne(ctx, r.dbPool, r.registry, r.recomputeMgr, modelName, model.Table(), id)
 	if err != nil {
 		r.respondWithError(c, 500, err)
 		return
@@ -476,19 +477,9 @@ func (r *Router) Delete(c *gin.Context) {
 func (r *Router) SearchRead(c *gin.Context) {
 	modelName := c.Param("model")
 
-	// Debug: Check if model exists
+	// Get model from registry
 	if !r.registry.Exists(modelName) {
-		// Try to find similar model names
-		availableModels := r.registry.List()
-		// Check if there's a URL encoding issue
-		decodedName := modelName
-		c.JSON(404, gin.H{
-			"error":            fmt.Sprintf("model %s not found", modelName),
-			"requested_model":  modelName,
-			"decoded_model":    decodedName,
-			"available_models": availableModels,
-			"registry_count":   r.registry.Count(),
-		})
+		r.respondWithError(c, 404, fmt.Errorf("model %s not found", modelName))
 		return
 	}
 

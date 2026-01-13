@@ -12,7 +12,7 @@
         <record id="menu_sale_orders" model="ir.ui.menu">
             <field name="name">Orders</field>
             <field name="parent_id" ref="menu_sales_root"/>
-            <field name="action" ref="action_sale_orders"/>
+            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="10"/>
             <field name="active" eval="True"/>
         </record>
@@ -21,7 +21,7 @@
         <record id="menu_quotations" model="ir.ui.menu">
             <field name="name">Quotations</field>
             <field name="parent_id" ref="menu_sales_root"/>
-            <field name="action" ref="action_quotations"/>
+            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="5"/>
             <field name="active" eval="True"/>
         </record>

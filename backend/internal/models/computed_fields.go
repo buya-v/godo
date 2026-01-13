@@ -3,11 +3,14 @@ package models
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"godo/internal/db"
 	"godo/internal/orm/computed"
 	"godo/internal/orm/registry"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // RegisterComputedFields registers compute methods for computed fields
@@ -166,6 +169,86 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		}
 	}
 
+	// Register computed fields for sale.order.line
+	saleLineModel, ok := reg.Get("sale.order.line")
+	if ok {
+		// Register price_subtotal = quantity * price_unit
+		field, fieldOk := saleLineModel.Fields()["price_subtotal"]
+		if fieldOk && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				quantity, _ := getFloat64(record["quantity"])
+				priceUnit, _ := getFloat64(record["price_unit"])
+				return quantity * priceUnit, nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{"quantity", "price_unit"}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "price_subtotal", "_compute_amount", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line price_subtotal compute: %w", err)
+			}
+		}
+	}
+
+	// Register computed fields for sale.order
+	saleOrderModel, ok := reg.Get("sale.order")
+	if ok {
+		// Register amount_untaxed, amount_tax, amount_total
+		// These compute functions need to sum values from order lines
+
+		// Register amount_untaxed
+		field, fieldOk := saleOrderModel.Fields()["amount_untaxed"]
+		if fieldOk && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				// Sum price_subtotal from all order lines for this order
+				// This requires a database query to get the lines
+				sql := "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1"
+				var total float64
+				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&total)
+				if err != nil {
+					return 0.0, fmt.Errorf("failed to compute amount_untaxed: %w", err)
+				}
+				return total, nil
+			}
+			err := computed.RegisterComputedField(saleOrderModel, "amount_untaxed", "_compute_amounts", []string{}, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order amount_untaxed compute: %w", err)
+			}
+		}
+
+		// Register amount_tax (for now, always 0 - no tax calculation implemented)
+		if field, ok := saleOrderModel.Fields()["amount_tax"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				// For now, return 0 - tax calculation would need tax configuration
+				return 0.0, nil
+			}
+			err := computed.RegisterComputedField(saleOrderModel, "amount_tax", "_compute_amounts", []string{}, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order amount_tax compute: %w", err)
+			}
+		}
+
+		// Register amount_total = amount_untaxed + amount_tax
+		if field, ok := saleOrderModel.Fields()["amount_total"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				// Sum price_subtotal from all order lines + tax
+				sql := "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1"
+				var untaxed float64
+				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&untaxed)
+				if err != nil {
+					return 0.0, fmt.Errorf("failed to compute amount_total: %w", err)
+				}
+				// Add tax (for now 0)
+				return untaxed, nil
+			}
+			err := computed.RegisterComputedField(saleOrderModel, "amount_total", "_compute_amounts", []string{}, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order amount_total compute: %w", err)
+			}
+		}
+	}
+
 	// Register computed fields for product.category
 	categoryModel, ok := reg.Get("product.category")
 	if ok {
@@ -202,7 +285,21 @@ func getFloat64(v interface{}) (float64, bool) {
 		return float64(val), true
 	case int64:
 		return float64(val), true
+	case int32:
+		return float64(val), true
+	case string:
+		f, err := strconv.ParseFloat(val, 64)
+		return f, err == nil
+	case pgtype.Numeric:
+		f, err := val.Float64Value()
+		if err != nil {
+			return 0.0, false
+		}
+		return f.Float64, true
 	default:
-		return 0.0, false
+		// Try string conversion as last resort
+		s := fmt.Sprintf("%v", val)
+		f, err := strconv.ParseFloat(s, 64)
+		return f, err == nil
 	}
 }

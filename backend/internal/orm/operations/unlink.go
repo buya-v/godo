@@ -7,11 +7,15 @@ import (
 
 	"godo/internal/db"
 	"godo/internal/db/query"
+	"godo/internal/orm/computed"
+	"godo/internal/orm/registry"
 	"godo/internal/security"
+
+	"github.com/rs/zerolog/log"
 )
 
 // Unlink deletes records
-func Unlink(ctx context.Context, dbPool *db.Pool, model string, table string, ids []int64) error {
+func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, model string, table string, ids []int64) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -31,6 +35,25 @@ func Unlink(ctx context.Context, dbPool *db.Pool, model string, table string, id
 		}
 		if !hasAccess {
 			return fmt.Errorf("access denied: no unlink permission on model %s", model)
+		}
+	}
+
+	// Collect parent IDs before deletion for recomputation
+	parentIDsMap := make(map[string][]int64) // relation model -> parent IDs
+	if reg != nil && recomputeMgr != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, field := range modelDef.Fields() {
+				if field.Type() == "many2one" && field.Relation() != "" {
+					parentIDs, err := getParentIDs(ctx, dbPool, table, fieldName, ids)
+					if err != nil {
+						log.Warn().Err(err).Str("field", fieldName).Msg("Failed to get parent IDs before unlink")
+						continue
+					}
+					if len(parentIDs) > 0 {
+						parentIDsMap[field.Relation()] = parentIDs
+					}
+				}
+			}
 		}
 	}
 
@@ -67,12 +90,29 @@ func Unlink(ctx context.Context, dbPool *db.Pool, model string, table string, id
 		return fmt.Errorf("failed to delete records: %w", err)
 	}
 
+	// Trigger recomputation on parent records after deletion
+	if reg != nil && recomputeMgr != nil {
+		for parentModelName, parentIDs := range parentIDsMap {
+			if parentModel, ok := reg.Get(parentModelName); ok {
+				parentTable := strings.ReplaceAll(parentModel.Name(), ".", "_")
+				for parentFieldName, parentField := range parentModel.Fields() {
+					if parentField.Compute() != "" && parentField.Store() {
+						recomputeMgr.MarkForRecompute(parentModel.Name(), parentFieldName, parentIDs)
+					}
+				}
+				if err := recomputeMgr.ProcessPending(ctx, parentModel.Name(), parentTable, 10); err != nil {
+					log.Warn().Err(err).Str("parent_model", parentModel.Name()).Msg("Failed to recompute parent fields after unlink")
+				}
+			}
+		}
+	}
+
 	return nil
 }
 
 // UnlinkOne deletes a single record
-func UnlinkOne(ctx context.Context, dbPool *db.Pool, model string, table string, id int64) error {
-	return Unlink(ctx, dbPool, model, table, []int64{id})
+func UnlinkOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, model string, table string, id int64) error {
+	return Unlink(ctx, dbPool, reg, recomputeMgr, model, table, []int64{id})
 }
 
 // checkForeignKeyConstraints checks if records can be safely deleted

@@ -49,6 +49,11 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			if modelDef, ok := reg.Get(model); ok {
 				for fieldName, field := range modelDef.Fields() {
 					allFields = append(allFields, fieldName)
+					fieldType := field.Type()
+					// Skip relation fields that don't have actual columns
+					if fieldType == "one2many" || fieldType == "many2many" {
+						continue
+					}
 					if field.Compute() != "" && !field.Store() {
 						computedFields = append(computedFields, fieldName)
 					} else {
@@ -63,7 +68,18 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		} else {
 			quotedFields := make([]string, len(dbFields))
 			for i, f := range dbFields {
-				quotedFields[i] = fmt.Sprintf(`"%s"`, f)
+				// Map many2one field names to column names (add _id suffix if not already present)
+				colName := f
+				if reg != nil {
+					if modelDef, ok := reg.Get(model); ok {
+						if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
+							if !strings.HasSuffix(f, "_id") {
+								colName = f + "_id"
+							}
+						}
+					}
+				}
+				quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
 			}
 			builder.Select(quotedFields...)
 		}
@@ -74,6 +90,11 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			if modelDef, ok := reg.Get(model); ok {
 				for _, f := range fields {
 					if field, ok := modelDef.Fields()[f]; ok {
+						fieldType := field.Type()
+						// Skip relation fields that don't have actual columns
+						if fieldType == "one2many" || fieldType == "many2many" {
+							continue
+						}
 						if field.Compute() != "" && !field.Store() {
 							computedFields = append(computedFields, f)
 						} else {
@@ -129,7 +150,18 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		if len(dbFields) > 0 {
 			quotedFields := make([]string, len(dbFields))
 			for i, f := range dbFields {
-				quotedFields[i] = fmt.Sprintf(`"%s"`, f)
+				// Map many2one field names to column names (add _id suffix if not already present)
+				colName := f
+				if reg != nil {
+					if modelDef, ok := reg.Get(model); ok {
+						if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
+							if !strings.HasSuffix(f, "_id") {
+								colName = f + "_id"
+							}
+						}
+					}
+				}
+				quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
 			}
 			builder.Select(quotedFields...)
 		} else {
@@ -198,19 +230,29 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		record := make(map[string]interface{})
 		for i, col := range columns {
 			val := values[i]
+			// Map column names back to field names (remove _id suffix for many2one fields)
+			fieldName := col
+			if reg != nil && strings.HasSuffix(col, "_id") && col != "id" {
+				potentialFieldName := strings.TrimSuffix(col, "_id")
+				if modelDef, ok := reg.Get(model); ok {
+					if field, ok := modelDef.Fields()[potentialFieldName]; ok && field.Type() == "many2one" {
+						fieldName = potentialFieldName
+					}
+				}
+			}
 			// Handle array pointers (for PostgreSQL arrays)
 			if arrPtr, ok := val.(*[]int64); ok && arrPtr != nil {
-				record[col] = *arrPtr
+				record[fieldName] = *arrPtr
 				continue
 			}
 			// Handle pgx specific types
 			if v, ok := val.(driver.Valuer); ok {
 				if val, err := v.Value(); err == nil {
-					record[col] = val
+					record[fieldName] = val
 					continue
 				}
 			}
-			record[col] = val
+			record[fieldName] = val
 		}
 
 		// Extract record ID for batch loading later

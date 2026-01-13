@@ -16,7 +16,7 @@ func TestUnlink(t *testing.T) {
 	id := testutil.GetTestUserID(ctx, pool, t)
 
 	// Delete user
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id})
 	if err != nil {
 		t.Fatalf("Failed to unlink: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestUnlinkOne(t *testing.T) {
 	id := testutil.GetTestUserID(ctx, pool, t)
 
 	// Delete user using UnlinkOne
-	err := UnlinkOne(ctx, pool, "res.users", "res_users", id)
+	err := UnlinkOne(ctx, pool, nil, nil, "res.users", "res_users", id)
 	if err != nil {
 		t.Fatalf("Failed to unlink one: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestUnlinkMultiple(t *testing.T) {
 	id3 := testutil.GetTestUserID(ctx, pool, t)
 
 	// Delete multiple users
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id1, id2, id3})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id1, id2, id3})
 	if err != nil {
 		t.Fatalf("Failed to unlink multiple: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestUnlinkEmptyIDs(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	// Unlink with empty IDs should not error
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{})
 	if err != nil {
 		t.Fatalf("Unlink with empty IDs should not error: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestUnlinkNonExistent(t *testing.T) {
 	defer testutil.CleanupTestDB(t, pool)
 
 	// Try to delete non-existent record (should not error, just do nothing)
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{999999})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{999999})
 	if err != nil {
 		t.Fatalf("Unlink of non-existent record should not error: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestUnlinkWithCascade(t *testing.T) {
 	}
 
 	// Delete user (should cascade delete the relationship)
-	err = Unlink(ctx, pool, "res.users", "res_users", []int64{userID})
+	err = Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{userID})
 	if err != nil {
 		t.Fatalf("Failed to unlink user: %v", err)
 	}
@@ -260,7 +260,7 @@ func TestUnlinkPartialSuccess(t *testing.T) {
 	id2 := testutil.GetTestUserID(ctx, pool, t)
 
 	// Delete both at once
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id1, id2})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id1, id2})
 	if err != nil {
 		t.Fatalf("Unlink failed: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestUnlinkBulkLimit(t *testing.T) {
 		ids[i] = int64(i + 1)
 	}
 
-	err := Unlink(ctx, pool, "res.users", "res_users", ids)
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", ids)
 	if err == nil {
 		t.Error("Expected error for exceeding bulk limit")
 	}
@@ -301,7 +301,7 @@ func TestUnlinkMixedExistNonExist(t *testing.T) {
 	id := testutil.GetTestUserID(ctx, pool, t)
 
 	// Delete both existing and non-existing IDs (should succeed for existing, no error for non-existing)
-	err := Unlink(ctx, pool, "res.users", "res_users", []int64{id, 999999})
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id, 999999})
 	if err != nil {
 		t.Fatalf("Unlink should not error for mixed IDs: %v", err)
 	}

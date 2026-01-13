@@ -209,6 +209,7 @@ type XMLRecord struct {
 type XMLField struct {
 	Name     string `xml:"name,attr"`
 	Ref      string `xml:"ref,attr"`
+	RefModel string `xml:"ref_model,attr"` // Reference to a model by name (looks up in ir_model)
 	Eval     string `xml:"eval,attr"`
 	Type     string `xml:"type,attr"`
 	Value    string `xml:",chardata"`
@@ -548,6 +549,13 @@ func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, mod
 				return fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
 			}
 			value = resolvedID
+		} else if field.RefModel != "" {
+			// Resolve reference to a model by name (looks up in ir_model)
+			resolvedID, err := dl.resolveModelRef(ctx, field.RefModel)
+			if err != nil {
+				return fmt.Errorf("failed to resolve ref_model %s for field %s: %w", field.RefModel, field.Name, err)
+			}
+			value = resolvedID
 		} else if field.Eval != "" {
 			// Evaluate expression (simplified - handle common cases)
 			value = dl.evaluateExpr(field.Eval)
@@ -622,6 +630,21 @@ func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, mod
 	}
 
 	return nil
+}
+
+// resolveModelRef resolves a model name to its ID from ir_model table
+func (dl *DataLoader) resolveModelRef(ctx context.Context, modelName string) (*int, error) {
+	var modelID int
+	err := dl.dbPool.QueryRow(ctx, `
+		SELECT id FROM ir_model WHERE model = $1
+	`, modelName).Scan(&modelID)
+
+	if err != nil {
+		return nil, fmt.Errorf("model %s not found in ir_model table", modelName)
+	}
+
+	log.Debug().Str("model", modelName).Int("model_id", modelID).Msg("Resolved model reference")
+	return &modelID, nil
 }
 
 // resolveXMLRef resolves an XML ref attribute to a database record ID

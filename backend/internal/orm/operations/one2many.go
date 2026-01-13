@@ -155,7 +155,7 @@ func processOne2manyField(
 			recordID := int64(cmd[1].(int))
 
 			// Delete record using Unlink function
-			if err := Unlink(ctx, dbPool, relationModel, relationModelDef.Table(), []int64{recordID}); err != nil {
+			if err := Unlink(ctx, dbPool, reg, recomputeMgr, relationModel, relationModelDef.Table(), []int64{recordID}); err != nil {
 				return fmt.Errorf("failed to delete one2many record: %w", err)
 			}
 

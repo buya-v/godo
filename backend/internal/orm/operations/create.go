@@ -110,6 +110,24 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Convert many2one field names to column names (add _id suffix if not already present)
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			convertedValues := make(map[string]interface{})
+			for fieldName, value := range values {
+				colName := fieldName
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2one" {
+					// Only add _id suffix if the field name doesn't already end with _id
+					if !strings.HasSuffix(fieldName, "_id") {
+						colName = fieldName + "_id"
+					}
+				}
+				convertedValues[colName] = value
+			}
+			values = convertedValues
+		}
+	}
+
 	// Build INSERT query
 	builder := query.NewBuilder(table)
 	sql, args := builder.BuildInsert(values)
@@ -150,10 +168,66 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 			if err := recomputeMgr.ProcessPending(ctx, model, table, 10); err != nil {
 				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process computed fields after create")
 			}
+
+			// Trigger recomputation on parent records (for many2one relationships)
+			// This handles cases like creating order lines that should update order totals
+			for fieldName, field := range modelDef.Fields() {
+				if field.Type() == "many2one" && field.Relation() != "" {
+					parentID := getParentIDFromColumn(values, fieldName)
+					if parentID > 0 {
+						if parentModel, ok := reg.Get(field.Relation()); ok {
+							parentTable := strings.ReplaceAll(parentModel.Name(), ".", "_")
+							for parentFieldName, parentField := range parentModel.Fields() {
+								if parentField.Compute() != "" && parentField.Store() {
+									recomputeMgr.MarkForRecompute(parentModel.Name(), parentFieldName, []int64{parentID})
+								}
+							}
+							if err := recomputeMgr.ProcessPending(ctx, parentModel.Name(), parentTable, 10); err != nil {
+								log.Warn().Err(err).Str("parent_model", parentModel.Name()).Int64("parent_id", parentID).Msg("Failed to recompute parent fields after create")
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 
 	return id, nil
+}
+
+// getParentIDFromColumn extracts parent ID from values for a many2one field
+// At this point values has column names (with _id suffix for many2one fields)
+func getParentIDFromColumn(values map[string]interface{}, fieldName string) int64 {
+	// Try field name with _id suffix (standard column name for many2one)
+	colName := fieldName
+	if !strings.HasSuffix(fieldName, "_id") {
+		colName = fieldName + "_id"
+	}
+	if val, ok := values[colName]; ok {
+		return toInt64(val)
+	}
+	// Try field name directly as fallback
+	if val, ok := values[fieldName]; ok {
+		return toInt64(val)
+	}
+	return 0
+}
+
+// toInt64 converts various numeric types to int64
+func toInt64(val interface{}) int64 {
+	switch v := val.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case int32:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case float32:
+		return int64(v)
+	}
+	return 0
 }
 
 // CreateBatch creates multiple records using optimized batch INSERT

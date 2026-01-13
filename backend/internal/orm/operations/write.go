@@ -186,6 +186,24 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	// Add updated_at timestamp
 	regularValues["updated_at"] = time.Now()
 
+	// Convert many2one field names to column names (add _id suffix if not already present)
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			convertedValues := make(map[string]interface{})
+			for fieldName, value := range regularValues {
+				colName := fieldName
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2one" {
+					// Only add _id suffix if the field name doesn't already end with _id
+					if !strings.HasSuffix(fieldName, "_id") {
+						colName = fieldName + "_id"
+					}
+				}
+				convertedValues[colName] = value
+			}
+			regularValues = convertedValues
+		}
+	}
+
 	// Build UPDATE query
 	builder := query.NewBuilder(table)
 
@@ -248,7 +266,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 
 	// Trigger recomputation for computed fields that depend on changed fields
 	if reg != nil && recomputeMgr != nil {
-		if _, ok := reg.Get(model); ok {
+		if modelDef, ok := reg.Get(model); ok {
 			// Mark dependents for recomputation for each changed field
 			for changedField := range filteredValues {
 				// Skip system fields
@@ -258,15 +276,91 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 				recomputeMgr.MarkDependents(model, changedField, ids)
 			}
 
+			// Also mark all stored computed fields for recomputation
+			// This ensures fields that compute from DB queries are recalculated
+			for fieldName, field := range modelDef.Fields() {
+				if field.Compute() != "" && field.Store() {
+					recomputeMgr.MarkForRecompute(model, fieldName, ids)
+				}
+			}
+
 			// Process pending recomputations (for stored computed fields)
 			if err := recomputeMgr.ProcessPending(ctx, model, table, 10); err != nil {
 				log.Warn().Err(err).Msg("Failed to process pending recomputations")
 				// Don't fail the write operation if recomputation fails
 			}
+
+			// Trigger recomputation on parent records (for many2one relationships)
+			// This handles cases like updating order lines that should update order totals
+			for fieldName, field := range modelDef.Fields() {
+				if field.Type() == "many2one" && field.Relation() != "" {
+					// Get parent IDs from database for the updated records
+					parentIDs, err := getParentIDs(ctx, dbPool, table, fieldName, ids)
+					if err != nil {
+						log.Warn().Err(err).Str("field", fieldName).Msg("Failed to get parent IDs for recomputation")
+						continue
+					}
+					if len(parentIDs) > 0 {
+						// Get the parent model and trigger recomputation
+						if parentModel, ok := reg.Get(field.Relation()); ok {
+							parentTable := strings.ReplaceAll(parentModel.Name(), ".", "_")
+							for parentFieldName, parentField := range parentModel.Fields() {
+								if parentField.Compute() != "" && parentField.Store() {
+									recomputeMgr.MarkForRecompute(parentModel.Name(), parentFieldName, parentIDs)
+								}
+							}
+							if err := recomputeMgr.ProcessPending(ctx, parentModel.Name(), parentTable, 10); err != nil {
+								log.Warn().Err(err).Str("parent_model", parentModel.Name()).Msg("Failed to recompute parent fields after write")
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 
 	return nil
+}
+
+// getParentIDs gets the parent IDs for a many2one field from the database
+func getParentIDs(ctx context.Context, dbPool *db.Pool, table, fieldName string, ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	// Build column name (many2one fields are stored with _id suffix)
+	colName := fieldName
+	if !strings.HasSuffix(fieldName, "_id") {
+		colName = fieldName + "_id"
+	}
+
+	// Build query to get distinct parent IDs
+	placeholders := make([]string, len(ids))
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = id
+	}
+
+	sql := fmt.Sprintf(`SELECT DISTINCT "%s" FROM "%s" WHERE id IN (%s) AND "%s" IS NOT NULL`,
+		colName, table, strings.Join(placeholders, ", "), colName)
+
+	rows, err := dbPool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var parentIDs []int64
+	for rows.Next() {
+		var parentID int64
+		if err := rows.Scan(&parentID); err != nil {
+			return nil, err
+		}
+		parentIDs = append(parentIDs, parentID)
+	}
+
+	return parentIDs, rows.Err()
 }
 
 // WriteOne updates a single record

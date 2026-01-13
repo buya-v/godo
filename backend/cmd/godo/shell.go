@@ -329,7 +329,8 @@ func handleShellUnlink(ctx context.Context, dbPool *db.Pool, reg *registry.Regis
 		ids = append(ids, id)
 	}
 
-	err := operations.Unlink(ctx, dbPool, model, modelDef.Table(), ids)
+	recomputeMgr := computed.NewRecomputeManager(dbPool)
+	err := operations.Unlink(ctx, dbPool, reg, recomputeMgr, model, modelDef.Table(), ids)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		return
