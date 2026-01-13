@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<data>
+    <!-- ==========================================================================
+         SECURITY GROUPS
+         ========================================================================== -->
+
+    <!-- Cooperative User - View only -->
+    <record id="group_coop_user" model="res.groups">
+        <field name="name">Cooperative / User</field>
+        <field name="comment">View cooperatives, members, meetings, and documents</field>
+    </record>
+
+    <!-- Cooperative Officer - Create/Edit members, manage meetings -->
+    <record id="group_coop_officer" model="res.groups">
+        <field name="name">Cooperative / Officer</field>
+        <field name="comment">Create and edit members, manage meetings and documents</field>
+    </record>
+
+    <!-- Cooperative Manager - Full access -->
+    <record id="group_coop_manager" model="res.groups">
+        <field name="name">Cooperative / Manager</field>
+        <field name="comment">Full access to all cooperative features including governance</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.cooperative
+         ========================================================================== -->
+
+    <record id="access_coop_cooperative_user" model="ir.model.access">
+        <field name="name">coop.cooperative user</field>
+        <field name="model_id" ref_model="coop.cooperative"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_cooperative_officer" model="ir.model.access">
+        <field name="name">coop.cooperative officer</field>
+        <field name="model_id" ref_model="coop.cooperative"/>
+        <field name="group_id" ref="cooperative.group_coop_officer"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_cooperative_manager" model="ir.model.access">
+        <field name="name">coop.cooperative manager</field>
+        <field name="model_id" ref_model="coop.cooperative"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.member
+         ========================================================================== -->
+
+    <record id="access_coop_member_user" model="ir.model.access">
+        <field name="name">coop.member user</field>
+        <field name="model_id" ref_model="coop.member"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_member_officer" model="ir.model.access">
+        <field name="name">coop.member officer</field>
+        <field name="model_id" ref_model="coop.member"/>
+        <field name="group_id" ref="cooperative.group_coop_officer"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_member_manager" model="ir.model.access">
+        <field name="name">coop.member manager</field>
+        <field name="model_id" ref_model="coop.member"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.meeting
+         ========================================================================== -->
+
+    <record id="access_coop_meeting_user" model="ir.model.access">
+        <field name="name">coop.meeting user</field>
+        <field name="model_id" ref_model="coop.meeting"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_meeting_officer" model="ir.model.access">
+        <field name="name">coop.meeting officer</field>
+        <field name="model_id" ref_model="coop.meeting"/>
+        <field name="group_id" ref="cooperative.group_coop_officer"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_meeting_manager" model="ir.model.access">
+        <field name="name">coop.meeting manager</field>
+        <field name="model_id" ref_model="coop.meeting"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.resolution
+         ========================================================================== -->
+
+    <record id="access_coop_resolution_user" model="ir.model.access">
+        <field name="name">coop.resolution user</field>
+        <field name="model_id" ref_model="coop.resolution"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_resolution_officer" model="ir.model.access">
+        <field name="name">coop.resolution officer</field>
+        <field name="model_id" ref_model="coop.resolution"/>
+        <field name="group_id" ref="cooperative.group_coop_officer"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_resolution_manager" model="ir.model.access">
+        <field name="name">coop.resolution manager</field>
+        <field name="model_id" ref_model="coop.resolution"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.position
+         ========================================================================== -->
+
+    <record id="access_coop_position_user" model="ir.model.access">
+        <field name="name">coop.position user</field>
+        <field name="model_id" ref_model="coop.position"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_position_manager" model="ir.model.access">
+        <field name="name">coop.position manager</field>
+        <field name="model_id" ref_model="coop.position"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.election
+         ========================================================================== -->
+
+    <record id="access_coop_election_user" model="ir.model.access">
+        <field name="name">coop.election user</field>
+        <field name="model_id" ref_model="coop.election"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_election_manager" model="ir.model.access">
+        <field name="name">coop.election manager</field>
+        <field name="model_id" ref_model="coop.election"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+    <!-- ==========================================================================
+         ACCESS RIGHTS - coop.document
+         ========================================================================== -->
+
+    <record id="access_coop_document_user" model="ir.model.access">
+        <field name="name">coop.document user</field>
+        <field name="model_id" ref_model="coop.document"/>
+        <field name="group_id" ref="cooperative.group_coop_user"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_document_officer" model="ir.model.access">
+        <field name="name">coop.document officer</field>
+        <field name="model_id" ref_model="coop.document"/>
+        <field name="group_id" ref="cooperative.group_coop_officer"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="active">true</field>
+    </record>
+
+    <record id="access_coop_document_manager" model="ir.model.access">
+        <field name="name">coop.document manager</field>
+        <field name="model_id" ref_model="coop.document"/>
+        <field name="group_id" ref="cooperative.group_coop_manager"/>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="True"/>
+        <field name="perm_create" eval="True"/>
+        <field name="perm_unlink" eval="True"/>
+        <field name="active">true</field>
+    </record>
+
+</data>

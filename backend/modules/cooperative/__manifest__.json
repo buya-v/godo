@@ -1,0 +1,20 @@
+{
+  "name": "Cooperatives",
+  "version": "1.0.0",
+  "author": "GODO",
+  "website": "https://github.com/godo",
+  "description": "Cooperative management module supporting Primary and Joint cooperatives with full membership lifecycle, governance (meetings, elections, resolutions), and document management.",
+  "category": "Operations",
+  "depends": ["base"],
+  "data": [
+    "data/views.xml",
+    "data/actions.xml",
+    "data/menus.xml",
+    "data/security.xml"
+  ],
+  "auto_install": false,
+  "installable": true,
+  "application": true,
+  "icon": "users",
+  "license": "LGPL-3"
+}

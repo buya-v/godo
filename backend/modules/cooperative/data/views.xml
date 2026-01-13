@@ -1,0 +1,507 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<data>
+    <!-- ==========================================================================
+         COOPERATIVE VIEWS
+         ========================================================================== -->
+
+    <!-- Cooperative List View -->
+    <record id="view_coop_cooperative_list" model="ir.ui.view">
+        <field name="name">coop.cooperative.list</field>
+        <field name="model">coop.cooperative</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="name"/>
+                <field name="registration_number"/>
+                <field name="type" widget="badge"/>
+                <field name="date_established"/>
+                <field name="phone"/>
+                <field name="email"/>
+                <field name="total_members"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Cooperative Form View -->
+    <record id="view_coop_cooperative_form" model="ir.ui.view">
+        <field name="name">coop.cooperative.form</field>
+        <field name="model">coop.cooperative</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="active" widget="boolean_toggle"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="registration_number"/>
+                            <field name="type"/>
+                            <field name="date_established"/>
+                        </group>
+                        <group>
+                            <field name="manager_id"/>
+                            <field name="parent_cooperative_id"/>
+                            <field name="total_members"/>
+                        </group>
+                    </group>
+                    <group string="Contact Information">
+                        <group>
+                            <field name="phone"/>
+                            <field name="email"/>
+                        </group>
+                        <group>
+                            <field name="website"/>
+                        </group>
+                    </group>
+                    <group string="Address">
+                        <field name="address" colspan="2"/>
+                    </group>
+                    <notebook>
+                        <page string="Members">
+                            <field name="member_ids">
+                                <list>
+                                    <field name="membership_number"/>
+                                    <field name="partner_id"/>
+                                    <field name="member_cooperative_id"/>
+                                    <field name="member_type" widget="badge"/>
+                                    <field name="role" widget="badge"/>
+                                    <field name="state" widget="statusbar"/>
+                                    <field name="date_joined"/>
+                                </list>
+                            </field>
+                        </page>
+                        <page string="Member Cooperatives" attrs="{'invisible': [('type', '!=', 'joint')]}">
+                            <field name="child_cooperative_ids">
+                                <list>
+                                    <field name="name"/>
+                                    <field name="registration_number"/>
+                                    <field name="type"/>
+                                    <field name="total_members"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Cooperative Kanban View -->
+    <record id="view_coop_cooperative_kanban" model="ir.ui.view">
+        <field name="name">coop.cooperative.kanban</field>
+        <field name="model">coop.cooperative</field>
+        <field name="type">kanban</field>
+        <field name="arch">
+            <kanban>
+                <field name="name"/>
+                <field name="type"/>
+                <field name="total_members"/>
+                <field name="active"/>
+                <templates>
+                    <t t-name="kanban-box">
+                        <div class="oe_kanban_card">
+                            <div class="oe_kanban_content">
+                                <strong><field name="name"/></strong>
+                                <div><field name="type" widget="badge"/></div>
+                                <div>Members: <field name="total_members"/></div>
+                            </div>
+                        </div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         MEMBER VIEWS
+         ========================================================================== -->
+
+    <!-- Member List View -->
+    <record id="view_coop_member_list" model="ir.ui.view">
+        <field name="name">coop.member.list</field>
+        <field name="model">coop.member</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="membership_number"/>
+                <field name="cooperative_id"/>
+                <field name="partner_id"/>
+                <field name="member_cooperative_id"/>
+                <field name="member_type" widget="badge"/>
+                <field name="role" widget="badge"/>
+                <field name="state" widget="statusbar"/>
+                <field name="date_applied"/>
+                <field name="date_joined"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Member Form View -->
+    <record id="view_coop_member_form" model="ir.ui.view">
+        <field name="name">coop.member.form</field>
+        <field name="model">coop.member</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="state" widget="statusbar" options="{'clickable': '1'}"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="cooperative_id"/>
+                            <field name="membership_number"/>
+                            <field name="member_type"/>
+                            <field name="role"/>
+                        </group>
+                        <group>
+                            <field name="partner_id" attrs="{'invisible': [('member_type', '!=', 'individual')], 'required': [('member_type', '=', 'individual')]}"/>
+                            <field name="member_cooperative_id" attrs="{'invisible': [('member_type', '!=', 'cooperative')], 'required': [('member_type', '=', 'cooperative')]}"/>
+                        </group>
+                    </group>
+                    <group string="Dates">
+                        <group>
+                            <field name="date_applied"/>
+                            <field name="date_joined"/>
+                        </group>
+                        <group>
+                            <field name="date_left"/>
+                        </group>
+                    </group>
+                    <group string="Exit Information" attrs="{'invisible': [('state', 'not in', ['terminated'])]}">
+                        <field name="exit_reason" colspan="2"/>
+                    </group>
+                    <group string="Notes">
+                        <field name="notes" colspan="2"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Member Kanban View (Pipeline) -->
+    <record id="view_coop_member_kanban" model="ir.ui.view">
+        <field name="name">coop.member.kanban</field>
+        <field name="model">coop.member</field>
+        <field name="type">kanban</field>
+        <field name="arch">
+            <kanban default_group_by="state">
+                <field name="membership_number"/>
+                <field name="partner_id"/>
+                <field name="member_cooperative_id"/>
+                <field name="member_type"/>
+                <field name="role"/>
+                <field name="state"/>
+                <templates>
+                    <t t-name="kanban-box">
+                        <div class="oe_kanban_card">
+                            <div class="oe_kanban_content">
+                                <strong><field name="membership_number"/></strong>
+                                <div t-if="record.member_type.raw_value == 'individual'">
+                                    <field name="partner_id"/>
+                                </div>
+                                <div t-if="record.member_type.raw_value == 'cooperative'">
+                                    <field name="member_cooperative_id"/>
+                                </div>
+                                <div><field name="role" widget="badge"/></div>
+                            </div>
+                        </div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         MEETING VIEWS
+         ========================================================================== -->
+
+    <!-- Meeting List View -->
+    <record id="view_coop_meeting_list" model="ir.ui.view">
+        <field name="name">coop.meeting.list</field>
+        <field name="model">coop.meeting</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="name"/>
+                <field name="cooperative_id"/>
+                <field name="meeting_type" widget="badge"/>
+                <field name="date"/>
+                <field name="location"/>
+                <field name="state" widget="statusbar"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Meeting Form View -->
+    <record id="view_coop_meeting_form" model="ir.ui.view">
+        <field name="name">coop.meeting.form</field>
+        <field name="model">coop.meeting</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="state" widget="statusbar" options="{'clickable': '1'}"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="cooperative_id"/>
+                            <field name="meeting_type"/>
+                        </group>
+                        <group>
+                            <field name="date"/>
+                            <field name="location"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Agenda">
+                            <field name="agenda"/>
+                        </page>
+                        <page string="Minutes">
+                            <field name="minutes"/>
+                        </page>
+                        <page string="Attendees">
+                            <field name="attendee_ids" widget="many2many_tags"/>
+                        </page>
+                        <page string="Resolutions">
+                            <field name="resolution_ids">
+                                <list editable="bottom">
+                                    <field name="name"/>
+                                    <field name="resolution_type" widget="badge"/>
+                                    <field name="votes_for"/>
+                                    <field name="votes_against"/>
+                                    <field name="votes_abstain"/>
+                                    <field name="state" widget="statusbar"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Meeting Calendar View -->
+    <record id="view_coop_meeting_calendar" model="ir.ui.view">
+        <field name="name">coop.meeting.calendar</field>
+        <field name="model">coop.meeting</field>
+        <field name="type">calendar</field>
+        <field name="arch">
+            <calendar date_start="date" color="meeting_type">
+                <field name="name"/>
+                <field name="cooperative_id"/>
+                <field name="meeting_type"/>
+            </calendar>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         RESOLUTION VIEWS
+         ========================================================================== -->
+
+    <!-- Resolution List View -->
+    <record id="view_coop_resolution_list" model="ir.ui.view">
+        <field name="name">coop.resolution.list</field>
+        <field name="model">coop.resolution</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="name"/>
+                <field name="meeting_id"/>
+                <field name="resolution_type" widget="badge"/>
+                <field name="votes_for"/>
+                <field name="votes_against"/>
+                <field name="votes_abstain"/>
+                <field name="state" widget="statusbar"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Resolution Form View -->
+    <record id="view_coop_resolution_form" model="ir.ui.view">
+        <field name="name">coop.resolution.form</field>
+        <field name="model">coop.resolution</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="state" widget="statusbar" options="{'clickable': '1'}"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="meeting_id"/>
+                            <field name="resolution_type"/>
+                        </group>
+                        <group>
+                            <field name="votes_for"/>
+                            <field name="votes_against"/>
+                            <field name="votes_abstain"/>
+                        </group>
+                    </group>
+                    <group string="Description">
+                        <field name="description" colspan="2"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         POSITION VIEWS
+         ========================================================================== -->
+
+    <!-- Position List View -->
+    <record id="view_coop_position_list" model="ir.ui.view">
+        <field name="name">coop.position.list</field>
+        <field name="model">coop.position</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="name"/>
+                <field name="cooperative_id"/>
+                <field name="position_type" widget="badge"/>
+                <field name="term_months"/>
+                <field name="max_terms"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Position Form View -->
+    <record id="view_coop_position_form" model="ir.ui.view">
+        <field name="name">coop.position.form</field>
+        <field name="model">coop.position</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="active" widget="boolean_toggle"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="cooperative_id"/>
+                            <field name="position_type"/>
+                        </group>
+                        <group>
+                            <field name="term_months"/>
+                            <field name="max_terms"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         ELECTION VIEWS
+         ========================================================================== -->
+
+    <!-- Election List View -->
+    <record id="view_coop_election_list" model="ir.ui.view">
+        <field name="name">coop.election.list</field>
+        <field name="model">coop.election</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="cooperative_id"/>
+                <field name="position_id"/>
+                <field name="date"/>
+                <field name="meeting_id"/>
+                <field name="state" widget="statusbar"/>
+                <field name="winner_id"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Election Form View -->
+    <record id="view_coop_election_form" model="ir.ui.view">
+        <field name="name">coop.election.form</field>
+        <field name="model">coop.election</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="state" widget="statusbar" options="{'clickable': '1'}"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="cooperative_id"/>
+                            <field name="position_id"/>
+                            <field name="date"/>
+                        </group>
+                        <group>
+                            <field name="meeting_id"/>
+                            <field name="winner_id"/>
+                        </group>
+                    </group>
+                    <group string="Candidates">
+                        <field name="candidate_ids" widget="many2many_tags" colspan="2"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- ==========================================================================
+         DOCUMENT VIEWS
+         ========================================================================== -->
+
+    <!-- Document List View -->
+    <record id="view_coop_document_list" model="ir.ui.view">
+        <field name="name">coop.document.list</field>
+        <field name="model">coop.document</field>
+        <field name="type">list</field>
+        <field name="arch">
+            <list>
+                <field name="name"/>
+                <field name="cooperative_id"/>
+                <field name="document_type" widget="badge"/>
+                <field name="version"/>
+                <field name="date"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Document Form View -->
+    <record id="view_coop_document_form" model="ir.ui.view">
+        <field name="name">coop.document.form</field>
+        <field name="model">coop.document</field>
+        <field name="type">form</field>
+        <field name="arch">
+            <form>
+                <header>
+                    <field name="active" widget="boolean_toggle"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="cooperative_id"/>
+                            <field name="document_type"/>
+                        </group>
+                        <group>
+                            <field name="version"/>
+                            <field name="date"/>
+                            <field name="filename"/>
+                        </group>
+                    </group>
+                    <group string="File">
+                        <field name="file" widget="binary" filename="filename" colspan="2"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+</data>
