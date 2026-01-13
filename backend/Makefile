@@ -1,10 +1,15 @@
 # Makefile for backend development
 
-.PHONY: test test-cover test-cover-html test-cover-package test-verbose clean-coverage dev watch install-tools
+.PHONY: test test-parallel test-cover test-cover-html test-cover-package test-verbose clean-coverage dev watch install-tools
 
-# Run all tests
+# Run all tests (with -p 1 to prevent cross-package test interference)
+# Tests share a database and require sequential package execution
 test:
-	go test ./... -v
+	go test -p 1 ./...
+
+# Run tests in parallel (faster but may have race conditions with database)
+test-parallel:
+	go test ./...
 
 # Run tests with coverage
 test-cover:
@@ -20,7 +25,7 @@ test-cover-package:
 
 # Run tests verbosely
 test-verbose:
-	go test ./... -v -cover
+	go test -p 1 ./... -v -cover
 
 # Clean coverage files
 clean-coverage:
@@ -37,7 +42,7 @@ test-package:
 
 # Run tests with race detector
 test-race:
-	go test ./... -race
+	go test -p 1 ./... -race
 
 # Run benchmarks
 bench:

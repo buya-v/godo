@@ -309,7 +309,7 @@ func TestValidateCreateModelNotFound(t *testing.T) {
 
 func TestValidateCreateWithRequiredField(t *testing.T) {
 	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(nil, reg)
+	testutil.RegisterTestModels(t, reg)
 
 	// Missing required field 'name'
 	values := map[string]interface{}{
@@ -327,7 +327,7 @@ func TestValidateCreateWithRequiredField(t *testing.T) {
 
 func TestValidateCreateWithEmptyValue(t *testing.T) {
 	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(nil, reg)
+	testutil.RegisterTestModels(t, reg)
 
 	// Empty required field
 	values := map[string]interface{}{
@@ -343,7 +343,7 @@ func TestValidateCreateWithEmptyValue(t *testing.T) {
 
 func TestValidateCreateWithNilValue(t *testing.T) {
 	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(nil, reg)
+	testutil.RegisterTestModels(t, reg)
 
 	// Nil required field
 	values := map[string]interface{}{
@@ -359,7 +359,7 @@ func TestValidateCreateWithNilValue(t *testing.T) {
 
 func TestValidateCreateValid(t *testing.T) {
 	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(nil, reg)
+	testutil.RegisterTestModels(t, reg)
 
 	// All required fields present
 	values := map[string]interface{}{

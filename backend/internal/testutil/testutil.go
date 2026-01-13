@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"godo/internal/db"
 	"godo/internal/orm/registry"
 )
+
 
 // TestDB creates a test database connection
 func TestDB(t *testing.T) *db.Pool {
@@ -104,6 +106,59 @@ func SetupTestRegistry(t *testing.T) *registry.Registry {
 func TruncateTable(ctx context.Context, pool *db.Pool, table string) error {
 	_, err := pool.Exec(ctx, fmt.Sprintf("TRUNCATE TABLE %s CASCADE", table))
 	return err
+}
+
+// TruncateAllTables truncates all test tables to ensure a clean state.
+// This should be called at the start of each test package or between tests
+// that need complete isolation.
+func TruncateAllTables(ctx context.Context, pool *db.Pool) error {
+	// Order matters due to foreign key constraints
+	// Truncate in reverse dependency order
+	tables := []string{
+		"rule_group_rel",
+		"ir_rule",
+		"ir_model_fields_access",
+		"ir_model_access",
+		"ir_model_fields",
+		"ir_model_data",
+		"ir_translation",
+		"ir_ui_view",
+		"ir_ui_menu",
+		"ir_actions_act_window",
+		"res_groups_users_rel",
+		"res_groups",
+		"res_users",
+		"res_partner",
+		"res_company",
+		"ir_model",
+	}
+
+	for _, table := range tables {
+		// Use TRUNCATE ... RESTART IDENTITY to reset sequences
+		_, err := pool.Exec(ctx, fmt.Sprintf("TRUNCATE TABLE %s RESTART IDENTITY CASCADE", table))
+		if err != nil {
+			// Table might not exist, that's OK
+			continue
+		}
+	}
+
+	return nil
+}
+
+// SetupCleanTestDB sets up a test database with a clean state.
+// Unlike SetupTestDB, this also truncates all tables to ensure isolation.
+func SetupCleanTestDB(t *testing.T) *db.Pool {
+	t.Helper()
+
+	pool := SetupTestDB(t)
+	ctx := context.Background()
+
+	// Truncate all tables for a clean state
+	if err := TruncateAllTables(ctx, pool); err != nil {
+		t.Logf("Warning: failed to truncate some tables: %v", err)
+	}
+
+	return pool
 }
 
 // runMigrations runs database migrations
@@ -357,8 +412,9 @@ var testUserCounter int64
 func GetTestUserID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 	t.Helper()
 
-	testUserCounter++
-	login := fmt.Sprintf("testuser_%s_%d_%d", t.Name(), time.Now().UnixNano(), testUserCounter)
+	// Use atomic increment and include process ID for cross-process uniqueness
+	counter := atomic.AddInt64(&testUserCounter, 1)
+	login := fmt.Sprintf("testuser_%d_%d_%d", os.Getpid(), time.Now().UnixNano(), counter)
 
 	var id int64
 	err := pool.QueryRow(ctx, `
@@ -374,16 +430,24 @@ func GetTestUserID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 	return id
 }
 
+// testPartnerCounter is used to generate unique names for test partners
+var testPartnerCounter int64
+
 // GetTestPartnerID creates a test partner and returns its ID
 func GetTestPartnerID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 	t.Helper()
+
+	// Use atomic increment for uniqueness
+	counter := atomic.AddInt64(&testPartnerCounter, 1)
+	name := fmt.Sprintf("Test Partner %d_%d", os.Getpid(), counter)
+	email := fmt.Sprintf("partner_%d_%d@example.com", os.Getpid(), counter)
 
 	var id int64
 	err := pool.QueryRow(ctx, `
 		INSERT INTO res_partner (name, email, phone, active)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id
-	`, "Test Partner", "partner@example.com", "123456789", true).Scan(&id)
+	`, name, email, "123456789", true).Scan(&id)
 
 	if err != nil {
 		t.Fatalf("Failed to create test partner: %v", err)

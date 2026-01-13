@@ -340,7 +340,7 @@ func TestValidateWriteModelNotFound(t *testing.T) {
 
 func TestValidateWriteValid(t *testing.T) {
 	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(nil, reg)
+	testutil.RegisterTestModels(t, reg)
 
 	// Valid values without readonly fields
 	values := map[string]interface{}{

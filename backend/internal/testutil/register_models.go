@@ -9,13 +9,16 @@ import (
 // RegisterTestModels registers a set of common models used in tests
 // with the provided registry. This ensures tests use the correct model
 // definition process (via constructors) and avoids duplication.
+//
+// For parallel tests, use NewTestContext() which creates an isolated registry,
+// then call RegisterTestModels on that registry.
 func RegisterTestModels(t *testing.T, reg *registry.Registry) {
-	// Clear registry to avoid conflicts with previous tests
-	// NOTE: This might be problematic if tests are run in parallel
-	// For now, it's acceptable for sequential testing
-	reg.Clear()
+	t.Helper()
+	// NOTE: We no longer clear the registry here to support parallel tests.
+	// Tests using NewTestContext() get a fresh, isolated registry.
+	// Tests using the global registry should ensure they don't conflict.
 
-	// Register res.users model
+	// Register res.users model (ignore if already registered)
 	resUserFields := map[string]*registry.Field{
 		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
@@ -24,10 +27,12 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		"password": registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil),
 		"active": registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 	}
-	if err := reg.Register(
-		registry.NewModel("res.users", "res_users", "Users", "", resUserFields),
-	); err != nil {
-		t.Fatalf("Failed to register res.users model for test: %v", err)
+	if !reg.Exists("res.users") {
+		if err := reg.Register(
+			registry.NewModel("res.users", "res_users", "Users", "", resUserFields),
+		); err != nil {
+			t.Fatalf("Failed to register res.users model for test: %v", err)
+		}
 	}
 
 	// Register ir.model model (needed for many2one relations)
@@ -36,10 +41,12 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		"name": registry.NewField("name", "char", "Model Name", true, false, false, "", "", "", "", nil),
 		"model": registry.NewField("model", "char", "Model Technical Name", true, false, false, "", "", "", "", nil),
 	}
-	if err := reg.Register(
-		registry.NewModel("ir.model", "ir_model", "Models", "", irModelFields),
-	); err != nil {
-		t.Fatalf("Failed to register ir.model model for test: %v", err)
+	if !reg.Exists("ir.model") {
+		if err := reg.Register(
+			registry.NewModel("ir.model", "ir_model", "Models", "", irModelFields),
+		); err != nil {
+			t.Fatalf("Failed to register ir.model model for test: %v", err)
+		}
 	}
 
 	// Register res.partner model with all necessary fields for UAT tests
@@ -51,9 +58,11 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"is_company": registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
 	}
-	if err := reg.Register(
-		registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),
-	); err != nil {
-		t.Fatalf("Failed to register res.partner model for test: %v", err)
+	if !reg.Exists("res.partner") {
+		if err := reg.Register(
+			registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),
+		); err != nil {
+			t.Fatalf("Failed to register res.partner model for test: %v", err)
+		}
 	}
 }

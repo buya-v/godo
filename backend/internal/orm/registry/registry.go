@@ -107,6 +107,14 @@ func GetRegistry() *Registry {
 	return globalRegistry
 }
 
+// NewRegistry creates a new isolated registry instance.
+// This is primarily used for testing to ensure test isolation.
+func NewRegistry() *Registry {
+	return &Registry{
+		models: make(map[string]*Model),
+	}
+}
+
 // Register registers a model in the registry
 func (r *Registry) Register(model *Model) error {
 	r.mu.Lock()
