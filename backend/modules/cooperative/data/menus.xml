@@ -26,6 +26,7 @@
         <field name="name">All Cooperatives</field>
         <field name="parent_id" ref="cooperative.menu_coop_cooperative_root"/>
         <field name="action_id" ref="cooperative.action_coop_cooperative"/>
+        <field name="action_type">window</field>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -34,6 +35,7 @@
         <field name="name">Primary Cooperatives</field>
         <field name="parent_id" ref="cooperative.menu_coop_cooperative_root"/>
         <field name="action_id" ref="cooperative.action_coop_cooperative_primary"/>
+        <field name="action_type">window</field>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -42,6 +44,7 @@
         <field name="name">Joint Cooperatives</field>
         <field name="parent_id" ref="cooperative.menu_coop_cooperative_root"/>
         <field name="action_id" ref="cooperative.action_coop_cooperative_joint"/>
+        <field name="action_type">window</field>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -61,6 +64,7 @@
         <field name="name">All Members</field>
         <field name="parent_id" ref="cooperative.menu_coop_member_root"/>
         <field name="action_id" ref="cooperative.action_coop_member"/>
+        <field name="action_type">window</field>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -69,6 +73,7 @@
         <field name="name">Pending Applications</field>
         <field name="parent_id" ref="cooperative.menu_coop_member_root"/>
         <field name="action_id" ref="cooperative.action_coop_member_pending"/>
+        <field name="action_type">window</field>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -77,6 +82,7 @@
         <field name="name">Member Directory</field>
         <field name="parent_id" ref="cooperative.menu_coop_member_root"/>
         <field name="action_id" ref="cooperative.action_coop_member_directory"/>
+        <field name="action_type">window</field>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -104,6 +110,7 @@
         <field name="name">Upcoming Meetings</field>
         <field name="parent_id" ref="cooperative.menu_coop_meeting_root"/>
         <field name="action_id" ref="cooperative.action_coop_meeting_upcoming"/>
+        <field name="action_type">window</field>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -112,6 +119,7 @@
         <field name="name">Past Meetings</field>
         <field name="parent_id" ref="cooperative.menu_coop_meeting_root"/>
         <field name="action_id" ref="cooperative.action_coop_meeting_past"/>
+        <field name="action_type">window</field>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -120,6 +128,7 @@
         <field name="name">All Meetings</field>
         <field name="parent_id" ref="cooperative.menu_coop_meeting_root"/>
         <field name="action_id" ref="cooperative.action_coop_meeting"/>
+        <field name="action_type">window</field>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -129,6 +138,7 @@
         <field name="name">Elections</field>
         <field name="parent_id" ref="cooperative.menu_coop_governance_root"/>
         <field name="action_id" ref="cooperative.action_coop_election"/>
+        <field name="action_type">window</field>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -138,6 +148,7 @@
         <field name="name">Positions</field>
         <field name="parent_id" ref="cooperative.menu_coop_governance_root"/>
         <field name="action_id" ref="cooperative.action_coop_position"/>
+        <field name="action_type">window</field>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -147,6 +158,7 @@
         <field name="name">Resolutions</field>
         <field name="parent_id" ref="cooperative.menu_coop_governance_root"/>
         <field name="action_id" ref="cooperative.action_coop_resolution"/>
+        <field name="action_type">window</field>
         <field name="sequence">40</field>
         <field name="active">true</field>
     </record>
@@ -166,6 +178,7 @@
         <field name="name">Bylaws &amp; Policies</field>
         <field name="parent_id" ref="cooperative.menu_coop_document_root"/>
         <field name="action_id" ref="cooperative.action_coop_document_bylaws"/>
+        <field name="action_type">window</field>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -174,6 +187,7 @@
         <field name="name">All Documents</field>
         <field name="parent_id" ref="cooperative.menu_coop_document_root"/>
         <field name="action_id" ref="cooperative.action_coop_document"/>
+        <field name="action_type">window</field>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -193,6 +207,7 @@
         <field name="name">Position Templates</field>
         <field name="parent_id" ref="cooperative.menu_coop_config_root"/>
         <field name="action_id" ref="cooperative.action_coop_position"/>
+        <field name="action_type">window</field>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
