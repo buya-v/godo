@@ -1,29 +1,49 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box } from '@mui/material';
+import { Box, CircularProgress } from '@mui/material';
 import ThemeProviderWrapper from './components/ThemeProviderWrapper';
 import ErrorBoundary from './components/ErrorBoundary';
-import Login from './pages/Login';
-import Home from './pages/Home';
-import UserForm from './pages/UserForm';
-import Partners from './pages/Partners';
-import PartnerForm from './pages/PartnerForm';
-import Products from './pages/Products';
-import ProductForm from './pages/ProductForm';
-import Companies from './pages/Companies';
-import CompanyForm from './pages/CompanyForm';
-import AccessRights from './pages/AccessRights';
-import FieldAccessRights from './pages/FieldAccessRights';
-import RecordRules from './pages/RecordRules';
-import Groups from './pages/Groups';
-import GroupForm from './pages/GroupForm';
-import Apps from './pages/Apps';
-import Menus from './pages/Menus';
-import MenuForm from './pages/MenuForm';
 import DynamicNavigation from './components/DynamicNavigation';
 import ProtectedRoute from './components/ProtectedRoute';
-import DynamicModelRoute from './pages/DynamicModelRoute';
+
+// Eager load critical pages (login, home)
+import Login from './pages/Login';
+import Home from './pages/Home';
+
+// Lazy load all other pages for code splitting
+const UserForm = lazy(() => import('./pages/UserForm'));
+const Partners = lazy(() => import('./pages/Partners'));
+const PartnerForm = lazy(() => import('./pages/PartnerForm'));
+const Products = lazy(() => import('./pages/Products'));
+const ProductForm = lazy(() => import('./pages/ProductForm'));
+const Companies = lazy(() => import('./pages/Companies'));
+const CompanyForm = lazy(() => import('./pages/CompanyForm'));
+const AccessRights = lazy(() => import('./pages/AccessRights'));
+const FieldAccessRights = lazy(() => import('./pages/FieldAccessRights'));
+const RecordRules = lazy(() => import('./pages/RecordRules'));
+const Groups = lazy(() => import('./pages/Groups'));
+const GroupForm = lazy(() => import('./pages/GroupForm'));
+const Apps = lazy(() => import('./pages/Apps'));
+const Menus = lazy(() => import('./pages/Menus'));
+const MenuForm = lazy(() => import('./pages/MenuForm'));
+const SystemParameters = lazy(() => import('./pages/SystemParameters'));
+const Sequences = lazy(() => import('./pages/Sequences'));
+const CronJobs = lazy(() => import('./pages/CronJobs'));
+const Reports = lazy(() => import('./pages/Reports'));
+const DynamicModelRoute = lazy(() => import('./pages/DynamicModelRoute'));
+
+// Loading fallback component
+const PageLoader = () => (
+  <Box
+    display="flex"
+    justifyContent="center"
+    alignItems="center"
+    minHeight="200px"
+  >
+    <CircularProgress />
+  </Box>
+);
 
 const App: React.FC = () => {
   return (
@@ -50,33 +70,40 @@ const App: React.FC = () => {
                       }}
                     >
                       <ErrorBoundary>
-                        <Routes>
-                          <Route path="/" element={<Home />} />
-                          <Route path="/users/new" element={<UserForm />} />
-                          <Route path="/users/:id/edit" element={<UserForm />} />
-                          <Route path="/partners" element={<Partners />} />
-                          <Route path="/partners/new" element={<PartnerForm />} />
-                          <Route path="/partners/:id/edit" element={<PartnerForm />} />
-                          <Route path="/products" element={<Products />} />
-                          <Route path="/products/new" element={<ProductForm />} />
-                          <Route path="/products/:id/edit" element={<ProductForm />} />
-                          <Route path="/companies" element={<Companies />} />
-                          <Route path="/companies/new" element={<CompanyForm />} />
-                          <Route path="/companies/:id/edit" element={<CompanyForm />} />
-                          <Route path="/access-rights" element={<AccessRights />} />
-                          <Route path="/field-access-rights" element={<FieldAccessRights />} />
-                          <Route path="/record-rules" element={<RecordRules />} />
-                          <Route path="/groups" element={<Groups />} />
-                          <Route path="/groups/new" element={<GroupForm />} />
-                          <Route path="/groups/:id/edit" element={<GroupForm />} />
-                          <Route path="/apps" element={<Apps />} />
-                          <Route path="/menus" element={<Menus />} />
-                          <Route path="/menus/new" element={<MenuForm />} />
-                          <Route path="/menus/:id/edit" element={<MenuForm />} />
-                          {/* Dynamic model routes - must be before catch-all */}
-                          {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
-                          <Route path="*" element={<DynamicModelRoute />} />
-                        </Routes>
+                        <Suspense fallback={<PageLoader />}>
+                          <Routes>
+                            <Route path="/" element={<Home />} />
+                            <Route path="/users/new" element={<UserForm />} />
+                            <Route path="/users/:id/edit" element={<UserForm />} />
+                            <Route path="/partners" element={<Partners />} />
+                            <Route path="/partners/new" element={<PartnerForm />} />
+                            <Route path="/partners/:id/edit" element={<PartnerForm />} />
+                            <Route path="/products" element={<Products />} />
+                            <Route path="/products/new" element={<ProductForm />} />
+                            <Route path="/products/:id/edit" element={<ProductForm />} />
+                            <Route path="/companies" element={<Companies />} />
+                            <Route path="/companies/new" element={<CompanyForm />} />
+                            <Route path="/companies/:id/edit" element={<CompanyForm />} />
+                            <Route path="/access-rights" element={<AccessRights />} />
+                            <Route path="/field-access-rights" element={<FieldAccessRights />} />
+                            <Route path="/record-rules" element={<RecordRules />} />
+                            <Route path="/groups" element={<Groups />} />
+                            <Route path="/groups/new" element={<GroupForm />} />
+                            <Route path="/groups/:id/edit" element={<GroupForm />} />
+                            <Route path="/apps" element={<Apps />} />
+                            <Route path="/menus" element={<Menus />} />
+                            <Route path="/menus/new" element={<MenuForm />} />
+                            <Route path="/menus/:id/edit" element={<MenuForm />} />
+                            {/* Technical administration routes */}
+                            <Route path="/system-parameters" element={<SystemParameters />} />
+                            <Route path="/sequences" element={<Sequences />} />
+                            <Route path="/cron-jobs" element={<CronJobs />} />
+                            <Route path="/reports" element={<Reports />} />
+                            {/* Dynamic model routes - must be before catch-all */}
+                            {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
+                            <Route path="*" element={<DynamicModelRoute />} />
+                          </Routes>
+                        </Suspense>
                       </ErrorBoundary>
                     </Box>
                   </Box>
