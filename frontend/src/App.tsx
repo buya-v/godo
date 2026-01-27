@@ -31,6 +31,7 @@ const SystemParameters = lazy(() => import('./pages/SystemParameters'));
 const Sequences = lazy(() => import('./pages/Sequences'));
 const CronJobs = lazy(() => import('./pages/CronJobs'));
 const Reports = lazy(() => import('./pages/Reports'));
+const Translations = lazy(() => import('./pages/Translations'));
 const DynamicModelRoute = lazy(() => import('./pages/DynamicModelRoute'));
 
 // Loading fallback component
@@ -99,6 +100,7 @@ const App: React.FC = () => {
                             <Route path="/sequences" element={<Sequences />} />
                             <Route path="/cron-jobs" element={<CronJobs />} />
                             <Route path="/reports" element={<Reports />} />
+                            <Route path="/translations" element={<Translations />} />
                             {/* Dynamic model routes - must be before catch-all */}
                             {/* Handle paths like /ir/ui/menu or /ir/ui/menu/1/edit */}
                             <Route path="*" element={<DynamicModelRoute />} />

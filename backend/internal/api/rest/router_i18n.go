@@ -1,6 +1,8 @@
 package rest
 
 import (
+	"fmt"
+
 	"godo/internal/i18n"
 
 	"github.com/gin-gonic/gin"
@@ -127,6 +129,169 @@ func (r *Router) GetAvailableLanguages(c *gin.Context) {
 	})
 }
 
+// GetSupportedLocales returns all supported locale configurations
+func (r *Router) GetSupportedLocales(c *gin.Context) {
+	locales := i18n.GetSupportedLocales()
+
+	result := make([]gin.H, 0, len(locales))
+	for _, locale := range locales {
+		result = append(result, gin.H{
+			"code":           locale.Code,
+			"language":       locale.Language,
+			"country":        locale.Country,
+			"dateFormat":     locale.DateFormat,
+			"timeFormat":     locale.TimeFormat,
+			"dateTimeFormat": locale.DateTimeFormat,
+			"decimalPoint":   locale.DecimalPoint,
+			"thousandsSep":   locale.ThousandsSep,
+			"currency":       locale.Currency,
+		})
+	}
+
+	c.JSON(200, gin.H{
+		"locales": result,
+	})
+}
+
+// ListTranslations returns all translations with pagination and filtering
+func (r *Router) ListTranslations(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	// Parse query parameters
+	lang := c.Query("lang")
+	search := c.Query("search")
+	limit := 50
+	offset := 0
+
+	if l := c.Query("limit"); l != "" {
+		if n, err := parseInt(l); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	if o := c.Query("offset"); o != "" {
+		if n, err := parseInt(o); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+
+	// Build query
+	query := `
+		SELECT id, name, COALESCE(res_id, 0), lang, COALESCE(src, ''), value, state, created_at, updated_at
+		FROM ir_translation
+		WHERE 1=1
+	`
+	countQuery := `SELECT COUNT(*) FROM ir_translation WHERE 1=1`
+	args := []interface{}{}
+	argCount := 0
+
+	if lang != "" {
+		argCount++
+		query += ` AND lang = $` + itoa(argCount)
+		countQuery += ` AND lang = $` + itoa(argCount)
+		args = append(args, lang)
+	}
+
+	if search != "" {
+		argCount++
+		searchPattern := "%" + search + "%"
+		query += ` AND (name ILIKE $` + itoa(argCount) + ` OR value ILIKE $` + itoa(argCount) + ` OR src ILIKE $` + itoa(argCount) + `)`
+		countQuery += ` AND (name ILIKE $` + itoa(argCount) + ` OR value ILIKE $` + itoa(argCount) + ` OR src ILIKE $` + itoa(argCount) + `)`
+		args = append(args, searchPattern)
+	}
+
+	query += ` ORDER BY name, lang, res_id NULLS FIRST`
+	query += ` LIMIT $` + itoa(argCount+1) + ` OFFSET $` + itoa(argCount+2)
+
+	// Get total count
+	var total int
+	if err := r.dbPool.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		r.respondWithError(c, 500, err)
+		return
+	}
+
+	// Get translations
+	queryArgs := append(args, limit, offset)
+	rows, err := r.dbPool.Query(ctx, query, queryArgs...)
+	if err != nil {
+		r.respondWithError(c, 500, err)
+		return
+	}
+	defer rows.Close()
+
+	translations := make([]gin.H, 0)
+	for rows.Next() {
+		var id int64
+		var name string
+		var resID int
+		var lang, src, value, state string
+		var createdAt, updatedAt interface{}
+
+		if err := rows.Scan(&id, &name, &resID, &lang, &src, &value, &state, &createdAt, &updatedAt); err != nil {
+			continue
+		}
+
+		item := gin.H{
+			"id":         id,
+			"name":       name,
+			"lang":       lang,
+			"src":        src,
+			"value":      value,
+			"state":      state,
+			"created_at": createdAt,
+			"updated_at": updatedAt,
+		}
+		if resID > 0 {
+			item["res_id"] = resID
+		}
+		translations = append(translations, item)
+	}
+
+	c.JSON(200, gin.H{
+		"translations": translations,
+		"total":        total,
+		"limit":        limit,
+		"offset":       offset,
+	})
+}
+
+// DeleteTranslation deletes a translation by ID
+func (r *Router) DeleteTranslation(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	id := c.Param("id")
+	if id == "" {
+		r.respondWithError(c, 400, NewValidationError("id", "Translation ID is required"))
+		return
+	}
+
+	result, err := r.dbPool.Exec(ctx, `DELETE FROM ir_translation WHERE id = $1`, id)
+	if err != nil {
+		r.respondWithError(c, 500, err)
+		return
+	}
+
+	if result.RowsAffected() == 0 {
+		r.respondWithError(c, 404, NewNotFoundError("Translation"))
+		return
+	}
+
+	c.JSON(200, gin.H{
+		"message": "Translation deleted successfully",
+	})
+}
+
+// helper function to convert int to string
+func itoa(i int) string {
+	return fmt.Sprintf("%d", i)
+}
+
+// helper function to parse int from string
+func parseInt(s string) (int, error) {
+	var n int
+	_, err := fmt.Sscanf(s, "%d", &n)
+	return n, err
+}
+
 // SetupI18nRoutes sets up i18n-related routes
 func (r *Router) SetupI18nRoutes() {
 	api := r.engine.Group("/api/v1")
@@ -134,6 +299,9 @@ func (r *Router) SetupI18nRoutes() {
 		api.GET("/i18n/:lang", r.GetTranslations)
 		api.POST("/i18n/translation", r.SetTranslation)
 		api.GET("/i18n/languages", r.GetAvailableLanguages)
+		api.GET("/i18n/locales", r.GetSupportedLocales)
+		api.GET("/i18n/translations", r.ListTranslations)
+		api.DELETE("/i18n/translation/:id", r.DeleteTranslation)
 	}
 }
 

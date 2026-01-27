@@ -23,6 +23,7 @@ import {
   Warning,
 } from '@mui/icons-material';
 import apiClient, { ImportResponse } from '../services/api';
+import { locale } from '../i18n/locale';
 
 interface ImportDialogProps {
   open: boolean;
@@ -182,7 +183,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({
                     {file.name}
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    {(file.size / 1024).toFixed(1)} KB
+                    {locale.formatNumber(file.size / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} KB
                   </Typography>
                 </>
               ) : (

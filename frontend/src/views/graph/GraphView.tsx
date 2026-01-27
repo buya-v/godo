@@ -36,6 +36,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import apiClient from '../../services/api';
+import { locale } from '../../i18n/locale';
 
 interface GraphViewProps {
   model: string;
@@ -387,7 +388,10 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
                 <Typography variant="h6">Average Value</Typography>
                 <Typography variant="h4">
                   {data.length > 0
-                    ? (data.reduce((sum, item) => sum + (Number(item[yField]) || 0), 0) / data.length).toFixed(2)
+                    ? locale.formatNumber(
+                        data.reduce((sum, item) => sum + (Number(item[yField]) || 0), 0) / data.length,
+                        { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+                      )
                     : 0}
                 </Typography>
               </CardContent>

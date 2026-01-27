@@ -28,6 +28,7 @@ import {
 } from '@mui/icons-material'
 import { FixedSizeList, ListChildComponentProps } from 'react-window'
 import { modelService, ModelRecord } from '@/services/model/modelService'
+import { locale } from '@/i18n/locale'
 
 interface ListViewProps {
   model: string
@@ -318,7 +319,7 @@ const ListView: React.FC<ListViewProps> = ({
           </Typography>
         ) : (
           <Typography sx={{ flex: '1 1 100%' }} variant="h6">
-            {total.toLocaleString()} records
+            {locale.formatNumber(total)} records
           </Typography>
         )}
 
@@ -412,7 +413,7 @@ const ListView: React.FC<ListViewProps> = ({
             {/* Virtual scroll info */}
             <Box sx={{ p: 1, borderTop: 1, borderColor: 'divider' }}>
               <Typography variant="caption" color="text.secondary">
-                Showing {records.length.toLocaleString()} of {total.toLocaleString()} records
+                Showing {locale.formatNumber(records.length)} of {locale.formatNumber(total)} records
                 {records.length < total && ' (scroll to load more)'}
               </Typography>
             </Box>

@@ -12,6 +12,7 @@ import {
   FormControl,
 } from '@mui/material';
 import { Check, Close, Edit } from '@mui/icons-material';
+import { locale } from '../i18n/locale';
 
 export interface InlineEditCellProps {
   value: any;
@@ -148,9 +149,9 @@ const InlineEditCell: React.FC<InlineEditCellProps> = ({
         const option = options.find(o => o.value === value);
         return option?.label || value;
       case 'date':
-        return value ? new Date(value).toLocaleDateString() : '-';
+        return value ? locale.formatDate(value, 'short') : '-';
       case 'datetime':
-        return value ? new Date(value).toLocaleString() : '-';
+        return value ? locale.formatDateTime(value, 'medium') : '-';
       case 'many2one':
         // Many2one values are typically [id, name] tuples
         if (Array.isArray(value)) {

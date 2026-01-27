@@ -312,6 +312,15 @@ func FormatCurrency(amount float64, locale *Locale) string {
 	return fmt.Sprintf("%s%s", symbol, formatted)
 }
 
+// GetSupportedLocales returns all supported locale configurations
+func GetSupportedLocales() []*Locale {
+	locales := make([]*Locale, 0, len(DefaultLocales))
+	for _, locale := range DefaultLocales {
+		locales = append(locales, locale)
+	}
+	return locales
+}
+
 // ParseDate parses a date string according to locale format
 func ParseDate(dateStr string, locale *Locale) (time.Time, error) {
 	if locale == nil {

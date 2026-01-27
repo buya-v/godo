@@ -19,6 +19,7 @@ import {
   CircularProgress,
 } from '@mui/material';
 import { Add, Edit, Delete } from '@mui/icons-material';
+import { locale } from '../i18n/locale';
 
 interface One2manyFieldProps {
   label: React.ReactNode;
@@ -293,18 +294,20 @@ const One2manyField: React.FC<One2manyFieldProps> = ({
 };
 
 // Helper functions
-function formatFieldValue(value: any, type: string): string {
+function formatFieldValue(value: unknown, type: string): string {
   if (value === null || value === undefined) return '-';
-  
+
   switch (type) {
     case 'boolean':
       return value ? 'Yes' : 'No';
     case 'date':
+      return value ? locale.formatDate(String(value), 'short') : '-';
     case 'datetime':
-      return value ? new Date(value).toLocaleString() : '-';
+      return value ? locale.formatDateTime(String(value), 'medium') : '-';
     case 'float':
+      return typeof value === 'number' ? locale.formatNumber(value) : String(value);
     case 'integer':
-      return value?.toString() || '0';
+      return typeof value === 'number' ? locale.formatNumber(value, { maximumFractionDigits: 0 }) : String(value);
     default:
       return String(value);
   }

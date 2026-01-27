@@ -176,10 +176,10 @@ All modules now have:
 - [x] Add OpenAPI/Swagger documentation
 
 #### 4.3 i18n Enhancements
-- [ ] Date formatting per locale
-- [ ] Number formatting (decimals, thousands)
-- [ ] Currency formatting (symbol, position)
-- [ ] Translation management UI
+- [x] Date formatting per locale ✅ Uses Intl.DateTimeFormat with locale-aware patterns
+- [x] Number formatting (decimals, thousands) ✅ Uses Intl.NumberFormat with locale separators
+- [x] Currency formatting (symbol, position) ✅ Uses Intl.NumberFormat with currency style
+- [x] Translation management UI ✅ /translations page with CRUD, filtering, pagination
 
 #### 4.4 Performance
 - [x] Code splitting ✅ Initial load reduced from 1,252KB to 655KB (48% reduction)
