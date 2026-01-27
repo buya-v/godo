@@ -39,7 +39,10 @@ func init() {
 		"stage_id":        registry.NewField("stage_id", "many2one", "Stage", false, false, true, "project.task.stage", "", "", "", []string{}),
 		"user_id":         registry.NewField("user_id", "many2one", "Assigned To", false, false, true, "res.users", "", "", "", []string{}),
 		"partner_id":      registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
+		"date_start":      registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
+		"date_end":        registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
 		"date_deadline":   registry.NewField("date_deadline", "date", "Deadline", false, false, true, "", "", "", "", []string{}),
+		"progress":        registry.NewField("progress", "integer", "Progress (%)", false, false, true, "", "", "", "", []string{}),
 		"planned_hours":   registry.NewField("planned_hours", "float", "Initially Planned Hours", false, false, true, "", "", "", "", []string{}),
 		"priority":        registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),
 		"sequence":        registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
@@ -48,6 +51,7 @@ func init() {
 		"active":          registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
 		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"depend_on_ids":   registry.NewField("depend_on_ids", "many2many", "Dependencies", false, false, true, "project.task", "project_task_dependency_rel", "task_id", "depend_on_id", []string{}),
 	}
 	taskModel := registry.NewModel("project.task", "project_task", "Task", "project", taskFields)
 	reg.Register(taskModel)

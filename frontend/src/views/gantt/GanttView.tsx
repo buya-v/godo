@@ -43,7 +43,15 @@ interface GanttViewProps {
 
 interface GanttTask {
   id: number;
+  depend_on_ids?: number[] | [number, string][]; // Can be array of IDs or array of [id, name] tuples
   [key: string]: any;
+}
+
+interface DependencyArrow {
+  fromTaskId: number;
+  toTaskId: number;
+  fromIndex: number;
+  toIndex: number;
 }
 
 type ZoomLevel = 'day' | 'week' | 'month';
@@ -57,10 +65,12 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
 
   // Field configuration from context
   const titleField = context.title_field || 'name';
-  const startDateField = context.start_date_field || 'start_date';
-  const endDateField = context.end_date_field || 'end_date';
+  const startDateField = context.start_date_field || 'date_start';
+  const endDateField = context.end_date_field || 'date_end';
   const progressField = context.progress_field || 'progress';
   const colorField = context.color_field || 'color';
+  const dependencyField = context.dependency_field || 'depend_on_ids';
+  const showDependencies = context.show_dependencies !== false; // Default true
 
   // Calculate end date based on zoom level
   const endDate = useMemo(() => {
@@ -116,21 +126,30 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
       setLoading(true);
       setError(null);
 
-      const response = await apiClient.searchRead<any>(model, {
+      const fields = ['id', titleField, startDateField, endDateField, progressField, colorField];
+      if (showDependencies) {
+        fields.push(dependencyField);
+      }
+      if (context.fields) {
+        fields.push(...context.fields);
+      }
+
+      const response = await apiClient.searchRead<GanttTask>(model, {
         domain,
-        fields: ['id', titleField, startDateField, endDateField, progressField, colorField, ...(context.fields || [])],
+        fields,
         limit: 200,
         order: `${startDateField} asc`,
       });
 
       setTasks(response.records);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to load tasks');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to load tasks';
+      setError(message);
       console.error('Failed to load Gantt tasks:', err);
     } finally {
       setLoading(false);
     }
-  }, [model, domain, titleField, startDateField, endDateField, progressField, colorField, context.fields]);
+  }, [model, domain, titleField, startDateField, endDateField, progressField, colorField, dependencyField, showDependencies, context.fields]);
 
   useEffect(() => {
     loadTasks();
@@ -221,6 +240,93 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
       return colors[index];
     }
     return '#1976d2';
+  };
+
+  // Calculate dependency arrows
+  const dependencyArrows = useMemo((): DependencyArrow[] => {
+    if (!showDependencies) return [];
+
+    const arrows: DependencyArrow[] = [];
+    const taskIndexMap = new Map<number, number>();
+
+    // Build task index map
+    tasks.forEach((task, index) => {
+      taskIndexMap.set(task.id, index);
+    });
+
+    // Find dependencies
+    tasks.forEach((task, toIndex) => {
+      const deps = task[dependencyField];
+      if (!deps || !Array.isArray(deps)) return;
+
+      deps.forEach((dep: number | [number, string]) => {
+        // Handle both [id, name] tuples and plain IDs
+        const depId = Array.isArray(dep) ? dep[0] : dep;
+        const fromIndex = taskIndexMap.get(depId);
+
+        if (fromIndex !== undefined && fromIndex !== toIndex) {
+          arrows.push({
+            fromTaskId: depId,
+            toTaskId: task.id,
+            fromIndex,
+            toIndex,
+          });
+        }
+      });
+    });
+
+    return arrows;
+  }, [tasks, dependencyField, showDependencies]);
+
+  // Get task bar horizontal position as percentage
+  const getTaskBarPosition = (task: GanttTask): { left: number; right: number } | null => {
+    const taskStart = task[startDateField] ? parseISO(task[startDateField]) : null;
+    const taskEnd = task[endDateField] ? parseISO(task[endDateField]) : taskStart;
+
+    if (!taskStart) return null;
+
+    const totalDays = differenceInDays(endDate, startDate) || 1;
+    const startOffset = differenceInDays(taskStart, startDate);
+    const duration = taskEnd ? Math.max(1, differenceInDays(taskEnd, taskStart) + 1) : 1;
+
+    const left = (startOffset / totalDays) * 100;
+    const right = ((startOffset + duration) / totalDays) * 100;
+
+    return { left, right };
+  };
+
+  // Generate SVG path for dependency arrow
+  const generateArrowPath = (arrow: DependencyArrow): string | null => {
+    const fromTask = tasks[arrow.fromIndex];
+    const toTask = tasks[arrow.toIndex];
+
+    if (!fromTask || !toTask) return null;
+
+    const fromPos = getTaskBarPosition(fromTask);
+    const toPos = getTaskBarPosition(toTask);
+
+    if (!fromPos || !toPos) return null;
+
+    // Row height and vertical positions
+    const rowHeight = 50;
+    const fromY = arrow.fromIndex * rowHeight + rowHeight / 2;
+    const toY = arrow.toIndex * rowHeight + rowHeight / 2;
+
+    // X positions (percentage to pixels - we'll use viewBox percentages)
+    const fromX = Math.min(100, Math.max(0, fromPos.right));
+    const toX = Math.min(100, Math.max(0, toPos.left));
+
+    // Calculate control points for curved arrow
+    const midX = (fromX + toX) / 2;
+
+    // Generate path
+    if (arrow.fromIndex < arrow.toIndex) {
+      // Arrow goes down
+      return `M ${fromX} ${fromY} C ${midX} ${fromY}, ${midX} ${toY}, ${toX} ${toY}`;
+    } else {
+      // Arrow goes up
+      return `M ${fromX} ${fromY} C ${midX} ${fromY}, ${midX} ${toY}, ${toX} ${toY}`;
+    }
   };
 
   // Format column header
@@ -520,6 +626,55 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
               })}
             </Box>
 
+            {/* Dependency Arrows SVG Overlay */}
+            {showDependencies && dependencyArrows.length > 0 && (
+              <svg
+                style={{
+                  position: 'absolute',
+                  top: 50, // Below header
+                  left: 0,
+                  width: '100%',
+                  height: tasks.length * 50,
+                  pointerEvents: 'none',
+                  zIndex: 3,
+                }}
+                viewBox={`0 0 100 ${tasks.length * 50}`}
+                preserveAspectRatio="none"
+              >
+                <defs>
+                  <marker
+                    id="arrowhead"
+                    markerWidth="10"
+                    markerHeight="7"
+                    refX="9"
+                    refY="3.5"
+                    orient="auto"
+                  >
+                    <polygon
+                      points="0 0, 10 3.5, 0 7"
+                      fill="#666"
+                    />
+                  </marker>
+                </defs>
+                {dependencyArrows.map((arrow, idx) => {
+                  const path = generateArrowPath(arrow);
+                  if (!path) return null;
+
+                  return (
+                    <path
+                      key={`${arrow.fromTaskId}-${arrow.toTaskId}-${idx}`}
+                      d={path}
+                      fill="none"
+                      stroke="#666"
+                      strokeWidth="0.3"
+                      markerEnd="url(#arrowhead)"
+                      opacity={0.7}
+                    />
+                  );
+                })}
+              </svg>
+            )}
+
             {/* Today marker */}
             {isWithinInterval(new Date(), { start: startDate, end: endDate }) && (
               <Box
@@ -539,7 +694,7 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
       </Paper>
 
       {/* Legend */}
-      <Box sx={{ mt: 2, display: 'flex', gap: 2, alignItems: 'center' }}>
+      <Box sx={{ mt: 2, display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
         <Typography variant="caption" color="text.secondary">
           Total: {tasks.length} tasks
         </Typography>
@@ -549,6 +704,17 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
             Today
           </Typography>
         </Box>
+        {showDependencies && dependencyArrows.length > 0 && (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+            <svg width="20" height="12">
+              <line x1="0" y1="6" x2="15" y2="6" stroke="#666" strokeWidth="2" />
+              <polygon points="15,3 20,6 15,9" fill="#666" />
+            </svg>
+            <Typography variant="caption" color="text.secondary">
+              Dependency ({dependencyArrows.length})
+            </Typography>
+          </Box>
+        )}
       </Box>
     </Box>
   );

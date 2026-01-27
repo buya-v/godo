@@ -168,7 +168,7 @@ All modules now have:
 | CalendarView | Event save dialog doesn't persist | ✅ **FIXED** - Wired dialog to API |
 | PivotView | Client-side only, won't scale | ✅ **FIXED** - Uses `readGroup` API |
 | ListView | No virtual scrolling for 100+ rows | ✅ **FIXED** - react-window integration |
-| GanttView | No task dependencies/linking | Add dependency arrows |
+| GanttView | No task dependencies/linking | ✅ **FIXED** - SVG arrows with depend_on_ids field |
 
 #### 4.2 API Completeness
 - [x] Implement `POST /api/v1/:model/call_kw/:method`
