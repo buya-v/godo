@@ -320,6 +320,18 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 	}
 	defer tx.Rollback(ctx)
 
+	// Helper to check if a table exists in the database
+	tableExists := func(tableName string) bool {
+		var exists bool
+		err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.tables
+				WHERE table_schema = 'public' AND table_name = $1
+			)
+		`, tableName).Scan(&exists)
+		return err == nil && exists
+	}
+
 	// 1. Remove menus that reference module's models (via window actions)
 	_, err = tx.Exec(ctx, `
 		DELETE FROM ir_ui_menu
@@ -342,11 +354,15 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 	}
 
 	// 2b. Remove server actions for module's models (if table exists)
-	_, _ = tx.Exec(ctx, `
-		DELETE FROM ir_actions_server
-		WHERE model_name LIKE $1
-	`, modulePrefix)
-	// Ignore error - table might not exist in older schemas
+	if tableExists("ir_actions_server") {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM ir_actions_server
+			WHERE model_name LIKE $1
+		`, modulePrefix)
+		if err != nil {
+			return fmt.Errorf("failed to remove server actions: %w", err)
+		}
+	}
 
 	// 2c. Remove URL actions (typically not model-specific, but clean up anyway if table exists)
 	// URL actions are generally global, skip for now
@@ -362,15 +378,17 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		return fmt.Errorf("failed to remove access rights: %w", err)
 	}
 
-	// 4. Remove field access rights for module's models
-	_, err = tx.Exec(ctx, `
-		DELETE FROM ir_model_fields_access
-		WHERE model_id IN (
-			SELECT id FROM ir_model WHERE model LIKE $1
-		)
-	`, modulePrefix)
-	if err != nil {
-		// Table might not exist in older schemas, continue
+	// 4. Remove field access rights for module's models (if table exists)
+	if tableExists("ir_model_fields_access") {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM ir_model_fields_access
+			WHERE model_id IN (
+				SELECT id FROM ir_model WHERE model LIKE $1
+			)
+		`, modulePrefix)
+		if err != nil {
+			return fmt.Errorf("failed to remove field access rights: %w", err)
+		}
 	}
 
 	// 5. Remove record rules for module's models
@@ -403,19 +421,25 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		return fmt.Errorf("failed to remove model entries: %w", err)
 	}
 
-	// 8. Remove views for module's models
-	_, err = tx.Exec(ctx, `
-		DELETE FROM ir_ui_view WHERE model LIKE $1
-	`, modulePrefix)
-	if err != nil {
-		// Table might not exist, continue
+	// 8. Remove views for module's models (if table exists)
+	if tableExists("ir_ui_view") {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM ir_ui_view WHERE model LIKE $1
+		`, modulePrefix)
+		if err != nil {
+			return fmt.Errorf("failed to remove views: %w", err)
+		}
 	}
 
 	// 9. Remove translations for module (if table exists)
-	_, _ = tx.Exec(ctx, `
-		DELETE FROM ir_translation WHERE name LIKE $1
-	`, modulePrefix)
-	// Ignore error - table might not exist
+	if tableExists("ir_translation") {
+		_, err = tx.Exec(ctx, `
+			DELETE FROM ir_translation WHERE name LIKE $1
+		`, modulePrefix)
+		if err != nil {
+			return fmt.Errorf("failed to remove translations: %w", err)
+		}
+	}
 
 	// Commit transaction
 	if err := tx.Commit(ctx); err != nil {
