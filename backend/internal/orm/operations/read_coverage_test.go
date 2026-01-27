@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"godo/internal/orm/registry"
+	"godo/internal/security"
 	"godo/internal/testutil"
 )
 
@@ -793,6 +794,117 @@ func TestLoadMany2manyFieldQueryPatternFallthrough(t *testing.T) {
 		t.Log("loadMany2manyField returned nil error - junction table may have been found")
 	} else {
 		t.Logf("loadMany2manyField correctly errored: %v", err)
+	}
+}
+
+func TestReadWithSecurityServiceNotSuperuser(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Setup security context (NOT superuser)
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, userID)
+	ctx = security.WithSuperuser(ctx, false)
+
+	// Read should trigger security checks
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{"id", "name"})
+	if err != nil {
+		t.Logf("Read with security check returned error: %v", err)
+	} else {
+		t.Logf("Read succeeded, got %d records", len(records))
+	}
+}
+
+func TestReadWithSuperuser(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Setup superuser context
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, 1)
+	ctx = security.WithSuperuser(ctx, true)
+
+	// Read with superuser should succeed
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{"id", "name"})
+	if err != nil {
+		t.Fatalf("Read with superuser failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+}
+
+func TestReadNoFieldsSpecified(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with no fields specified (should select all stored fields)
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, nil)
+	if err != nil {
+		t.Fatalf("Read with no fields failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+	t.Logf("Read all fields returned record with %d fields", len(records[0]))
+}
+
+func TestReadNoRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with nil registry
+	records, err := Read(ctx, pool, nil, "res.users", "res_users", []int64{userID}, []string{"id", "name"})
+	if err != nil {
+		t.Fatalf("Read with nil registry failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+}
+
+func TestReadModelNotInRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create empty registry
+	reg := registry.NewRegistry()
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with model not in registry
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{"id", "name"})
+	if err != nil {
+		t.Fatalf("Read with unregistered model failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
 	}
 }
 
