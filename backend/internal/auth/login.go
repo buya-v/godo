@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"godo/internal/config"
 	"godo/internal/db"
 )
 
@@ -74,9 +75,12 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 			fmt.Printf("Password verification error for user %s: %v\n", login, err)
 			valid = false
 		}
-	} else {
+	} else if config.GetOrNil() != nil && config.GetOrNil().Security.Development {
 		// Plain text password (development mode) - compare directly
 		valid = (userPassword == password)
+	} else {
+		// Plain text password but not in development mode - reject
+		valid = false
 	}
 	
 	if !valid {
