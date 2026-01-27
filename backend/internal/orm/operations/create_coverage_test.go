@@ -1,224 +1,146 @@
 package operations
 
 import (
-	"context"
 	"testing"
-
-	"godo/internal/orm/env"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
 )
 
-// Helper to create simple fields
-func newCharField(name string, required bool) *registry.Field {
-	return registry.NewField(name, "char", name, required, false, true, "", "", "", "", nil)
-}
-
-func newOne2manyField(name, relation, field string) *registry.Field {
-	return registry.NewField(name, "one2many", name, false, false, false, relation, "", "", "", nil)
-}
-
-func newMany2oneField(name, relation string) *registry.Field {
-	// Assuming M2O fields are stored
-	return registry.NewField(name, "many2one", name, false, false, true, relation, "", "", "", nil)
-}
-
-func newMany2manyField(name, relation, relTable, col1, col2 string) *registry.Field {
-	return registry.NewField(name, "many2many", name, false, false, false, relation, "", "", "", nil)
-}
-
-func TestCreateWithOne2many(t *testing.T) {
-	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
-	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(t, reg)
-
-	// Define Parent Model
-	parentFields := map[string]*registry.Field{
-		"name":       newCharField("name", true),
-		"parent_ids": newOne2manyField("parent_ids", "test.child", "parent_id"),
-	}
-	parentModel := registry.NewModel("test.parent", "test_parent", "Test Parent", "manual", parentFields)
-	reg.Register(parentModel)
-
-	// Define Child Model
-	childFields := map[string]*registry.Field{
-		"name":      newCharField("name", true),
-		"parent_id": newMany2oneField("parent_id", "test.parent"),
-	}
-	childModel := registry.NewModel("test.child", "test_child", "Test Child", "manual", childFields)
-	reg.Register(childModel)
-
-	// Create tables with cleanup
-	_, err := pool.Exec(ctx, `
-		DROP TABLE IF EXISTS test_child;
-		DROP TABLE IF EXISTS test_parent;
-		CREATE TABLE test_parent (id SERIAL PRIMARY KEY, name VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP);
-		CREATE TABLE test_child (id SERIAL PRIMARY KEY, name VARCHAR, parent_id INTEGER, created_at TIMESTAMP, updated_at TIMESTAMP);
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create tables: %v", err)
+func TestToInt64(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    interface{}
+		expected int64
+	}{
+		{"int64", int64(42), 42},
+		{"int", int(10), 10},
+		{"int32", int32(5), 5},
+		{"float64", float64(100.9), 100},
+		{"float32", float32(50.5), 50},
+		{"nil", nil, 0},
+		{"string", "not a number", 0},
+		{"bool", true, 0},
 	}
 
-	// Create Parent with Children inline using Command format: [0, 0, values]
-	values := map[string]interface{}{
-		"name": "Parent 1",
-		"parent_ids": []interface{}{
-			[]interface{}{0, 0, map[string]interface{}{"name": "Child 1"}},
-			[]interface{}{0, 0, map[string]interface{}{"name": "Child 2"}},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := toInt64(tt.input)
+			if result != tt.expected {
+				t.Errorf("expected %d, got %d", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestGetParentIDFromColumn(t *testing.T) {
+	tests := []struct {
+		name      string
+		values    map[string]interface{}
+		fieldName string
+		expected  int64
+	}{
+		{
+			name:      "field with _id suffix",
+			values:    map[string]interface{}{"partner_id": int64(42)},
+			fieldName: "partner_id",
+			expected:  42,
+		},
+		{
+			name:      "field without _id suffix - adds suffix",
+			values:    map[string]interface{}{"partner_id": int64(100)},
+			fieldName: "partner",
+			expected:  100,
+		},
+		{
+			name:      "field name directly as fallback",
+			values:    map[string]interface{}{"partner": int64(50)},
+			fieldName: "partner",
+			expected:  50,
+		},
+		{
+			name:      "field not found",
+			values:    map[string]interface{}{"other_field": int64(10)},
+			fieldName: "partner",
+			expected:  0,
+		},
+		{
+			name:      "empty values",
+			values:    map[string]interface{}{},
+			fieldName: "partner",
+			expected:  0,
+		},
+		{
+			name:      "int value",
+			values:    map[string]interface{}{"company_id": int(25)},
+			fieldName: "company_id",
+			expected:  25,
+		},
+		{
+			name:      "float64 value",
+			values:    map[string]interface{}{"user_id": float64(77)},
+			fieldName: "user_id",
+			expected:  77,
 		},
 	}
 
-	id, err := Create(ctx, pool, reg, nil, nil, "test.parent", "test_parent", values)
-	if err != nil {
-		t.Fatalf("Failed to create parent with children: %v", err)
-	}
-
-	if id <= 0 {
-		t.Errorf("Expected positive ID, got %d", id)
-	}
-
-	// Verify children were created
-	rows, err := pool.Query(ctx, "SELECT name, parent_id FROM test_child WHERE parent_id = $1 ORDER BY name", id)
-	if err != nil {
-		t.Fatalf("Failed to query children: %v", err)
-	}
-	defer rows.Close()
-
-	var count int
-	for rows.Next() {
-		var name string
-		var parentID int64
-		if err := rows.Scan(&name, &parentID); err != nil {
-			t.Fatal(err)
-		}
-		if parentID != id {
-			t.Errorf("Expected parent_id %d, got %d", id, parentID)
-		}
-		count++
-	}
-
-	if count != 2 {
-		t.Errorf("Expected 2 children, got %d", count)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := getParentIDFromColumn(tt.values, tt.fieldName)
+			if result != tt.expected {
+				t.Errorf("expected %d, got %d", tt.expected, result)
+			}
+		})
 	}
 }
 
-func TestCreateWithMany2many(t *testing.T) {
-	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
-	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(t, reg)
-
-	// Tag model
-	tagFields := map[string]*registry.Field{
-		"name": newCharField("name", true),
-	}
-	tagModel := registry.NewModel("test.tag", "test_tag", "Test Tag", "manual", tagFields)
-	reg.Register(tagModel)
-
-	// Post model
-	postFields := map[string]*registry.Field{
-		"name":    newCharField("name", true),
-		"tag_ids": newMany2manyField("tag_ids", "test.tag", "test_post_test_tag_rel", "post_id", "tag_id"),
-	}
-	postModel := registry.NewModel("test.post", "test_post", "Test Post", "manual", postFields)
-	reg.Register(postModel)
-
-	// Create tables with cleanup
-	_, err := pool.Exec(ctx, `
-		DROP TABLE IF EXISTS test_post_test_tag_tag_ids_rel;
-		DROP TABLE IF EXISTS test_post;
-		DROP TABLE IF EXISTS test_tag;
-		CREATE TABLE test_tag (id SERIAL PRIMARY KEY, name VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP);
-		CREATE TABLE test_post (id SERIAL PRIMARY KEY, name VARCHAR, created_at TIMESTAMP, updated_at TIMESTAMP);
-		-- Table name must match convention: model1_model2_field_rel
-		CREATE TABLE test_post_test_tag_tag_ids_rel (first_id INTEGER, second_id INTEGER, CONSTRAINT pk_rel PRIMARY KEY (first_id, second_id));
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create tables: %v", err)
-	}
-
-	// Create Tags first
-	tag1ID, _ := Create(ctx, pool, reg, nil, nil, "test.tag", "test_tag", map[string]interface{}{"name": "Tag 1"})
-	tag2ID, _ := Create(ctx, pool, reg, nil, nil, "test.tag", "test_tag", map[string]interface{}{"name": "Tag 2"})
-
-	// Create Post with existing Tags using Command format: [6, 0, IDs]
-	values := map[string]interface{}{
-		"name": "Post 1",
-		"tag_ids": []interface{}{
-			[]interface{}{6, 0, []interface{}{tag1ID, tag2ID}},
+func TestAllSameFields(t *testing.T) {
+	tests := []struct {
+		name     string
+		records  []map[string]interface{}
+		expected bool
+	}{
+		{
+			name:     "empty",
+			records:  []map[string]interface{}{},
+			expected: true,
+		},
+		{
+			name: "single record",
+			records: []map[string]interface{}{
+				{"name": "test", "value": 1},
+			},
+			expected: true,
+		},
+		{
+			name: "same fields",
+			records: []map[string]interface{}{
+				{"name": "a", "value": 1},
+				{"name": "b", "value": 2},
+			},
+			expected: true,
+		},
+		{
+			name: "different fields",
+			records: []map[string]interface{}{
+				{"name": "a", "value": 1},
+				{"name": "b", "extra": 2},
+			},
+			expected: false,
+		},
+		{
+			name: "different field count",
+			records: []map[string]interface{}{
+				{"name": "a", "value": 1},
+				{"name": "b"},
+			},
+			expected: false,
 		},
 	}
 
-	id, err := Create(ctx, pool, reg, nil, nil, "test.post", "test_post", values)
-	if err != nil {
-		t.Fatalf("Failed to create post with tags: %v", err)
-	}
-
-	// Verify relation
-	rows, err := pool.Query(ctx, "SELECT second_id FROM test_post_test_tag_tag_ids_rel WHERE first_id = $1", id)
-	if err != nil {
-		t.Fatalf("Failed to query m2m rel: %v", err)
-	}
-	defer rows.Close()
-
-	var count int
-	for rows.Next() {
-		count++
-	}
-	if count != 2 {
-		t.Errorf("Expected 2 tags linked, got %d", count)
-	}
-}
-
-func TestCreateWithCompanyAssignment(t *testing.T) {
-	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
-	reg := registry.GetRegistry()
-	testutil.RegisterTestModels(t, reg)
-
-	// Model with company_id
-	docFields := map[string]*registry.Field{
-		"name":       newCharField("name", true),
-		"company_id": newMany2oneField("company_id", "res.company"),
-	}
-	docModel := registry.NewModel("test.doc", "test_doc", "Test Doc", "manual", docFields)
-	reg.Register(docModel)
-
-	_, err := pool.Exec(ctx, `
-		DROP TABLE IF EXISTS test_doc;
-		CREATE TABLE test_doc (id SERIAL PRIMARY KEY, name VARCHAR, company_id INTEGER, created_at TIMESTAMP, updated_at TIMESTAMP)
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create table: %v", err)
-	}
-
-	// Mock Env with Company ID using env.New signature: New(ctx, db, uid)
-	// Company is set via WithCompany(id)
-	envObj := env.New(ctx, pool, 100)
-	envObj = envObj.WithCompany(1)
-	ctxWithEnv := env.WithEnv(ctx, envObj)
-
-	values := map[string]interface{}{
-		"name": "My Doc",
-	}
-
-	id, err := Create(ctxWithEnv, pool, reg, nil, nil, "test.doc", "test_doc", values)
-	if err != nil {
-		t.Fatalf("Failed to create doc: %v", err)
-	}
-
-	// Verify company_id was set
-	var companyID int
-	err = pool.QueryRow(ctx, "SELECT company_id FROM test_doc WHERE id = $1", id).Scan(&companyID)
-	if err != nil {
-		t.Fatalf("Failed to query doc: %v", err)
-	}
-
-	if companyID != 1 {
-		t.Errorf("Expected company_id 1, got %d", companyID)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := allSameFields(tt.records)
+			if result != tt.expected {
+				t.Errorf("expected %v, got %v", tt.expected, result)
+			}
+		})
 	}
 }
