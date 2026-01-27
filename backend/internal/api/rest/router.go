@@ -659,27 +659,21 @@ func (r *Router) ReadGroupAPI(c *gin.Context) {
 		req.Aggregates["id"] = "count"
 	}
 
-	// Call ReadGroup operation
-	groups, err := operations.ReadGroup(ctx, r.dbPool, modelName, model.Table(), req.Domain, req.GroupBy, req.Aggregates, req.OrderBy)
+	// Call ReadGroup operation with server-side pagination
+	groups, totalCount, err := operations.ReadGroup(ctx, r.dbPool, modelName, model.Table(), req.Domain, req.GroupBy, req.Aggregates, req.OrderBy, req.Limit, req.Offset)
 	if err != nil {
 		r.respondWithError(c, 500, err)
 		return
 	}
 
-	// Apply limit and offset if specified
-	total := len(groups)
-	if req.Offset > 0 && req.Offset < len(groups) {
-		groups = groups[req.Offset:]
-	}
-	if req.Limit > 0 && req.Limit < len(groups) {
-		groups = groups[:req.Limit]
-	}
-
 	c.JSON(200, gin.H{
-		"model":    modelName,
-		"count":    total,
-		"group_by": req.GroupBy,
-		"groups":   groups,
+		"model":       modelName,
+		"count":       len(groups),
+		"total_count": totalCount,
+		"group_by":    req.GroupBy,
+		"groups":      groups,
+		"limit":       req.Limit,
+		"offset":      req.Offset,
 	})
 }
 

@@ -281,7 +281,7 @@ func TestReadGroup(t *testing.T) {
 	}
 
 	// Read group by active status
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup failed: %v", err)
 	}
@@ -304,7 +304,7 @@ func TestReadGroupWithDomain(t *testing.T) {
 	domain := []interface{}{
 		[]interface{}{"active", "=", true},
 	}
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with domain failed: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestReadGroupWithOrderBy(t *testing.T) {
 	testutil.GetTestUserID(ctx, pool, t)
 
 	// Read group with order by
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "active DESC")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "active DESC", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with order by failed: %v", err)
 	}
@@ -342,7 +342,7 @@ func TestReadGroupNoAggregates(t *testing.T) {
 	testutil.GetTestUserID(ctx, pool, t)
 
 	// Read group without aggregates (should select grouped fields)
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, nil, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, nil, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup without aggregates failed: %v", err)
 	}
@@ -361,13 +361,62 @@ func TestReadGroupNoGroupBy(t *testing.T) {
 	testutil.GetTestUserID(ctx, pool, t)
 
 	// Read group without group by (should select all)
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, nil, nil, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, nil, nil, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup without group by failed: %v", err)
 	}
 
 	if len(results) == 0 {
 		t.Error("Expected at least one result")
+	}
+}
+
+func TestReadGroupPagination(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test users
+	for i := 0; i < 5; i++ {
+		testutil.GetTestUserID(ctx, pool, t)
+	}
+
+	// Read group with pagination - get all first
+	allResults, totalCount, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadGroup failed: %v", err)
+	}
+
+	if totalCount == 0 {
+		t.Error("Expected total count to be greater than 0")
+	}
+
+	// Test with limit
+	limitedResults, limitedTotal, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "", 1, 0)
+	if err != nil {
+		t.Fatalf("ReadGroup with limit failed: %v", err)
+	}
+
+	if len(limitedResults) > 1 {
+		t.Errorf("Expected at most 1 result with limit=1, got %d", len(limitedResults))
+	}
+
+	// Total count should be same regardless of limit
+	if limitedTotal != totalCount {
+		t.Errorf("Total count should be %d regardless of limit, got %d", totalCount, limitedTotal)
+	}
+
+	// Test with offset
+	if len(allResults) > 1 {
+		_, offsetTotal, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 1)
+		if err != nil {
+			t.Fatalf("ReadGroup with offset failed: %v", err)
+		}
+
+		// Total count should be same regardless of offset
+		if offsetTotal != totalCount {
+			t.Errorf("Total count should be %d regardless of offset, got %d", totalCount, offsetTotal)
+		}
 	}
 }
 
@@ -462,7 +511,7 @@ func TestReadGroupEmptyAggregates(t *testing.T) {
 	testutil.GetTestUserID(ctx, pool, t)
 
 	// Read group with empty aggregates map
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{}, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, map[string]string{}, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with empty aggregates failed: %v", err)
 	}
@@ -484,7 +533,7 @@ func TestReadGroupWithDomainDomain(t *testing.T) {
 	domain := dom.Domain{
 		[]interface{}{"active", "=", true},
 	}
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with dom.Domain failed: %v", err)
 	}
@@ -558,7 +607,7 @@ func TestReadGroupMultipleAggregates(t *testing.T) {
 	aggregates := map[string]string{
 		"id": "COUNT",
 	}
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, aggregates, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, []string{"active"}, aggregates, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with multiple aggregates failed: %v", err)
 	}
@@ -580,7 +629,7 @@ func TestReadGroupWithSliceInterface(t *testing.T) {
 	domain := []interface{}{
 		[]interface{}{"active", "=", true},
 	}
-	results, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "")
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
 	if err != nil {
 		t.Fatalf("ReadGroup with []interface{} domain failed: %v", err)
 	}

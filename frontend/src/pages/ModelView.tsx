@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   Box,
   Button,
@@ -36,13 +36,23 @@ import {
 import apiClient, { ViewField } from '../services/api';
 import ListView from '../components/ListView';
 import GroupedListView from '../components/GroupedListView';
-import GraphView from '../views/graph/GraphView';
-import KanbanView from '../views/kanban/KanbanView';
-import PivotView from '../views/pivot/PivotView';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
 import ImportDialog from '../components/ImportDialog';
 import KeyboardShortcutsDialog from '../components/KeyboardShortcutsDialog';
 import { useKeyboardShortcuts, getListViewShortcuts, useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+
+// Lazy load heavy view components to reduce initial bundle size
+// These bring in large dependencies: Recharts (~200KB), dnd-kit (~50KB)
+const GraphView = lazy(() => import('../views/graph/GraphView'));
+const KanbanView = lazy(() => import('../views/kanban/KanbanView'));
+const PivotView = lazy(() => import('../views/pivot/PivotView'));
+
+// Loading fallback for lazy-loaded views
+const ViewLoader = () => (
+  <Box display="flex" justifyContent="center" alignItems="center" minHeight="300px">
+    <CircularProgress />
+  </Box>
+);
 
 type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 
@@ -50,9 +60,22 @@ interface ModelViewProps {
   modelPath: string;
 }
 
+// Action state passed from menu navigation
+interface ActionState {
+  actionId?: number;
+  domain?: any[];
+  viewMode?: string;
+  limit?: number;
+  actionName?: string;
+}
+
 const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const navigate = useNavigate();
+  const location = useLocation();
   const modelPath = modelPathProp || '';
+
+  // Get action state from navigation (menu clicks pass domain here)
+  const actionState = location.state as ActionState | null;
 
   // Convert path back to model name (e.g., "ir/ui/menu" -> "ir.ui.menu")
   const model = modelPath.replace(/\//g, '.');
@@ -136,6 +159,13 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     return available;
   }, [columns]);
 
+  // Compute effective domain by combining action domain with user search domain
+  const effectiveDomain = useMemo(() => {
+    const actionDomain = actionState?.domain || [];
+    // Combine action domain with search domain (both must match - AND logic)
+    return [...actionDomain, ...searchDomain];
+  }, [actionState?.domain, searchDomain]);
+
   // Search input ref for focus
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -199,7 +229,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     if (model) {
       loadData();
     }
-  }, [model, page, rowsPerPage, sortBy, sortDirection, searchDomain]);
+  }, [model, page, rowsPerPage, sortBy, sortDirection, effectiveDomain]);
 
   const loadData = async () => {
     if (!model) return;
@@ -212,7 +242,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       const order = sortBy ? `${sortBy} ${sortDirection}` : undefined;
 
       const response = await apiClient.searchRead<any>(model, {
-        domain: searchDomain,
+        domain: effectiveDomain,
         fields: [], // Empty means get all fields
         limit: rowsPerPage,
         offset: page * rowsPerPage,
@@ -585,12 +615,25 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       </Box>
 
       {/* Active filter and grouping indicators */}
-      {(searchDomain.length > 0 || groupBy) && (
+      {(actionState?.domain?.length || searchDomain.length > 0 || groupBy) && (
         <Box sx={{ mb: 2, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-          {searchDomain.length > 0 && (
+          {actionState?.domain && actionState.domain.length > 0 && (
             <>
               <Typography variant="body2" color="text.secondary">
-                Active filters:
+                View filter:
+              </Typography>
+              <Chip
+                label={actionState.actionName || `${actionState.domain.filter(Array.isArray).length} condition(s)`}
+                size="small"
+                color="info"
+                variant="outlined"
+              />
+            </>
+          )}
+          {searchDomain.length > 0 && (
+            <>
+              <Typography variant="body2" color="text.secondary" sx={{ ml: actionState?.domain?.length ? 2 : 0 }}>
+                Search filters:
               </Typography>
               <Chip
                 label={searchText ? `Search: "${searchText}"` : `${searchDomain.filter(Array.isArray).length} condition(s)`}
@@ -603,7 +646,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           )}
           {groupBy && (
             <>
-              <Typography variant="body2" color="text.secondary" sx={{ ml: searchDomain.length > 0 ? 2 : 0 }}>
+              <Typography variant="body2" color="text.secondary" sx={{ ml: searchDomain.length > 0 || actionState?.domain?.length ? 2 : 0 }}>
                 Grouped by:
               </Typography>
               <Chip
@@ -659,7 +702,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           title=""
           columns={filteredColumns}
           model={model}
-          domain={searchDomain}
+          domain={effectiveDomain}
           groupBy={groupBy}
           groupByLabel={groupableFields.find(f => f.id === groupBy)?.label}
           onEdit={handleEdit}
@@ -669,27 +712,33 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       )}
 
       {viewType === 'kanban' && (
-        <KanbanView
-          model={model}
-          domain={searchDomain}
-          context={kanbanContext}
-        />
+        <Suspense fallback={<ViewLoader />}>
+          <KanbanView
+            model={model}
+            domain={effectiveDomain}
+            context={kanbanContext}
+          />
+        </Suspense>
       )}
 
       {viewType === 'graph' && (
-        <GraphView
-          model={model}
-          domain={searchDomain}
-          context={graphContext}
-        />
+        <Suspense fallback={<ViewLoader />}>
+          <GraphView
+            model={model}
+            domain={effectiveDomain}
+            context={graphContext}
+          />
+        </Suspense>
       )}
 
       {viewType === 'pivot' && (
-        <PivotView
-          model={model}
-          domain={searchDomain}
-          context={pivotContext}
-        />
+        <Suspense fallback={<ViewLoader />}>
+          <PivotView
+            model={model}
+            domain={effectiveDomain}
+            context={pivotContext}
+          />
+        </Suspense>
       )}
 
       {/* Advanced Search Dialog */}

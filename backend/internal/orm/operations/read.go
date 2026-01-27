@@ -899,8 +899,9 @@ func ReadOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model
 	return records[0], nil
 }
 
-// ReadGroup reads and groups records
-func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string, domain interface{}, groupBy []string, aggregates map[string]string, orderBy string) ([]map[string]interface{}, error) {
+// ReadGroup reads and groups records with optional pagination
+// limit and offset are applied at the SQL level for efficient server-side pagination
+func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string, domain interface{}, groupBy []string, aggregates map[string]string, orderBy string, limit int, offset int) ([]map[string]interface{}, int, error) {
 	builder := query.NewBuilder(table)
 
 	// Parse domain if provided
@@ -922,7 +923,7 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		if len(domDomain) > 0 {
 			where, args, err := dom.Parse(domDomain, table)
 			if err != nil {
-				return nil, fmt.Errorf("failed to parse domain: %w", err)
+				return nil, 0, fmt.Errorf("failed to parse domain: %w", err)
 			}
 			if where != "" {
 				builder.Where(where, args...)
@@ -970,13 +971,55 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 	}
 
+	// First, get the total count without LIMIT/OFFSET
+	countBuilder := query.NewBuilder(table)
+	if domain != nil {
+		var domDomain dom.Domain
+		switch d := domain.(type) {
+		case dom.Domain:
+			domDomain = d
+		case []interface{}:
+			domDomain = dom.Domain(d)
+		}
+		if len(domDomain) > 0 {
+			where, args, err := dom.Parse(domDomain, table)
+			if err == nil && where != "" {
+				countBuilder.Where(where, args...)
+			}
+		}
+	}
+	if len(groupBy) > 0 {
+		quotedGroups := make([]string, len(groupBy))
+		for i, g := range groupBy {
+			quotedGroups[i] = fmt.Sprintf(`"%s"`, g)
+		}
+		countBuilder.GroupBy(quotedGroups...)
+	}
+	countBuilder.Select("1")
+	countSQL, countArgs := countBuilder.BuildSelect()
+	// Wrap in COUNT to get total groups
+	countSQL = fmt.Sprintf("SELECT COUNT(*) FROM (%s) AS subquery", countSQL)
+	var totalCount int
+	if err := dbPool.QueryRow(ctx, countSQL, countArgs...).Scan(&totalCount); err != nil {
+		// If count fails, continue without it
+		totalCount = 0
+	}
+
+	// Add LIMIT and OFFSET for pagination
+	if limit > 0 {
+		builder.Limit(limit)
+	}
+	if offset > 0 {
+		builder.Offset(offset)
+	}
+
 	// Build query
 	sql, args := builder.BuildSelect()
 
 	// Execute query
 	rows, err := dbPool.Query(ctx, sql, args...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to execute read_group query: %w", err)
+		return nil, 0, fmt.Errorf("failed to execute read_group query: %w", err)
 	}
 	defer rows.Close()
 
@@ -998,7 +1041,7 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 
 		if err := rows.Scan(valuePtrs...); err != nil {
-			return nil, fmt.Errorf("failed to scan row: %w", err)
+			return nil, 0, fmt.Errorf("failed to scan row: %w", err)
 		}
 
 		// Build map from columns and values
@@ -1010,8 +1053,8 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating rows: %w", err)
+		return nil, 0, fmt.Errorf("error iterating rows: %w", err)
 	}
 
-	return results, nil
+	return results, totalCount, nil
 }

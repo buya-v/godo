@@ -186,8 +186,13 @@ All modules now have:
   - Vendor chunks: react, mui, mui-icons, emotion, redux, charts, dnd
   - Lazy-loaded views: GraphView (recharts), KanbanView (dnd-kit), CalendarView, PivotView, GanttView
   - Lazy-loaded pages: All routes except Login and Home
-- [ ] Server-side pagination for large datasets
-- [ ] Query optimization and indexing review
+- [x] Server-side pagination for large datasets ✅ ReadGroup now paginates at SQL level
+  - `ReadGroup` accepts limit/offset parameters and returns total count
+  - No more in-memory slicing for grouped data
+- [x] Query optimization and indexing review ✅ Migration 000024 adds timestamp indexes
+  - Partial indexes on `updated_at DESC` for active records
+  - Composite indexes for common query patterns
+  - Indexes on frequently-sorted columns (sequence, priority)
 
 **Deliverable:** All views fully functional, API 100% documented
 
