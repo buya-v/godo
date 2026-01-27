@@ -167,7 +167,7 @@ All modules now have:
 |------|-------|-----|
 | CalendarView | Event save dialog doesn't persist | ✅ **FIXED** - Wired dialog to API |
 | PivotView | Client-side only, won't scale | ✅ **FIXED** - Uses `readGroup` API |
-| ListView | No virtual scrolling for 100+ rows | Add windowing |
+| ListView | No virtual scrolling for 100+ rows | ✅ **FIXED** - react-window integration |
 | GanttView | No task dependencies/linking | Add dependency arrows |
 
 #### 4.2 API Completeness
@@ -281,7 +281,7 @@ Choose one path:
 | Issue | Location | Impact |
 |-------|----------|--------|
 | ~~Bundle size 1.2MB~~ | Frontend build | ✅ Reduced to 655KB |
-| No virtual scrolling | `ListView.tsx` | Large lists |
+| ~~No virtual scrolling~~ | `ListView.tsx` | ✅ Added react-window |
 | CSV import limited | `router.go` | Import types |
 | Hardcoded strings | Various | i18n |
 

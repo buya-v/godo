@@ -81,6 +81,10 @@ export default defineConfig({
           // Drag and drop - used by KanbanView
           if (id.includes('node_modules/@dnd-kit')) return 'vendor-dnd';
 
+          // Virtual scrolling - used by ListView
+          if (id.includes('node_modules/react-window')) return 'vendor-virtual';
+          if (id.includes('node_modules/memoize-one')) return 'vendor-virtual';
+
           // Date utilities - used by CalendarView, GanttView
           if (id.includes('node_modules/date-fns')) return 'vendor-date';
 
