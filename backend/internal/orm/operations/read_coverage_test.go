@@ -359,3 +359,58 @@ func TestBuildInClause(t *testing.T) {
 	}
 }
 
+func TestReadWithRegistryAndFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with registry
+	result, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{"id", "name"})
+	if err != nil {
+		t.Fatalf("Read with registry failed: %v", err)
+	}
+	if len(result) != 1 {
+		t.Errorf("Expected 1 result, got %d", len(result))
+	}
+}
+
+func TestReadNoFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read without specifying fields (should return all)
+	result, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{})
+	if err != nil {
+		t.Fatalf("Read without fields failed: %v", err)
+	}
+	if len(result) != 1 {
+		t.Errorf("Expected 1 result, got %d", len(result))
+	}
+}
+
+
+func TestReadOneNonExistent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Read non-existent ID should error
+	_, err := ReadOne(ctx, pool, reg, "res.users", "res_users", 999999, []string{"id", "name"})
+	if err == nil {
+		t.Error("ReadOne should error for non-existent ID")
+	}
+}
+
