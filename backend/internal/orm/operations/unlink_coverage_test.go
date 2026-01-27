@@ -506,3 +506,65 @@ func TestCanUnlinkWithSecurityContextNoPermission(t *testing.T) {
 	// Result depends on model access configuration
 	t.Logf("CanUnlink with non-admin context: canUnlink=%v, err=%v", canUnlink, err)
 }
+
+func TestUnlinkWithMany2oneFieldRecompute(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create registry with many2one field
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, false, "res.partner", "", "", "", nil),
+	}
+	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
+	reg.Register(model)
+
+	// Register res.partner with a stored computed field
+	partnerFields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	partnerModel := registry.NewModel("res.partner", "res_partner", "Partner", "base", partnerFields)
+	reg.Register(partnerModel)
+
+	recomputeMgr := computed.NewRecomputeManager(pool)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Unlink should handle parent recompute paths
+	err := Unlink(ctx, pool, reg, recomputeMgr, "res.users", "res_users", []int64{userID})
+	if err != nil {
+		t.Fatalf("Unlink failed: %v", err)
+	}
+}
+
+func TestUnlinkGetParentIDsError(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create registry with many2one field pointing to non-existent column
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":               registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":             registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"nonexistent_id":   registry.NewField("nonexistent_id", "many2one", "Nonexistent", false, false, false, "some.model", "", "", "", nil),
+	}
+	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
+	reg.Register(model)
+
+	recomputeMgr := computed.NewRecomputeManager(pool)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Unlink should handle getParentIDs error gracefully (logs warning, continues)
+	err := Unlink(ctx, pool, reg, recomputeMgr, "res.users", "res_users", []int64{userID})
+	if err != nil {
+		t.Fatalf("Unlink should succeed despite getParentIDs error: %v", err)
+	}
+}

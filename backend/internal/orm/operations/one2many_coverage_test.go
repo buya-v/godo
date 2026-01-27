@@ -545,3 +545,30 @@ func TestProcessOne2manyFieldEmptyCommands(t *testing.T) {
 		t.Errorf("expected no error for empty commands, got: %v", err)
 	}
 }
+
+func TestHandleOne2manyFieldsRelationModelNotFoundCoverage(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.NewRegistry()
+
+	// Register parent model with one2many pointing to unregistered model
+	parentFields := map[string]*registry.Field{
+		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"line_ids": registry.NewField("line_ids", "one2many", "Lines", false, false, false, "unregistered.model", "", "", "", nil),
+	}
+	parentModel := registry.NewModel("test.parent", "test_parent", "Test Parent", "base", parentFields)
+	reg.Register(parentModel)
+
+	values := map[string]interface{}{
+		"name":     "test",
+		"line_ids": []interface{}{[]interface{}{0, 0, map[string]interface{}{"name": "line"}}},
+	}
+
+	// Should error because relation model is not found
+	_, err := HandleOne2manyFields(ctx, pool, reg, nil, nil, "test.parent", 1, values)
+	if err == nil {
+		t.Error("HandleOne2manyFields should error when relation model not found")
+	}
+}
+
