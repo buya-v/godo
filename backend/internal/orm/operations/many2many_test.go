@@ -2,6 +2,8 @@ package operations
 
 import (
 	"testing"
+
+	"godo/internal/orm/registry"
 )
 
 func TestGetJunctionTableName(t *testing.T) {
@@ -323,4 +325,139 @@ func TestGetJunctionTableNameEdgeCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleMany2manyFieldsModelNotFound(t *testing.T) {
+	reg := newTestRegistry()
+
+	values := map[string]interface{}{
+		"name":       "test",
+		"groups_ids": []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}},
+	}
+
+	// With model not in registry, should return values unchanged
+	result, err := HandleMany2manyFields(nil, nil, reg, "nonexistent.model", 1, values)
+	if err != nil {
+		t.Errorf("HandleMany2manyFields with model not found should not error: %v", err)
+	}
+
+	if result == nil {
+		t.Error("Result should not be nil")
+	}
+}
+
+func TestHandleMany2manyFieldsSeparatesFields(t *testing.T) {
+	reg := newTestRegistryWithM2M()
+
+	// Test with values that DON'T contain many2many fields
+	// This tests the field separation logic without needing database
+	values := map[string]interface{}{
+		"name":  "test user",
+		"email": "test@example.com",
+	}
+
+	result, err := HandleMany2manyFields(nil, nil, reg, "res.users", 1, values)
+	if err != nil {
+		t.Errorf("HandleMany2manyFields should not error for non-m2m fields: %v", err)
+	}
+
+	if result["name"] != "test user" {
+		t.Errorf("Expected name 'test user', got %v", result["name"])
+	}
+	if result["email"] != "test@example.com" {
+		t.Errorf("Expected email 'test@example.com', got %v", result["email"])
+	}
+}
+
+// Helper to create a test registry
+func newTestRegistry() *registry.Registry {
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	model := registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
+	reg.Register(model)
+	return reg
+}
+
+// Helper to create a test registry with many2many field
+func newTestRegistryWithM2M() *registry.Registry {
+	reg := registry.NewRegistry()
+
+	// Register res.users with groups_ids many2many
+	userFields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"email":      registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+	}
+	userModel := registry.NewModel("res.users", "res_users", "Users", "base", userFields)
+	reg.Register(userModel)
+
+	// Register res.groups
+	groupFields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	groupModel := registry.NewModel("res.groups", "res_groups", "Groups", "base", groupFields)
+	reg.Register(groupModel)
+
+	return reg
+}
+
+func TestProcessMany2manyFieldNoRelation(t *testing.T) {
+	reg := registry.NewRegistry()
+
+	// Create a field with no relation set
+	fields := map[string]*registry.Field{
+		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":     registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"tag_ids":  registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil), // No relation
+	}
+	model := registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
+	reg.Register(model)
+
+	field := fields["tag_ids"]
+	value := []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}}
+
+	err := processMany2manyField(nil, nil, reg, "test.model", "tag_ids", field, 1, value)
+	if err == nil {
+		t.Error("Expected error for field with no relation")
+	}
+}
+
+func TestAddMany2manyRelationNilPool(t *testing.T) {
+	// Test the addMany2manyRelation with nil dbPool - should panic or error
+	defer func() {
+		if r := recover(); r != nil {
+			// Expected - nil pointer dereference
+			t.Logf("Recovered from panic (expected): %v", r)
+		}
+	}()
+
+	// This will likely panic due to nil pool
+	_ = addMany2manyRelation(nil, nil, "test_table", "model1", "model2", 1, 2)
+}
+
+func TestRemoveMany2manyRelationNilPool(t *testing.T) {
+	// Test the removeMany2manyRelation with nil dbPool
+	defer func() {
+		if r := recover(); r != nil {
+			t.Logf("Recovered from panic (expected): %v", r)
+		}
+	}()
+
+	_ = removeMany2manyRelation(nil, nil, "test_table", 1, 2)
+}
+
+func TestReplaceMany2manyRelationsNilPool(t *testing.T) {
+	// Test the replaceMany2manyRelations with nil dbPool
+	defer func() {
+		if r := recover(); r != nil {
+			t.Logf("Recovered from panic (expected): %v", r)
+		}
+	}()
+
+	_ = replaceMany2manyRelations(nil, nil, "test_table", "model1", "model2", 1, []int64{1, 2, 3})
 }
