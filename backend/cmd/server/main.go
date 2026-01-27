@@ -23,7 +23,12 @@ import (
 	"godo/internal/models"
 	"godo/internal/modules" // Import the modules package
 	"godo/internal/orm/registry"
+	"godo/internal/actions"
+	"godo/internal/attachment"
+	"godo/internal/cron"
+	"godo/internal/report"
 	"godo/internal/security"
+	"godo/internal/sequence"
 
 	// Import modules to trigger their init() functions
 	// This registers models in the registry, but they won't be used until the module is installed
@@ -102,6 +107,43 @@ func main() {
 	} else {
 		log.Info().Msg("Computed fields registered successfully")
 	}
+
+	// Register model methods
+	if err := models.RegisterMethods(dbPool, reg); err != nil {
+		log.Warn().Err(err).Msg("Failed to register model methods")
+	} else {
+		log.Info().Msg("Model methods registered successfully")
+	}
+
+	// Initialize parameter service (database-backed system parameters)
+	config.InitParameterService(dbPool)
+	log.Info().Msg("Parameter service initialized")
+
+	// Initialize sequence service (number sequences)
+	sequence.InitSequenceService(dbPool)
+	log.Info().Msg("Sequence service initialized")
+
+	// Initialize attachment service (file uploads)
+	filestorePath := "./data/filestore" // Default filestore path
+	if fsp := os.Getenv("FILESTORE_PATH"); fsp != "" {
+		filestorePath = fsp
+	}
+	attachment.InitAttachmentService(dbPool, filestorePath, true)
+	log.Info().Str("path", filestorePath).Msg("Attachment service initialized")
+
+	// Initialize cron scheduler
+	cronScheduler := cron.InitScheduler(dbPool)
+	cronScheduler.Start()
+	defer cronScheduler.Stop()
+	log.Info().Msg("Cron scheduler started")
+
+	// Initialize server action executor
+	actions.InitServerActionExecutor(dbPool, reg)
+	log.Info().Msg("Server action executor initialized")
+
+	// Initialize report engine
+	report.InitReportEngine(dbPool, reg)
+	log.Info().Msg("Report engine initialized")
 
 	log.Info().Int("models", reg.Count()).Msg("Core models loaded")
 	// Log all registered models for debugging
@@ -248,11 +290,14 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	router.Use(cors.New(cors.Config{
 		AllowOrigins:     corsOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"},
-		AllowHeaders:     []string{"Origin", "Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "accept", "origin", "Cache-Control", "X-Requested-With", "X-Request-ID"},
-		ExposeHeaders:    []string{"Content-Length", "X-Request-ID", "X-Response-Time"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Content-Length", "Accept-Encoding", "X-CSRF-Token", "Authorization", "accept", "origin", "Cache-Control", "X-Requested-With", "X-Request-ID", "If-None-Match", "If-Modified-Since"},
+		ExposeHeaders:    []string{"Content-Length", "X-Request-ID", "X-Response-Time", "ETag", "Cache-Control", "Last-Modified", "Vary"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
+
+	// Add ETag middleware for HTTP caching (after CORS, before rate limiting)
+	router.Use(middleware.ETagMiddleware())
 
 	// Add rate limiting middleware (before auth to limit brute force)
 	router.Use(middleware.APIRateLimitMiddleware())

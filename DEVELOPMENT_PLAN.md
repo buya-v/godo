@@ -172,7 +172,7 @@ All modules now have:
 
 #### 4.2 API Completeness
 - [x] Implement `POST /api/v1/:model/call_kw/:method`
-- [ ] Add request caching with ETags
+- [x] Add request caching with ETags ✅ Backend ETag middleware with 304 Not Modified support
 - [x] Add OpenAPI/Swagger documentation
 
 #### 4.3 i18n Enhancements
@@ -274,7 +274,7 @@ Choose one path:
 | ~~Calendar save broken~~ | `CalendarView.tsx` | UX | ✅ Fixed (wired to API) |
 | ~~Pivot client-side only~~ | `PivotView.tsx` | Scalability | ✅ Fixed (uses readGroup) |
 | Field access default | `field_access.go` | Security | ⏳ Open |
-| No request caching | `api.ts` | Performance | ⏳ Open |
+| No request caching | `middleware/etag.go` | Performance | ✅ Done |
 
 ### Low Priority (Backlog)
 
