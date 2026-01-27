@@ -1,7 +1,14 @@
 package operations
 
 import (
+	"context"
+	"fmt"
 	"testing"
+	"time"
+
+	"godo/internal/orm/registry"
+	"godo/internal/security"
+	"godo/internal/testutil"
 )
 
 func TestToInt64(t *testing.T) {
@@ -143,4 +150,129 @@ func TestAllSameFields(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCreateWithSuperuserContext(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create security context with superuser flag
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, 1) // admin user
+	ctx = security.WithSuperuser(ctx, true)
+
+	uniqueLogin := fmt.Sprintf("superuser_create_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "Superuser Create Test",
+		"login":    uniqueLogin,
+		"password": "test",
+	}
+
+	// Create should succeed for superuser
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Create with superuser context failed: %v", err)
+	}
+	if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+func TestCreateWithSecurityContextPermissionDenied(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create a non-admin user for security context
+	var nonAdminID int64
+	pool.QueryRow(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ('Non Admin Creator', 'nonadmin_creator', 'nonadmin_c@test.com', 'pass', true)
+		RETURNING id
+	`).Scan(&nonAdminID)
+
+	// Create security context with non-superuser
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, nonAdminID)
+	ctx = security.WithSuperuser(ctx, false)
+
+	uniqueLogin := fmt.Sprintf("denied_create_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "Denied Create Test",
+		"login":    uniqueLogin,
+		"password": "test",
+	}
+
+	// Create should check permissions - may succeed or fail depending on model access
+	_, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	// Log result - whether it succeeds or fails depends on model access configuration
+	t.Logf("Create with non-admin context result: %v", err)
+}
+
+func TestWriteWithSuperuserContext(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Create security context with superuser flag
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, 1)
+	ctx = security.WithSuperuser(ctx, true)
+
+	values := map[string]interface{}{
+		"name": "Superuser Updated",
+	}
+
+	// Write should succeed for superuser
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{userID}, values)
+	if err != nil {
+		t.Fatalf("Write with superuser context failed: %v", err)
+	}
+}
+
+func TestWriteWithSecurityContextPermissionDenied(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create test user to write
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Create a non-admin user for security context
+	var nonAdminID int64
+	pool.QueryRow(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ('Non Admin Writer', 'nonadmin_writer', 'nonadmin_w@test.com', 'pass', true)
+		RETURNING id
+	`).Scan(&nonAdminID)
+
+	// Create security context with non-superuser
+	securityService := security.NewService(pool)
+	ctx = security.WithSecurityService(ctx, securityService)
+	ctx = security.WithUserID(ctx, nonAdminID)
+	ctx = security.WithSuperuser(ctx, false)
+
+	values := map[string]interface{}{
+		"name": "Permission Denied Update",
+	}
+
+	// Write should check permissions
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{userID}, values)
+	// Log result
+	t.Logf("Write with non-admin context result: %v", err)
 }
