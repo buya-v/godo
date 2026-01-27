@@ -1,0 +1,42 @@
+# Test files - not needed in production
+*_test.go
+**/*_test.go
+
+# Coverage reports
+*.out
+coverage/
+*_cover.out
+*_coverage.out
+
+# Development tools
+.air.toml
+.github/
+.vscode/
+.idea/
+
+# Build artifacts not needed in container
+godo
+*.log
+
+# Config files (use environment variables in production)
+config.yaml
+config.yaml.example
+*.local.yaml
+
+# Documentation
+*.md
+docs/
+
+# API specs (served separately if needed)
+api/
+
+# Development scripts
+scripts/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Git
+.git
+.gitignore

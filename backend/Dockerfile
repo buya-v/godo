@@ -12,8 +12,8 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-    # Build the application
-    RUN CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -a -installsuffix cgo -o server ./cmd/server
+# Build the application with stripped binary
+RUN CGO_ENABLED=0 GOOS=linux go build -buildvcs=false -ldflags="-s -w" -a -installsuffix cgo -o server ./cmd/server
 
 FROM alpine:latest
 

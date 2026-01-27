@@ -13,7 +13,7 @@ const getProxyTarget = () => {
 }
 
 // https://vitejs.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react()],
   resolve: {
     alias: {
@@ -43,7 +43,7 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    sourcemap: true,
+    sourcemap: mode !== 'production',
     rollupOptions: {
       output: {
         manualChunks: (id) => {
@@ -87,15 +87,14 @@ export default defineConfig({
 
           // Date utilities - used by CalendarView, GanttView
           if (id.includes('node_modules/date-fns')) return 'vendor-date';
-
-          // HTTP client
-          if (id.includes('node_modules/axios')) return 'vendor-http';
-
-          // Lodash utilities
-          if (id.includes('node_modules/lodash')) return 'vendor-lodash';
         },
       },
     },
+    chunkSizeWarningLimit: 500,
   },
-})
+  esbuild: {
+    // Drop console and debugger in production builds
+    drop: mode === 'production' ? ['console', 'debugger'] : [],
+  },
+}))
 
