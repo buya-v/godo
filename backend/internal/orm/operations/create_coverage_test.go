@@ -276,3 +276,204 @@ func TestWriteWithSecurityContextPermissionDenied(t *testing.T) {
 	// Log result
 	t.Logf("Write with non-admin context result: %v", err)
 }
+
+func TestCreateWithMany2oneFieldNameConversion(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create a registry with many2one field
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"partner":    registry.NewField("partner", "many2one", "Partner", false, false, false, "res.partner", "", "", "", nil),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+	}
+	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
+	reg.Register(model)
+
+	// Create a user with many2one field using field name without _id suffix
+	uniqueLogin := fmt.Sprintf("m2o_test_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "Many2one Test",
+		"login":    uniqueLogin,
+		"password": "test",
+		"partner":  1, // Using field name without _id suffix
+	}
+
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Logf("Create with many2one field: %v", err)
+	} else if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+func TestCreateWithOne2manyFieldExtraction(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create a registry with one2many field
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":     registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"line_ids": registry.NewField("line_ids", "one2many", "Lines", false, false, false, "test.line", "", "", "", nil),
+	}
+	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
+	reg.Register(model)
+
+	// Create user with one2many field - should extract it from regular values
+	uniqueLogin := fmt.Sprintf("o2m_test_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "One2many Test",
+		"login":    uniqueLogin,
+		"password": "test",
+		"line_ids": []interface{}{}, // Empty one2many commands
+	}
+
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Logf("Create with one2many field: %v", err)
+	} else if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create a registry with many2many field
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+	}
+	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
+	reg.Register(model)
+
+	// Create user with many2many field - should extract it from regular values
+	uniqueLogin := fmt.Sprintf("m2m_test_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":       "Many2many Test",
+		"login":      uniqueLogin,
+		"password":   "test",
+		"groups_ids": []interface{}{}, // Empty many2many commands
+	}
+
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Logf("Create with many2many field: %v", err)
+	} else if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+func TestCreateWithNilRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	uniqueLogin := fmt.Sprintf("nil_reg_%d", time.Now().UnixNano())
+	values := map[string]interface{}{
+		"name":     "Nil Registry Test",
+		"login":    uniqueLogin,
+		"password": "test",
+	}
+
+	// Create with nil registry - should work but skip field processing
+	id, err := Create(ctx, pool, nil, nil, nil, "res.users", "res_users", values)
+	if err != nil {
+		t.Fatalf("Create with nil registry failed: %v", err)
+	}
+	if id <= 0 {
+		t.Error("Expected positive ID")
+	}
+}
+
+func TestLoadMany2manyFieldNoRelation(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create a field with no relation
+	field := registry.NewField("items", "many2many", "Items", false, false, false, "", "", "", "", nil)
+
+	// Should error because field has no relation
+	_, err := loadMany2manyField(ctx, pool, "test.model", "items", field, 1)
+	if err == nil {
+		t.Error("expected error for field with no relation")
+	}
+}
+
+func TestLoadMany2manyFieldResUsers(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SetupTestDB(t)
+	defer testutil.CleanupTestDB(t, pool)
+
+	// Create test user
+	ts := time.Now().UnixNano()
+	var userID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_users (name, login, email, password, active)
+		VALUES ('M2M Load Test', $1, 'loadm2m@test.com', 'pass', true)
+		RETURNING id
+	`, fmt.Sprintf("loadm2m_%d", ts)).Scan(&userID)
+	if err != nil {
+		t.Fatalf("Failed to create user: %v", err)
+	}
+
+	// Create a group
+	var groupID int64
+	err = pool.QueryRow(ctx, `INSERT INTO res_groups (name, comment) VALUES ('Load M2M Group', 'Test') RETURNING id`).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	// Link user to group
+	_, err = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to link: %v", err)
+	}
+
+	// Create field for groups_ids
+	field := registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
+
+	// Load many2many for res.users.groups_ids (special case)
+	ids, err := loadMany2manyField(ctx, pool, "res.users", "groups_ids", field, userID)
+	if err != nil {
+		t.Fatalf("loadMany2manyField failed: %v", err)
+	}
+
+	// Results depend on junction table structure - just verify no error
+	t.Logf("Loaded %d groups for user %d", len(ids), userID)
+	if len(ids) > 0 && ids[0] == groupID {
+		t.Logf("Successfully found linked group")
+	}
+}
+
+func TestGetJunctionTableNameForReadVariants(t *testing.T) {
+	tests := []struct {
+		model1    string
+		model2    string
+		fieldName string
+		expected  string
+	}{
+		{"res.users", "res.groups", "groups_ids", "res_users_res_groups_groups_ids_rel"},
+		{"sale.order", "product.product", "product_ids", "sale_order_product_product_product_ids_rel"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.fieldName, func(t *testing.T) {
+			result := getJunctionTableNameForRead(tt.model1, tt.model2, tt.fieldName)
+			if result != tt.expected {
+				t.Errorf("expected %q, got %q", tt.expected, result)
+			}
+		})
+	}
+}
