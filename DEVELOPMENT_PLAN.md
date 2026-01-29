@@ -1,7 +1,7 @@
 # GODO Development Plan
 
 **Created:** January 2026
-**Last Updated:** January 27, 2026
+**Last Updated:** January 29, 2026
 **Status:** Active Development
 
 ---
@@ -301,12 +301,18 @@ All modules now have:
 | Frontend bundle | ~400KB gzipped (was 655KB) | <500KB | ✅ |
 | Docker backend | 52MB | <100MB | ✅ |
 | Docker frontend | 93MB | <100MB | ✅ |
-| Test suite | ~2m | <1m | 🔴 |
+| Test suite | ~5s (was ~2m) | <1m | ✅ |
 
 ### API Latency Optimizations Applied
 - Consolidated 4 DB queries per request into 1 (user info caching)
 - Fixed N+1 group update queries (batch INSERT with ANY)
 - Added UserInfo cache in security service
+
+### Test Suite Optimizations Applied (January 29, 2026)
+- Migrated 67 test files to shared DB pool with `t.Parallel()` (24x speedup: ~2m → ~5s)
+- Fixed `sale_order` table schema (missing `state` column)
+- Fixed `AssignUserToGroup` race condition with `ON CONFLICT DO NOTHING`
+- Removed `t.Parallel()` from 2 tests that mutate shared registry `Fields()` map
 
 ---
 
@@ -325,7 +331,7 @@ All modules now have:
 - [ ] Performance targets met
 
 ### M3: Enterprise Ready ⏳
-- [ ] Workflow engine functional
+- [x] Workflow engine functional
 - [ ] Reporting system complete
 - [ ] Integration APIs ready
 - [ ] Deployment automation
@@ -386,7 +392,7 @@ backend/internal/
 ├── orm/          # Data layer
 ├── security/     # Access control
 ├── modules/      # Module system
-└── workflow/     # [STUB] Automation
+└── workflow/     # ✅ Automation engine
 
 frontend/src/
 ├── components/   # UI components
