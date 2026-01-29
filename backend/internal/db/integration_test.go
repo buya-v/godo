@@ -21,9 +21,9 @@ func uniqueLogin(prefix string) string {
 
 // TestTransactionRollback tests transaction rollback
 func TestTransactionRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Start transaction
 	tx, err := pool.Begin(ctx)
@@ -61,9 +61,9 @@ func TestTransactionRollback(t *testing.T) {
 
 // TestTransactionCommit tests transaction commit
 func TestTransactionCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login := uniqueLogin("commit_test")
 
@@ -103,9 +103,9 @@ func TestTransactionCommit(t *testing.T) {
 
 // TestConnectionPool tests connection pool behavior
 func TestConnectionPool(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Test multiple concurrent queries
 	results := make(chan error, 10)
@@ -128,8 +128,8 @@ func TestConnectionPool(t *testing.T) {
 
 // TestConnectionHealthCheck tests health check functionality
 func TestConnectionHealthCheck(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -142,8 +142,8 @@ func TestConnectionHealthCheck(t *testing.T) {
 
 // TestQueryWithTimeout tests query timeout
 func TestQueryWithTimeout(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	// Create a context with very short timeout
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Nanosecond)
@@ -162,8 +162,8 @@ func TestQueryWithTimeout(t *testing.T) {
 
 // TestBatchInsertPerformance tests batch insert performance
 func TestBatchInsertPerformance(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -205,8 +205,8 @@ func TestBatchInsertPerformance(t *testing.T) {
 
 // TestConcurrentTransactions tests concurrent transaction handling
 func TestConcurrentTransactions(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 

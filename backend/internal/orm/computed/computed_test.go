@@ -117,6 +117,7 @@ func TestDependencyGraphModelFieldFormat(t *testing.T) {
 }
 
 func TestMethodRegistry(t *testing.T) {
+	t.Parallel()
 	registry := GetMethodRegistry()
 
 	// Register a compute method
@@ -163,6 +164,7 @@ func TestMethodRegistry(t *testing.T) {
 }
 
 func TestMethodRegistryMultipleFields(t *testing.T) {
+	t.Parallel()
 	registry := GetMethodRegistry()
 
 	// Register multiple compute methods
@@ -196,6 +198,7 @@ func TestMethodRegistryMultipleFields(t *testing.T) {
 }
 
 func TestMethodRegistryStringComputation(t *testing.T) {
+	t.Parallel()
 	registry := GetMethodRegistry()
 
 	// Register a string computation method
@@ -234,8 +237,8 @@ func TestMethodRegistryStringComputation(t *testing.T) {
 }
 
 func TestRecomputeManager(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	rm := NewRecomputeManager(pool)
 
@@ -265,8 +268,7 @@ func TestRecomputeManager(t *testing.T) {
 }
 
 func TestRecomputeManagerMarkDependents(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	graph := GetGraph()
 	graph.Clear()
@@ -288,8 +290,7 @@ func TestRecomputeManagerMarkDependents(t *testing.T) {
 }
 
 func TestRecomputeManagerMarkDependentsModelField(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	graph := GetGraph()
 	graph.Clear()
@@ -310,9 +311,9 @@ func TestRecomputeManagerMarkDependentsModelField(t *testing.T) {
 }
 
 func TestRecomputeManagerRecompute(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -370,9 +371,9 @@ func TestRecomputeManagerRecompute(t *testing.T) {
 }
 
 func TestRecomputeManagerRecomputeMultipleRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -451,9 +452,9 @@ func TestRecomputeManagerRecomputeMultipleRecords(t *testing.T) {
 }
 
 func TestRecomputeManagerProcessPending(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -519,9 +520,9 @@ func TestRecomputeManagerProcessPending(t *testing.T) {
 }
 
 func TestRecomputeManagerRecomputeNonExistentMethod(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	rm := NewRecomputeManager(pool)
 
@@ -533,8 +534,7 @@ func TestRecomputeManagerRecomputeNonExistentMethod(t *testing.T) {
 }
 
 func TestRecomputeManagerDependencyChain(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	graph := GetGraph()
 	graph.Clear()
@@ -557,8 +557,7 @@ func TestRecomputeManagerDependencyChain(t *testing.T) {
 }
 
 func TestRecomputeManagerMultipleModels(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	graph := GetGraph()
 	graph.Clear()

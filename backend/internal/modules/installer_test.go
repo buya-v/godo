@@ -10,8 +10,7 @@ import (
 
 func TestBootstrapModuleModels(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Create registry and register a test model
 	reg := registry.GetRegistry()
@@ -72,8 +71,7 @@ func TestBootstrapModuleModels(t *testing.T) {
 
 func TestBootstrapModuleModelsWithEmptyRegistry(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -88,8 +86,7 @@ func TestBootstrapModuleModelsWithEmptyRegistry(t *testing.T) {
 
 func TestBootstrapModuleModelsFiltersByModule(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 
@@ -148,8 +145,7 @@ func TestBootstrapModuleModelsFiltersByModule(t *testing.T) {
 
 func TestBootstrapModuleModelsCreatesExternalIDs(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 

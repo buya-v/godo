@@ -21,9 +21,9 @@ func uniqueAccessGroupsModelName(prefix string) string {
 // TestAccessRightsDifferentGroups tests access rights with different user groups
 // and verifies that permissions are correctly applied based on group membership
 func TestAccessRightsDifferentGroups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueAccessGroupsModelName("test.diffgroups")
@@ -142,9 +142,9 @@ func TestAccessRightsDifferentGroups(t *testing.T) {
 
 // TestAccessRightsNoGroupAccess tests that users without group access are denied
 func TestAccessRightsNoGroupAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueAccessGroupsModelName("test.nogrpaccess")
@@ -201,9 +201,9 @@ func TestAccessRightsNoGroupAccess(t *testing.T) {
 
 // TestAccessRightsMultipleModels tests access rights across different models
 func TestAccessRightsMultipleModels(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	model1Name := uniqueAccessGroupsModelName("test.model.a")

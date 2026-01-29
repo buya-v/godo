@@ -8,9 +8,9 @@ import (
 )
 
 func TestUnlink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -34,9 +34,9 @@ func TestUnlink(t *testing.T) {
 }
 
 func TestUnlinkOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -60,9 +60,9 @@ func TestUnlinkOne(t *testing.T) {
 }
 
 func TestUnlinkMultiple(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple test users
 	id1 := testutil.GetTestUserID(ctx, pool, t)
@@ -90,9 +90,9 @@ func TestUnlinkMultiple(t *testing.T) {
 }
 
 func TestUnlinkEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Unlink with empty IDs should not error
 	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{})
@@ -102,9 +102,9 @@ func TestUnlinkEmptyIDs(t *testing.T) {
 }
 
 func TestUnlinkNonExistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Try to delete non-existent record (should not error, just do nothing)
 	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{999999})
@@ -114,9 +114,9 @@ func TestUnlinkNonExistent(t *testing.T) {
 }
 
 func TestUnlinkWithCascade(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -160,9 +160,9 @@ func TestUnlinkWithCascade(t *testing.T) {
 }
 
 func TestCanUnlinkEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// CanUnlink with empty IDs should return true
 	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{})
@@ -175,9 +175,9 @@ func TestCanUnlinkEmpty(t *testing.T) {
 }
 
 func TestCanUnlinkSimple(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -193,9 +193,9 @@ func TestCanUnlinkSimple(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check with empty IDs should return nil
 	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{})
@@ -205,9 +205,9 @@ func TestCheckForeignKeyConstraintsEmpty(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsNonExistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check non-existent record should return nil (no constraints)
 	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{999999})
@@ -217,9 +217,9 @@ func TestCheckForeignKeyConstraintsNonExistent(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsExistingRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -232,9 +232,9 @@ func TestCheckForeignKeyConstraintsExistingRecord(t *testing.T) {
 }
 
 func TestCanUnlinkMultiple(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple test users
 	id1 := testutil.GetTestUserID(ctx, pool, t)
@@ -251,9 +251,9 @@ func TestCanUnlinkMultiple(t *testing.T) {
 }
 
 func TestUnlinkPartialSuccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create two test users
 	id1 := testutil.GetTestUserID(ctx, pool, t)
@@ -276,9 +276,9 @@ func TestUnlinkPartialSuccess(t *testing.T) {
 }
 
 func TestUnlinkBulkLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Try to delete more than the bulk limit (1000)
 	ids := make([]int64, 1001)
@@ -293,9 +293,9 @@ func TestUnlinkBulkLimit(t *testing.T) {
 }
 
 func TestUnlinkMixedExistNonExist(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create one test user
 	id := testutil.GetTestUserID(ctx, pool, t)

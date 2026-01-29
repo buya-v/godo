@@ -19,9 +19,9 @@ func uniqueModelName(prefix string) string {
 }
 
 func TestCheckAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.checkaccess")
@@ -107,9 +107,9 @@ func TestCheckAccess(t *testing.T) {
 }
 
 func TestCheckAccessNoRights(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.norights")
@@ -147,9 +147,9 @@ func TestCheckAccessNoRights(t *testing.T) {
 }
 
 func TestSuperuserAccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 
@@ -171,9 +171,9 @@ func TestSuperuserAccess(t *testing.T) {
 }
 
 func TestCheckAccessAllPermissions(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.allperms")
@@ -241,9 +241,9 @@ func TestCheckAccessAllPermissions(t *testing.T) {
 }
 
 func TestCheckAccessMultipleGroups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.multigrp")
@@ -334,9 +334,9 @@ func TestCheckAccessMultipleGroups(t *testing.T) {
 }
 
 func TestCheckAccessInactiveRight(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.inactive")
@@ -402,9 +402,9 @@ func TestCheckAccessInactiveRight(t *testing.T) {
 }
 
 func TestCheckAccessInvalidUserID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 
@@ -429,9 +429,9 @@ func TestCheckAccessInvalidUserID(t *testing.T) {
 }
 
 func TestGetUserGroups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 
@@ -498,9 +498,9 @@ func TestGetUserGroups(t *testing.T) {
 }
 
 func TestGetUserGroupsNoGroups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 
@@ -519,9 +519,9 @@ func TestGetUserGroupsNoGroups(t *testing.T) {
 }
 
 func TestLoadAccessRights(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.load")
@@ -569,9 +569,9 @@ func TestLoadAccessRights(t *testing.T) {
 }
 
 func TestReload(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueModelName("test.reload")

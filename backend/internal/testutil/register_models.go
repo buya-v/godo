@@ -55,6 +55,7 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		"name":       registry.NewField("name", "char", "Partner Name", true, false, false, "", "", "", "", nil),
 		"email":      registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
 		"phone":      registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+		"city":       registry.NewField("city", "char", "City", false, false, false, "", "", "", "", nil),
 		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"is_company": registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
 	}

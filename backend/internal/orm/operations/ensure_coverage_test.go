@@ -13,9 +13,9 @@ import (
 )
 
 func TestEnsureOneNoRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Search for non-existent records
 	domain := dom.Domain{[]interface{}{"name", "=", "nonexistent_record_12345"}}
@@ -30,9 +30,9 @@ func TestEnsureOneNoRecords(t *testing.T) {
 }
 
 func TestEnsureOneMultipleRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple users with the same prefix
 	ts := time.Now().UnixNano()
@@ -61,9 +61,9 @@ func TestEnsureOneMultipleRecords(t *testing.T) {
 }
 
 func TestEnsureOneExactlyOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a single user with unique name
 	ts := time.Now().UnixNano()
@@ -93,9 +93,9 @@ func TestEnsureOneExactlyOne(t *testing.T) {
 }
 
 func TestEnsureOneWithSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -118,9 +118,9 @@ func TestEnsureOneWithSuperuser(t *testing.T) {
 }
 
 func TestEnsureOneReadSuccess(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -139,9 +139,9 @@ func TestEnsureOneReadSuccess(t *testing.T) {
 }
 
 func TestEnsureOneReadNoRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	domain := dom.Domain{[]interface{}{"name", "=", "nonexistent_ensure_read_12345"}}
 
@@ -152,9 +152,9 @@ func TestEnsureOneReadNoRecords(t *testing.T) {
 }
 
 func TestEnsureOneWithSecurityServiceNotSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -180,9 +180,9 @@ func TestEnsureOneWithSecurityServiceNotSuperuser(t *testing.T) {
 }
 
 func TestExistsBasic(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Test with existing records
 	domain := dom.Domain{[]interface{}{"id", ">", 0}}
@@ -196,9 +196,9 @@ func TestExistsBasic(t *testing.T) {
 }
 
 func TestExistsNoRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Test with non-existent records
 	domain := dom.Domain{[]interface{}{"name", "=", "nonexistent_record_xyz_12345"}}
@@ -212,9 +212,9 @@ func TestExistsNoRecords(t *testing.T) {
 }
 
 func TestExistsWithSecurityService(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -234,9 +234,9 @@ func TestExistsWithSecurityService(t *testing.T) {
 }
 
 func TestExistsWithSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)

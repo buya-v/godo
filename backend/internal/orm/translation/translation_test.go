@@ -9,9 +9,9 @@ import (
 )
 
 func TestTranslateFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Create a translator and set up a translation
 	translator := i18n.NewTranslator(dbPool)
@@ -45,9 +45,9 @@ func TestTranslateFields(t *testing.T) {
 }
 
 func TestTranslateFields_DefaultLanguage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	records := []map[string]interface{}{
 		{
@@ -69,9 +69,9 @@ func TestTranslateFields_DefaultLanguage(t *testing.T) {
 }
 
 func TestSaveTranslations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	values := map[string]interface{}{
 		"name": "Partner",
@@ -100,9 +100,9 @@ func TestSaveTranslations(t *testing.T) {
 }
 
 func TestSaveTranslations_DefaultLanguage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	values := map[string]interface{}{
 		"name": "Partner",

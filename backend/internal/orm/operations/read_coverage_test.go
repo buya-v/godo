@@ -12,9 +12,9 @@ import (
 )
 
 func TestBatchLoadOne2manyFields_Empty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Empty record IDs
@@ -37,9 +37,9 @@ func TestBatchLoadOne2manyFields_Empty(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFields_ModelNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	result, err := batchLoadOne2manyFields(ctx, pool, reg, "nonexistent.model", []int64{1}, []string{"field1"})
@@ -52,9 +52,9 @@ func TestBatchLoadOne2manyFields_ModelNotFound(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFields_FieldNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -68,9 +68,9 @@ func TestBatchLoadOne2manyFields_FieldNotFound(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFields_NonOne2manyField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -85,9 +85,9 @@ func TestBatchLoadOne2manyFields_NonOne2manyField(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_Empty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Empty record IDs
@@ -110,9 +110,9 @@ func TestBatchLoadMany2manyFields_Empty(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_ModelNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	result, err := batchLoadMany2manyFields(ctx, pool, reg, "nonexistent.model", []int64{1}, []string{"groups_ids"})
@@ -125,9 +125,9 @@ func TestBatchLoadMany2manyFields_ModelNotFound(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_FieldNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -141,9 +141,9 @@ func TestBatchLoadMany2manyFields_FieldNotFound(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_NonMany2manyField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -158,9 +158,9 @@ func TestBatchLoadMany2manyFields_NonMany2manyField(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_WithRegisteredModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a custom registry with a many2many field
 	reg := registry.NewRegistry()
@@ -232,9 +232,9 @@ func TestBatchLoadMany2manyFields_WithRegisteredModel(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_SkipMenuGroupsIds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -251,9 +251,9 @@ func TestBatchLoadMany2manyFields_SkipMenuGroupsIds(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFields_MultipleUsers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a custom registry with a many2many field
 	reg := registry.NewRegistry()
@@ -310,6 +310,7 @@ func TestBatchLoadMany2manyFields_MultipleUsers(t *testing.T) {
 }
 
 func TestExtractRecordID(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    interface{}
@@ -334,6 +335,7 @@ func TestExtractRecordID(t *testing.T) {
 }
 
 func TestBuildInClause(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name           string
 		ids            []int64
@@ -361,9 +363,9 @@ func TestBuildInClause(t *testing.T) {
 }
 
 func TestReadWithRegistryAndFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -381,9 +383,9 @@ func TestReadWithRegistryAndFields(t *testing.T) {
 }
 
 func TestReadNoFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -400,11 +402,10 @@ func TestReadNoFields(t *testing.T) {
 	}
 }
 
-
 func TestReadOneNonExistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -416,9 +417,9 @@ func TestReadOneNonExistent(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with one2many relationship
 	reg := registry.NewRegistry()
@@ -509,9 +510,9 @@ func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFieldsNoRelationModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with one2many field pointing to non-existent model
 	reg := registry.NewRegistry()
@@ -534,9 +535,9 @@ func TestBatchLoadOne2manyFieldsNoRelationModel(t *testing.T) {
 }
 
 func TestBatchLoadOne2manyFieldsNoInverseField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry where child model doesn't have the expected inverse field
 	reg := registry.NewRegistry()
@@ -569,9 +570,9 @@ func TestBatchLoadOne2manyFieldsNoInverseField(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Use the existing res.users/res.groups many2many relationship
 	reg := registry.NewRegistry()
@@ -634,9 +635,9 @@ func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFieldsNoRelation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with many2many field pointing to non-existent model
 	reg := registry.NewRegistry()
@@ -658,9 +659,9 @@ func TestBatchLoadMany2manyFieldsNoRelation(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFieldsWithJunctionTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create custom junction table with first_id/second_id pattern
 	ts := time.Now().UnixNano()
@@ -724,9 +725,9 @@ func TestBatchLoadMany2manyFieldsWithJunctionTable(t *testing.T) {
 }
 
 func TestBatchLoadMany2manyFieldsWithId1Id2Pattern(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create custom junction table with id1/id2 pattern
 	junctionTable := "test_parent_test_child_items_rel"
@@ -780,9 +781,9 @@ func TestBatchLoadMany2manyFieldsWithId1Id2Pattern(t *testing.T) {
 }
 
 func TestLoadMany2manyFieldQueryPatternFallthrough(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Test the loadMany2manyField function with a table that doesn't exist
 	// This will test the fallthrough of query patterns
@@ -798,9 +799,9 @@ func TestLoadMany2manyFieldQueryPatternFallthrough(t *testing.T) {
 }
 
 func TestReadWithSecurityServiceNotSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -823,9 +824,9 @@ func TestReadWithSecurityServiceNotSuperuser(t *testing.T) {
 }
 
 func TestReadWithSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -849,9 +850,9 @@ func TestReadWithSuperuser(t *testing.T) {
 }
 
 func TestReadNoFieldsSpecified(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -870,9 +871,9 @@ func TestReadNoFieldsSpecified(t *testing.T) {
 }
 
 func TestReadNoRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -888,9 +889,9 @@ func TestReadNoRegistry(t *testing.T) {
 }
 
 func TestReadModelNotInRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create empty registry
 	reg := registry.NewRegistry()

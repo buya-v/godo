@@ -12,6 +12,7 @@ import (
 )
 
 func TestToInt64(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    interface{}
@@ -38,6 +39,7 @@ func TestToInt64(t *testing.T) {
 }
 
 func TestGetParentIDFromColumn(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		values    map[string]interface{}
@@ -99,6 +101,7 @@ func TestGetParentIDFromColumn(t *testing.T) {
 }
 
 func TestAllSameFields(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		records  []map[string]interface{}
@@ -153,9 +156,9 @@ func TestAllSameFields(t *testing.T) {
 }
 
 func TestCreateWithSuperuserContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -183,9 +186,9 @@ func TestCreateWithSuperuserContext(t *testing.T) {
 }
 
 func TestCreateWithSecurityContextPermissionDenied(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -217,9 +220,9 @@ func TestCreateWithSecurityContextPermissionDenied(t *testing.T) {
 }
 
 func TestWriteWithSuperuserContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -244,9 +247,9 @@ func TestWriteWithSuperuserContext(t *testing.T) {
 }
 
 func TestWriteWithSecurityContextPermissionDenied(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -278,9 +281,9 @@ func TestWriteWithSecurityContextPermissionDenied(t *testing.T) {
 }
 
 func TestCreateWithMany2oneFieldNameConversion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with many2one field
 	reg := registry.NewRegistry()
@@ -311,9 +314,9 @@ func TestCreateWithMany2oneFieldNameConversion(t *testing.T) {
 }
 
 func TestCreateWithOne2manyFieldExtraction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with one2many field
 	reg := registry.NewRegistry()
@@ -343,9 +346,9 @@ func TestCreateWithOne2manyFieldExtraction(t *testing.T) {
 }
 
 func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a registry with many2many field
 	reg := registry.NewRegistry()
@@ -375,9 +378,9 @@ func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
 }
 
 func TestCreateWithNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	uniqueLogin := fmt.Sprintf("nil_reg_%d", time.Now().UnixNano())
 	values := map[string]interface{}{
@@ -397,9 +400,9 @@ func TestCreateWithNilRegistry(t *testing.T) {
 }
 
 func TestLoadMany2manyFieldNoRelation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a field with no relation
 	field := registry.NewField("items", "many2many", "Items", false, false, false, "", "", "", "", nil)
@@ -412,9 +415,9 @@ func TestLoadMany2manyFieldNoRelation(t *testing.T) {
 }
 
 func TestLoadMany2manyFieldResUsers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	ts := time.Now().UnixNano()
@@ -458,6 +461,7 @@ func TestLoadMany2manyFieldResUsers(t *testing.T) {
 }
 
 func TestGetJunctionTableNameForReadVariants(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		model1    string
 		model2    string

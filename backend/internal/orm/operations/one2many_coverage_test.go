@@ -11,9 +11,9 @@ import (
 )
 
 func TestProcessOne2manyFieldNoRelationCoverage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create a field without relation
@@ -27,9 +27,9 @@ func TestProcessOne2manyFieldNoRelationCoverage(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldInverseNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	// Register parent model
@@ -58,9 +58,9 @@ func TestProcessOne2manyFieldInverseNotFound(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldInverseNotMany2one(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	// Register parent model
@@ -90,9 +90,9 @@ func TestProcessOne2manyFieldInverseNotMany2one(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldInvalidFormat(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	// Register parent model
@@ -122,6 +122,7 @@ func TestProcessOne2manyFieldInvalidFormat(t *testing.T) {
 }
 
 func TestInferInverseFieldNameVariants(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input    string
 		expected string
@@ -143,6 +144,7 @@ func TestInferInverseFieldNameVariants(t *testing.T) {
 }
 
 func TestParseOne2manyCommandsInvalid(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		input interface{}
@@ -164,6 +166,7 @@ func TestParseOne2manyCommandsInvalid(t *testing.T) {
 }
 
 func TestParseOne2manyCommandsValid(t *testing.T) {
+	t.Parallel()
 	// Test valid array of commands
 	value := []interface{}{
 		[]interface{}{0, false, map[string]interface{}{"name": "New Line"}},
@@ -181,9 +184,9 @@ func TestParseOne2manyCommandsValid(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsEmptySlice(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Empty IDs should return nil
 	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{})
@@ -193,9 +196,9 @@ func TestCheckForeignKeyConstraintsEmptySlice(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsNonExistentTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Non-existent table should return nil (no constraints to check)
 	err := checkForeignKeyConstraints(ctx, pool, "nonexistent_table_12345", []int64{1, 2, 3})
@@ -205,9 +208,9 @@ func TestCheckForeignKeyConstraintsNonExistentTable(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsWithFK(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create tables with FK constraint
 	ts := time.Now().UnixNano()
@@ -264,9 +267,9 @@ func TestCheckForeignKeyConstraintsWithFK(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsNoReferences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create tables with FK constraint but no actual references
 	ts := time.Now().UnixNano()
@@ -315,9 +318,9 @@ func TestCheckForeignKeyConstraintsNoReferences(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldCreateCommandTooShort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	// Register parent model
@@ -351,9 +354,9 @@ func TestProcessOne2manyFieldCreateCommandTooShort(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldUpdateCommandTooShort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -384,9 +387,9 @@ func TestProcessOne2manyFieldUpdateCommandTooShort(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldDeleteCommandTooShort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -417,9 +420,9 @@ func TestProcessOne2manyFieldDeleteCommandTooShort(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldLinkCommandTooShort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -450,9 +453,9 @@ func TestProcessOne2manyFieldLinkCommandTooShort(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldUnlinkCommandTooShort(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -483,9 +486,9 @@ func TestProcessOne2manyFieldUnlinkCommandTooShort(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldUnknownCommandType(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -516,9 +519,9 @@ func TestProcessOne2manyFieldUnknownCommandType(t *testing.T) {
 }
 
 func TestProcessOne2manyFieldEmptyCommands(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	parentFields := map[string]*registry.Field{
@@ -547,9 +550,9 @@ func TestProcessOne2manyFieldEmptyCommands(t *testing.T) {
 }
 
 func TestHandleOne2manyFieldsRelationModelNotFoundCoverage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.NewRegistry()
 
 	// Register parent model with one2many pointing to unregistered model

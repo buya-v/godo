@@ -21,9 +21,9 @@ func uniqueModuleName(prefix string) string {
 }
 
 func TestSchemaManager_CreateSchema(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a temporary module directory with migrations
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
@@ -104,9 +104,9 @@ func TestSchemaManager_CreateSchema(t *testing.T) {
 }
 
 func TestSchemaManager_CreateSchema_NoMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
 	if err != nil {
@@ -137,9 +137,9 @@ func TestSchemaManager_CreateSchema_NoMigrations(t *testing.T) {
 }
 
 func TestSchemaManager_CreateSchema_MultipleMigrations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
 	if err != nil {
@@ -223,9 +223,9 @@ func TestSchemaManager_CreateSchema_MultipleMigrations(t *testing.T) {
 }
 
 func TestSchemaManager_CreateSchema_AlreadyApplied(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
 	if err != nil {
@@ -288,9 +288,9 @@ func TestSchemaManager_CreateSchema_AlreadyApplied(t *testing.T) {
 }
 
 func TestSchemaManager_DropSchema_WithDownMigration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
 	if err != nil {
@@ -405,11 +405,11 @@ func TestSchemaManager_DropSchema_WithDownMigration(t *testing.T) {
 }
 
 func TestSchemaManager_ReinstallAfterUninstall(t *testing.T) {
+	t.Parallel()
 	// This test verifies the bug fix where migration records weren't properly cleaned up
 	// during uninstall, causing reinstall to skip creating tables.
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_schema_test")
 	if err != nil {

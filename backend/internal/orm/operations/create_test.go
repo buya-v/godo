@@ -14,9 +14,9 @@ import (
 )
 
 func TestCreate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 
@@ -57,9 +57,9 @@ func TestCreate(t *testing.T) {
 }
 
 func TestCreateWithTimestamps(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 
@@ -91,9 +91,9 @@ func TestCreateWithTimestamps(t *testing.T) {
 }
 
 func TestCreateMissingRequiredField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -110,9 +110,9 @@ func TestCreateMissingRequiredField(t *testing.T) {
 }
 
 func TestCreateWithComputedFieldDependency(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -168,9 +168,9 @@ func TestCreateWithComputedFieldDependency(t *testing.T) {
 }
 
 func TestCreateWithConstraints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 
@@ -217,9 +217,9 @@ func TestCreateWithConstraints(t *testing.T) {
 }
 
 func TestCreateBatch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 
@@ -257,9 +257,9 @@ func TestCreateBatch(t *testing.T) {
 }
 
 func TestCreateRequiredField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 
@@ -278,6 +278,7 @@ func TestCreateRequiredField(t *testing.T) {
 // ValidateCreate tests
 
 func TestValidateCreateNilRegistry(t *testing.T) {
+	t.Parallel()
 	values := map[string]interface{}{
 		"name":  "Test",
 		"login": "test",
@@ -291,6 +292,7 @@ func TestValidateCreateNilRegistry(t *testing.T) {
 }
 
 func TestValidateCreateModelNotFound(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 
 	values := map[string]interface{}{
@@ -308,6 +310,7 @@ func TestValidateCreateModelNotFound(t *testing.T) {
 }
 
 func TestValidateCreateWithRequiredField(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -326,6 +329,7 @@ func TestValidateCreateWithRequiredField(t *testing.T) {
 }
 
 func TestValidateCreateWithEmptyValue(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -342,6 +346,7 @@ func TestValidateCreateWithEmptyValue(t *testing.T) {
 }
 
 func TestValidateCreateWithNilValue(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -358,6 +363,7 @@ func TestValidateCreateWithNilValue(t *testing.T) {
 }
 
 func TestValidateCreateValid(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -376,6 +382,7 @@ func TestValidateCreateValid(t *testing.T) {
 // allSameFields tests
 
 func TestAllSameFieldsEmpty(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{}
 	result := allSameFields(records)
 	if !result {
@@ -384,6 +391,7 @@ func TestAllSameFieldsEmpty(t *testing.T) {
 }
 
 func TestAllSameFieldsSingle(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": 2},
 	}
@@ -394,6 +402,7 @@ func TestAllSameFieldsSingle(t *testing.T) {
 }
 
 func TestAllSameFieldsSame(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": 2},
 		{"a": 3, "b": 4},
@@ -406,6 +415,7 @@ func TestAllSameFieldsSame(t *testing.T) {
 }
 
 func TestAllSameFieldsDifferentCount(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": 2},
 		{"a": 3, "b": 4, "c": 5}, // Extra field
@@ -417,6 +427,7 @@ func TestAllSameFieldsDifferentCount(t *testing.T) {
 }
 
 func TestAllSameFieldsDifferentKeys(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": 2},
 		{"a": 3, "c": 4}, // Different key 'c' instead of 'b'
@@ -429,9 +440,9 @@ func TestAllSameFieldsDifferentKeys(t *testing.T) {
 
 // Test CreateBatch with different record fields (non-optimized path)
 func TestCreateBatchNonOptimized(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -462,9 +473,9 @@ func TestCreateBatchNonOptimized(t *testing.T) {
 
 // Test Create with nil registry
 func TestCreateNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	uniqueLogin := fmt.Sprintf("nilreg_%d", time.Now().UnixNano())
 	values := map[string]interface{}{
@@ -486,9 +497,9 @@ func TestCreateNilRegistry(t *testing.T) {
 
 // Test CreateBatch empty
 func TestCreateBatchEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Empty batch should return empty slice without error
@@ -504,9 +515,9 @@ func TestCreateBatchEmpty(t *testing.T) {
 
 // Test CreateBatch with single record (uses optimized path)
 func TestCreateBatchSingle(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -534,9 +545,9 @@ func TestCreateBatchSingle(t *testing.T) {
 
 // Test CreateBatch optimized path (same fields)
 func TestCreateBatchOptimized(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -570,9 +581,9 @@ func TestCreateBatchOptimized(t *testing.T) {
 
 // Test Create with all field types
 func TestCreateWithAllFieldTypes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -615,9 +626,9 @@ func TestCreateWithAllFieldTypes(t *testing.T) {
 
 // Test Create without registry
 func TestCreateWithoutRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	ts := time.Now().UnixNano()
 	values := map[string]interface{}{
@@ -639,9 +650,9 @@ func TestCreateWithoutRegistry(t *testing.T) {
 
 // Test CreateBatch with nil registry
 func TestCreateBatchNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	ts := time.Now().UnixNano()
 	records := []map[string]interface{}{
@@ -661,6 +672,7 @@ func TestCreateBatchNilRegistry(t *testing.T) {
 
 // Test allSameFields with various scenarios
 func TestAllSameFieldsNilValue(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": nil},
 		{"a": 2, "b": nil},
@@ -672,6 +684,7 @@ func TestAllSameFieldsNilValue(t *testing.T) {
 }
 
 func TestAllSameFieldsManyRecords(t *testing.T) {
+	t.Parallel()
 	records := make([]map[string]interface{}, 100)
 	for i := 0; i < 100; i++ {
 		records[i] = map[string]interface{}{
@@ -686,6 +699,7 @@ func TestAllSameFieldsManyRecords(t *testing.T) {
 }
 
 func TestAllSameFieldsLastDifferent(t *testing.T) {
+	t.Parallel()
 	records := []map[string]interface{}{
 		{"a": 1, "b": 2},
 		{"a": 3, "b": 4},

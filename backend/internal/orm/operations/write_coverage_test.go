@@ -13,9 +13,9 @@ import (
 // Tests for getParentIDs function
 
 func TestGetParentIDsEmpty(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Empty IDs should return nil
 	ids, err := getParentIDs(ctx, pool, "res_users", "partner_id", []int64{})
@@ -28,9 +28,9 @@ func TestGetParentIDsEmpty(t *testing.T) {
 }
 
 func TestGetParentIDsWithSuffix(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test partner first
 	var partnerID int64
@@ -74,9 +74,9 @@ func TestGetParentIDsWithSuffix(t *testing.T) {
 }
 
 func TestGetParentIDsWithoutSuffix(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test partner
 	var partnerID int64
@@ -119,9 +119,9 @@ func TestGetParentIDsWithoutSuffix(t *testing.T) {
 }
 
 func TestGetParentIDsNullValues(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Ensure res_users has partner_id column
 	_, _ = pool.Exec(ctx, `ALTER TABLE res_users ADD COLUMN IF NOT EXISTS partner_id INTEGER`)
@@ -150,9 +150,9 @@ func TestGetParentIDsNullValues(t *testing.T) {
 }
 
 func TestGetParentIDsMultiple(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create two test partners
 	var partnerID1, partnerID2 int64
@@ -225,9 +225,9 @@ func TestGetParentIDsMultiple(t *testing.T) {
 }
 
 func TestGetParentIDsNonExistentRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Query for non-existent records should return empty slice
 	ids, err := getParentIDs(ctx, pool, "res_users", "partner_id", []int64{999999, 999998})
@@ -241,9 +241,9 @@ func TestGetParentIDsNonExistentRecords(t *testing.T) {
 }
 
 func TestGetParentIDsInvalidTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Query for non-existent table should error
 	_, err := getParentIDs(ctx, pool, "nonexistent_table", "field", []int64{1})
@@ -253,9 +253,9 @@ func TestGetParentIDsInvalidTable(t *testing.T) {
 }
 
 func TestWriteFilterReadonlyFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -280,9 +280,9 @@ func TestWriteFilterReadonlyFields(t *testing.T) {
 }
 
 func TestWriteOneNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -306,6 +306,7 @@ func TestWriteOneNilRegistry(t *testing.T) {
 }
 
 func TestValidateWriteValidFields(t *testing.T) {
+	t.Parallel()
 	reg := newTestRegistry()
 
 	values := map[string]interface{}{
@@ -320,6 +321,7 @@ func TestValidateWriteValidFields(t *testing.T) {
 }
 
 func TestValidateWriteReadonlyField(t *testing.T) {
+	t.Parallel()
 	reg := newTestRegistryWithReadonly()
 
 	values := map[string]interface{}{
@@ -347,9 +349,9 @@ func newTestRegistryWithReadonly() *registry.Registry {
 }
 
 func TestWriteEmptyIDsReturnsNil(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Empty IDs should return nil without error
 	err := Write(ctx, pool, nil, nil, nil, "res.users", "res_users", []int64{}, map[string]interface{}{"name": "test"})
@@ -359,9 +361,9 @@ func TestWriteEmptyIDsReturnsNil(t *testing.T) {
 }
 
 func TestWriteWithOne2manyExtraction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with one2many field
 	reg := registry.NewRegistry()
@@ -389,9 +391,9 @@ func TestWriteWithOne2manyExtraction(t *testing.T) {
 }
 
 func TestWriteWithMany2manyExtraction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with many2many field
 	reg := registry.NewRegistry()
@@ -419,9 +421,9 @@ func TestWriteWithMany2manyExtraction(t *testing.T) {
 }
 
 func TestWriteWithMany2oneConversion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with many2one field (without _id suffix)
 	reg := registry.NewRegistry()
@@ -448,9 +450,9 @@ func TestWriteWithMany2oneConversion(t *testing.T) {
 }
 
 func TestWriteWithReadonlyFieldsFiltered(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with readonly field
 	reg := registry.NewRegistry()
@@ -478,9 +480,9 @@ func TestWriteWithReadonlyFieldsFiltered(t *testing.T) {
 }
 
 func TestWriteModelNotFoundInRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create empty registry
 	reg := registry.NewRegistry()
@@ -501,9 +503,9 @@ func TestWriteModelNotFoundInRegistry(t *testing.T) {
 }
 
 func TestWriteMultipleIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple test users
 	ts := time.Now().UnixNano()

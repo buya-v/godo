@@ -11,6 +11,7 @@ import (
 )
 
 func TestParseMany2manyCommandsInvalidNested(t *testing.T) {
+	t.Parallel()
 	// Test invalid nested structure
 	value := []interface{}{
 		"not an array", // Invalid - should be array
@@ -23,6 +24,7 @@ func TestParseMany2manyCommandsInvalidNested(t *testing.T) {
 }
 
 func TestParseMany2manyCommandsValidCommands(t *testing.T) {
+	t.Parallel()
 	// Test valid commands
 	value := []interface{}{
 		[]interface{}{4, 1},                                  // LINK
@@ -40,9 +42,9 @@ func TestParseMany2manyCommandsValidCommands(t *testing.T) {
 }
 
 func TestAddMany2manyRelationWithJunctionTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with first_id/second_id pattern
 	ts := time.Now().UnixNano()
@@ -83,9 +85,9 @@ func TestAddMany2manyRelationWithJunctionTable(t *testing.T) {
 }
 
 func TestAddMany2manyRelationWithId1Id2Pattern(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with id1/id2 pattern
 	ts := time.Now().UnixNano()
@@ -120,9 +122,9 @@ func TestAddMany2manyRelationWithId1Id2Pattern(t *testing.T) {
 }
 
 func TestRemoveMany2manyRelation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table
 	ts := time.Now().UnixNano()
@@ -162,9 +164,9 @@ func TestRemoveMany2manyRelation(t *testing.T) {
 }
 
 func TestReplaceMany2manyRelations(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table
 	ts := time.Now().UnixNano()
@@ -213,8 +215,7 @@ func TestReplaceMany2manyRelations(t *testing.T) {
 
 func TestProcessMany2manyFieldLinkCommand(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry
 	reg := registry.NewRegistry()
@@ -264,8 +265,7 @@ func TestProcessMany2manyFieldLinkCommand(t *testing.T) {
 
 func TestProcessMany2manyFieldUnlinkCommand(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
@@ -307,8 +307,7 @@ func TestProcessMany2manyFieldUnlinkCommand(t *testing.T) {
 
 func TestProcessMany2manyFieldReplaceCommand(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
@@ -348,9 +347,9 @@ func TestProcessMany2manyFieldReplaceCommand(t *testing.T) {
 }
 
 func TestProcessMany2manyFieldNoRelationCoverage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	reg := registry.NewRegistry()
 
@@ -365,8 +364,7 @@ func TestProcessMany2manyFieldNoRelationCoverage(t *testing.T) {
 
 func TestProcessMany2manyFieldInvalidCommand(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
@@ -394,9 +392,9 @@ func TestProcessMany2manyFieldInvalidCommand(t *testing.T) {
 }
 
 func TestReplaceMany2manyRelationsWithId1Id2Pattern(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with id1/id2 pattern (will trigger fallback)
 	ts := time.Now().UnixNano()
@@ -431,9 +429,9 @@ func TestReplaceMany2manyRelationsWithId1Id2Pattern(t *testing.T) {
 }
 
 func TestAddMany2manyRelationModelBasedPattern(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with model-based column names
 	ts := time.Now().UnixNano()
@@ -461,9 +459,9 @@ func TestAddMany2manyRelationModelBasedPattern(t *testing.T) {
 }
 
 func TestRemoveMany2manyRelationFallbackPatterns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with second_id/first_id pattern
 	ts := time.Now().UnixNano()
@@ -496,6 +494,7 @@ func TestRemoveMany2manyRelationFallbackPatterns(t *testing.T) {
 }
 
 func TestParseMany2manyCommandsSimpleIDArray(t *testing.T) {
+	t.Parallel()
 	// Test simple ID array that should convert to replace command
 	value := []interface{}{
 		"not_id", "another_not_id", // Non-numeric array
@@ -508,6 +507,7 @@ func TestParseMany2manyCommandsSimpleIDArray(t *testing.T) {
 }
 
 func TestParseMany2manyCommandsInt64IDArray(t *testing.T) {
+	t.Parallel()
 	// Test int64 array
 	value := []interface{}{
 		int64(1), int64(2), int64(3),
@@ -522,6 +522,7 @@ func TestParseMany2manyCommandsInt64IDArray(t *testing.T) {
 }
 
 func TestParseMany2manyCommandsFloat64IDArray(t *testing.T) {
+	t.Parallel()
 	// Test float64 array (from JSON)
 	value := []interface{}{
 		float64(1), float64(2), float64(3),

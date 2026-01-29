@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"godo/internal/testutil"
 )
 
 // userTestCounter provides unique identifiers for test isolation
@@ -24,8 +22,8 @@ func uniqueUserTestLogin(prefix string) string {
 
 // TestUpdateUserPassword tests updating user password
 func TestUpdateUserPassword(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueUserTestLogin("pwdupdate")
@@ -69,8 +67,8 @@ func TestUpdateUserPassword(t *testing.T) {
 
 // TestUpdateUserWithInvalidPasswordType tests updating user with non-string password
 func TestUpdateUserWithInvalidPasswordType(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueUserTestLogin("invalidpwd")
@@ -103,8 +101,8 @@ func TestUpdateUserWithInvalidPasswordType(t *testing.T) {
 // TestUpdateUserWithEmptyPassword tests updating user with empty password string
 // Note: Current implementation passes empty password through, not stored
 func TestUpdateUserWithEmptyPassword(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueUserTestLogin("emptypwd")
@@ -145,6 +143,7 @@ func TestUpdateUserWithEmptyPassword(t *testing.T) {
 
 // TestUpdateModelNotFound tests update on non-existent model
 func TestUpdateModelNotFound(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	updatePayload := map[string]interface{}{
@@ -163,6 +162,7 @@ func TestUpdateModelNotFound(t *testing.T) {
 
 // TestDeleteModelNotFound tests delete on non-existent model
 func TestDeleteModelNotFound(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("DELETE", "/api/v1/nonexistent.model/1", nil)
@@ -176,6 +176,7 @@ func TestDeleteModelNotFound(t *testing.T) {
 
 // TestDeleteWithInvalidID tests delete with invalid ID format
 func TestDeleteWithInvalidID(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("DELETE", "/api/v1/res.users/not-a-number", nil)
@@ -189,6 +190,7 @@ func TestDeleteWithInvalidID(t *testing.T) {
 
 // TestUpdateWithInvalidID tests update with invalid ID format
 func TestUpdateWithInvalidIDFormat(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	updatePayload := map[string]interface{}{
@@ -207,8 +209,8 @@ func TestUpdateWithInvalidIDFormat(t *testing.T) {
 
 // TestUpdateUserDeactivate tests deactivating a user record
 func TestUpdateUserDeactivate(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueUserTestLogin("deactivate")

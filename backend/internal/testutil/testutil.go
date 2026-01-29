@@ -16,6 +16,12 @@ import (
 // TestDB creates a test database connection
 func TestDB(t *testing.T) *db.Pool {
 	t.Helper()
+	return testDBWithMaxConns(t, 10)
+}
+
+// testDBWithMaxConns creates a test database connection with specified max connections
+func testDBWithMaxConns(t *testing.T, maxConns int) *db.Pool {
+	t.Helper()
 
 	ctx := context.Background()
 
@@ -52,8 +58,8 @@ func TestDB(t *testing.T) *db.Pool {
 		Password:        password,
 		Name:            dbName,
 		SSLMode:         "disable",
-		MaxConnections:  10,
-		MaxIdleConns:    5,
+		MaxConnections:  maxConns,
+		MaxIdleConns:    maxConns / 2,
 		ConnMaxLifetime: 5 * time.Minute,
 	}
 
@@ -68,6 +74,14 @@ func TestDB(t *testing.T) *db.Pool {
 	}
 
 	return pool
+}
+
+// SharedTestDB returns a shared database pool with migrations already applied.
+// The pool is created once and reused across all tests in the process.
+// Do NOT call CleanupTestDB on the returned pool.
+func SharedTestDB(t *testing.T) *db.Pool {
+	t.Helper()
+	return getSharedPool(t)
 }
 
 // SetupTestDB sets up a test database with schema
@@ -182,6 +196,33 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 			ALTER TABLE res_partner ADD COLUMN is_company BOOLEAN DEFAULT false;
 		END IF;
 	END $$;
+
+	-- Add city column to res_partner if it doesn't exist
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'city') THEN
+			ALTER TABLE res_partner ADD COLUMN city VARCHAR(255);
+		END IF;
+	END $$;
+
+	-- Add write_date to ir_recent if it doesn't exist
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'ir_recent' AND column_name = 'write_date') THEN
+			ALTER TABLE ir_recent ADD COLUMN write_date TIMESTAMP DEFAULT NOW();
+		END IF;
+	END $$;
+
+	-- Add active to ir_config_parameter if it doesn't exist
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'ir_config_parameter' AND column_name = 'active') THEN
+			ALTER TABLE ir_config_parameter ADD COLUMN active BOOLEAN DEFAULT TRUE;
+		END IF;
+	END $$;
 	`
 
 	// Try to run alter statements (may fail if tables don't exist yet, that's OK)
@@ -207,6 +248,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		name VARCHAR(255) NOT NULL,
 		email VARCHAR(255),
 		phone VARCHAR(255),
+		city VARCHAR(255),
 		active BOOLEAN DEFAULT true,
 		is_company BOOLEAN DEFAULT false,
 		created_at TIMESTAMP DEFAULT NOW(),
@@ -325,6 +367,107 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		UNIQUE(model, name)
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_sequence (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		code VARCHAR(255) UNIQUE NOT NULL,
+		prefix VARCHAR(255),
+		suffix VARCHAR(255),
+		padding INTEGER DEFAULT 0,
+		number_next INTEGER DEFAULT 1,
+		number_increment INTEGER DEFAULT 1,
+		use_date_range BOOLEAN DEFAULT FALSE,
+		company_id INTEGER,
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_cron (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model_name VARCHAR(255),
+		code VARCHAR(255),
+		cron_expression VARCHAR(255),
+		interval_number INTEGER DEFAULT 1,
+		interval_type VARCHAR(20) DEFAULT 'days',
+		numbercall INTEGER DEFAULT -1,
+		doall BOOLEAN DEFAULT FALSE,
+		nextcall TIMESTAMP,
+		lastcall TIMESTAMP,
+		priority INTEGER DEFAULT 10,
+		user_id INTEGER,
+		active BOOLEAN DEFAULT TRUE,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_config_parameter (
+		id SERIAL PRIMARY KEY,
+		key VARCHAR(255) UNIQUE NOT NULL,
+		value TEXT NOT NULL,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		active BOOLEAN DEFAULT TRUE
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_attachment (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		type VARCHAR(20) DEFAULT 'binary',
+		res_model VARCHAR(255),
+		res_id INTEGER,
+		res_field VARCHAR(255),
+		datas BYTEA,
+		url TEXT,
+		store_fname VARCHAR(255),
+		file_size INTEGER DEFAULT 0,
+		mimetype VARCHAR(255),
+		checksum VARCHAR(255),
+		description TEXT,
+		company_id INTEGER,
+		public BOOLEAN DEFAULT FALSE,
+		access_token VARCHAR(255),
+		active BOOLEAN DEFAULT TRUE,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_favorite (
+		id SERIAL PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		res_model VARCHAR(255) NOT NULL,
+		res_id INTEGER NOT NULL,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(user_id, res_model, res_id)
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_recent (
+		id SERIAL PRIMARY KEY,
+		user_id INTEGER NOT NULL,
+		model_id VARCHAR(255) NOT NULL,
+		res_id INTEGER NOT NULL,
+		res_name VARCHAR(255),
+		viewed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(user_id, model_id, res_id)
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_filters (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model_id VARCHAR(255) NOT NULL,
+		domain TEXT,
+		context TEXT,
+		sort VARCHAR(255),
+		user_id INTEGER,
+		is_default BOOLEAN DEFAULT FALSE,
+		active BOOLEAN DEFAULT TRUE,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	-- Drop and recreate ir_model_fields_access to ensure proper schema

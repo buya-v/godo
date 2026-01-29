@@ -19,9 +19,9 @@ func uniqueSuperuserModelName(prefix string) string {
 }
 
 func TestIsUserSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 
@@ -58,9 +58,9 @@ func TestIsUserSuperuser(t *testing.T) {
 }
 
 func TestSuperuserBypassAccessCheck(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueSuperuserModelName("test.model")
@@ -124,9 +124,9 @@ func TestSuperuserBypassAccessCheck(t *testing.T) {
 }
 
 func TestNonSuperuserAccessCheck(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueSuperuserModelName("test.model")
@@ -163,9 +163,9 @@ func TestNonSuperuserAccessCheck(t *testing.T) {
 }
 
 func TestSuperuserWithContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 

@@ -12,9 +12,9 @@ import (
 )
 
 func TestEnsureOne_NoRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -35,9 +35,9 @@ func TestEnsureOne_NoRecords(t *testing.T) {
 }
 
 func TestEnsureOne_OneRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -71,9 +71,9 @@ func TestEnsureOne_OneRecord(t *testing.T) {
 }
 
 func TestEnsureOne_MultipleRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -108,9 +108,9 @@ func TestEnsureOne_MultipleRecords(t *testing.T) {
 }
 
 func TestEnsureOneRead_Success(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -148,9 +148,9 @@ func TestEnsureOneRead_Success(t *testing.T) {
 }
 
 func TestEnsureOneRead_NoRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -165,9 +165,9 @@ func TestEnsureOneRead_NoRecords(t *testing.T) {
 }
 
 func TestEnsureOne_EmptyDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 

@@ -20,9 +20,9 @@ func uniqueLoginName(prefix string) string {
 }
 
 func TestAuthenticate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with unique login
 	login := uniqueLoginName("testuser")
@@ -63,9 +63,9 @@ func TestAuthenticate(t *testing.T) {
 }
 
 func TestAuthenticateInvalidLogin(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Try to authenticate with non-existent user
 	_, err := auth.Authenticate(ctx, pool, "nonexistent", "password")
@@ -75,9 +75,9 @@ func TestAuthenticateInvalidLogin(t *testing.T) {
 }
 
 func TestAuthenticateInvalidPassword(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with unique login
 	login := uniqueLoginName("testuser2")
@@ -102,9 +102,9 @@ func TestAuthenticateInvalidPassword(t *testing.T) {
 }
 
 func TestAuthenticateInactiveUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create inactive user with unique login
 	login := uniqueLoginName("inactiveuser")
@@ -129,9 +129,9 @@ func TestAuthenticateInactiveUser(t *testing.T) {
 }
 
 func TestAuthenticateEmptyPassword(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create user with empty password and unique login
 	login := uniqueLoginName("emptypassuser")
@@ -151,9 +151,9 @@ func TestAuthenticateEmptyPassword(t *testing.T) {
 }
 
 func TestAuthenticateUserData(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with unique login
 	login := uniqueLoginName("datatestuser")
@@ -210,9 +210,9 @@ func TestAuthenticateUserData(t *testing.T) {
 }
 
 func TestAuthenticateTokenGeneration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with unique login
 	login := uniqueLoginName("tokentestuser")

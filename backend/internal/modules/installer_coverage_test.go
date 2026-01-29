@@ -10,8 +10,7 @@ import (
 
 func TestUpgrade_ModuleNotFound(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./nonexistent_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -26,8 +25,7 @@ func TestUpgrade_ModuleNotFound(t *testing.T) {
 
 func TestUpgrade_ModuleNotInstalled(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Create a mock module discovery
 	discoverer := NewDiscoverer("./test_modules")
@@ -54,8 +52,7 @@ func TestUpgrade_ModuleNotInstalled(t *testing.T) {
 
 func TestCheckForUpgrades_NoModules(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -74,8 +71,7 @@ func TestCheckForUpgrades_NoModules(t *testing.T) {
 
 func TestUpgradeAll_NoModules(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -94,8 +90,7 @@ func TestUpgradeAll_NoModules(t *testing.T) {
 
 func TestUninstall_ModuleNotFound(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./nonexistent_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -110,8 +105,7 @@ func TestUninstall_ModuleNotFound(t *testing.T) {
 
 func TestUninstall_ModuleNotInstalled(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 
@@ -137,8 +131,7 @@ func TestUninstall_ModuleNotInstalled(t *testing.T) {
 
 func TestFindDependents_NoDependents(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -161,8 +154,7 @@ func TestFindDependents_NoDependents(t *testing.T) {
 
 func TestDropSchema(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -186,8 +178,7 @@ func TestDropSchema(t *testing.T) {
 
 func TestCreateSchema(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -211,8 +202,7 @@ func TestCreateSchema(t *testing.T) {
 
 func TestPostInstall(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -237,8 +227,7 @@ func TestPostInstall(t *testing.T) {
 
 func TestPreUninstall(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	discoverer := NewDiscoverer("./test_modules")
 	loader := NewLoader(discoverer, registry.GetRegistry(), dbPool)
@@ -262,6 +251,7 @@ func TestPreUninstall(t *testing.T) {
 }
 
 func TestModuleUpgradeInfo(t *testing.T) {
+	t.Parallel()
 	// Test the ModuleUpgradeInfo struct
 	info := ModuleUpgradeInfo{
 		Name:             "test",

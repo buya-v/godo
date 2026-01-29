@@ -11,8 +11,8 @@ import (
 )
 
 func TestValidatorAddConstraint(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -38,9 +38,9 @@ func TestValidatorAddConstraint(t *testing.T) {
 }
 
 func TestValidatorUniqueConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -87,9 +87,9 @@ func TestValidatorUniqueConstraint(t *testing.T) {
 }
 
 func TestValidatorUniqueConstraintMultipleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -150,9 +150,9 @@ func TestValidatorUniqueConstraintMultipleFields(t *testing.T) {
 }
 
 func TestValidatorUniqueConstraintWithExclude(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create fresh test table (drop first to ensure clean state)
 	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS res_partner3`)
@@ -202,9 +202,9 @@ func TestValidatorUniqueConstraintWithExclude(t *testing.T) {
 }
 
 func TestValidatorRequiredConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -240,9 +240,9 @@ func TestValidatorRequiredConstraint(t *testing.T) {
 }
 
 func TestValidatorRequiredConstraintMultipleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -288,9 +288,9 @@ func TestValidatorRequiredConstraintMultipleFields(t *testing.T) {
 }
 
 func TestValidatorRequiredConstraintEmptyString(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -324,9 +324,9 @@ func TestValidatorRequiredConstraintEmptyString(t *testing.T) {
 }
 
 func TestValidatorCheckConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -373,9 +373,9 @@ func TestValidatorCheckConstraint(t *testing.T) {
 }
 
 func TestValidatorCheckConstraintRange(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -446,9 +446,9 @@ func TestValidatorCheckConstraintRange(t *testing.T) {
 }
 
 func TestValidatorMultipleConstraints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test table
 	_, err := pool.Exec(ctx, `
@@ -547,9 +547,9 @@ func TestValidatorMultipleConstraints(t *testing.T) {
 }
 
 func TestValidatorCustomErrorMessage(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -578,9 +578,9 @@ func TestValidatorCustomErrorMessage(t *testing.T) {
 }
 
 func TestValidatorValidateField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -605,9 +605,9 @@ func TestValidatorValidateField(t *testing.T) {
 }
 
 func TestValidatorNoConstraints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -624,9 +624,9 @@ func TestValidatorNoConstraints(t *testing.T) {
 }
 
 func TestValidatorUniqueConstraintPartialFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create fresh test table (drop first to ensure clean state)
 	_, _ = pool.Exec(ctx, `DROP TABLE IF EXISTS res_partner5`)
@@ -686,9 +686,9 @@ func TestValidatorUniqueConstraintPartialFields(t *testing.T) {
 }
 
 func TestValidatorSQLConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -714,9 +714,9 @@ func TestValidatorSQLConstraint(t *testing.T) {
 }
 
 func TestValidatorForeignConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -742,9 +742,9 @@ func TestValidatorForeignConstraint(t *testing.T) {
 }
 
 func TestValidatorPythonConstraint(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -786,9 +786,9 @@ func TestValidatorPythonConstraint(t *testing.T) {
 }
 
 func TestValidatorPythonExpression(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -820,9 +820,9 @@ func TestValidatorPythonExpression(t *testing.T) {
 }
 
 func TestValidatorPythonExpressionEquality(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -854,9 +854,9 @@ func TestValidatorPythonExpressionEquality(t *testing.T) {
 }
 
 func TestValidatorPythonExpressionInequality(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -888,9 +888,9 @@ func TestValidatorPythonExpressionInequality(t *testing.T) {
 }
 
 func TestValidatorPythonExpressionComparisons(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tests := []struct {
 		name   string
@@ -927,9 +927,9 @@ func TestValidatorPythonExpressionComparisons(t *testing.T) {
 }
 
 func TestValidatorUnknownConstraintType(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 
@@ -955,6 +955,7 @@ func TestValidatorUnknownConstraintType(t *testing.T) {
 }
 
 func TestSplitExpression(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		expr     string
@@ -978,6 +979,7 @@ func TestSplitExpression(t *testing.T) {
 }
 
 func TestParseValue(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string
@@ -1001,6 +1003,7 @@ func TestParseValue(t *testing.T) {
 }
 
 func TestValuesEqual(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		a        interface{}
@@ -1025,6 +1028,7 @@ func TestValuesEqual(t *testing.T) {
 }
 
 func TestToFloat(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    interface{}
@@ -1054,6 +1058,7 @@ func TestToFloat(t *testing.T) {
 }
 
 func TestConstraintTypes(t *testing.T) {
+	t.Parallel()
 	// Verify constraint type constants
 	if TypeSQL != "sql" {
 		t.Errorf("expected TypeSQL='sql', got %s", TypeSQL)
@@ -1076,9 +1081,9 @@ func TestConstraintTypes(t *testing.T) {
 }
 
 func TestValidatorConstraintWithErrorField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	validator := NewValidator(pool)
 

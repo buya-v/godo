@@ -17,7 +17,7 @@ import (
 
 // setupProductTestRouter sets up a test router with product models
 func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
-	pool := testutil.SetupTestDB(t)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create product tables
@@ -150,8 +150,9 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 }
 
 func TestProductCreateWithEmptyNumericFields(t *testing.T) {
-	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+
+	router, _ := setupProductTestRouter(t)
 
 	// Test creating product with empty numeric fields (should not send empty strings)
 	payload := map[string]interface{}{
@@ -192,13 +193,14 @@ func TestProductCreateWithEmptyNumericFields(t *testing.T) {
 }
 
 func TestProductCreateWithNumericFields(t *testing.T) {
-	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+
+	router, _ := setupProductTestRouter(t)
 
 	// Test creating product with valid numeric fields
 	payload := map[string]interface{}{
-		"name":         "Test Product",
-		"list_price":   100.50,
+		"name":           "Test Product",
+		"list_price":     100.50,
 		"standard_price": 75.25,
 	}
 
@@ -242,8 +244,9 @@ func TestProductCreateWithNumericFields(t *testing.T) {
 }
 
 func TestProductCreateWithMany2OneFields(t *testing.T) {
+	t.Parallel()
+
 	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 
@@ -295,8 +298,9 @@ func TestProductCreateWithMany2OneFields(t *testing.T) {
 }
 
 func TestProductCreateWithEmptyMany2OneFields(t *testing.T) {
-	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+
+	router, _ := setupProductTestRouter(t)
 
 	// Test creating product with empty many2one field (should not send empty string)
 	payload := map[string]interface{}{
@@ -333,6 +337,8 @@ func TestProductCreateWithEmptyMany2OneFields(t *testing.T) {
 }
 
 func TestProductCreateWithInvalidNumericString(t *testing.T) {
+	t.Parallel()
+
 	router, _ := setupProductTestRouter(t)
 
 	// Test creating product with empty string for numeric field (should fail validation)
@@ -354,8 +360,9 @@ func TestProductCreateWithInvalidNumericString(t *testing.T) {
 }
 
 func TestProductUpdateWithEmptyNumericFields(t *testing.T) {
+	t.Parallel()
+
 	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 
@@ -402,8 +409,9 @@ func TestProductUpdateWithEmptyNumericFields(t *testing.T) {
 }
 
 func TestProductFullCRUD(t *testing.T) {
+	t.Parallel()
+
 	router, pool := setupProductTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 
@@ -420,17 +428,17 @@ func TestProductFullCRUD(t *testing.T) {
 
 	// Step 1: Create product
 	createPayload := map[string]interface{}{
-		"name":          "Test Product",
-		"description":   "Test Description",
-		"list_price":    100.50,
+		"name":           "Test Product",
+		"description":    "Test Description",
+		"list_price":     100.50,
 		"standard_price": 75.25,
-		"categ_id":      categoryID,
-		"type":          "product",
-		"sale_ok":       true,
-		"purchase_ok":   true,
-		"active":        true,
-		"barcode":       "123456789",
-		"default_code":  "PROD-001",
+		"categ_id":       categoryID,
+		"type":           "product",
+		"sale_ok":        true,
+		"purchase_ok":    true,
+		"active":         true,
+		"barcode":        "123456789",
+		"default_code":   "PROD-001",
 	}
 
 	createBody, _ := json.Marshal(createPayload)
@@ -527,4 +535,3 @@ func TestProductFullCRUD(t *testing.T) {
 		t.Error("Product should have been deleted")
 	}
 }
-

@@ -20,9 +20,9 @@ func uniqueExternalID(prefix string) string {
 }
 
 func TestEnhancedViewParser_ParseEnhancedView(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	parser := NewEnhancedViewParser(pool)
 
@@ -64,9 +64,9 @@ func TestEnhancedViewParser_ParseEnhancedView(t *testing.T) {
 }
 
 func TestEnhancedViewParser_ResolveRefs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test external ID with unique name
 	refName := uniqueExternalID("test_ref")
@@ -92,9 +92,9 @@ func TestEnhancedViewParser_ResolveRefs(t *testing.T) {
 }
 
 func TestEnhancedViewParser_EvaluateExpression(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	parser := NewEnhancedViewParser(pool)
 
@@ -145,8 +145,8 @@ func TestEnhancedViewParser_EvaluateExpression(t *testing.T) {
 }
 
 func TestEnhancedViewParser_GetDomain(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	parser := NewEnhancedViewParser(pool)
 
@@ -165,8 +165,8 @@ func TestEnhancedViewParser_GetDomain(t *testing.T) {
 }
 
 func TestEnhancedViewParser_GetContext(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	parser := NewEnhancedViewParser(pool)
 

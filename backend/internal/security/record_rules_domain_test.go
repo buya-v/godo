@@ -21,9 +21,9 @@ func uniqueRRDModelName(prefix string) string {
 
 // TestRecordRulesComplexDomain tests record rules with complex domain filtering
 func TestRecordRulesComplexDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRRDModelName("test.complex.domain")
@@ -109,9 +109,9 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 
 // TestRecordRulesDomainWithBaseDomain tests record rules with existing base domain
 func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRRDModelName("test.base.domain")
@@ -202,9 +202,9 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 
 // TestRecordRulesMultipleGroups tests record rules with users in multiple groups
 func TestRecordRulesMultipleGroups(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRRDModelName("test.multiple.groups")
@@ -306,9 +306,9 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 
 // TestRecordRulesDomainOperators tests different domain operators in record rules
 func TestRecordRulesDomainOperators(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRRDModelName("test.domain.operators")

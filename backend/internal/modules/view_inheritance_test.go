@@ -10,9 +10,9 @@ import (
 )
 
 func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -67,8 +67,8 @@ func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
 }
 
 func TestViewInheritanceManager_MergeView_Replace(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -102,8 +102,8 @@ func TestViewInheritanceManager_MergeView_Replace(t *testing.T) {
 }
 
 func TestViewInheritanceManager_MergeView_Inside(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -134,8 +134,8 @@ func TestViewInheritanceManager_MergeView_Inside(t *testing.T) {
 }
 
 func TestViewInheritanceManager_MergeView_After(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -173,8 +173,8 @@ func TestViewInheritanceManager_MergeView_After(t *testing.T) {
 }
 
 func TestViewInheritanceManager_MergeView_Before(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -209,9 +209,9 @@ func TestViewInheritanceManager_MergeView_Before(t *testing.T) {
 }
 
 func TestViewInheritanceManager_BuildInheritanceTree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -261,8 +261,8 @@ func TestViewInheritanceManager_BuildInheritanceTree(t *testing.T) {
 }
 
 func TestViewInheritanceManager_ParseInheritanceModifications(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -380,8 +380,8 @@ func findStringIndex(s, substr string) int {
 }
 
 func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -422,8 +422,8 @@ func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
 }
 
 func TestViewInheritanceManager_ExtractFieldName(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 

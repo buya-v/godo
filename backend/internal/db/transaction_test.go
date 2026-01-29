@@ -9,9 +9,9 @@ import (
 
 // TestBeginTxAndCommit tests the BeginTx wrapper and Commit
 func TestBeginTxAndCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login := uniqueLogin("begintx_commit")
 
@@ -51,9 +51,9 @@ func TestBeginTxAndCommit(t *testing.T) {
 
 // TestBeginTxAndRollback tests the BeginTx wrapper and Rollback
 func TestBeginTxAndRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login := uniqueLogin("begintx_rollback")
 
@@ -93,9 +93,9 @@ func TestBeginTxAndRollback(t *testing.T) {
 
 // TestTransactionQuery tests Transaction.Query
 func TestTransactionQuery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Start transaction
 	tx, err := pool.BeginTx(ctx)
@@ -131,9 +131,9 @@ func TestTransactionQuery(t *testing.T) {
 
 // TestTransactionQueryRow tests Transaction.QueryRow
 func TestTransactionQueryRow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Start transaction
 	tx, err := pool.BeginTx(ctx)
@@ -155,9 +155,9 @@ func TestTransactionQueryRow(t *testing.T) {
 
 // TestSavepointCommit tests savepoint creation and release
 func TestSavepointCommit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login1 := uniqueLogin("savepoint_commit1")
 	login2 := uniqueLogin("savepoint_commit2")
@@ -219,9 +219,9 @@ func TestSavepointCommit(t *testing.T) {
 
 // TestSavepointRollback tests savepoint rollback
 func TestSavepointRollback(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login1 := uniqueLogin("savepoint_rollback1")
 	login2 := uniqueLogin("savepoint_rollback2")
@@ -292,8 +292,8 @@ func TestSavepointRollback(t *testing.T) {
 
 // TestPoolStats tests pool statistics
 func TestPoolStats(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	stats := pool.Stats()
 	if stats == nil {
@@ -311,9 +311,9 @@ func TestPoolStats(t *testing.T) {
 
 // TestGetRead tests GetRead method (falls back to main pool when no replica)
 func TestGetRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// GetRead should work even without read replica configured
 	conn, err := pool.GetRead(ctx)
@@ -332,9 +332,9 @@ func TestGetRead(t *testing.T) {
 
 // TestGet tests Get method
 func TestGet(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	conn, err := pool.Get(ctx)
 	if err != nil {
@@ -352,9 +352,9 @@ func TestGet(t *testing.T) {
 
 // TestPoolExec tests Pool.Exec method directly
 func TestPoolExec(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login := uniqueLogin("pool_exec")
 
@@ -377,9 +377,9 @@ func TestPoolExec(t *testing.T) {
 
 // TestPoolQuery tests Pool.Query method directly
 func TestPoolQuery(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	rows, err := pool.Query(ctx, "SELECT id, name FROM res_users LIMIT 3")
 	if err != nil {
@@ -406,9 +406,9 @@ func TestPoolQuery(t *testing.T) {
 
 // TestNestedSavepoints tests multiple savepoints
 func TestNestedSavepoints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	login1 := uniqueLogin("nested_sp1")
 	login2 := uniqueLogin("nested_sp2")

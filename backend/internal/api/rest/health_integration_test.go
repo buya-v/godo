@@ -13,8 +13,8 @@ import (
 
 // TestHealthEndpoint tests the detailed health endpoint with real DB
 func TestHealthEndpoint(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -80,8 +80,8 @@ func TestHealthEndpoint(t *testing.T) {
 
 // TestHealthSimpleEndpoint tests the simple health endpoint
 func TestHealthSimpleEndpoint(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -112,8 +112,8 @@ func TestHealthSimpleEndpoint(t *testing.T) {
 
 // TestReadyEndpoint tests the readiness endpoint
 func TestReadyEndpoint(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
@@ -141,6 +141,7 @@ func TestReadyEndpoint(t *testing.T) {
 
 // TestRouterInfo tests the API info endpoint
 func TestRouterInfo(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Need to register the Info endpoint manually since setupTestRouter doesn't do it
@@ -181,8 +182,8 @@ func TestRouterInfo(t *testing.T) {
 
 // TestListWithIncludeTotal tests the include_total query parameter
 func TestListWithIncludeTotal(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/res.users?include_total=true", nil)
 	w := httptest.NewRecorder()
@@ -210,8 +211,8 @@ func TestListWithIncludeTotal(t *testing.T) {
 
 // TestListWithDomainFilter tests list with simple domain filter
 func TestListWithDomainFilter(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Use field=value query param format (not domain JSON)
 	req := httptest.NewRequest("GET", "/api/v1/res.users?active=true&limit=5", nil)
@@ -232,8 +233,8 @@ func TestListWithDomainFilter(t *testing.T) {
 
 // TestCallMethodReturnsNotImplemented tests that CallMethod endpoint returns 501 Not Implemented
 func TestCallMethodReturnsNotImplemented(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("POST", "/api/v1/res.users/call_kw/any_method", nil)
 	req.Header.Set("Content-Type", "application/json")

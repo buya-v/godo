@@ -24,9 +24,9 @@ func hasCompanyIDColumn(ctx context.Context, pool *db.Pool) bool {
 
 // TestGetUserCompany_UserWithCompany tests getting company for user with company set
 func TestGetUserCompany_UserWithCompany(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check if company_id column exists
 	if !hasCompanyIDColumn(ctx, pool) {
@@ -76,9 +76,9 @@ func TestGetUserCompany_UserWithCompany(t *testing.T) {
 
 // TestGetUserCompany_UserWithoutCompany tests getting company for user without company
 func TestGetUserCompany_UserWithoutCompany(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check if company_id column exists
 	if !hasCompanyIDColumn(ctx, pool) {
@@ -112,9 +112,9 @@ func TestGetUserCompany_UserWithoutCompany(t *testing.T) {
 
 // TestGetUserCompany_NonExistentUser tests getting company for non-existent user
 func TestGetUserCompany_NonExistentUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check if company_id column exists - if not, the function will fail differently
 	if !hasCompanyIDColumn(ctx, pool) {
@@ -130,9 +130,9 @@ func TestGetUserCompany_NonExistentUser(t *testing.T) {
 
 // TestGetUserCompany_AdminUser tests getting company for admin user
 func TestGetUserCompany_AdminUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check if company_id column exists
 	if !hasCompanyIDColumn(ctx, pool) {

@@ -36,7 +36,7 @@ func SetupFunctionalTest(t *testing.T) *FunctionalTestContext {
 	ctx := context.Background()
 
 	// Setup database
-	dbPool := SetupTestDB(t)
+	dbPool := SharedTestDB(t)
 
 	// Setup registry
 	reg := SetupTestRegistry(t)
@@ -96,9 +96,7 @@ func (ftc *FunctionalTestContext) Cleanup(t *testing.T) {
 		ftc.LogCapture.Stop()
 	}
 
-	if ftc.DBPool != nil {
-		CleanupTestDB(t, ftc.DBPool)
-	}
+	// SharedTestDB pool is not closed here; it is reused across tests
 }
 
 // createTestUser creates a test user and returns ID and auth token

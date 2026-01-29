@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"godo/internal/testutil"
 )
 
 // edgeCaseCounter provides unique identifiers for test isolation
@@ -24,8 +22,8 @@ func uniqueEdgeLogin(prefix string) string {
 
 // TestListWithOffset tests list endpoint with offset parameter
 func TestListWithOffset(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	// Create multiple test records
@@ -63,8 +61,8 @@ func TestListWithOffset(t *testing.T) {
 
 // TestListWithOrderBy tests list endpoint with order parameter
 func TestListWithOrderBy(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	// Create test records with specific names for ordering
@@ -92,6 +90,7 @@ func TestListWithOrderBy(t *testing.T) {
 
 // TestUpdateNonExistentRecord tests update on non-existent record
 func TestUpdateNonExistentRecord(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	updatePayload := map[string]interface{}{
@@ -111,6 +110,7 @@ func TestUpdateNonExistentRecord(t *testing.T) {
 
 // TestDeleteNonExistentRecord tests delete on non-existent record
 func TestDeleteNonExistentRecord(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("DELETE", "/api/v1/res.users/999999", nil)
@@ -127,8 +127,8 @@ func TestDeleteNonExistentRecord(t *testing.T) {
 
 // TestCreateWithMissingRequiredField tests create with missing required fields
 func TestCreateWithMissingRequiredField(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Missing 'login' which is required
 	createPayload := map[string]interface{}{
@@ -150,6 +150,7 @@ func TestCreateWithMissingRequiredField(t *testing.T) {
 
 // TestCreateWithInvalidJSON tests create with malformed JSON
 func TestCreateWithInvalidJSON(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("POST", "/api/v1/res.users", bytes.NewBufferString("{invalid json"))
@@ -164,8 +165,8 @@ func TestCreateWithInvalidJSON(t *testing.T) {
 
 // TestSearchReadWithEmptyDomain tests search_read with empty domain
 func TestSearchReadWithEmptyDomain(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueEdgeLogin("searchread")
@@ -190,8 +191,8 @@ func TestSearchReadWithEmptyDomain(t *testing.T) {
 
 // TestSearchReadWithDomain tests search_read with domain filter
 func TestSearchReadWithDomain(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueEdgeLogin("searchdomain")
@@ -221,8 +222,8 @@ func TestSearchReadWithDomain(t *testing.T) {
 
 // TestSearchReadWithFields tests search_read with specific fields
 func TestSearchReadWithFields(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueEdgeLogin("searchfields")
@@ -270,6 +271,7 @@ func TestSearchReadWithFields(t *testing.T) {
 
 // TestReadWithInvalidID tests read with invalid ID format
 func TestReadWithInvalidID(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/res.users/not-a-number", nil)
@@ -283,6 +285,7 @@ func TestReadWithInvalidID(t *testing.T) {
 
 // TestUpdateWithInvalidJSON tests update with malformed JSON
 func TestUpdateWithInvalidJSON(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("PUT", "/api/v1/res.users/1", bytes.NewBufferString("{not valid json"))
@@ -297,6 +300,7 @@ func TestUpdateWithInvalidJSON(t *testing.T) {
 
 // TestListModelNotFound tests list on non-existent model
 func TestListModelNotFound(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/nonexistent.model", nil)
@@ -310,6 +314,7 @@ func TestListModelNotFound(t *testing.T) {
 
 // TestCreateModelNotFound tests create on non-existent model
 func TestCreateModelNotFound(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("POST", "/api/v1/nonexistent.model", bytes.NewBufferString("{}"))
@@ -324,6 +329,7 @@ func TestCreateModelNotFound(t *testing.T) {
 
 // TestSearchReadModelNotFound tests search_read on non-existent model
 func TestSearchReadModelNotFound(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("POST", "/api/v1/nonexistent.model/search_read", bytes.NewBufferString("{}"))
@@ -338,8 +344,8 @@ func TestSearchReadModelNotFound(t *testing.T) {
 
 // TestUpdateWithEmptyBody tests update with empty body
 func TestUpdateWithEmptyBody(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueEdgeLogin("emptyupdate")
@@ -367,6 +373,7 @@ func TestUpdateWithEmptyBody(t *testing.T) {
 
 // TestListWithInvalidLimit tests list with invalid limit parameter
 func TestListWithInvalidLimit(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/res.users?limit=abc", nil)
@@ -382,6 +389,7 @@ func TestListWithInvalidLimit(t *testing.T) {
 
 // TestListWithNegativeLimit tests list with negative limit
 func TestListWithNegativeLimit(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/res.users?limit=-1", nil)

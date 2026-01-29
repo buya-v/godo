@@ -20,9 +20,9 @@ func uniqueRecordRulesModelName(prefix string) string {
 }
 
 func TestApplyRecordRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model")
@@ -106,9 +106,9 @@ func TestApplyRecordRules(t *testing.T) {
 }
 
 func TestApplyRecordRulesGlobal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model2")
@@ -156,9 +156,9 @@ func TestApplyRecordRulesGlobal(t *testing.T) {
 }
 
 func TestApplyRecordRulesMultipleRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model3")
@@ -251,9 +251,9 @@ func TestApplyRecordRulesMultipleRules(t *testing.T) {
 }
 
 func TestApplyRecordRulesInactive(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model4")
@@ -337,9 +337,9 @@ func TestApplyRecordRulesInactive(t *testing.T) {
 }
 
 func TestApplyRecordRulesSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model5")
@@ -387,9 +387,9 @@ func TestApplyRecordRulesSuperuser(t *testing.T) {
 }
 
 func TestApplyRecordRulesNoRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model6")
@@ -428,9 +428,9 @@ func TestApplyRecordRulesNoRules(t *testing.T) {
 }
 
 func TestApplyRecordRulesWithBaseDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model7")
@@ -514,9 +514,9 @@ func TestApplyRecordRulesWithBaseDomain(t *testing.T) {
 }
 
 func TestLoadRecordRules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	service := NewService(pool)
 	modelName := uniqueRecordRulesModelName("test.model8")

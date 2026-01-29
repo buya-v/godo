@@ -21,8 +21,7 @@ func uniqueModelName(prefix string) string {
 
 func TestBootstrapDefaultAccessRights(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Create registry and register test models
 	reg := registry.GetRegistry()
@@ -117,8 +116,7 @@ func TestBootstrapDefaultAccessRights(t *testing.T) {
 
 func TestBootstrapDefaultAccessRightsWithExistingGroup(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Create or get admin group
 	var adminGroupID int64
@@ -180,8 +178,7 @@ func TestBootstrapDefaultAccessRightsWithExistingGroup(t *testing.T) {
 
 func TestBootstrapDefaultAccessRightsSkipsMissingModels(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	// Use unique model name
 	modelName := uniqueModelName("test.notbootstrapped")
@@ -227,8 +224,7 @@ func TestBootstrapDefaultAccessRightsSkipsMissingModels(t *testing.T) {
 
 func TestBootstrapDefaultAccessRightsWithEmptyRegistry(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 
@@ -250,8 +246,7 @@ func TestBootstrapDefaultAccessRightsWithEmptyRegistry(t *testing.T) {
 
 func TestBootstrapDefaultAccessRightsFullPermissions(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 	testModel := registry.NewModel(
@@ -307,8 +302,7 @@ func TestBootstrapDefaultAccessRightsFullPermissions(t *testing.T) {
 // but there's no bootstrap function for them - they must be created manually
 func TestModelsReadyForFieldAccessRights(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 	testModel := registry.NewModel(
@@ -380,8 +374,7 @@ func TestModelsReadyForFieldAccessRights(t *testing.T) {
 // Test that models are properly set up for record rules
 func TestModelsReadyForRecordRules(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 	testModel := registry.NewModel(
@@ -430,8 +423,7 @@ func TestModelsReadyForRecordRules(t *testing.T) {
 // Integration test: Test complete bootstrap flow
 func TestCompleteBootstrapFlow(t *testing.T) {
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 	

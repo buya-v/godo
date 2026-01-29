@@ -10,9 +10,9 @@ import (
 
 // TestMany2manyIntegration tests many2many operations with real database
 func TestMany2manyIntegration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table for testing
 	_, err := pool.Exec(ctx, `
@@ -139,9 +139,9 @@ func TestMany2manyIntegration(t *testing.T) {
 
 // TestMany2manyWithAlternateColumns tests junction tables with id1/id2 columns
 func TestMany2manyWithAlternateColumns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create junction table with alternate column names
 	_, err := pool.Exec(ctx, `
@@ -185,8 +185,7 @@ func TestMany2manyWithAlternateColumns(t *testing.T) {
 // TestLoadMany2manyField tests loading many2many relations
 func TestLoadMany2manyField(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create junction table (drop first to ensure clean state)
@@ -247,8 +246,7 @@ func TestLoadMany2manyField(t *testing.T) {
 // TestHandleMany2manyFieldsIntegration tests the full HandleMany2manyFields workflow
 func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create junction table
@@ -362,8 +360,7 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 // TestProcessMany2manyFieldErrors tests error handling in processMany2manyField
 func TestProcessMany2manyFieldErrors(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Register models
@@ -440,8 +437,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 // TestOne2manyIntegration tests one2many operations with real database
 func TestOne2manyIntegration(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create test tables
@@ -560,8 +556,7 @@ func TestOne2manyIntegration(t *testing.T) {
 // TestLoadOne2manyFieldErrors tests error handling
 func TestLoadOne2manyFieldErrors(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Register partial models to test error cases
@@ -594,8 +589,7 @@ func TestLoadOne2manyFieldErrors(t *testing.T) {
 // TestProcessMany2manyFieldIDTypes tests handling of different ID types
 func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create junction table

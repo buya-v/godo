@@ -10,9 +10,9 @@ import (
 )
 
 func TestRead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -47,9 +47,9 @@ func TestRead(t *testing.T) {
 }
 
 func TestReadOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -99,9 +99,9 @@ func TestReadOne(t *testing.T) {
 }
 
 func TestReadWithFieldFiltering(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -131,9 +131,9 @@ func TestReadWithFieldFiltering(t *testing.T) {
 }
 
 func TestReadEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -149,9 +149,9 @@ func TestReadEmptyIDs(t *testing.T) {
 }
 
 func TestReadNonExistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -167,9 +167,9 @@ func TestReadNonExistent(t *testing.T) {
 }
 
 func TestReadWithComputedFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -200,9 +200,9 @@ func TestReadWithComputedFields(t *testing.T) {
 }
 
 func TestReadWithSelectedFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -229,9 +229,9 @@ func TestReadWithSelectedFields(t *testing.T) {
 }
 
 func TestReadWithAllFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -257,9 +257,9 @@ func TestReadWithAllFields(t *testing.T) {
 }
 
 func TestReadOneNotFound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -271,9 +271,9 @@ func TestReadOneNotFound(t *testing.T) {
 }
 
 func TestReadGroup(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users with different active states
 	for i := 0; i < 5; i++ {
@@ -292,9 +292,9 @@ func TestReadGroup(t *testing.T) {
 }
 
 func TestReadGroupWithDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -315,9 +315,9 @@ func TestReadGroupWithDomain(t *testing.T) {
 }
 
 func TestReadGroupWithOrderBy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -334,9 +334,9 @@ func TestReadGroupWithOrderBy(t *testing.T) {
 }
 
 func TestReadGroupNoAggregates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -353,9 +353,9 @@ func TestReadGroupNoAggregates(t *testing.T) {
 }
 
 func TestReadGroupNoGroupBy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -372,9 +372,9 @@ func TestReadGroupNoGroupBy(t *testing.T) {
 }
 
 func TestReadGroupPagination(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	for i := 0; i < 5; i++ {
@@ -423,6 +423,7 @@ func TestReadGroupPagination(t *testing.T) {
 // Unit tests for helper functions
 
 func TestInferInverseFieldNameForRead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input    string
 		expected string
@@ -449,6 +450,7 @@ func TestInferInverseFieldNameForRead(t *testing.T) {
 }
 
 func TestGetJunctionTableNameForRead(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		model1    string
@@ -484,9 +486,9 @@ func TestGetJunctionTableNameForRead(t *testing.T) {
 }
 
 func TestReadNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -503,9 +505,9 @@ func TestReadNilRegistry(t *testing.T) {
 }
 
 func TestReadGroupEmptyAggregates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -522,9 +524,9 @@ func TestReadGroupEmptyAggregates(t *testing.T) {
 }
 
 func TestReadGroupWithDomainDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -544,9 +546,9 @@ func TestReadGroupWithDomainDomain(t *testing.T) {
 }
 
 func TestReadMultipleRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -568,9 +570,9 @@ func TestReadMultipleRecords(t *testing.T) {
 }
 
 func TestReadWithEmptyFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -594,9 +596,9 @@ func TestReadWithEmptyFields(t *testing.T) {
 }
 
 func TestReadGroupMultipleAggregates(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	for i := 0; i < 3; i++ {
@@ -618,9 +620,9 @@ func TestReadGroupMultipleAggregates(t *testing.T) {
 }
 
 func TestReadGroupWithSliceInterface(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	testutil.GetTestUserID(ctx, pool, t)
@@ -640,9 +642,9 @@ func TestReadGroupWithSliceInterface(t *testing.T) {
 }
 
 func TestReadSpecificFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -666,9 +668,9 @@ func TestReadSpecificFields(t *testing.T) {
 }
 
 func TestReadOneWithNilFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -691,6 +693,7 @@ func TestReadOneWithNilFields(t *testing.T) {
 }
 
 func TestInferInverseFieldNameForReadEdgeCases(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input    string
 		expected string

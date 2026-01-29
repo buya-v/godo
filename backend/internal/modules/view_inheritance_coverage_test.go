@@ -7,8 +7,8 @@ import (
 )
 
 func TestParseXPathElementsManually(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -83,8 +83,8 @@ func TestParseXPathElementsManually(t *testing.T) {
 }
 
 func TestApplyFieldModification(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -162,8 +162,8 @@ func TestApplyFieldModification(t *testing.T) {
 }
 
 func TestApplyModification(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
 
@@ -207,6 +207,7 @@ func TestApplyModification(t *testing.T) {
 }
 
 func TestInheritanceModificationStruct(t *testing.T) {
+	t.Parallel()
 	mod := InheritanceModification{
 		XPath:    "//field",
 		Position: "after",

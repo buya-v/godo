@@ -12,8 +12,7 @@ import (
 
 func TestDataLoader_LoadData_CSV(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Ensure ir_model_access table exists (from initial schema)
 	// This test assumes the table structure from migrations
@@ -65,8 +64,7 @@ access_test,Test Access,ir.model,1,True,False,False,False`
 
 func TestDataLoader_LoadData_XML(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_data_test")
 	if err != nil {
@@ -114,6 +112,7 @@ func TestDataLoader_LoadData_XML(t *testing.T) {
 }
 
 func TestDataLoader_ParseFieldValue(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	loader := NewDataLoader(nil, reg)
 
@@ -144,6 +143,7 @@ func TestDataLoader_ParseFieldValue(t *testing.T) {
 }
 
 func TestDataLoader_GetModelFromFilename(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	loader := NewDataLoader(nil, reg)
 
@@ -169,8 +169,7 @@ func TestDataLoader_GetModelFromFilename(t *testing.T) {
 
 func TestDataLoader_LoadData_XMLWithTypeXML(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_data_test")
 	if err != nil {
@@ -247,8 +246,7 @@ func TestDataLoader_LoadData_XMLWithTypeXML(t *testing.T) {
 
 func TestDataLoader_LoadData_XMLWithNestedData(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Clean up any existing test data from previous runs
 	_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
@@ -340,8 +338,7 @@ func TestDataLoader_LoadData_XMLWithNestedData(t *testing.T) {
 
 func TestDataLoader_LoadData_XMLWithEval(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Clean up any existing test data from previous runs
 	_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
@@ -411,6 +408,7 @@ func TestDataLoader_LoadData_XMLWithEval(t *testing.T) {
 }
 
 func TestDataLoader_EvaluateExpr(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	loader := NewDataLoader(nil, reg)
 

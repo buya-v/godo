@@ -15,6 +15,7 @@ import (
 )
 
 func TestModuleDiscovery(t *testing.T) {
+	t.Parallel()
 	// Create a temporary directory for modules
 	tempDir, err := os.MkdirTemp("", "godo_modules_test")
 	if err != nil {
@@ -66,6 +67,7 @@ func TestModuleDiscovery(t *testing.T) {
 }
 
 func TestModelRegistrationViaInit(t *testing.T) {
+	t.Parallel()
 	// The blank import above `_ "godo/modules/base"`
 	// should have triggered the init() functions in the base module's models package,
 	// registering the models with the global registry.
@@ -124,8 +126,7 @@ func TestModuleInstallerBasic(t *testing.T) {
 
 	reg := registry.GetRegistry()
 	// Get a real database pool for the installer since it uses StateManager
-	dbPool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, dbPool)
+	dbPool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 

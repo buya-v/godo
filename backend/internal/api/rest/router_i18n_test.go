@@ -6,14 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-
-	"godo/internal/testutil"
 )
 
 // TestGetTranslationsDefault tests getting translations with default language
 func TestGetTranslationsDefault(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// SetupI18nRoutes is called in setupTestRouter via SetupRoutes
 	req := httptest.NewRequest("GET", "/api/v1/i18n/en_US", nil)
@@ -42,8 +40,8 @@ func TestGetTranslationsDefault(t *testing.T) {
 
 // TestGetTranslationsFrench tests getting French translations
 func TestGetTranslationsFrench(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/fr_FR", nil)
 	w := httptest.NewRecorder()
@@ -72,8 +70,8 @@ func TestGetTranslationsFrench(t *testing.T) {
 
 // TestGetAvailableLanguages tests listing available languages
 func TestGetAvailableLanguages(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/languages", nil)
 	w := httptest.NewRecorder()
@@ -93,8 +91,8 @@ func TestGetAvailableLanguages(t *testing.T) {
 
 // TestSetTranslationInvalidJSON tests setting translation with invalid JSON
 func TestSetTranslationInvalidJSON(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("POST", "/api/v1/i18n/translation", bytes.NewBufferString("{invalid}"))
 	req.Header.Set("Content-Type", "application/json")
@@ -108,8 +106,8 @@ func TestSetTranslationInvalidJSON(t *testing.T) {
 
 // TestSetTranslationMissingFields tests setting translation with missing required fields
 func TestSetTranslationMissingFields(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Missing required fields
 	payload := map[string]interface{}{
@@ -130,8 +128,8 @@ func TestSetTranslationMissingFields(t *testing.T) {
 
 // TestSetTranslationValid tests setting a valid translation
 func TestSetTranslationValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	payload := map[string]interface{}{
 		"name":  "test.field",
@@ -159,8 +157,8 @@ func TestSetTranslationValid(t *testing.T) {
 
 // TestFormatDateValid tests formatting a date
 func TestFormatDateValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/date?date=2024-01-15&lang=en_US", nil)
 	w := httptest.NewRecorder()
@@ -180,8 +178,8 @@ func TestFormatDateValid(t *testing.T) {
 
 // TestFormatDateTimestamp tests formatting a date from timestamp
 func TestFormatDateTimestamp(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/date?date=1705276800&lang=en_US", nil)
 	w := httptest.NewRecorder()
@@ -194,8 +192,8 @@ func TestFormatDateTimestamp(t *testing.T) {
 
 // TestFormatDateInvalid tests formatting with invalid date format
 func TestFormatDateInvalid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/date?date=not-a-date", nil)
 	w := httptest.NewRecorder()
@@ -208,8 +206,8 @@ func TestFormatDateInvalid(t *testing.T) {
 
 // TestFormatTimeValid tests formatting a time
 func TestFormatTimeValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/time?time=1705276800&lang=en_US", nil)
 	w := httptest.NewRecorder()
@@ -222,8 +220,8 @@ func TestFormatTimeValid(t *testing.T) {
 
 // TestFormatTimeInvalid tests formatting with invalid time format
 func TestFormatTimeInvalid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/time?time=invalid", nil)
 	w := httptest.NewRecorder()
@@ -236,8 +234,8 @@ func TestFormatTimeInvalid(t *testing.T) {
 
 // TestFormatDateTimeValid tests formatting a datetime
 func TestFormatDateTimeValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/datetime?datetime=1705276800", nil)
 	w := httptest.NewRecorder()
@@ -250,8 +248,8 @@ func TestFormatDateTimeValid(t *testing.T) {
 
 // TestFormatDateTimeInvalid tests formatting with invalid datetime format
 func TestFormatDateTimeInvalid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/datetime?datetime=invalid", nil)
 	w := httptest.NewRecorder()
@@ -264,8 +262,8 @@ func TestFormatDateTimeInvalid(t *testing.T) {
 
 // TestFormatNumberValid tests formatting a number
 func TestFormatNumberValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/number?number=1234.56&lang=en_US", nil)
 	w := httptest.NewRecorder()
@@ -285,8 +283,8 @@ func TestFormatNumberValid(t *testing.T) {
 
 // TestFormatNumberWithDecimals tests formatting with custom decimals
 func TestFormatNumberWithDecimals(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/number?number=1234.5678&decimals=3", nil)
 	w := httptest.NewRecorder()
@@ -299,8 +297,8 @@ func TestFormatNumberWithDecimals(t *testing.T) {
 
 // TestFormatNumberInvalid tests formatting with invalid number
 func TestFormatNumberInvalid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/number?number=abc", nil)
 	w := httptest.NewRecorder()
@@ -313,8 +311,8 @@ func TestFormatNumberInvalid(t *testing.T) {
 
 // TestFormatCurrencyValid tests formatting currency
 func TestFormatCurrencyValid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/currency?amount=1234.56&lang=en_US", nil)
 	w := httptest.NewRecorder()
@@ -337,8 +335,8 @@ func TestFormatCurrencyValid(t *testing.T) {
 
 // TestFormatCurrencyInvalid tests formatting with invalid amount
 func TestFormatCurrencyInvalid(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/format/currency?amount=xyz", nil)
 	w := httptest.NewRecorder()
@@ -351,8 +349,8 @@ func TestFormatCurrencyInvalid(t *testing.T) {
 
 // TestGetLocale tests getting locale info
 func TestGetLocale(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	req := httptest.NewRequest("GET", "/api/v1/i18n/locale/en_US", nil)
 	w := httptest.NewRecorder()

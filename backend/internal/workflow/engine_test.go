@@ -19,53 +19,76 @@ func TestNewEngine(t *testing.T) {
 
 func TestState(t *testing.T) {
 	state := State{
+		ID:          1,
 		Name:        "draft",
+		Label:       "Draft",
+		Sequence:    10,
 		Description: "Draft state",
+		Fold:        false,
+		IsStart:     true,
+		IsTerminal:  false,
 	}
 
 	if state.Name != "draft" {
 		t.Errorf("Expected name 'draft', got '%s'", state.Name)
 	}
-	if state.Description != "Draft state" {
-		t.Errorf("Expected description 'Draft state', got '%s'", state.Description)
+	if state.Label != "Draft" {
+		t.Errorf("Expected label 'Draft', got '%s'", state.Label)
+	}
+	if !state.IsStart {
+		t.Error("Expected IsStart to be true")
 	}
 }
 
 func TestTransition(t *testing.T) {
 	transition := Transition{
-		From:      "draft",
-		To:        "confirmed",
-		Condition: dom.Domain{},
-		Action:    "send_notification",
+		ID:          1,
+		Name:        "Confirm Order",
+		FromStateID: 1,
+		FromState:   "draft",
+		ToStateID:   2,
+		ToState:     "confirmed",
+		Condition:   dom.Domain{},
+		ActionType:  "update_fields",
+		ActionData:  `{"date_confirmed": "now"}`,
+		Sequence:    10,
+		Active:      true,
 	}
 
-	if transition.From != "draft" {
-		t.Errorf("Expected From 'draft', got '%s'", transition.From)
+	if transition.FromState != "draft" {
+		t.Errorf("Expected FromState 'draft', got '%s'", transition.FromState)
 	}
-	if transition.To != "confirmed" {
-		t.Errorf("Expected To 'confirmed', got '%s'", transition.To)
+	if transition.ToState != "confirmed" {
+		t.Errorf("Expected ToState 'confirmed', got '%s'", transition.ToState)
 	}
-	if transition.Action != "send_notification" {
-		t.Errorf("Expected Action 'send_notification', got '%s'", transition.Action)
+	if transition.ActionType != "update_fields" {
+		t.Errorf("Expected ActionType 'update_fields', got '%s'", transition.ActionType)
 	}
 }
 
 func TestWorkflow(t *testing.T) {
 	workflow := Workflow{
-		Model: "sale.order",
+		ID:         1,
+		Name:       "Sale Order Workflow",
+		Model:      "sale.order",
+		StateField: "state",
+		Active:     true,
 		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
-			{Name: "done", Description: "Done"},
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+			{ID: 3, Name: "done", Label: "Done"},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm_order"},
-			{From: "confirmed", To: "done", Action: "complete_order"},
+			{ID: 1, FromState: "draft", ToState: "confirmed"},
+			{ID: 2, FromState: "confirmed", ToState: "done"},
 		},
 	}
 
 	if workflow.Model != "sale.order" {
 		t.Errorf("Expected model 'sale.order', got '%s'", workflow.Model)
+	}
+	if workflow.StateField != "state" {
+		t.Errorf("Expected state_field 'state', got '%s'", workflow.StateField)
 	}
 	if len(workflow.States) != 3 {
 		t.Errorf("Expected 3 states, got %d", len(workflow.States))
@@ -75,22 +98,54 @@ func TestWorkflow(t *testing.T) {
 	}
 }
 
+func TestHistoryEntry(t *testing.T) {
+	entry := HistoryEntry{
+		ID:           1,
+		WorkflowID:   1,
+		Model:        "sale.order",
+		RecordID:     42,
+		FromState:    "draft",
+		ToState:      "confirmed",
+		TransitionID: 1,
+		UserID:       2,
+		Reason:       "Customer approved",
+		CreatedAt:    "2026-01-27 10:00:00",
+	}
+
+	if entry.Model != "sale.order" {
+		t.Errorf("Expected model 'sale.order', got '%s'", entry.Model)
+	}
+	if entry.RecordID != 42 {
+		t.Errorf("Expected RecordID 42, got %d", entry.RecordID)
+	}
+	if entry.FromState != "draft" {
+		t.Errorf("Expected FromState 'draft', got '%s'", entry.FromState)
+	}
+	if entry.ToState != "confirmed" {
+		t.Errorf("Expected ToState 'confirmed', got '%s'", entry.ToState)
+	}
+}
+
 func TestExecuteTransition_ValidTransition(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	workflow := &Workflow{
-		Model: "sale.order",
+		ID:         1,
+		Model:      "sale.order",
+		StateField: "state",
 		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm_order"},
+			{ID: 1, FromState: "draft", ToState: "confirmed", Name: "Confirm"},
 		},
 	}
 
-	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed")
+	// Note: This will fail on history recording since dbPool is nil,
+	// but the transition logic itself should work
+	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed", "Test transition")
 	if err != nil {
 		t.Errorf("Expected no error for valid transition, got: %v", err)
 	}
@@ -101,18 +156,19 @@ func TestExecuteTransition_InvalidTransition(t *testing.T) {
 	ctx := context.Background()
 
 	workflow := &Workflow{
+		ID:    1,
 		Model: "sale.order",
 		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm_order"},
+			{ID: 1, FromState: "draft", ToState: "confirmed", Name: "Confirm"},
 		},
 	}
 
 	// Try invalid transition (confirmed -> draft doesn't exist)
-	err := engine.ExecuteTransition(ctx, workflow, 1, "confirmed", "draft")
+	err := engine.ExecuteTransition(ctx, workflow, 1, "confirmed", "draft", "")
 	if err == nil {
 		t.Error("Expected error for invalid transition, got nil")
 	}
@@ -122,49 +178,62 @@ func TestExecuteTransition_InvalidTransition(t *testing.T) {
 	}
 }
 
-func TestExecuteTransition_NonExistentFromState(t *testing.T) {
+func TestExecuteTransition_TerminalState(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	workflow := &Workflow{
+		ID:    1,
 		Model: "sale.order",
 		States: []State{
-			{Name: "draft", Description: "Draft"},
+			{ID: 1, Name: "draft", Label: "Draft", IsTerminal: false},
+			{ID: 2, Name: "done", Label: "Done", IsTerminal: true},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm_order"},
+			{ID: 1, FromState: "draft", ToState: "done", Name: "Complete"},
+			{ID: 2, FromState: "done", ToState: "draft", Name: "Reopen"}, // Shouldn't be allowed
 		},
 	}
 
-	// Try transition from non-existent state
-	err := engine.ExecuteTransition(ctx, workflow, 1, "unknown", "confirmed")
+	// Try transition from terminal state
+	err := engine.ExecuteTransition(ctx, workflow, 1, "done", "draft", "")
 	if err == nil {
-		t.Error("Expected error for non-existent from state")
+		t.Error("Expected error when transitioning from terminal state")
 	}
 }
 
-func TestGetAvailableTransitions_WithTransitions(t *testing.T) {
+func TestGetAvailableTransitions_Basic(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	workflow := &Workflow{
+		ID:    1,
 		Model: "sale.order",
 		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
-			{Name: "cancelled", Description: "Cancelled"},
-			{Name: "done", Description: "Done"},
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+			{ID: 3, Name: "cancelled", Label: "Cancelled"},
+			{ID: 4, Name: "done", Label: "Done"},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm_order"},
-			{From: "draft", To: "cancelled", Action: "cancel_order"},
-			{From: "confirmed", To: "done", Action: "complete_order"},
-			{From: "confirmed", To: "cancelled", Action: "cancel_order"},
+			{ID: 1, FromState: "draft", ToState: "confirmed", Name: "Confirm", Active: true},
+			{ID: 2, FromState: "draft", ToState: "cancelled", Name: "Cancel", Active: true},
+			{ID: 3, FromState: "confirmed", ToState: "done", Name: "Complete", Active: true},
+			{ID: 4, FromState: "confirmed", ToState: "cancelled", Name: "Cancel", Active: true},
 		},
 	}
 
+	record := map[string]interface{}{
+		"id":           1,
+		"state":        "draft",
+		"amount_total": 100.0,
+	}
+
 	// From draft, should have 2 available transitions
-	available := engine.GetAvailableTransitions(ctx, workflow, "draft")
+	available, err := engine.GetAvailableTransitions(ctx, workflow, "draft", record)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
 	if len(available) != 2 {
 		t.Errorf("Expected 2 available transitions from draft, got %d", len(available))
 	}
@@ -173,10 +242,10 @@ func TestGetAvailableTransitions_WithTransitions(t *testing.T) {
 	foundConfirmed := false
 	foundCancelled := false
 	for _, tr := range available {
-		if tr.To == "confirmed" {
+		if tr.ToState == "confirmed" {
 			foundConfirmed = true
 		}
-		if tr.To == "cancelled" {
+		if tr.ToState == "cancelled" {
 			foundCancelled = true
 		}
 	}
@@ -188,112 +257,262 @@ func TestGetAvailableTransitions_WithTransitions(t *testing.T) {
 	}
 }
 
+func TestGetAvailableTransitions_WithCondition(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	workflow := &Workflow{
+		ID:    1,
+		Model: "sale.order",
+		States: []State{
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+		},
+		Transitions: []Transition{
+			{
+				ID:        1,
+				FromState: "draft",
+				ToState:   "confirmed",
+				Name:      "Confirm",
+				Condition: dom.Domain{[]interface{}{"amount_total", ">", 0}},
+				Active:    true,
+			},
+		},
+	}
+
+	// Record with positive amount - should allow transition
+	recordWithAmount := map[string]interface{}{
+		"id":           1,
+		"state":        "draft",
+		"amount_total": 100.0,
+	}
+	available, err := engine.GetAvailableTransitions(ctx, workflow, "draft", recordWithAmount)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if len(available) != 1 {
+		t.Errorf("Expected 1 available transition for record with positive amount, got %d", len(available))
+	}
+
+	// Record with zero amount - should not allow transition
+	recordWithZero := map[string]interface{}{
+		"id":           2,
+		"state":        "draft",
+		"amount_total": 0.0,
+	}
+	available, err = engine.GetAvailableTransitions(ctx, workflow, "draft", recordWithZero)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if len(available) != 0 {
+		t.Errorf("Expected 0 available transitions for record with zero amount, got %d", len(available))
+	}
+}
+
 func TestGetAvailableTransitions_NoTransitions(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	workflow := &Workflow{
+		ID:    1,
 		Model: "sale.order",
 		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "done", Description: "Done"},
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "done", Label: "Done"},
 		},
 		Transitions: []Transition{
-			{From: "draft", To: "done", Action: "complete"},
+			{ID: 1, FromState: "draft", ToState: "done", Name: "Complete", Active: true},
 		},
 	}
 
-	// From done, should have 0 available transitions (terminal state)
-	available := engine.GetAvailableTransitions(ctx, workflow, "done")
-	if len(available) != 0 {
-		t.Errorf("Expected 0 available transitions from done (terminal state), got %d", len(available))
-	}
-}
+	record := map[string]interface{}{"id": 1, "state": "done"}
 
-func TestGetAvailableTransitions_UnknownState(t *testing.T) {
-	engine := NewEngine(nil)
-	ctx := context.Background()
-
-	workflow := &Workflow{
-		Model: "sale.order",
-		States: []State{
-			{Name: "draft", Description: "Draft"},
-		},
-		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "confirm"},
-		},
-	}
-
-	// From unknown state, should have 0 available transitions
-	available := engine.GetAvailableTransitions(ctx, workflow, "unknown")
-	if len(available) != 0 {
-		t.Errorf("Expected 0 available transitions from unknown state, got %d", len(available))
-	}
-}
-
-func TestExecuteTransition_WithAction(t *testing.T) {
-	engine := NewEngine(nil)
-	ctx := context.Background()
-
-	workflow := &Workflow{
-		Model: "sale.order",
-		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
-		},
-		Transitions: []Transition{
-			{From: "draft", To: "confirmed", Action: "send_confirmation_email"},
-		},
-	}
-
-	// Execute transition with action - should not error even though action execution is stub
-	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed")
+	// From done, should have 0 available transitions
+	available, err := engine.GetAvailableTransitions(ctx, workflow, "done", record)
 	if err != nil {
-		t.Errorf("Expected no error when executing transition with action, got: %v", err)
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if len(available) != 0 {
+		t.Errorf("Expected 0 available transitions from done state, got %d", len(available))
 	}
 }
 
-func TestExecuteTransition_WithCondition(t *testing.T) {
+func TestCompareValues(t *testing.T) {
+	tests := []struct {
+		name           string
+		recordValue    interface{}
+		operator       string
+		conditionValue interface{}
+		expected       bool
+	}{
+		// Equality
+		{"string equals", "draft", "=", "draft", true},
+		{"string not equals", "draft", "=", "confirmed", false},
+		{"int equals", 10, "=", 10, true},
+		{"float equals", 10.5, "=", 10.5, true},
+
+		// Not equals
+		{"string !=", "draft", "!=", "confirmed", true},
+		{"string != same", "draft", "!=", "draft", false},
+
+		// Greater than
+		{"int >", 10, ">", 5, true},
+		{"int > false", 5, ">", 10, false},
+		{"float >", 10.5, ">", 10.0, true},
+
+		// Greater than or equal
+		{"int >=", 10, ">=", 10, true},
+		{"int >= greater", 15, ">=", 10, true},
+		{"int >= false", 5, ">=", 10, false},
+
+		// Less than
+		{"int <", 5, "<", 10, true},
+		{"int < false", 10, "<", 5, false},
+
+		// Less than or equal
+		{"int <=", 10, "<=", 10, true},
+		{"int <= less", 5, "<=", 10, true},
+		{"int <= false", 15, "<=", 10, false},
+
+		// In operator
+		{"string in", "draft", "in", []interface{}{"draft", "sent"}, true},
+		{"string in false", "confirmed", "in", []interface{}{"draft", "sent"}, false},
+		{"int in", 1, "in", []interface{}{1, 2, 3}, true},
+
+		// Not in operator
+		{"string not in", "confirmed", "not in", []interface{}{"draft", "sent"}, true},
+		{"string not in false", "draft", "not in", []interface{}{"draft", "sent"}, false},
+
+		// Unknown operator
+		{"unknown operator", "a", "like", "a", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := compareValues(tt.recordValue, tt.operator, tt.conditionValue)
+			if result != tt.expected {
+				t.Errorf("compareValues(%v, %s, %v) = %v, expected %v",
+					tt.recordValue, tt.operator, tt.conditionValue, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestToFloat(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    interface{}
+		expected float64
+	}{
+		{"float64", float64(10.5), 10.5},
+		{"float32", float32(10.5), 10.5},
+		{"int", 10, 10.0},
+		{"int64", int64(10), 10.0},
+		{"int32", int32(10), 10.0},
+		{"string", "10", 0.0}, // strings convert to 0
+		{"nil", nil, 0.0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := toFloat(tt.input)
+			if result != tt.expected {
+				t.Errorf("toFloat(%v) = %v, expected %v", tt.input, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestEvaluateCondition(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
-	// Create a workflow with a condition (domain)
-	workflow := &Workflow{
-		Model: "sale.order",
-		States: []State{
-			{Name: "draft", Description: "Draft"},
-			{Name: "confirmed", Description: "Confirmed"},
+	tests := []struct {
+		name      string
+		condition dom.Domain
+		record    map[string]interface{}
+		expected  bool
+	}{
+		{
+			"empty condition",
+			dom.Domain{},
+			map[string]interface{}{"state": "draft"},
+			true,
 		},
-		Transitions: []Transition{
-			{
-				From:      "draft",
-				To:        "confirmed",
-				Condition: dom.Domain{[]interface{}{"amount_total", ">", 0}},
-				Action:    "confirm",
+		{
+			"single match",
+			dom.Domain{[]interface{}{"state", "=", "draft"}},
+			map[string]interface{}{"state": "draft"},
+			true,
+		},
+		{
+			"single no match",
+			dom.Domain{[]interface{}{"state", "=", "confirmed"}},
+			map[string]interface{}{"state": "draft"},
+			false,
+		},
+		{
+			"multiple conditions AND",
+			dom.Domain{
+				[]interface{}{"state", "=", "draft"},
+				[]interface{}{"amount", ">", 0},
 			},
+			map[string]interface{}{"state": "draft", "amount": 100.0},
+			true,
+		},
+		{
+			"multiple conditions one fails",
+			dom.Domain{
+				[]interface{}{"state", "=", "draft"},
+				[]interface{}{"amount", ">", 0},
+			},
+			map[string]interface{}{"state": "draft", "amount": 0.0},
+			false,
+		},
+		{
+			"field not in record",
+			dom.Domain{[]interface{}{"missing_field", "=", "value"}},
+			map[string]interface{}{"state": "draft"},
+			false,
 		},
 	}
 
-	// Execute transition with condition - currently condition evaluation is not implemented
-	// but it should not error
-	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed")
-	if err != nil {
-		t.Errorf("Expected no error when executing transition with condition, got: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := engine.evaluateCondition(ctx, tt.condition, tt.record)
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if result != tt.expected {
+				t.Errorf("evaluateCondition() = %v, expected %v", result, tt.expected)
+			}
+		})
 	}
 }
 
-func TestWorkflow_EmptyStates(t *testing.T) {
-	workflow := Workflow{
-		Model:       "test.model",
-		States:      []State{},
-		Transitions: []Transition{},
+func TestHasCommonGroup(t *testing.T) {
+	tests := []struct {
+		name       string
+		allowed    []int64
+		userGroups []int64
+		expected   bool
+	}{
+		{"common group", []int64{1, 2, 3}, []int64{3, 4, 5}, true},
+		{"no common group", []int64{1, 2, 3}, []int64{4, 5, 6}, false},
+		{"empty allowed", []int64{}, []int64{1, 2, 3}, false},
+		{"empty user groups", []int64{1, 2, 3}, []int64{}, false},
+		{"both empty", []int64{}, []int64{}, false},
+		{"exact match", []int64{1}, []int64{1}, true},
 	}
 
-	if len(workflow.States) != 0 {
-		t.Error("Expected empty states slice")
-	}
-	if len(workflow.Transitions) != 0 {
-		t.Error("Expected empty transitions slice")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := hasCommonGroup(tt.allowed, tt.userGroups)
+			if result != tt.expected {
+				t.Errorf("hasCommonGroup(%v, %v) = %v, expected %v",
+					tt.allowed, tt.userGroups, result, tt.expected)
+			}
+		})
 	}
 }
 
@@ -302,38 +521,41 @@ func TestMultipleTransitionsFromSameState(t *testing.T) {
 	ctx := context.Background()
 
 	workflow := &Workflow{
+		ID:    1,
 		Model: "project.task",
 		States: []State{
-			{Name: "new", Description: "New"},
-			{Name: "in_progress", Description: "In Progress"},
-			{Name: "on_hold", Description: "On Hold"},
-			{Name: "done", Description: "Done"},
-			{Name: "cancelled", Description: "Cancelled"},
+			{ID: 1, Name: "new", Label: "New"},
+			{ID: 2, Name: "in_progress", Label: "In Progress"},
+			{ID: 3, Name: "on_hold", Label: "On Hold"},
+			{ID: 4, Name: "done", Label: "Done"},
+			{ID: 5, Name: "cancelled", Label: "Cancelled"},
 		},
 		Transitions: []Transition{
-			{From: "new", To: "in_progress", Action: "start"},
-			{From: "new", To: "cancelled", Action: "cancel"},
-			{From: "in_progress", To: "on_hold", Action: "pause"},
-			{From: "in_progress", To: "done", Action: "complete"},
-			{From: "in_progress", To: "cancelled", Action: "cancel"},
-			{From: "on_hold", To: "in_progress", Action: "resume"},
+			{ID: 1, FromState: "new", ToState: "in_progress", Name: "Start", Active: true},
+			{ID: 2, FromState: "new", ToState: "cancelled", Name: "Cancel", Active: true},
+			{ID: 3, FromState: "in_progress", ToState: "on_hold", Name: "Pause", Active: true},
+			{ID: 4, FromState: "in_progress", ToState: "done", Name: "Complete", Active: true},
+			{ID: 5, FromState: "in_progress", ToState: "cancelled", Name: "Cancel", Active: true},
+			{ID: 6, FromState: "on_hold", ToState: "in_progress", Name: "Resume", Active: true},
 		},
 	}
 
+	record := map[string]interface{}{"id": 1}
+
 	// Test from new
-	availableFromNew := engine.GetAvailableTransitions(ctx, workflow, "new")
+	availableFromNew, _ := engine.GetAvailableTransitions(ctx, workflow, "new", record)
 	if len(availableFromNew) != 2 {
 		t.Errorf("Expected 2 transitions from 'new', got %d", len(availableFromNew))
 	}
 
 	// Test from in_progress
-	availableFromInProgress := engine.GetAvailableTransitions(ctx, workflow, "in_progress")
+	availableFromInProgress, _ := engine.GetAvailableTransitions(ctx, workflow, "in_progress", record)
 	if len(availableFromInProgress) != 3 {
 		t.Errorf("Expected 3 transitions from 'in_progress', got %d", len(availableFromInProgress))
 	}
 
 	// Test from on_hold
-	availableFromOnHold := engine.GetAvailableTransitions(ctx, workflow, "on_hold")
+	availableFromOnHold, _ := engine.GetAvailableTransitions(ctx, workflow, "on_hold", record)
 	if len(availableFromOnHold) != 1 {
 		t.Errorf("Expected 1 transition from 'on_hold', got %d", len(availableFromOnHold))
 	}
@@ -351,9 +573,56 @@ func TestMultipleTransitionsFromSameState(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		err := engine.ExecuteTransition(ctx, workflow, 1, tc.from, tc.to)
+		err := engine.ExecuteTransition(ctx, workflow, 1, tc.from, tc.to, "")
 		if err != nil {
 			t.Errorf("Expected valid transition from '%s' to '%s', got error: %v", tc.from, tc.to, err)
 		}
+	}
+}
+
+func TestWorkflow_EmptyStates(t *testing.T) {
+	workflow := Workflow{
+		ID:          1,
+		Model:       "test.model",
+		States:      []State{},
+		Transitions: []Transition{},
+	}
+
+	if len(workflow.States) != 0 {
+		t.Error("Expected empty states slice")
+	}
+	if len(workflow.Transitions) != 0 {
+		t.Error("Expected empty transitions slice")
+	}
+}
+
+func TestExecuteTransition_WithActionType(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	workflow := &Workflow{
+		ID:    1,
+		Model: "sale.order",
+		States: []State{
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+		},
+		Transitions: []Transition{
+			{
+				ID:         1,
+				FromState:  "draft",
+				ToState:    "confirmed",
+				Name:       "Confirm",
+				ActionType: "update_fields",
+				ActionData: `{"confirmed_date": "2026-01-27"}`,
+				Active:     true,
+			},
+		},
+	}
+
+	// Execute transition with action - should work (action execution logs but doesn't fail)
+	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed", "")
+	if err != nil {
+		t.Errorf("Expected no error when executing transition with action, got: %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"godo/internal/db"
 	"godo/internal/orm/registry"
+	"godo/internal/security"
 	"godo/internal/testutil"
 )
 
@@ -28,27 +30,91 @@ func uniqueLogin(prefix string) string {
 }
 
 func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
-	pool := testutil.SetupTestDB(t)
+	os.Setenv("GODO_TEST", "1")
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
-	// Register a test model using NewModel if not already registered
-	if !reg.Exists("res.users") {
-		userFields := map[string]*registry.Field{
-			"id":     registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-			"name":   registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-			"login":  registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
-			"email":  registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
-			"active": registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		}
+	testutil.RegisterTestModels(t, reg)
 
-		err := reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields))
-		if err != nil {
-			t.Fatalf("Failed to register model: %v", err)
+	// Register technical models if not present
+	if !reg.Exists("ir.favorite") {
+		fields := map[string]*registry.Field{
+			"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"user_id":   registry.NewField("user_id", "integer", "User", true, false, false, "", "", "", "", nil),
+			"res_model": registry.NewField("res_model", "char", "Model", true, false, false, "", "", "", "", nil),
+			"res_id":    registry.NewField("res_id", "integer", "Resource ID", true, false, false, "", "", "", "", nil),
 		}
+		reg.Register(registry.NewModel("ir.favorite", "ir_favorite", "Favorites", "", fields))
+	}
+
+	if !reg.Exists("ir.recent") {
+		fields := map[string]*registry.Field{
+			"id":       registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"user_id":  registry.NewField("user_id", "integer", "User", true, false, false, "", "", "", "", nil),
+			"model_id": registry.NewField("model_id", "char", "Model", true, false, false, "", "", "", "", nil),
+			"res_id":   registry.NewField("res_id", "integer", "Resource ID", true, false, false, "", "", "", "", nil),
+			"res_name": registry.NewField("res_name", "char", "Name", false, false, false, "", "", "", "", nil),
+		}
+		reg.Register(registry.NewModel("ir.recent", "ir_recent", "Recent Records", "", fields))
+	}
+
+	if !reg.Exists("ir.cron") {
+		fields := map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+			"code": registry.NewField("code", "char", "Code", false, false, false, "", "", "", "", nil),
+		}
+		reg.Register(registry.NewModel("ir.cron", "ir_cron", "Cron Jobs", "", fields))
+	}
+
+	if !reg.Exists("ir.sequence") {
+		fields := map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+			"code": registry.NewField("code", "char", "Code", true, false, false, "", "", "", "", nil),
+		}
+		reg.Register(registry.NewModel("ir.sequence", "ir_sequence", "Sequences", "", fields))
+	}
+
+	if !reg.Exists("ir.config_parameter") {
+		fields := map[string]*registry.Field{
+			"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"key":   registry.NewField("key", "char", "Key", true, false, false, "", "", "", "", nil),
+			"value": registry.NewField("value", "char", "Value", false, false, false, "", "", "", "", nil),
+		}
+		reg.Register(registry.NewModel("ir.config_parameter", "ir_config_parameter", "System Parameters", "", fields))
 	}
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
+	
+	// Add middleware to inject user ID from Bearer token in tests
+	engine.Use(func(c *gin.Context) {
+		authHeader := c.GetHeader("Authorization")
+		if strings.HasPrefix(authHeader, "Bearer ") {
+			token := strings.TrimPrefix(authHeader, "Bearer ")
+			var uid int64
+			if id, err := strconv.ParseInt(token, 10, 64); err == nil {
+				uid = id
+			} else if token == "admin" {
+				uid = 1
+			}
+
+			if uid > 0 {
+				c.Set("uid", uid)
+				
+				// Sync to request context for security package
+				ctx := c.Request.Context()
+				ctx = security.WithUserID(ctx, uid)
+				if uid == 1 {
+					ctx = security.WithSuperuser(ctx, true)
+				}
+				c.Request = c.Request.WithContext(ctx)
+			}
+		}
+		c.Next()
+	})
+
 	router := NewRouter(engine, pool, reg)
 	router.SetupRoutes()
 
@@ -56,8 +122,8 @@ func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
 }
 
 func TestList(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test records with unique logins
 	ctx := context.Background()
@@ -101,8 +167,8 @@ func TestList(t *testing.T) {
 }
 
 func TestListWithLimit(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create multiple test records with unique logins
 	ctx := context.Background()
@@ -118,10 +184,9 @@ func TestListWithLimit(t *testing.T) {
 	}
 
 	// Test GET /api/v1/res.users?limit=2
-	req := httptest.NewRequest("GET", "/api/v1/res.users?limit=2", nil)
-	w := httptest.NewRecorder()
-	router.engine.ServeHTTP(w, req)
-
+	    req := httptest.NewRequest("GET", "/api/v1/res.users?limit=2", nil)
+	    w := httptest.NewRecorder()
+	    router.engine.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}
@@ -142,8 +207,8 @@ func TestListWithLimit(t *testing.T) {
 }
 
 func TestListWithDomain(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test records with unique logins
 	ctx := context.Background()
@@ -183,6 +248,7 @@ func TestListWithDomain(t *testing.T) {
 }
 
 func TestListInvalidModel(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test GET /api/v1/invalid.model
@@ -196,8 +262,8 @@ func TestListInvalidModel(t *testing.T) {
 }
 
 func TestCreate(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Test POST /api/v1/res.users with unique login
 	login := uniqueLogin("testuser")
@@ -248,6 +314,7 @@ func TestCreate(t *testing.T) {
 }
 
 func TestCreateInvalidJSON(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test POST with invalid JSON
@@ -262,6 +329,7 @@ func TestCreateInvalidJSON(t *testing.T) {
 }
 
 func TestCreateInvalidModel(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	payload := map[string]interface{}{
@@ -280,8 +348,8 @@ func TestCreateInvalidModel(t *testing.T) {
 }
 
 func TestRead(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test record with unique login
 	ctx := context.Background()
@@ -321,6 +389,7 @@ func TestRead(t *testing.T) {
 }
 
 func TestReadInvalidID(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test GET /api/v1/res.users/invalid
@@ -334,6 +403,7 @@ func TestReadInvalidID(t *testing.T) {
 }
 
 func TestReadNonExistent(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test GET /api/v1/res.users/999999
@@ -349,8 +419,8 @@ func TestReadNonExistent(t *testing.T) {
 }
 
 func TestUpdate(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test record with unique login
 	ctx := context.Background()
@@ -397,6 +467,7 @@ func TestUpdate(t *testing.T) {
 }
 
 func TestUpdateInvalidID(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	payload := map[string]interface{}{
@@ -415,8 +486,8 @@ func TestUpdateInvalidID(t *testing.T) {
 }
 
 func TestDelete(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test record with unique login
 	ctx := context.Background()
@@ -462,6 +533,7 @@ func TestDelete(t *testing.T) {
 }
 
 func TestDeleteInvalidID(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test DELETE /api/v1/res.users/invalid
@@ -475,8 +547,8 @@ func TestDeleteInvalidID(t *testing.T) {
 }
 
 func TestSearchRead(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test records with unique logins
 	ctx := context.Background()
@@ -525,12 +597,14 @@ func TestSearchRead(t *testing.T) {
 }
 
 func TestInfo(t *testing.T) {
+	t.Parallel()
 	// Skip: The /api/v1 info endpoint is registered in main.go, not in the Router
 	// This test would need integration testing with the full server setup
 	t.Skip("Info endpoint is registered in main.go, not in Router")
 }
 
 func TestFormatCSVValue(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	tests := []struct {
@@ -545,8 +619,7 @@ func TestFormatCSVValue(t *testing.T) {
 		{"simple string", "hello", "hello"},
 		{"string with comma", "hello,world", `"hello,world"`},
 		{"string with quote", `hello"world`, `"hello""world"`},
-		{"string with newline", "hello\nworld", `"hello
-world"`},
+		{"string with newline", "hello\nworld", "\"hello\nworld\""},
 		{"empty string", "", ""},
 
 		// Boolean types
@@ -592,6 +665,7 @@ world"`},
 }
 
 func TestGenerateCSV(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test with simple records
@@ -623,6 +697,7 @@ func TestGenerateCSV(t *testing.T) {
 }
 
 func TestGenerateCSV_Empty(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	records := []map[string]interface{}{}
@@ -640,6 +715,7 @@ func TestGenerateCSV_Empty(t *testing.T) {
 }
 
 func TestGenerateCSV_SpecialChars(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	records := []map[string]interface{}{

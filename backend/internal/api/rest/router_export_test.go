@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"godo/internal/testutil"
 )
 
 // exportTestCounter provides unique identifiers for test isolation
@@ -24,8 +22,8 @@ func uniqueExportLogin(prefix string) string {
 }
 
 func TestExport(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test records with unique logins
 	ctx := context.Background()
@@ -82,8 +80,8 @@ func TestExport(t *testing.T) {
 }
 
 func TestExportWithDomain(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test records with unique logins
 	ctx := context.Background()
@@ -122,8 +120,8 @@ func TestExportWithDomain(t *testing.T) {
 }
 
 func TestExportWithFields(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create test record with unique login
 	ctx := context.Background()
@@ -163,8 +161,8 @@ func TestExportWithFields(t *testing.T) {
 }
 
 func TestExportWithLimit(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	// Create multiple test records with unique logins
 	ctx := context.Background()
@@ -204,8 +202,8 @@ func TestExportWithLimit(t *testing.T) {
 }
 
 func TestExportEmptyResult(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Test export with domain that matches no records
 	domain := `[["name","=","NonExistentUser"]]`
@@ -232,6 +230,7 @@ func TestExportEmptyResult(t *testing.T) {
 }
 
 func TestExportInvalidModel(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test export with invalid model
@@ -243,4 +242,3 @@ func TestExportInvalidModel(t *testing.T) {
 		t.Errorf("Expected status 404, got %d", w.Code)
 	}
 }
-

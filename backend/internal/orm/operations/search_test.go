@@ -11,9 +11,9 @@ import (
 )
 
 func TestSearch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	id1 := testutil.GetTestUserID(ctx, pool, t)
@@ -48,9 +48,9 @@ func TestSearch(t *testing.T) {
 }
 
 func TestSearchWithDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with specific name
 	testName := "SearchTestUser"
@@ -90,9 +90,9 @@ func TestSearchWithDomain(t *testing.T) {
 }
 
 func TestSearchWithLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple test users
 	for i := 0; i < 5; i++ {
@@ -111,9 +111,9 @@ func TestSearchWithLimit(t *testing.T) {
 }
 
 func TestSearchWithOffset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple test users
 	var createdIDs []int64
@@ -140,9 +140,9 @@ func TestSearchWithOffset(t *testing.T) {
 }
 
 func TestSearchWithOrderBy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users with different names
 	ts := time.Now().UnixNano()
@@ -184,9 +184,9 @@ func TestSearchWithOrderBy(t *testing.T) {
 }
 
 func TestSearchWithComplexDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	testEmail := "complex@test.com"
@@ -216,9 +216,9 @@ func TestSearchWithComplexDomain(t *testing.T) {
 }
 
 func TestSearchWithComplexOrAndPagination(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Insert specific test users for predictable ordering
 	// Use a unique suffix to avoid conflicts with other test data
@@ -272,9 +272,9 @@ func TestSearchWithComplexOrAndPagination(t *testing.T) {
 }
 
 func TestCount(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	for i := 0; i < 3; i++ {
@@ -293,9 +293,9 @@ func TestCount(t *testing.T) {
 }
 
 func TestCountWithDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user with specific name
 	testName := "CountTestUser"
@@ -324,9 +324,9 @@ func TestCountWithDomain(t *testing.T) {
 }
 
 func TestExists(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	testName := "ExistsTestUser"
@@ -371,6 +371,7 @@ func TestExists(t *testing.T) {
 // Unit tests for helper functions
 
 func TestSplitOrderBy(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string
@@ -403,6 +404,7 @@ func TestSplitOrderBy(t *testing.T) {
 }
 
 func TestParseOrderPart(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name          string
 		input         string
@@ -433,6 +435,7 @@ func TestParseOrderPart(t *testing.T) {
 }
 
 func TestTrimSpace(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input    string
 		expected string
@@ -462,6 +465,7 @@ func TestTrimSpace(t *testing.T) {
 }
 
 func TestSplitWords(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    string
@@ -496,9 +500,9 @@ func TestSplitWords(t *testing.T) {
 }
 
 func TestExistsWithEmptyDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create at least one user
 	testutil.GetTestUserID(ctx, pool, t)
@@ -515,9 +519,9 @@ func TestExistsWithEmptyDomain(t *testing.T) {
 }
 
 func TestSearchMultipleOrderBy(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	testutil.GetTestUserID(ctx, pool, t)
@@ -534,9 +538,9 @@ func TestSearchMultipleOrderBy(t *testing.T) {
 }
 
 func TestSearchWithDescOrder(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	id1 := testutil.GetTestUserID(ctx, pool, t)
@@ -561,9 +565,9 @@ func TestSearchWithDescOrder(t *testing.T) {
 }
 
 func TestCountEmptyDomain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	testutil.GetTestUserID(ctx, pool, t)
@@ -580,9 +584,9 @@ func TestCountEmptyDomain(t *testing.T) {
 }
 
 func TestSearchOnlyLimit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	for i := 0; i < 5; i++ {
@@ -601,9 +605,9 @@ func TestSearchOnlyLimit(t *testing.T) {
 }
 
 func TestSearchOnlyOffset(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test users
 	for i := 0; i < 5; i++ {

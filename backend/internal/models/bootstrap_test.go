@@ -11,8 +11,7 @@ import (
 // TestBootstrapDefaultUserAlreadyExists tests when admin user already exists
 func TestBootstrapDefaultUserAlreadyExists(t *testing.T) {
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Admin user should already exist from test DB setup
 	// Running bootstrap should be a no-op
@@ -35,9 +34,9 @@ func TestBootstrapDefaultUserAlreadyExists(t *testing.T) {
 
 // TestDebugSecurityState tests debug security output
 func TestDebugSecurityState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// DebugSecurityState should run without error (outputs to stdout)
 	err := models.DebugSecurityState(ctx, pool)
@@ -48,9 +47,9 @@ func TestDebugSecurityState(t *testing.T) {
 
 // TestDebugSecurityStateWithTestUser tests when test user exists
 func TestDebugSecurityStateWithTestUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test user
 	_, err := pool.Exec(ctx, `

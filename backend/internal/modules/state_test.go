@@ -8,9 +8,9 @@ import (
 )
 
 func TestStateManager_GetState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -25,9 +25,9 @@ func TestStateManager_GetState(t *testing.T) {
 }
 
 func TestStateManager_SetState(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -48,9 +48,9 @@ func TestStateManager_SetState(t *testing.T) {
 }
 
 func TestStateManager_ListInstalledModules(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -92,9 +92,9 @@ func TestStateManager_ListInstalledModules(t *testing.T) {
 }
 
 func TestStateManager_GetInstalledVersion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -124,9 +124,9 @@ func TestStateManager_GetInstalledVersion(t *testing.T) {
 }
 
 func TestStateManager_UpdateLatestVersion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -153,9 +153,9 @@ func TestStateManager_UpdateLatestVersion(t *testing.T) {
 }
 
 func TestStateManager_ListModulesNeedingUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -202,9 +202,9 @@ func TestStateManager_ListModulesNeedingUpgrade(t *testing.T) {
 }
 
 func TestStateManager_MarkForUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 
@@ -231,9 +231,9 @@ func TestStateManager_MarkForUpgrade(t *testing.T) {
 }
 
 func TestStateManager_RegisterModule(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	sm := NewStateManager(pool)
 

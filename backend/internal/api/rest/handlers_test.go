@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"godo/internal/testutil"
 )
 
 // handlerTestCounter provides unique identifiers for test isolation
@@ -26,8 +24,8 @@ func uniqueHandlerLogin(prefix string) string {
 
 // TestCreateWithAllFieldTypes tests create with different field types
 func TestCreateWithAllFieldTypes(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	login := uniqueHandlerLogin("fieldtypes")
 	createPayload := map[string]interface{}{
@@ -50,8 +48,8 @@ func TestCreateWithAllFieldTypes(t *testing.T) {
 
 // TestListWithMultipleParams tests list with multiple query parameters
 func TestListWithMultipleParams(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
@@ -77,8 +75,8 @@ func TestListWithMultipleParams(t *testing.T) {
 
 // TestUpdateMultipleFields tests updating multiple fields at once
 func TestUpdateMultipleFields(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueHandlerLogin("multiupdate")
@@ -111,8 +109,8 @@ func TestUpdateMultipleFields(t *testing.T) {
 
 // TestSearchReadWithPagination tests search_read with pagination
 func TestSearchReadWithPagination(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	for i := 0; i < 10; i++ {
@@ -156,8 +154,8 @@ func TestSearchReadWithPagination(t *testing.T) {
 
 // TestExportWithOrder tests export with order parameter
 func TestExportWithOrder(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
@@ -183,8 +181,8 @@ func TestExportWithOrder(t *testing.T) {
 
 // TestReadWithFields tests read with specific fields parameter
 func TestReadWithFields(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	login := uniqueHandlerLogin("readfields")
@@ -210,8 +208,8 @@ func TestReadWithFields(t *testing.T) {
 
 // TestDuplicateCreate tests creating duplicate records
 func TestDuplicateCreate(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	login := uniqueHandlerLogin("duplicate")
 	createPayload := map[string]interface{}{
@@ -248,8 +246,8 @@ func TestDuplicateCreate(t *testing.T) {
 
 // TestSearchReadWithDomainOperators tests search_read with different domain operators
 func TestSearchReadWithDomainOperators(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
@@ -294,6 +292,7 @@ func TestSearchReadWithDomainOperators(t *testing.T) {
 
 // TestSearchReadWithInvalidDomain tests search_read with invalid domain
 func TestSearchReadWithInvalidDomain(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Invalid domain format
@@ -314,8 +313,8 @@ func TestSearchReadWithInvalidDomain(t *testing.T) {
 
 // TestListWithMaxLimit tests that extremely large limits are handled
 func TestListWithMaxLimit(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Test with very large limit
 	req := httptest.NewRequest("GET", "/api/v1/res.users?limit=1000000", nil)
@@ -330,8 +329,8 @@ func TestListWithMaxLimit(t *testing.T) {
 
 // TestSearchReadCountOnly tests search_read with count_only option
 func TestSearchReadCountOnly(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
@@ -371,8 +370,8 @@ func TestSearchReadCountOnly(t *testing.T) {
 
 // TestCreateAndReadBack tests create followed by immediate read
 func TestCreateAndReadBack(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	login := uniqueHandlerLogin("readback")
 	createPayload := map[string]interface{}{

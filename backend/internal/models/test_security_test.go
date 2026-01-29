@@ -8,8 +8,8 @@ import (
 )
 
 func TestCreateTestUser(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -37,8 +37,7 @@ func TestCreateTestUser(t *testing.T) {
 }
 
 func TestCreateTestGroup(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -65,8 +64,8 @@ func TestCreateTestGroup(t *testing.T) {
 }
 
 func TestAssignUserToGroup(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -115,8 +114,8 @@ func TestAssignUserToGroup(t *testing.T) {
 }
 
 func TestCreateLimitedAccessRights(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -168,8 +167,8 @@ func TestCreateLimitedAccessRights(t *testing.T) {
 }
 
 func TestSetupTestSecurity(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
@@ -229,13 +228,21 @@ func TestSetupTestSecurity(t *testing.T) {
 }
 
 func TestSetupTestSecurity_NoAdmin(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	ctx := context.Background()
 
 	// Delete admin user if exists
 	_, _ = pool.Exec(ctx, `DELETE FROM res_users WHERE login = 'admin'`)
+
+	// Ensure admin is restored when this test completes
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `
+			INSERT INTO res_users (name, login, email, password, active)
+			VALUES ('Administrator', 'admin', 'admin@example.com', 'admin', true)
+			ON CONFLICT (login) DO NOTHING
+		`)
+	})
 
 	// Should fail without admin user
 	err := SetupTestSecurity(ctx, pool)

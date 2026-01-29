@@ -19,9 +19,9 @@ func uniqueFieldAccessModelName(prefix string) string {
 }
 
 func TestFieldAccessChecker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer dbPool.Close()
+	dbPool := testutil.SharedTestDB(t)
 
 	partnerModel := uniqueFieldAccessModelName("res.partner")
 	userModel := uniqueFieldAccessModelName("res.users")
@@ -188,9 +188,9 @@ func TestFieldAccessChecker(t *testing.T) {
 }
 
 func TestFieldAccessWithSuperuser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer dbPool.Close()
+	dbPool := testutil.SharedTestDB(t)
 
 	service := NewService(dbPool)
 
@@ -209,9 +209,9 @@ func TestFieldAccessWithSuperuser(t *testing.T) {
 }
 
 func TestFieldAccessWithInvalidUser(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	dbPool := testutil.SetupTestDB(t)
-	defer dbPool.Close()
+	dbPool := testutil.SharedTestDB(t)
 
 	service := NewService(dbPool)
 

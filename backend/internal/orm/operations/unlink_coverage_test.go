@@ -11,9 +11,9 @@ import (
 )
 
 func TestUnlinkWithRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -35,9 +35,9 @@ func TestUnlinkWithRegistry(t *testing.T) {
 }
 
 func TestUnlinkWithRecomputeManager(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -60,9 +60,9 @@ func TestUnlinkWithRecomputeManager(t *testing.T) {
 }
 
 func TestUnlinkWithForeignKeyError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a group
 	var groupID int64
@@ -103,9 +103,9 @@ func TestUnlinkWithForeignKeyError(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsWithReferences(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a group
 	var groupID int64
@@ -137,9 +137,9 @@ func TestCheckForeignKeyConstraintsWithReferences(t *testing.T) {
 }
 
 func TestCanUnlinkWithNonExistent(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Check if non-existent record can be unlinked
 	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{999999})
@@ -152,9 +152,9 @@ func TestCanUnlinkWithNonExistent(t *testing.T) {
 }
 
 func TestUnlinkTriggersParentRecompute(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -192,9 +192,9 @@ func TestUnlinkTriggersParentRecompute(t *testing.T) {
 }
 
 func TestUnlinkModelNotInRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	recomputeMgr := computed.NewRecomputeManager(pool)
 
@@ -216,9 +216,9 @@ func TestUnlinkModelNotInRegistry(t *testing.T) {
 }
 
 func TestCanUnlinkWithSecurityContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -234,9 +234,9 @@ func TestCanUnlinkWithSecurityContext(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsNoBlockingConstraints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a standalone record (group) that should have no blocking references
 	var groupID int64
@@ -256,9 +256,9 @@ func TestCheckForeignKeyConstraintsNoBlockingConstraints(t *testing.T) {
 }
 
 func TestCanUnlinkEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// CanUnlink with empty IDs should return true
 	canUnlink, err := CanUnlink(ctx, pool, "res.users", "res_users", []int64{})
@@ -271,9 +271,9 @@ func TestCanUnlinkEmptyIDs(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// checkForeignKeyConstraints with empty IDs should return nil
 	err := checkForeignKeyConstraints(ctx, pool, "res_users", []int64{})
@@ -283,9 +283,9 @@ func TestCheckForeignKeyConstraintsEmptyIDs(t *testing.T) {
 }
 
 func TestUnlinkNilRegistryAndRecomputeMgr(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -305,9 +305,9 @@ func TestUnlinkNilRegistryAndRecomputeMgr(t *testing.T) {
 }
 
 func TestUnlinkMultipleRecords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -331,9 +331,9 @@ func TestUnlinkMultipleRecords(t *testing.T) {
 }
 
 func TestUnlinkOneWrapper(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -355,9 +355,9 @@ func TestUnlinkOneWrapper(t *testing.T) {
 }
 
 func TestCanUnlinkExistingRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -373,9 +373,9 @@ func TestCanUnlinkExistingRecord(t *testing.T) {
 }
 
 func TestCheckForeignKeyConstraintsMultipleIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple standalone groups
 	var groupID1, groupID2 int64
@@ -397,9 +397,9 @@ func TestCheckForeignKeyConstraintsMultipleIDs(t *testing.T) {
 }
 
 func TestUnlinkWithParentRecomputeNoComputedFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -416,9 +416,9 @@ func TestUnlinkWithParentRecomputeNoComputedFields(t *testing.T) {
 }
 
 func TestUnlinkWithSuperuserContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -437,9 +437,9 @@ func TestUnlinkWithSuperuserContext(t *testing.T) {
 }
 
 func TestUnlinkWithSecurityContextPermissionGranted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -456,9 +456,9 @@ func TestUnlinkWithSecurityContextPermissionGranted(t *testing.T) {
 }
 
 func TestCanUnlinkWithSuperuserContext(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -480,9 +480,9 @@ func TestCanUnlinkWithSuperuserContext(t *testing.T) {
 }
 
 func TestCanUnlinkWithSecurityContextNoPermission(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user to unlink
 	userID := testutil.GetTestUserID(ctx, pool, t)
@@ -508,9 +508,9 @@ func TestCanUnlinkWithSecurityContextNoPermission(t *testing.T) {
 }
 
 func TestUnlinkWithMany2oneFieldRecompute(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with many2one field
 	reg := registry.NewRegistry()
@@ -543,9 +543,9 @@ func TestUnlinkWithMany2oneFieldRecompute(t *testing.T) {
 }
 
 func TestUnlinkGetParentIDsError(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create registry with many2one field pointing to non-existent column
 	reg := registry.NewRegistry()

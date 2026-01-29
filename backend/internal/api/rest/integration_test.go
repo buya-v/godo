@@ -11,8 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"godo/internal/testutil"
 )
 
 // integrationTestCounter provides unique identifiers for test isolation
@@ -25,8 +23,8 @@ func uniqueIntegrationLogin(prefix string) string {
 
 // TestFullCRUDWorkflow tests a complete CRUD workflow
 func TestFullCRUDWorkflow(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Step 1: Create a record with unique login
 	login := uniqueIntegrationLogin("integration_test")
@@ -138,8 +136,8 @@ func TestFullCRUDWorkflow(t *testing.T) {
 
 // TestSearchReadWorkflow tests search and read workflow
 func TestSearchReadWorkflow(t *testing.T) {
+	t.Parallel()
 	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
 
 	ctx := context.Background()
 
@@ -192,8 +190,8 @@ func TestSearchReadWorkflow(t *testing.T) {
 
 // TestBatchOperationsWorkflow tests batch create and update operations
 func TestBatchOperationsWorkflow(t *testing.T) {
-	router, pool := setupTestRouter(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	router, _ := setupTestRouter(t)
 
 	// Create multiple records in sequence with unique logins
 	var createdIDs []int64
@@ -263,6 +261,7 @@ func TestBatchOperationsWorkflow(t *testing.T) {
 
 // TestErrorHandlingWorkflow tests error handling in workflows
 func TestErrorHandlingWorkflow(t *testing.T) {
+	t.Parallel()
 	router, _ := setupTestRouter(t)
 
 	// Test 1: Create with invalid data
@@ -312,4 +311,3 @@ func TestErrorHandlingWorkflow(t *testing.T) {
 		t.Error("Expected error for updating non-existent record, got success")
 	}
 }
-

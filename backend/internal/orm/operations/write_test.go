@@ -12,9 +12,9 @@ import (
 )
 
 func TestWrite(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -52,9 +52,9 @@ func TestWrite(t *testing.T) {
 }
 
 func TestWriteOne(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -86,9 +86,9 @@ func TestWriteOne(t *testing.T) {
 }
 
 func TestWriteRecomputesComputedField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -142,9 +142,9 @@ func TestWriteRecomputesComputedField(t *testing.T) {
 }
 
 func TestWriteMultiple(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -186,9 +186,9 @@ func TestWriteMultiple(t *testing.T) {
 }
 
 func TestWriteWithConstraints(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -227,9 +227,9 @@ func TestWriteWithConstraints(t *testing.T) {
 }
 
 func TestWriteReadonlyField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg) // Register models correctly
 	recomputeMgr := computed.NewRecomputeManager(pool)
@@ -269,9 +269,9 @@ func TestWriteReadonlyField(t *testing.T) {
 }
 
 func TestWriteEmptyIDs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Write with empty IDs should not error
@@ -282,9 +282,9 @@ func TestWriteEmptyIDs(t *testing.T) {
 }
 
 func TestWriteNilRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -310,6 +310,7 @@ func TestWriteNilRegistry(t *testing.T) {
 // ValidateWrite tests
 
 func TestValidateWriteNilRegistry(t *testing.T) {
+	t.Parallel()
 	values := map[string]interface{}{
 		"name": "Test",
 	}
@@ -322,6 +323,7 @@ func TestValidateWriteNilRegistry(t *testing.T) {
 }
 
 func TestValidateWriteModelNotFound(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 
 	values := map[string]interface{}{
@@ -339,6 +341,7 @@ func TestValidateWriteModelNotFound(t *testing.T) {
 }
 
 func TestValidateWriteValid(t *testing.T) {
+	t.Parallel()
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -355,9 +358,9 @@ func TestValidateWriteValid(t *testing.T) {
 }
 
 func TestWriteUpdatedAtTimestamp(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -387,9 +390,9 @@ func TestWriteUpdatedAtTimestamp(t *testing.T) {
 }
 
 func TestWriteFiltersIdField(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
@@ -414,9 +417,9 @@ func TestWriteFiltersIdField(t *testing.T) {
 }
 
 func TestWriteModelNotInRegistry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
 	// Create test user
@@ -435,9 +438,9 @@ func TestWriteModelNotInRegistry(t *testing.T) {
 }
 
 func TestWriteUpdateMultipleFields(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -473,9 +476,9 @@ func TestWriteUpdateMultipleFields(t *testing.T) {
 }
 
 func TestWriteWithNilRecomputeMgr(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -494,9 +497,9 @@ func TestWriteWithNilRecomputeMgr(t *testing.T) {
 }
 
 func TestWriteWithNilConstraintValidator(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
@@ -515,9 +518,9 @@ func TestWriteWithNilConstraintValidator(t *testing.T) {
 }
 
 func TestWriteIDIsFiltered(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 

@@ -10,9 +10,9 @@ import (
 )
 
 func TestViewLoader_LoadViews(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_view_test")
 	if err != nil {
@@ -67,9 +67,9 @@ func TestViewLoader_LoadViews(t *testing.T) {
 }
 
 func TestViewLoader_LoadViews_NoViewsDirectory(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	tempDir, err := os.MkdirTemp("", "godo_view_test")
 	if err != nil {
@@ -100,6 +100,7 @@ func TestViewLoader_LoadViews_NoViewsDirectory(t *testing.T) {
 }
 
 func TestViewLoader_ParseViewXML(t *testing.T) {
+	t.Parallel()
 	xmlData := []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <odoo>
 	<record id="view_test" model="ir.ui.view">

@@ -9,9 +9,9 @@ import (
 )
 
 func TestViewCache_GetByID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test view
 	var viewID int
@@ -51,9 +51,9 @@ func TestViewCache_GetByID(t *testing.T) {
 }
 
 func TestViewCache_GetByModelAndType(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test view
 	var viewID int
@@ -88,9 +88,9 @@ func TestViewCache_GetByModelAndType(t *testing.T) {
 }
 
 func TestViewCache_Invalidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test view
 	var viewID int
@@ -124,9 +124,9 @@ func TestViewCache_Invalidate(t *testing.T) {
 }
 
 func TestViewCache_InvalidateByModel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create multiple views for the same model
 	var viewID1, viewID2 int
@@ -171,9 +171,9 @@ func TestViewCache_InvalidateByModel(t *testing.T) {
 }
 
 func TestViewCache_Expiration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	// Create a test view
 	var viewID int
@@ -205,9 +205,9 @@ func TestViewCache_Expiration(t *testing.T) {
 }
 
 func TestViewCache_Stats(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -248,9 +248,9 @@ func TestViewCache_Stats(t *testing.T) {
 }
 
 func TestViewCache_Clear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -288,9 +288,9 @@ func TestViewCache_Clear(t *testing.T) {
 }
 
 func TestViewCache_InvalidateWithParams(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	pool := testutil.SharedTestDB(t)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 

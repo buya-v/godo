@@ -10,8 +10,8 @@ import (
 
 // TestRegisterComputedFieldsWithPartner tests registration with a proper registry
 func TestRegisterComputedFieldsWithPartner(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	// Get the global registry which should have res.partner
 	reg := registry.GetRegistry()
@@ -29,8 +29,8 @@ func TestRegisterComputedFieldsWithPartner(t *testing.T) {
 
 // TestComputedFieldsRegistration tests that computed fields get registered
 func TestComputedFieldsRegistration(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	// Get the global registry
 	reg := registry.GetRegistry()
@@ -61,8 +61,8 @@ func TestComputedFieldsRegistration(t *testing.T) {
 
 // TestComputedFieldsWithProducts tests product computed fields
 func TestComputedFieldsWithProducts(t *testing.T) {
-	pool := testutil.SetupTestDB(t)
-	defer testutil.CleanupTestDB(t, pool)
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
 

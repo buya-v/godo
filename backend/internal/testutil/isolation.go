@@ -62,7 +62,7 @@ func NewTestContext(t *testing.T) *TestContext {
 	}
 
 	// Create transaction-wrapped pool
-	txPool := &TxPool{tx: tx, ctx: ctx}
+	txPool := &TxPool{tx: tx, pool: pool, ctx: ctx}
 
 	// Create isolated registry
 	reg := registry.NewRegistry()
@@ -137,8 +137,14 @@ func (tc *TestContext) Cleanup() {
 // TxPool wraps a transaction to provide the same interface as db.Pool.
 // This allows tests to use their existing code without modification.
 type TxPool struct {
-	tx  pgx.Tx
-	ctx context.Context
+	tx   pgx.Tx
+	pool *db.Pool
+	ctx  context.Context
+}
+
+// DB returns the underlying database pool
+func (p *TxPool) DB() *db.Pool {
+	return p.pool
 }
 
 // Exec executes a query within the transaction
@@ -181,7 +187,7 @@ func getSharedPool(t *testing.T) *db.Pool {
 	defer sharedPoolMu.Unlock()
 
 	sharedPoolOnce.Do(func() {
-		pool := TestDB(t)
+		pool := testDBWithMaxConns(t, 20)
 		ctx := context.Background()
 
 		// Run migrations once
