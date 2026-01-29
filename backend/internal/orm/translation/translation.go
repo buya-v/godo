@@ -9,10 +9,9 @@ import (
 	"godo/internal/orm/env"
 )
 
-// TranslateFields translates translatable fields in records
+// TranslateFields translates translatable fields in records using batch queries.
 func TranslateFields(ctx context.Context, dbPool *db.Pool, model string, records []map[string]interface{}, lang string) error {
 	if lang == "" || lang == "en_US" {
-		// No translation needed for default language
 		return nil
 	}
 
@@ -31,9 +30,17 @@ func TranslateFields(ctx context.Context, dbPool *db.Pool, model string, records
 		return nil
 	}
 
-	translator := i18n.NewTranslator(dbPool)
+	// Phase 1: Collect all translation keys needed
+	type fieldRef struct {
+		recordIdx int
+		fieldName string
+		cacheKey  string
+	}
 
-	for _, record := range records {
+	var allKeys []i18n.TranslationKey
+	var refs []fieldRef
+
+	for idx, record := range records {
 		var recordID int64
 		if idVal, ok := record["id"]; ok {
 			switch v := idVal.(type) {
@@ -46,26 +53,40 @@ func TranslateFields(ctx context.Context, dbPool *db.Pool, model string, records
 			}
 		}
 
-		// Translate each field that might be translatable
-		// We'll check the registry to see which fields are translatable
-		// For now, translate all string fields that have values
 		for fieldName, fieldValue := range record {
 			if fieldName == "id" {
 				continue
 			}
-
-			// Only translate string values
-			if strValue, ok := fieldValue.(string); ok && strValue != "" {
+			if _, ok := fieldValue.(string); ok && fieldValue.(string) != "" {
 				resIDInt := int(recordID)
 				key := i18n.TranslationKey{
 					Name:  fmt.Sprintf("%s,%s", model, fieldName),
 					ResID: &resIDInt,
 				}
+				cacheKey := fmt.Sprintf("%s,%s:%d", model, fieldName, resIDInt)
+				allKeys = append(allKeys, key)
+				refs = append(refs, fieldRef{recordIdx: idx, fieldName: fieldName, cacheKey: cacheKey})
+			}
+		}
+	}
 
-				translated, err := translator.GetTranslation(ctx, key, lang, strValue)
-				if err == nil && translated != strValue {
-					record[fieldName] = translated
-				}
+	if len(allKeys) == 0 {
+		return nil
+	}
+
+	// Phase 2: Batch-fetch all translations in minimal queries
+	translator := i18n.NewTranslator(dbPool)
+	translations, err := translator.GetTranslationsBatch(ctx, allKeys, lang)
+	if err != nil {
+		return fmt.Errorf("failed to batch-load translations: %w", err)
+	}
+
+	// Phase 3: Apply translations to records
+	for _, ref := range refs {
+		if translated, ok := translations[ref.cacheKey]; ok {
+			original := records[ref.recordIdx][ref.fieldName].(string)
+			if translated != original {
+				records[ref.recordIdx][ref.fieldName] = translated
 			}
 		}
 	}

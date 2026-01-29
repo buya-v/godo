@@ -55,7 +55,33 @@ tags:
   - name: Modules
     description: Module management
   - name: i18n
-    description: Internationalization
+    description: Internationalization and locale formatting
+  - name: Views
+    description: View definitions and preferences
+  - name: Filters
+    description: Saved filters for models
+  - name: Search
+    description: Global search across models
+  - name: Recent
+    description: Recently accessed records
+  - name: Favorites
+    description: User-favorited records
+  - name: Workflow
+    description: Workflow engine and transitions
+  - name: Config
+    description: System configuration parameters
+  - name: Sequences
+    description: Number sequences
+  - name: Cron
+    description: Scheduled jobs
+  - name: Attachments
+    description: File attachments
+  - name: Reports
+    description: Report generation
+  - name: Assets
+    description: Module static assets
+  - name: Meta
+    description: Model metadata
 
 paths:
   /health:
@@ -460,7 +486,7 @@ paths:
       tags:
         - Models
       summary: Call model method
-      description: Call a custom method on a model (not yet implemented)
+      description: Call a custom method on a model with optional IDs, arguments, and keyword arguments.
       operationId: callMethod
       security:
         - bearerAuth: []
@@ -469,7 +495,7 @@ paths:
         - name: method
           in: path
           required: true
-          description: Method name to call
+          description: Method name to call (e.g., action_confirm, action_cancel)
           schema:
             type: string
       requestBody:
@@ -479,11 +505,19 @@ paths:
             schema:
               type: object
               properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                  description: Record IDs to call the method on
                 args:
                   type: array
                   items: {}
+                  description: Positional arguments for the method
                 kwargs:
                   type: object
+                  description: Keyword arguments for the method
       responses:
         '200':
           description: Method result
@@ -491,6 +525,24 @@ paths:
             application/json:
               schema:
                 type: object
+        '403':
+          description: Access denied
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Model or method not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: Method execution error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 
   /api/v1/menus:
     get:
@@ -694,6 +746,1581 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LocaleFormat'
+
+  /api/v1/i18n/translation:
+    post:
+      tags:
+        - i18n
+      summary: Set translation
+      description: Create or update a translation entry
+      operationId: setTranslation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, lang, value]
+              properties:
+                name:
+                  type: string
+                  description: Translation key (model,field format)
+                lang:
+                  type: string
+                res_id:
+                  type: integer
+                value:
+                  type: string
+      responses:
+        '200':
+          description: Translation saved
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/i18n/languages:
+    get:
+      tags:
+        - i18n
+      summary: Get available languages
+      description: List all languages that have translations
+      operationId: getAvailableLanguages
+      responses:
+        '200':
+          description: Language list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  languages:
+                    type: array
+                    items:
+                      type: string
+
+  /api/v1/i18n/locales:
+    get:
+      tags:
+        - i18n
+      summary: Get supported locales
+      description: List all supported locale configurations
+      operationId: getSupportedLocales
+      responses:
+        '200':
+          description: Locale list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/LocaleFormat'
+
+  /api/v1/i18n/translations:
+    get:
+      tags:
+        - i18n
+      summary: List translations
+      description: List translations with filtering and pagination
+      operationId: listTranslations
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: lang
+          in: query
+          schema:
+            type: string
+        - name: name
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 80
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        '200':
+          description: Translation list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Translations'
+
+  /api/v1/format/date:
+    get:
+      tags:
+        - i18n
+      summary: Format date
+      description: Format a date value according to locale
+      operationId: formatDate
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: lang
+          in: query
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Formatted date
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  formatted:
+                    type: string
+
+  /api/v1/format/time:
+    get:
+      tags:
+        - i18n
+      summary: Format time
+      description: Format a time value according to locale
+      operationId: formatTime
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: lang
+          in: query
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Formatted time
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  formatted:
+                    type: string
+
+  /api/v1/format/datetime:
+    get:
+      tags:
+        - i18n
+      summary: Format datetime
+      description: Format a datetime value according to locale
+      operationId: formatDateTime
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: lang
+          in: query
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Formatted datetime
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  formatted:
+                    type: string
+
+  /api/v1/format/number:
+    get:
+      tags:
+        - i18n
+      summary: Format number
+      description: Format a number according to locale
+      operationId: formatNumber
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: lang
+          in: query
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Formatted number
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  formatted:
+                    type: string
+
+  /api/v1/format/currency:
+    get:
+      tags:
+        - i18n
+      summary: Format currency
+      description: Format a currency value according to locale
+      operationId: formatCurrency
+      parameters:
+        - name: value
+          in: query
+          required: true
+          schema:
+            type: number
+        - name: currency
+          in: query
+          schema:
+            type: string
+            default: USD
+        - name: lang
+          in: query
+          schema:
+            type: string
+            default: en_US
+      responses:
+        '200':
+          description: Formatted currency
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  formatted:
+                    type: string
+
+  /api/v1/locale/{lang}:
+    get:
+      tags:
+        - i18n
+      summary: Get locale configuration
+      description: Get full locale configuration for a language
+      operationId: getLocale
+      parameters:
+        - name: lang
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Locale configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LocaleFormat'
+
+  # Health (extended)
+  /health/detailed:
+    get:
+      tags:
+        - Health
+      summary: Detailed health check
+      description: Returns detailed health with database connectivity and metrics
+      operationId: healthDetailed
+      responses:
+        '200':
+          description: Detailed health status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  database:
+                    type: string
+                  uptime:
+                    type: string
+
+  /ready:
+    get:
+      tags:
+        - Health
+      summary: Readiness probe
+      description: Returns whether the service is ready to accept requests
+      operationId: readinessProbe
+      responses:
+        '200':
+          description: Service is ready
+        '503':
+          description: Service is not ready
+
+  # Views
+  /api/v1/views/{model}/{viewType}:
+    get:
+      tags:
+        - Views
+      summary: Get view definition
+      description: Get the view definition for a model and view type
+      operationId: getViewDefinition
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: viewType
+          in: path
+          required: true
+          description: View type (list, form, kanban, calendar, graph, pivot, gantt, activity)
+          schema:
+            type: string
+            enum: [list, form, kanban, calendar, graph, pivot, gantt, activity]
+      responses:
+        '200':
+          description: View definition
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  model:
+                    type: string
+                  view_type:
+                    type: string
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                  arch:
+                    type: object
+        '404':
+          description: View not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/views/{model}/{viewType}/preferences:
+    post:
+      tags:
+        - Views
+      summary: Save view preferences
+      description: Save user preferences for a specific view
+      operationId: saveViewPreferences
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: viewType
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: Preferences saved
+    delete:
+      tags:
+        - Views
+      summary: Reset view preferences
+      description: Reset user preferences for a specific view to defaults
+      operationId: resetViewPreferences
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - name: viewType
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Preferences reset
+
+  # Model metadata
+  /api/v1/meta/models/{model}:
+    get:
+      tags:
+        - Meta
+      summary: Get model info
+      description: Get metadata about a model including fields, constraints, and relations
+      operationId: getModelInfo
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      responses:
+        '200':
+          description: Model metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  table:
+                    type: string
+                  fields:
+                    type: object
+                    additionalProperties:
+                      type: object
+        '404':
+          description: Model not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # Filters
+  /api/v1/filters:
+    get:
+      tags:
+        - Filters
+      summary: List filters
+      description: List saved filters for a model
+      operationId: getFilters
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: model
+          in: query
+          description: Model name to get filters for
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Filter list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filters:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Filter'
+    post:
+      tags:
+        - Filters
+      summary: Create filter
+      description: Create a new saved filter
+      operationId: createFilter
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Filter'
+      responses:
+        '201':
+          description: Filter created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Filter'
+
+  /api/v1/filters/default:
+    get:
+      tags:
+        - Filters
+      summary: Get default filter
+      description: Get the default filter for a model
+      operationId: getDefaultFilter
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: model
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Default filter
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Filter'
+
+  /api/v1/filters/{id}:
+    put:
+      tags:
+        - Filters
+      summary: Update filter
+      description: Update an existing saved filter
+      operationId: updateFilter
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Filter'
+      responses:
+        '200':
+          description: Filter updated
+    delete:
+      tags:
+        - Filters
+      summary: Delete filter
+      description: Delete a saved filter
+      operationId: deleteFilter
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Filter deleted
+
+  # Global search
+  /api/v1/search:
+    get:
+      tags:
+        - Search
+      summary: Global search
+      description: Search across multiple models
+      operationId: globalSearch
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Search query string
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 10
+      responses:
+        '200':
+          description: Search results grouped by model
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        model:
+                          type: string
+                        records:
+                          type: array
+                          items:
+                            type: object
+
+  /api/v1/search/models:
+    get:
+      tags:
+        - Search
+      summary: List searchable models
+      description: List all models available for global search
+      operationId: searchableModels
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Searchable model list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  models:
+                    type: array
+                    items:
+                      type: string
+
+  # Recent records
+  /api/v1/recent:
+    get:
+      tags:
+        - Recent
+      summary: Get recent records
+      description: Get recently accessed records for the current user
+      operationId: getRecentRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: Recent records
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  records:
+                    type: array
+                    items:
+                      type: object
+    post:
+      tags:
+        - Recent
+      summary: Track recent record
+      description: Track a record as recently accessed
+      operationId: trackRecentRecord
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, res_id]
+              properties:
+                model:
+                  type: string
+                res_id:
+                  type: integer
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Record tracked
+    delete:
+      tags:
+        - Recent
+      summary: Clear recent records
+      description: Clear all recent records for the current user
+      operationId: clearRecentRecords
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Recent records cleared
+
+  /api/v1/recent/{id}:
+    delete:
+      tags:
+        - Recent
+      summary: Delete recent record
+      description: Remove a specific record from recent history
+      operationId: deleteRecentRecord
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Record removed from recent
+
+  # Favorites
+  /api/v1/favorites:
+    get:
+      tags:
+        - Favorites
+      summary: Get favorites
+      description: Get favorited records for the current user
+      operationId: getFavorites
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Favorite records
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  favorites:
+                    type: array
+                    items:
+                      type: object
+    post:
+      tags:
+        - Favorites
+      summary: Add favorite
+      description: Add a record to favorites
+      operationId: addFavorite
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, res_id]
+              properties:
+                model:
+                  type: string
+                res_id:
+                  type: integer
+                name:
+                  type: string
+      responses:
+        '200':
+          description: Favorite added
+    delete:
+      tags:
+        - Favorites
+      summary: Remove favorite
+      description: Remove a record from favorites
+      operationId: removeFavorite
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, res_id]
+              properties:
+                model:
+                  type: string
+                res_id:
+                  type: integer
+      responses:
+        '200':
+          description: Favorite removed
+
+  /api/v1/favorites/check:
+    get:
+      tags:
+        - Favorites
+      summary: Check favorite status
+      description: Check if a record is favorited
+      operationId: checkFavorite
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: model
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: res_id
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Favorite status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  is_favorite:
+                    type: boolean
+
+  # Workflow
+  /api/v1/workflow/{model}:
+    get:
+      tags:
+        - Workflow
+      summary: Get workflow definition
+      description: Get the workflow definition for a model
+      operationId: getWorkflow
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      responses:
+        '200':
+          description: Workflow definition
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkflowDefinition'
+        '404':
+          description: No workflow for this model
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/workflow/{model}/{id}/transitions:
+    post:
+      tags:
+        - Workflow
+      summary: Get available transitions
+      description: Get transitions available from the current state of a record
+      operationId: getAvailableTransitions
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Available transitions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transitions:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WorkflowTransition'
+
+  /api/v1/workflow/{model}/{id}/execute:
+    post:
+      tags:
+        - Workflow
+      summary: Execute transition
+      description: Execute a workflow transition on a record
+      operationId: executeTransition
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transition_id]
+              properties:
+                transition_id:
+                  type: integer
+                  format: int64
+                reason:
+                  type: string
+                  description: Optional reason for the transition
+      responses:
+        '200':
+          description: Transition executed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  new_state:
+                    type: string
+        '400':
+          description: Transition not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/v1/workflow/{model}/{id}/history:
+    get:
+      tags:
+        - Workflow
+      summary: Get workflow history
+      description: Get the transition history for a record
+      operationId: getWorkflowHistory
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Workflow history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  history:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        from_state:
+                          type: string
+                        to_state:
+                          type: string
+                        user_id:
+                          type: integer
+                        reason:
+                          type: string
+                        created_at:
+                          type: string
+                          format: date-time
+
+  # Config parameters
+  /api/v1/config_parameter:
+    get:
+      tags:
+        - Config
+      summary: List config parameters
+      description: List all system configuration parameters
+      operationId: listConfigParameters
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Config parameter list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parameters:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key:
+                          type: string
+                        value:
+                          type: string
+    post:
+      tags:
+        - Config
+      summary: Set config parameter
+      description: Create or update a system configuration parameter
+      operationId: setConfigParameter
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, value]
+              properties:
+                key:
+                  type: string
+                value:
+                  type: string
+      responses:
+        '200':
+          description: Parameter set
+
+  /api/v1/config_parameter/{key}:
+    get:
+      tags:
+        - Config
+      summary: Get config parameter
+      description: Get a specific configuration parameter by key
+      operationId: getConfigParameter
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Parameter value
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  key:
+                    type: string
+                  value:
+                    type: string
+        '404':
+          description: Parameter not found
+    delete:
+      tags:
+        - Config
+      summary: Delete config parameter
+      description: Delete a system configuration parameter
+      operationId: deleteConfigParameter
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Parameter deleted
+
+  # Sequences
+  /api/v1/sequence:
+    get:
+      tags:
+        - Sequences
+      summary: List sequences
+      description: List all number sequences
+      operationId: listSequences
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Sequence list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sequences:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Sequence'
+
+  /api/v1/sequence/{code}:
+    get:
+      tags:
+        - Sequences
+      summary: Get sequence
+      description: Get a sequence by code
+      operationId: getSequence
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sequence details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sequence'
+        '404':
+          description: Sequence not found
+
+  /api/v1/sequence/{code}/next:
+    post:
+      tags:
+        - Sequences
+      summary: Get next sequence value
+      description: Generate and return the next value in a sequence
+      operationId: nextSequence
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Next sequence value
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  value:
+                    type: string
+
+  /api/v1/sequence/{code}/reset:
+    post:
+      tags:
+        - Sequences
+      summary: Reset sequence
+      description: Reset a sequence counter to its initial value
+      operationId: resetSequence
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Sequence reset
+
+  # Cron jobs
+  /api/v1/cron:
+    get:
+      tags:
+        - Cron
+      summary: List cron jobs
+      description: List all scheduled cron jobs
+      operationId: listCronJobs
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cron job list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CronJob'
+
+  /api/v1/cron/{id}:
+    get:
+      tags:
+        - Cron
+      summary: Get cron job
+      description: Get a specific cron job by ID
+      operationId: getCronJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Cron job details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CronJob'
+        '404':
+          description: Cron job not found
+
+  /api/v1/cron/{id}/run:
+    post:
+      tags:
+        - Cron
+      summary: Trigger cron job
+      description: Manually trigger a cron job to run immediately
+      operationId: triggerCronJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Cron job triggered
+        '404':
+          description: Cron job not found
+
+  # Attachments
+  /api/v1/attachments/{attachmentId}:
+    get:
+      tags:
+        - Attachments
+      summary: Get attachment metadata
+      description: Get metadata for an attachment
+      operationId: getAttachment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Attachment metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '404':
+          description: Attachment not found
+    delete:
+      tags:
+        - Attachments
+      summary: Delete attachment
+      description: Delete an attachment
+      operationId: deleteAttachment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Attachment deleted
+
+  /api/v1/attachments/{attachmentId}/download:
+    get:
+      tags:
+        - Attachments
+      summary: Download attachment
+      description: Download the file content of an attachment
+      operationId: downloadAttachment
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: File content
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Attachment not found
+
+  /api/v1/{model}/{id}/attachments:
+    get:
+      tags:
+        - Attachments
+      summary: List model attachments
+      description: List all attachments for a specific record
+      operationId: listModelAttachments
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      responses:
+        '200':
+          description: Attachment list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  attachments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Attachment'
+    post:
+      tags:
+        - Attachments
+      summary: Upload attachment
+      description: Upload a file attachment for a specific record
+      operationId: uploadModelAttachment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+        - $ref: '#/components/parameters/RecordId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                name:
+                  type: string
+      responses:
+        '201':
+          description: Attachment uploaded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+
+  # Reports
+  /api/v1/report/{id}:
+    get:
+      tags:
+        - Reports
+      summary: Get report info
+      description: Get metadata about a report
+      operationId: getReportInfo
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Report metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  name:
+                    type: string
+                  model:
+                    type: string
+                  report_type:
+                    type: string
+        '404':
+          description: Report not found
+
+  /api/v1/report/{id}/generate:
+    post:
+      tags:
+        - Reports
+      summary: Generate report
+      description: Generate a report for specific record IDs
+      operationId: generateReport
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+      responses:
+        '200':
+          description: Generated report
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                type: object
+        '404':
+          description: Report not found
+
+  # Additional model operations
+  /api/v1/{model}/read_group:
+    post:
+      tags:
+        - Models
+      summary: Read grouped data
+      description: Read records grouped by specified fields with aggregation
+      operationId: readGroup
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_by]
+              properties:
+                domain:
+                  type: array
+                  items:
+                    type: array
+                fields:
+                  type: array
+                  items:
+                    type: string
+                group_by:
+                  type: array
+                  items:
+                    type: string
+                  description: Fields to group by
+                limit:
+                  type: integer
+                offset:
+                  type: integer
+                order:
+                  type: string
+      responses:
+        '200':
+          description: Grouped data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                  count:
+                    type: integer
+
+  /api/v1/{model}/reorder:
+    post:
+      tags:
+        - Models
+      summary: Reorder records
+      description: Update the sequence/order of records
+      operationId: reorderRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    format: int64
+                  description: Record IDs in desired order
+      responses:
+        '200':
+          description: Records reordered
+
+  /api/v1/{model}/import:
+    post:
+      tags:
+        - Models
+      summary: Import records
+      description: Import records from CSV data
+      operationId: importRecords
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ModelName'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+          text/csv:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: Import results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported:
+                    type: integer
+                  errors:
+                    type: array
+                    items:
+                      type: string
+
+  # Assets
+  /api/v1/assets/manifest:
+    get:
+      tags:
+        - Assets
+      summary: Get asset manifest
+      description: Get the static asset manifest for all modules
+      operationId: assetManifest
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Asset manifest
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/assets/stats:
+    get:
+      tags:
+        - Assets
+      summary: Get asset statistics
+      description: Get statistics about static assets
+      operationId: assetStats
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Asset statistics
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/assets/clear-cache:
+    post:
+      tags:
+        - Assets
+      summary: Clear asset cache
+      description: Clear the static asset cache (useful after module updates)
+      operationId: clearAssetCache
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Cache cleared
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  message:
+                    type: string
 
   /jsonrpc:
     post:
@@ -1067,3 +2694,146 @@ components:
             - type: string
             - type: integer
           description: Request ID
+
+    Filter:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        model:
+          type: string
+        domain:
+          type: array
+        context:
+          type: object
+        is_default:
+          type: boolean
+        user_id:
+          type: integer
+
+    WorkflowDefinition:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        model:
+          type: string
+        states:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+              name:
+                type: string
+              sequence:
+                type: integer
+              is_start:
+                type: boolean
+              is_terminal:
+                type: boolean
+              fold:
+                type: boolean
+        transitions:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkflowTransition'
+
+    WorkflowTransition:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        from_state_id:
+          type: integer
+        to_state_id:
+          type: integer
+        condition:
+          type: string
+          description: Domain expression as guard condition
+        group_ids:
+          type: array
+          items:
+            type: integer
+          description: Groups allowed to execute this transition
+        actions:
+          type: array
+          items:
+            type: object
+            properties:
+              type:
+                type: string
+                enum: [update_fields, call_method, send_email]
+              config:
+                type: object
+
+    Sequence:
+      type: object
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        prefix:
+          type: string
+        suffix:
+          type: string
+        padding:
+          type: integer
+        number_next:
+          type: integer
+        number_increment:
+          type: integer
+
+    CronJob:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        model:
+          type: string
+        method:
+          type: string
+        interval_number:
+          type: integer
+        interval_type:
+          type: string
+          enum: [minutes, hours, days, weeks, months]
+        active:
+          type: boolean
+        last_run:
+          type: string
+          format: date-time
+        next_run:
+          type: string
+          format: date-time
+
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        res_model:
+          type: string
+        res_id:
+          type: integer
+        mimetype:
+          type: string
+        file_size:
+          type: integer
+        checksum:
+          type: string
+        created_at:
+          type: string
+          format: date-time

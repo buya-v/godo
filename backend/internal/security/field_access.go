@@ -3,6 +3,8 @@ package security
 import (
 	"context"
 	"sync"
+
+	"godo/internal/config"
 )
 
 // FieldAccessRight represents a field-level access right
@@ -19,14 +21,28 @@ type FieldAccessRight struct {
 
 // FieldAccessChecker checks field-level access rights
 type FieldAccessChecker struct {
-	rights map[string]map[string][]*FieldAccessRight // model -> field -> rights
-	mu     sync.RWMutex
+	rights       map[string]map[string][]*FieldAccessRight // model -> field -> rights
+	DefaultAllow bool                                      // If true, allow access if no rules are defined (default Odoo-like)
+	mu           sync.RWMutex
 }
 
-// NewFieldAccessChecker creates a new field access checker
+// NewFieldAccessChecker creates a new field access checker.
+// DefaultAllow is determined by the security.field_access_default_allow config.
+// In development mode, it defaults to true for convenience.
+// In production, it defaults to false (deny-by-default) for security.
 func NewFieldAccessChecker() *FieldAccessChecker {
+	defaultAllow := false // Secure default: deny
+	if cfg := config.GetOrNil(); cfg != nil {
+		if cfg.Security.FieldAccessDefaultAllow || cfg.Security.Development {
+			defaultAllow = true
+		}
+	} else {
+		// Config not yet loaded (e.g. in tests) — allow by default
+		defaultAllow = true
+	}
 	return &FieldAccessChecker{
-		rights: make(map[string]map[string][]*FieldAccessRight),
+		rights:       make(map[string]map[string][]*FieldAccessRight),
+		DefaultAllow: defaultAllow,
 	}
 }
 
@@ -52,14 +68,14 @@ func (fac *FieldAccessChecker) Check(ctx context.Context, model string, fieldNam
 	// Check if there are any field-level restrictions for this model/field
 	modelRights, modelExists := fac.rights[model]
 	if !modelExists {
-		// No field-level restrictions - allow access (default permissive for fields)
-		return true, nil
+		// No field-level restrictions for this model - use default policy
+		return fac.DefaultAllow, nil
 	}
 
 	fieldRights, fieldExists := modelRights[fieldName]
 	if !fieldExists {
-		// No restrictions for this specific field - allow access
-		return true, nil
+		// No restrictions for this specific field - use default policy
+		return fac.DefaultAllow, nil
 	}
 
 	// Create a set for efficient group lookup
@@ -127,10 +143,13 @@ func (fac *FieldAccessChecker) GetAccessibleFields(ctx context.Context, model st
 	fac.mu.RLock()
 	defer fac.mu.RUnlock()
 
-	// If no field-level restrictions exist for this model, return all fields
+	// If no field-level restrictions exist for this model, use default policy
 	modelRights, modelExists := fac.rights[model]
 	if !modelExists {
-		return allFields, nil
+		if fac.DefaultAllow {
+			return allFields, nil
+		}
+		return []string{}, nil
 	}
 
 	// Create a set for efficient group lookup
@@ -144,8 +163,10 @@ func (fac *FieldAccessChecker) GetAccessibleFields(ctx context.Context, model st
 	for _, fieldName := range allFields {
 		fieldRights, fieldExists := modelRights[fieldName]
 		if !fieldExists {
-			// No restrictions for this field - allow access
-			accessibleFields = append(accessibleFields, fieldName)
+			// No restrictions for this field - use default policy
+			if fac.DefaultAllow {
+				accessibleFields = append(accessibleFields, fieldName)
+			}
 			continue
 		}
 

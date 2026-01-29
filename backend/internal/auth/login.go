@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"godo/internal/config"
 	"godo/internal/db"
 )
@@ -72,11 +74,12 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		valid, err = VerifyPassword(password, userPassword)
 		if err != nil {
 			// Log error for debugging but don't expose it to user
-			fmt.Printf("Password verification error for user %s: %v\n", login, err)
+			log.Error().Err(err).Str("user", login).Msg("Password verification error")
 			valid = false
 		}
 	} else if config.GetOrNil() != nil && config.GetOrNil().Security.Development {
 		// Plain text password (development mode) - compare directly
+		log.Warn().Str("user", login).Msg("Plaintext password match attempted (development mode). Hash passwords for production.")
 		valid = (userPassword == password)
 	} else {
 		// Plain text password but not in development mode - reject

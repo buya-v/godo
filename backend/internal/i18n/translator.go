@@ -79,6 +79,117 @@ func (t *Translator) GetTranslation(ctx context.Context, key TranslationKey, lan
 	return fallback, nil
 }
 
+// GetTranslationsBatch retrieves translations for multiple keys in a single query.
+// Returns a map from cache key to translated value.
+func (t *Translator) GetTranslationsBatch(ctx context.Context, keys []TranslationKey, lang string) (map[string]string, error) {
+	if len(keys) == 0 {
+		return map[string]string{}, nil
+	}
+	if lang == "" {
+		lang = "en_US"
+	}
+
+	results := make(map[string]string, len(keys))
+
+	// Separate keys into those with res_id and those without, and check cache
+	var uncachedNames []string
+	var uncachedResIDs []interface{} // pairs of (name, res_id)
+	nameSet := make(map[string]bool)
+
+	for _, key := range keys {
+		cacheKey := t.buildCacheKey(key.Name, key.ResID)
+		if langMap, exists := t.cache[cacheKey]; exists {
+			if value, exists := langMap[lang]; exists {
+				results[cacheKey] = value
+				continue
+			}
+		}
+		if key.ResID != nil {
+			uncachedResIDs = append(uncachedResIDs, key.Name, *key.ResID)
+		} else if !nameSet[key.Name] {
+			uncachedNames = append(uncachedNames, key.Name)
+			nameSet[key.Name] = true
+		}
+	}
+
+	// Batch query for keys with res_id using (name, res_id) pairs
+	if len(uncachedResIDs) > 0 {
+		// Build a query with OR conditions for (name, res_id) pairs
+		conditions := make([]string, 0, len(uncachedResIDs)/2)
+		args := []interface{}{lang}
+		argIdx := 2
+		for i := 0; i < len(uncachedResIDs); i += 2 {
+			conditions = append(conditions, fmt.Sprintf("(name = $%d AND res_id = $%d)", argIdx, argIdx+1))
+			args = append(args, uncachedResIDs[i], uncachedResIDs[i+1])
+			argIdx += 2
+		}
+
+		query := fmt.Sprintf(`
+			SELECT name, res_id, value
+			FROM ir_translation
+			WHERE lang = $1 AND state = 'translated' AND (%s)
+		`, joinStrings(conditions, " OR "))
+
+		rows, err := t.dbPool.Query(ctx, query, args...)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, value string
+				var resID int
+				if err := rows.Scan(&name, &resID, &value); err != nil {
+					continue
+				}
+				cacheKey := fmt.Sprintf("%s:%d", name, resID)
+				results[cacheKey] = value
+				t.updateCache(cacheKey, lang, value)
+			}
+		}
+	}
+
+	// Batch query for keys without res_id
+	if len(uncachedNames) > 0 {
+		args := []interface{}{lang}
+		placeholders := make([]string, len(uncachedNames))
+		for i, name := range uncachedNames {
+			args = append(args, name)
+			placeholders[i] = fmt.Sprintf("$%d", i+2)
+		}
+
+		query := fmt.Sprintf(`
+			SELECT name, value
+			FROM ir_translation
+			WHERE lang = $1 AND state = 'translated' AND res_id IS NULL AND name IN (%s)
+		`, joinStrings(placeholders, ", "))
+
+		rows, err := t.dbPool.Query(ctx, query, args...)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var name, value string
+				if err := rows.Scan(&name, &value); err != nil {
+					continue
+				}
+				results[name] = value
+				t.updateCache(name, lang, value)
+			}
+		}
+	}
+
+	return results, nil
+}
+
+// joinStrings joins strings with a separator (avoids importing strings package)
+func joinStrings(strs []string, sep string) string {
+	if len(strs) == 0 {
+		return ""
+	}
+	result := strs[0]
+	for _, s := range strs[1:] {
+		result += sep + s
+	}
+	return result
+}
+
 // Translate translates a field value
 func (t *Translator) Translate(ctx context.Context, model string, field string, value string, lang string, resID *int) (string, error) {
 	if lang == "" || lang == "en_US" {

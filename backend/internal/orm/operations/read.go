@@ -22,18 +22,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		return []map[string]interface{}{}, nil
 	}
 
-	// Check read permission
+	// Note: Model-level read permission is checked by the API handler before calling Read.
+	// We skip the redundant check here to avoid duplicate DB queries.
+	// Field-level access filtering is still applied below.
 	securityService, hasSecurity := security.FromContext(ctx)
-	if hasSecurity && !security.IsSuperuser(ctx) {
-		userID, _ := security.GetUserID(ctx)
-		hasAccess, err := securityService.CheckAccess(ctx, model, security.PermRead, userID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check access: %w", err)
-		}
-		if !hasAccess {
-			return nil, fmt.Errorf("access denied: no read permission on model %s", model)
-		}
-	}
 
 	// Build SELECT query
 	builder := query.NewBuilder(table)

@@ -58,6 +58,9 @@ func main() {
 	}
 	log.Info().Msg("Starting godo")
 
+	// Validate configuration (security warnings)
+	cfg.Validate()
+
 	// Initialize database
 	ctx := context.Background()
 	dbPool, err := db.NewPool(ctx, &db.Config{

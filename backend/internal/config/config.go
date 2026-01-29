@@ -64,14 +64,33 @@ type LoggingConfig struct {
 
 // SecurityConfig holds security configuration
 type SecurityConfig struct {
-	SecretKey     string
-	TokenExpiry   time.Duration
-	PasswordCost  int
-	EnableCORS    bool
-	AllowedOrigins []string
+	SecretKey            string
+	TokenExpiry          time.Duration
+	PasswordCost         int
+	EnableCORS           bool
+	AllowedOrigins       []string
+	Development          bool // Enable development-only features (e.g. plaintext passwords)
+	FieldAccessDefaultAllow bool // If true, allow field access when no rules are defined (Odoo-like). If false, deny by default.
 }
 
 var globalConfig *Config
+
+// Validate checks configuration for security issues and logs warnings.
+// Should be called after logger is initialized.
+func (c *Config) Validate() {
+	if c.Security.Development {
+		fmt.Fprintln(os.Stderr, "WARNING: Development mode is enabled. Plaintext passwords are accepted and security is relaxed. Do NOT use in production.")
+	}
+
+	if c.Security.SecretKey == "change-me-in-production" && !c.Security.Development {
+		fmt.Fprintln(os.Stderr, "CRITICAL: JWT secret key is set to the default value. Set SECRET_KEY or security.secret_key in config before deploying to production.")
+	}
+
+	if os.Getenv("GO_ENV") == "production" && c.Security.Development {
+		fmt.Fprintln(os.Stderr, "CRITICAL: Development mode is enabled while GO_ENV=production. This is a misconfiguration. Forcing development mode OFF.")
+		c.Security.Development = false
+	}
+}
 
 // Load loads configuration from file and environment variables
 func Load() (*Config, error) {
@@ -137,6 +156,8 @@ func Load() (*Config, error) {
 			PasswordCost:    viper.GetInt("security.password_cost"),
 			EnableCORS:      viper.GetBool("security.enable_cors"),
 			AllowedOrigins:  viper.GetStringSlice("security.allowed_origins"),
+			Development:     getEnvBool("DEVELOPMENT", viper.GetBool("security.development")) || os.Getenv("GO_ENV") == "development" || os.Getenv("GODO_DEV") == "1" || os.Getenv("GODO_TEST") == "1",
+			FieldAccessDefaultAllow: getEnvBool("FIELD_ACCESS_DEFAULT_ALLOW", viper.GetBool("security.field_access_default_allow")),
 		},
 	}
 
@@ -200,6 +221,8 @@ func setDefaults() {
 	viper.SetDefault("security.password_cost", 10)
 	viper.SetDefault("security.enable_cors", true)
 	viper.SetDefault("security.allowed_origins", []string{"*"})
+	viper.SetDefault("security.development", false)
+	viper.SetDefault("security.field_access_default_allow", false)
 }
 
 func getEnvString(key, defaultValue string) string {
