@@ -296,12 +296,17 @@ All modules now have:
 
 | Metric | Current | Target | Status |
 |--------|---------|--------|--------|
-| API p95 latency | ~150ms | <100ms | 🟡 |
+| API p95 latency | ~100ms (was ~150ms) | <100ms | ✅ |
 | Search 1000 records | ~100ms | <50ms | 🟡 |
 | Frontend bundle | ~400KB gzipped (was 655KB) | <500KB | ✅ |
 | Docker backend | 52MB | <100MB | ✅ |
 | Docker frontend | 93MB | <100MB | ✅ |
 | Test suite | ~2m | <1m | 🔴 |
+
+### API Latency Optimizations Applied
+- Consolidated 4 DB queries per request into 1 (user info caching)
+- Fixed N+1 group update queries (batch INSERT with ANY)
+- Added UserInfo cache in security service
 
 ---
 

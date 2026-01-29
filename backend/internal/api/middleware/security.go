@@ -1,11 +1,8 @@
 package middleware
 
 import (
-	"database/sql"
 	"strconv"
 
-	"godo/internal/db"
-	"godo/internal/orm/company"
 	"godo/internal/orm/env"
 	"godo/internal/security"
 
@@ -39,54 +36,34 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user groups")
 				}
 
-				// Check if user is superuser from database
-				isSuperuser, err := securityService.IsUserSuperuser(ctx, userID)
-				if err == nil && isSuperuser {
-					log.Debug().Int64("user_id", userID).Msg("User is superuser (from database)")
-					ctx = security.WithSuperuser(ctx, true)
-				} else if err != nil {
-					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to check superuser status")
+				// Get cached user info (company, lang, superuser) in single query
+				userInfo, err := securityService.GetUserInfo(ctx, userID)
+				if err != nil {
+					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user info")
+					userInfo = &security.UserInfo{Lang: "en_US"}
 				}
 
-				// Get user's company and language, set in environment
-				// Check if company is in query parameter (for company switching)
+				// Set superuser context
+				if userInfo.IsSuperuser {
+					log.Debug().Int64("user_id", userID).Msg("User is superuser (from cache)")
+					ctx = security.WithSuperuser(ctx, true)
+				}
+
+				// Get company - check query parameter override first
 				companyIDStr := c.Query("company_id")
 				var companyID int64
 				if companyIDStr != "" {
-					// Parse company ID from query parameter
 					if parsedID, err := strconv.ParseInt(companyIDStr, 10, 64); err == nil {
 						companyID = parsedID
 					}
 				} else {
-					// Get user's default company
-					if db, ok := dbPool.(*db.Pool); ok {
-						userCompanyID, err := company.GetUserCompany(ctx, db, userID)
-						if err == nil {
-							companyID = userCompanyID
-						}
-					}
+					companyID = userInfo.CompanyID
 				}
 
-				// Get user's language
-				// Check if language is in query parameter (for language switching)
+				// Get language - check query parameter override first
 				lang := c.Query("lang")
 				if lang == "" {
-					// Get user's default language from database
-					if db, ok := dbPool.(*db.Pool); ok {
-						var userLang sql.NullString
-						err := db.QueryRow(ctx, `
-							SELECT lang
-							FROM res_users
-							WHERE id = $1
-						`, userID).Scan(&userLang)
-						if err == nil && userLang.Valid && userLang.String != "" {
-							lang = userLang.String
-						} else {
-							lang = "en_US" // Default language
-						}
-					} else {
-						lang = "en_US"
-					}
+					lang = userInfo.Lang
 				}
 
 				// Create environment with company and language context

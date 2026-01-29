@@ -7,11 +7,19 @@ import (
 	"strings"
 	"sync"
 
+	"godo/internal/config"
 	"godo/internal/db"
 	dom "godo/internal/orm/domain"
 
 	"github.com/rs/zerolog/log"
 )
+
+// UserInfo contains cached user data to avoid multiple DB queries per request
+type UserInfo struct {
+	CompanyID   int64
+	Lang        string
+	IsSuperuser bool
+}
 
 // Service provides security checking functionality
 type Service struct {
@@ -19,18 +27,27 @@ type Service struct {
 	accessChecker      *AccessChecker
 	fieldAccessChecker *FieldAccessChecker
 	ruleChecker        *RuleChecker
-	groupCache         map[int64][]string // Cache user groups: userID -> groups
-	groupCacheMu       sync.RWMutex       // Mutex for group cache
+	groupCache         map[int64][]string  // Cache user groups: userID -> groups
+	groupCacheMu       sync.RWMutex        // Mutex for group cache
+	userInfoCache      map[int64]*UserInfo // Cache user info: userID -> UserInfo
+	userInfoCacheMu    sync.RWMutex        // Mutex for user info cache
 }
 
 // NewService creates a new security service
 func NewService(dbPool *db.Pool) *Service {
+	fac := NewFieldAccessChecker()
+	if cfg := config.GetOrNil(); cfg != nil {
+		// DefaultAllow is true in development mode, false in production (hardening)
+		fac.DefaultAllow = cfg.Security.Development
+	}
+
 	return &Service{
 		dbPool:             dbPool,
 		accessChecker:      NewAccessChecker(),
-		fieldAccessChecker: NewFieldAccessChecker(),
+		fieldAccessChecker: fac,
 		ruleChecker:        NewRuleChecker(),
 		groupCache:         make(map[int64][]string),
+		userInfoCache:      make(map[int64]*UserInfo),
 	}
 }
 
@@ -549,6 +566,9 @@ func (s *Service) GetAccessibleFields(ctx context.Context, model string, permiss
 func (s *Service) Reload(ctx context.Context) error {
 	s.accessChecker = NewAccessChecker()
 	s.fieldAccessChecker = NewFieldAccessChecker()
+	if cfg := config.GetOrNil(); cfg != nil {
+		s.fieldAccessChecker.DefaultAllow = cfg.Security.Development
+	}
 	s.ruleChecker = NewRuleChecker()
 
 	// Clear caches on reload
@@ -583,6 +603,67 @@ func (s *Service) IsUserSuperuser(ctx context.Context, userID int64) (bool, erro
 	}
 
 	return isSuperuser, nil
+}
+
+// GetUserInfo returns cached user info (company, lang, superuser) in a single query.
+// This consolidates 3 separate DB queries into 1 for better performance.
+func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, error) {
+	if userID <= 0 {
+		return &UserInfo{Lang: "en_US"}, nil
+	}
+
+	// Check cache first
+	s.userInfoCacheMu.RLock()
+	if info, ok := s.userInfoCache[userID]; ok {
+		s.userInfoCacheMu.RUnlock()
+		return info, nil
+	}
+	s.userInfoCacheMu.RUnlock()
+
+	// Cache miss - query database (single query for all user info)
+	var info UserInfo
+	var companyID sql.NullInt64
+	var lang sql.NullString
+	var isSuperuser sql.NullBool
+
+	err := s.dbPool.QueryRow(ctx, `
+		SELECT company_id, lang, COALESCE(is_superuser, false)
+		FROM res_users
+		WHERE id = $1 AND active = true
+	`, userID).Scan(&companyID, &lang, &isSuperuser)
+
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return &UserInfo{Lang: "en_US"}, nil
+		}
+		return nil, fmt.Errorf("failed to get user info: %w", err)
+	}
+
+	if companyID.Valid {
+		info.CompanyID = companyID.Int64
+	}
+	if lang.Valid && lang.String != "" {
+		info.Lang = lang.String
+	} else {
+		info.Lang = "en_US"
+	}
+	if isSuperuser.Valid {
+		info.IsSuperuser = isSuperuser.Bool
+	}
+
+	// Store in cache
+	s.userInfoCacheMu.Lock()
+	s.userInfoCache[userID] = &info
+	s.userInfoCacheMu.Unlock()
+
+	return &info, nil
+}
+
+// InvalidateUserInfoCache removes a user from the info cache (call after user update)
+func (s *Service) InvalidateUserInfoCache(userID int64) {
+	s.userInfoCacheMu.Lock()
+	delete(s.userInfoCache, userID)
+	s.userInfoCacheMu.Unlock()
 }
 
 // GetAuditLogger returns the audit logger (if available)

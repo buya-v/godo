@@ -90,6 +90,7 @@ func (r *Router) SetupRoutes() {
 	r.SetupRecentRoutes()           // /recent/*
 	r.SetupModelInfoRoutes()        // /model_info/:model
 	r.SetupFavoritesRoutes()        // /favorites/*
+	r.SetupWorkflowRoutes()         // /workflow/:model/*
 	// Note: config_parameter, sequence, cron, and report routes
 	// are now registered directly in the api group below to ensure proper
 	// precedence over parameterized /:model routes.
@@ -1210,28 +1211,16 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 		return fmt.Errorf("failed to delete existing group assignments: %w", err)
 	}
 
-	// Insert new group assignments
+	// Insert new group assignments using batch insert (avoids N+1 queries)
 	if len(groupIDs) > 0 {
-		// Use a transaction or batch insert
-		for _, groupID := range groupIDs {
-			// Check if group exists
-			var exists bool
-			err := dbPool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM res_groups WHERE id = $1)", groupID).Scan(&exists)
-			if err != nil {
-				log.Warn().Int64("group_id", groupID).Msg("Failed to check if group exists, skipping")
-				continue
-			}
-			if !exists {
-				log.Warn().Int64("group_id", groupID).Msg("Group does not exist, skipping")
-				continue
-			}
-
-			// Insert assignment
-			_, err = dbPool.Exec(ctx, "INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2) ON CONFLICT DO NOTHING", userID, groupID)
-			if err != nil {
-				log.Warn().Err(err).Int64("group_id", groupID).Msg("Failed to assign group to user")
-				// Continue with other groups
-			}
+		// Single query: Insert only groups that exist, ignore duplicates
+		_, err = dbPool.Exec(ctx, `
+			INSERT INTO res_groups_users_rel (uid, gid)
+			SELECT $1, g.id FROM res_groups g WHERE g.id = ANY($2)
+			ON CONFLICT DO NOTHING
+		`, userID, groupIDs)
+		if err != nil {
+			log.Warn().Err(err).Int64("user_id", userID).Ints64("group_ids", groupIDs).Msg("Failed to assign groups to user")
 		}
 	}
 
