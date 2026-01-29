@@ -86,7 +86,7 @@ func TestWriteOne(t *testing.T) {
 }
 
 func TestWriteRecomputesComputedField(t *testing.T) {
-	t.Parallel()
+	// No t.Parallel() — mutates shared registry Fields() map
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
