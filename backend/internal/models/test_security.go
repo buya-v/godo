@@ -89,29 +89,12 @@ func CreateTestGroup(ctx context.Context, dbPool *db.Pool) (int64, error) {
 
 // AssignUserToGroup assigns a user to a group
 func AssignUserToGroup(ctx context.Context, dbPool *db.Pool, userID, groupID int64) error {
-	// Check if assignment already exists
-	var exists bool
-	err := dbPool.QueryRow(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM res_groups_users_rel 
-			WHERE uid = $1 AND gid = $2
-		)
-	`, userID, groupID).Scan(&exists)
-	
-	if err != nil {
-		return fmt.Errorf("failed to check group assignment: %w", err)
-	}
-
-	if exists {
-		return nil
-	}
-
-	// Create assignment
-	_, err = dbPool.Exec(ctx, `
+	_, err := dbPool.Exec(ctx, `
 		INSERT INTO res_groups_users_rel (uid, gid)
 		VALUES ($1, $2)
+		ON CONFLICT (uid, gid) DO NOTHING
 	`, userID, groupID)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to assign user to group: %w", err)
 	}
