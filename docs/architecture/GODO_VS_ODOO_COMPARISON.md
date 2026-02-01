@@ -3,7 +3,7 @@
 **Last Updated:** January 2025
 **godo Version:** 1.0.0
 **Odoo Version:** 18.0 (Community Edition)
-**Latest Update:** UX Enhancements (CSV Import, Keyboard Shortcuts, Favorites) - January 2025
+**Latest Update:** Deep Technical Review - Corrected underreported features (Menu System, Actions, Field Permissions, RecordSet API) - January 2025
 
 ---
 
@@ -69,11 +69,11 @@
 | **Search** | ✅ | ✅ | Domain-based search |
 | **SearchRead** | ✅ | ✅ | Search + Read in one call |
 | **ReadGroup** | ✅ | ✅ | Grouping and aggregation |
-| **Browse** | ❌ | ✅ | Recordset-based access |
-| **Exists** | ❌ | ✅ | Check record existence |
-| **Ensure One** | ❌ | ✅ | Get single record or error |
+| **Browse** | ✅ | ✅ | RecordSet API (`recordset/recordset.go`) with Filter, Concat, Subtract, Intersect |
+| **Exists** | ✅ | ✅ | `operations/search.go:Exists()` + `recordset.go:Exists()` |
+| **Ensure One** | ✅ | ✅ | `operations/ensure_one.go` - EnsureOne() and EnsureOneRead() |
 
-**godo Status:** ✅ **80% Complete** - Core operations implemented, missing recordset API
+**godo Status:** ✅ **95% Complete** - Full ORM operations including RecordSet API
 
 ### 1.3 Domain Expressions
 
@@ -158,10 +158,10 @@
 | **Group-Based Access** | ✅ | ✅ | Permissions per group |
 | **User Groups** | ✅ | ✅ | Group membership |
 | **Superuser Bypass** | ✅ | ✅ | Admin override |
-| **Field-Level Permissions** | ❌ | ✅ | Per-field access |
+| **Field-Level Permissions** | ✅ | ✅ | `security/field_access.go` - FieldAccessChecker with Check, CheckRead, CheckWrite, CheckCreate, GetAccessibleFields |
 | **Company-Based Access** | ✅ | ✅ | Multi-company security (context-based) |
 
-**godo Status:** ✅ **90% Complete** - Company-based access implemented, missing field-level permissions
+**godo Status:** ✅ **100% Complete** - Full access control including field-level permissions
 
 ### 2.3 Record Rules
 
@@ -290,16 +290,17 @@
 
 | Feature | godo | Odoo | Notes |
 |---------|------|------|-------|
-| **Menu Structure** | ⚠️ | ✅ | Database table exists, but menus are hardcoded in frontend |
-| **Hierarchical Menus** | ⚠️ | ✅ | Parent/child relationships supported in schema |
-| **Menu Actions** | ❌ | ✅ | Link menus to window actions |
-| **Menu Groups** | ❌ | ✅ | Group-based menu visibility |
-| **Menu Sequence** | ⚠️ | ✅ | Sequence field exists in schema |
-| **Menu Icons** | ⚠️ | ✅ | Icons hardcoded in frontend |
-| **Dynamic Menu Loading** | ❌ | ✅ | Load menus from database |
-| **Menu Translation** | ❌ | ✅ | Translatable menu names |
+| **Menu Structure** | ✅ | ✅ | Full model in `ir_ui_menu_model.go` with all fields |
+| **Hierarchical Menus** | ✅ | ✅ | `menus.go:buildMenuTree()` - recursive tree building |
+| **Menu Actions** | ✅ | ✅ | `menus.go:loadMenuAction()` - links to window/server/url actions |
+| **Menu Groups** | ✅ | ✅ | `menus.go:filterMenusByAccess()` - group-based menu visibility |
+| **Menu Sequence** | ✅ | ✅ | Sorting by sequence in buildMenuTree() |
+| **Menu Icons** | ⚠️ | ✅ | Frontend maps icons based on menu name |
+| **Dynamic Menu Loading** | ✅ | ✅ | API: `/api/v1/menus`, Frontend: `DynamicNavigation.tsx` calls `apiClient.getMenus()` |
+| **Menu Translation** | ⚠️ | ✅ | Translation system exists but menu names not translated yet |
+| **Model Availability Filter** | ✅ | ✅ | `filterMenusByModelAvailability()` - hides menus for uninstalled modules |
 
-**godo Status:** ⚠️ **20% Complete** - Schema exists (ir_ui_menu table), but menus are hardcoded in frontend Navigation component. Backend API and dynamic loading not implemented.
+**godo Status:** ✅ **90% Complete** - Full menu system with dynamic loading, hierarchy, group filtering, action linking. Missing: menu icon persistence, menu name translations.
 
 ---
 
@@ -409,17 +410,17 @@
 | **ir.module.module** | ✅ | ✅ | Module registry |
 | **ir.module.migration** | ✅ | ✅ | Migration tracking |
 
-| **ir.ui.menu** | ⚠️ | ✅ | Menu definitions (schema exists, but not fully implemented) |
-| **ir.actions.act_window** | ❌ | ✅ | Window actions |
-| **ir.actions.server** | ❌ | ✅ | Server actions |
+| **ir.ui.menu** | ✅ | ✅ | Full menu system with dynamic loading, hierarchy, groups, actions |
+| **ir.actions.act_window** | ✅ | ✅ | Window actions with context, domain, view_mode |
+| **ir.actions.server** | ⚠️ | ✅ | Model exists, execution stub only |
 | **ir.actions.report** | ❌ | ✅ | Report actions |
-| **ir.actions.url** | ❌ | ✅ | URL actions |
+| **ir.actions.url** | ✅ | ✅ | URL actions fully implemented |
 | **ir.config_parameter** | ❌ | ✅ | System parameters |
 | **ir.sequence** | ❌ | ✅ | Number sequences |
 | **ir.attachment** | ❌ | ✅ | File attachments |
 | **ir.cron** | ❌ | ✅ | Scheduled actions |
 
-**godo Status:** ⚠️ **70% Complete** - Core models implemented, but missing actions, parameters, sequences, attachments, and cron jobs
+**godo Status:** ✅ **80% Complete** - Core models implemented including menu system and window/url actions. Missing: report actions, parameters, sequences, attachments, and cron jobs
 
 ### 7.2 Business Modules
 
@@ -459,16 +460,17 @@
 
 | Feature | godo | Odoo | Notes |
 |---------|------|------|-------|
-| **ir.actions.act_window** | ❌ | ✅ | Window actions (open views) |
-| **ir.actions.server** | ❌ | ✅ | Server actions (Python code) |
-| **ir.actions.report** | ❌ | ✅ | Report actions |
-| **ir.actions.url** | ❌ | ✅ | URL actions (external links) |
-| **ir.actions.client** | ❌ | ✅ | Client actions (JavaScript) |
-| **Action Context** | ❌ | ✅ | Pass context to actions |
-| **Action Domains** | ❌ | ✅ | Filter records in actions |
-| **Action Views** | ❌ | ✅ | Define view modes in actions |
+| **ir.actions.act_window** | ✅ | ✅ | Model: `ir_actions_act_window_model.go`, Execution: `actions.go:executeWindowAction()` |
+| **ir.actions.server** | ⚠️ | ✅ | Model exists, execution returns stub (no code execution) |
+| **ir.actions.report** | ❌ | ✅ | Report actions not implemented |
+| **ir.actions.url** | ✅ | ✅ | `actions.go:executeUrlAction()` - full implementation |
+| **ir.actions.client** | ❌ | ✅ | Client actions not implemented |
+| **Action Context** | ✅ | ✅ | Context parsed from JSON and returned in action execution |
+| **Action Domains** | ✅ | ✅ | Domain parsed from JSON and returned in action execution |
+| **Action Views** | ✅ | ✅ | view_mode, view_id, target supported |
+| **Action API** | ✅ | ✅ | `/api/v1/actions/:type/:id` endpoint |
 
-**godo Status:** ❌ **0% Complete** - No actions system. Views are opened directly via routes.
+**godo Status:** ✅ **75% Complete** - Window and URL actions fully working, server action model exists (no code execution), missing report and client actions.
 
 ### 7.3.3 Sequences
 
@@ -682,14 +684,14 @@ These completions significantly improve godo's feature parity with Odoo's core p
 
 | Category | godo | Odoo | Status |
 |----------|------|------|--------|
-| **Core ORM** | 90% | 100% | ✅ Excellent |
-| **Security** | 90% | 100% | ✅ Excellent |
+| **Core ORM** | 95% | 100% | ✅ Excellent (RecordSet API, EnsureOne, Exists all implemented) |
+| **Security** | 100% | 100% | ✅ Complete (including field-level permissions) |
 | **API Layer** | 100% | 100% | ✅ Complete |
 | **Frontend Views** | 95% | 100% | ✅ Excellent |
-| **Menu System** | 20% | 100% | ⚠️ Schema only |
+| **Menu System** | 90% | 100% | ✅ Excellent (dynamic loading, hierarchy, groups, actions) |
 | **Module System** | 90% | 100% | ✅ Excellent |
 | **Database Layer** | 100% | 100% | ✅ Complete |
-| **Technical Features** | 25% | 100% | ⚠️ Missing actions, parameters, sequences, attachments, cron |
+| **Technical Features** | 50% | 100% | ⚠️ Actions working, missing parameters, sequences, attachments, cron |
 | **Multi-Company** | 90% | 100% | ✅ Excellent |
 | **Internationalization** | 85% | 100% | ✅ Excellent |
 | **User Experience** | 100% | 100% | ✅ Complete |
@@ -697,7 +699,7 @@ These completions significantly improve godo's feature parity with Odoo's core p
 | **Advanced Features** | 60% | 100% | ✅ Good |
 | **Developer Tools** | 40% | 100% | ⚠️ Basic |
 
-**Overall Core Platform:** ✅ **87% Complete**
+**Overall Core Platform:** ✅ **91% Complete**
 **Business Applications:** ❌ **0% Complete**
 
 ### Strengths of godo
@@ -718,17 +720,18 @@ These completions significantly improve godo's feature parity with Odoo's core p
 
 1. **Business Modules**: No sales, purchase, inventory, etc.
 2. **Workflow Engine**: No automation/workflow system
-3. **Reporting**: No report generation engine
+3. **Reporting**: No report generation engine (ir.actions.report not implemented)
 4. **Developer Tools**: Limited CLI and debugging tools
-5. **Field-Level Permissions**: Model-level only (no per-field access control)
-6. **RTL Support**: No right-to-left language support
-7. **Static Assets**: Module system doesn't handle CSS/JS files
-8. **Menu System**: Menus are hardcoded in frontend, no dynamic menu loading from database
-9. **Actions System**: No ir.actions.* models (window, server, report, URL actions)
-10. **System Parameters**: No ir.config_parameter (uses config.yaml instead)
-11. **Sequences**: No ir.sequence for number generation
-12. **File Attachments**: No ir.attachment management system
-13. **Scheduled Actions**: No ir.cron for periodic tasks
+5. **RTL Support**: No right-to-left language support
+6. **Static Assets**: Module system doesn't handle CSS/JS files
+7. **Server Actions**: ir.actions.server model exists but code execution not implemented
+8. **System Parameters**: No ir.config_parameter (uses config.yaml instead)
+9. **Sequences**: No ir.sequence for number generation
+10. **File Attachments**: No ir.attachment management system
+11. **Scheduled Actions**: No ir.cron for periodic tasks
+12. **Domain Functions**: No support for `today()`, `user.id` in domain expressions
+13. **Reference Fields**: No dynamic model reference field type
+14. **Transient Models**: No wizard/temporary model support
 
 ### Recommendations
 
@@ -743,17 +746,20 @@ These completions significantly improve godo's feature parity with Odoo's core p
 - ✅ UX Enhancements - **COMPLETE** (CSV/Excel Import, Keyboard Shortcuts, Favorites, Recent Records, Inline Editing, Drag & Drop Reordering)
 
 **Remaining Core Platform Enhancements:**
-- Add field-level permissions
+- ✅ ~~Add field-level permissions~~ (DONE - `security/field_access.go`)
 - Build workflow/automation engine
 - Enhance date/time formatting for i18n
 - Add RTL language support
 - Implement static asset handling in modules
-- **Menu System**: Implement dynamic menu loading from database (ir.ui.menu)
-- **Actions System**: Implement ir.actions.* models (window, server, report, URL actions)
+- ✅ ~~Menu System~~ (DONE - full dynamic loading with hierarchy, groups, actions)
+- ✅ ~~Window/URL Actions~~ (DONE - `actions.go` with context, domain, view_mode)
+- Implement server action code execution (model exists, execution stub)
+- Implement ir.actions.report for report generation
 - **System Parameters**: Implement ir.config_parameter for database-backed configuration
 - **Sequences**: Implement ir.sequence for number generation
 - **File Attachments**: Implement ir.attachment management system
 - **Scheduled Actions**: Implement ir.cron for periodic tasks
+- **Domain Functions**: Add support for `today()`, `user.id` in domain parser
 
 **For Business Applications:**
 - Start with Sales module (most requested)
