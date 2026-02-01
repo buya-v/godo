@@ -15,9 +15,12 @@ func TestGetFloat64(t *testing.T) {
 		{"float32", float32(2.5), 2.5, true},
 		{"int", 42, 42.0, true},
 		{"int64", int64(100), 100.0, true},
+		{"int32", int32(7), 7.0, true},
 		{"zero int", 0, 0.0, true},
 		{"negative float64", -5.5, -5.5, true},
 		{"negative int", -10, -10.0, true},
+		{"zero float64", float64(0), 0.0, true},
+		{"zero float32", float32(0), 0.0, true},
 
 		{"string", "123", 0.0, false},
 		{"nil", nil, 0.0, false},

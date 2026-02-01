@@ -735,3 +735,123 @@ func TestGenerateCSV_SpecialChars(t *testing.T) {
 		t.Error("CSV should not be empty")
 	}
 }
+
+func TestConvertCSVValue(t *testing.T) {
+	t.Parallel()
+	router, _ := setupTestRouter(t)
+
+	tests := []struct {
+		name      string
+		value     string
+		fieldType string
+		expected  interface{}
+		wantErr   bool
+	}{
+		// Integer types
+		{"integer valid", "42", "integer", int64(42), false},
+		{"integer empty", "", "integer", nil, false},
+		{"integer invalid", "abc", "integer", nil, true},
+		{"many2one valid", "10", "many2one", int64(10), false},
+		{"many2one empty", "", "many2one", nil, false},
+
+		// Float types
+		{"float valid", "3.14", "float", float64(3.14), false},
+		{"float empty", "", "float", nil, false},
+		{"float invalid", "xyz", "float", nil, true},
+		{"monetary valid", "99.99", "monetary", float64(99.99), false},
+		{"monetary empty", "", "monetary", nil, false},
+
+		// Boolean
+		{"boolean true", "true", "boolean", true, false},
+		{"boolean True", "True", "boolean", true, false},
+		{"boolean 1", "1", "boolean", true, false},
+		{"boolean yes", "yes", "boolean", true, false},
+		{"boolean false", "false", "boolean", false, false},
+		{"boolean 0", "0", "boolean", false, false},
+		{"boolean no", "no", "boolean", false, false},
+
+		// Date
+		{"date ISO", "2026-01-15", "date", "2026-01-15", false},
+		{"date US", "01/15/2026", "date", "2026-01-15", false},
+		{"date empty", "", "date", nil, false},
+		{"date unknown format", "15-Jan-2026", "date", "15-Jan-2026", false},
+
+		// Datetime
+		{"datetime standard", "2026-01-15 10:30:00", "datetime", "2026-01-15 10:30:00", false},
+		{"datetime T format", "2026-01-15T10:30:00", "datetime", "2026-01-15 10:30:00", false},
+		{"datetime Z format", "2026-01-15T10:30:00Z", "datetime", "2026-01-15 10:30:00", false},
+		{"datetime empty", "", "datetime", nil, false},
+		{"datetime unknown", "Jan 15 2026", "datetime", "Jan 15 2026", false},
+
+		// Selection
+		{"selection", "draft", "selection", "draft", false},
+
+		// Default (char, text, html)
+		{"char", "hello", "char", "hello", false},
+		{"text", "long text", "text", "long text", false},
+		{"html", "<p>hi</p>", "html", "<p>hi</p>", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := router.convertCSVValue(tt.value, tt.fieldType)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("convertCSVValue(%q, %q) error = %v, wantErr %v", tt.value, tt.fieldType, err, tt.wantErr)
+				return
+			}
+			if !tt.wantErr && result != tt.expected {
+				t.Errorf("convertCSVValue(%q, %q) = %v (%T), want %v (%T)", tt.value, tt.fieldType, result, result, tt.expected, tt.expected)
+			}
+		})
+	}
+}
+
+func TestGenerateCSV_NoRequestedFields(t *testing.T) {
+	t.Parallel()
+	router, _ := setupTestRouter(t)
+
+	records := []map[string]interface{}{
+		{"name": "Alice", "age": 30},
+	}
+
+	// When no fields specified, should use all fields from first record
+	csvBytes, err := router.generateCSV(records, nil)
+	if err != nil {
+		t.Fatalf("generateCSV failed: %v", err)
+	}
+
+	csvStr := string(csvBytes)
+	if !strings.Contains(csvStr, "Alice") {
+		t.Error("CSV should contain record data when no fields specified")
+	}
+}
+
+func TestExportCSV_InvalidModel(t *testing.T) {
+	t.Parallel()
+	router, _ := setupTestRouter(t)
+
+	req := httptest.NewRequest("GET", "/api/v1/nonexistent.model/export", nil)
+	req.Header.Set("Authorization", "Bearer admin")
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected 404, got %d", w.Code)
+	}
+}
+
+func TestCallMethod_InvalidModel(t *testing.T) {
+	t.Parallel()
+	router, _ := setupTestRouter(t)
+
+	body := `{"ids": [1], "args": []}`
+	req := httptest.NewRequest("POST", "/api/v1/nonexistent.model/call/some_method", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer admin")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("Expected 404, got %d", w.Code)
+	}
+}

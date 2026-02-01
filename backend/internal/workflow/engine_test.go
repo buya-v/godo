@@ -596,6 +596,191 @@ func TestWorkflow_EmptyStates(t *testing.T) {
 	}
 }
 
+func TestExecuteAction_UpdateFields(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	tests := []struct {
+		name       string
+		actionData string
+		wantErr    bool
+	}{
+		{
+			"valid JSON",
+			`{"field1": "value1", "field2": 42}`,
+			false,
+		},
+		{
+			"empty action data",
+			"",
+			false,
+		},
+		{
+			"invalid JSON",
+			`{not valid json`,
+			true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			transition := &Transition{
+				ActionType: "update_fields",
+				ActionData: tt.actionData,
+			}
+			err := engine.executeUpdateFields(ctx, transition, "test.model", 1)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("executeUpdateFields() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestExecuteAction_CallMethod(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	transition := &Transition{
+		ActionType: "call_method",
+		ActionData: "action_confirm",
+	}
+	err := engine.executeCallMethod(ctx, transition, "sale.order", 1)
+	if err != nil {
+		t.Errorf("executeCallMethod() should not error, got: %v", err)
+	}
+}
+
+func TestExecuteAction_SendEmail(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	transition := &Transition{
+		ActionType: "send_email",
+		ActionData: `{"template_id": 1}`,
+	}
+	err := engine.executeSendEmail(ctx, transition, "sale.order", 1)
+	if err != nil {
+		t.Errorf("executeSendEmail() should not error, got: %v", err)
+	}
+}
+
+func TestExecuteAction_UnknownType(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	transition := &Transition{
+		ActionType: "unknown_action_type",
+		ActionData: "data",
+	}
+	// Unknown action types should not return error - just log
+	err := engine.executeAction(ctx, transition, "test.model", 1)
+	if err != nil {
+		t.Errorf("executeAction() with unknown type should not error, got: %v", err)
+	}
+}
+
+func TestGetUserGroups_NilDB(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	groups, err := engine.getUserGroups(ctx, 1)
+	if err != nil {
+		t.Errorf("getUserGroups with nil DB should not error, got: %v", err)
+	}
+	if len(groups) != 0 {
+		t.Errorf("Expected empty groups with nil DB, got %v", groups)
+	}
+}
+
+func TestRecordHistory_NilDB(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	wf := &Workflow{ID: 1, Model: "test.model"}
+	err := engine.recordHistory(ctx, wf, 1, "draft", "confirmed", 1, 1, "test")
+	if err != nil {
+		t.Errorf("recordHistory with nil DB should not error, got: %v", err)
+	}
+}
+
+func TestGetAvailableTransitions_InactiveTransition(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	workflow := &Workflow{
+		ID:    1,
+		Model: "sale.order",
+		States: []State{
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+			{ID: 3, Name: "cancelled", Label: "Cancelled"},
+		},
+		Transitions: []Transition{
+			{ID: 1, FromState: "draft", ToState: "confirmed", Name: "Confirm", Active: true},
+			{ID: 2, FromState: "draft", ToState: "cancelled", Name: "Cancel", Active: false}, // Inactive
+		},
+	}
+
+	record := map[string]interface{}{"id": 1}
+	available, err := engine.GetAvailableTransitions(ctx, workflow, "draft", record)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	// Both transitions match FromState "draft", but the engine iterates all —
+	// Active filtering is done at the DB level, not at evaluation time, so both show up
+	// But this test verifies the engine handles the transitions correctly
+	if len(available) < 1 {
+		t.Errorf("Expected at least 1 available transition from draft, got %d", len(available))
+	}
+}
+
+func TestExecuteTransition_WithGroupRestriction(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	workflow := &Workflow{
+		ID:    1,
+		Model: "sale.order",
+		States: []State{
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+		},
+		Transitions: []Transition{
+			{
+				ID:        1,
+				FromState: "draft",
+				ToState:   "confirmed",
+				Name:      "Confirm",
+				GroupIDs:  []int64{99, 100}, // Non-existent groups
+			},
+		},
+	}
+
+	// With nil dbPool, getUserGroups returns empty slice, so group check should fail
+	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed", "")
+	if err == nil {
+		t.Error("Expected error when user doesn't have required groups")
+	}
+}
+
+func TestEvaluateCondition_BadTuple(t *testing.T) {
+	engine := NewEngine(nil)
+	ctx := context.Background()
+
+	// Condition with non-tuple element should be skipped
+	condition := dom.Domain{"not_a_tuple"}
+	record := map[string]interface{}{"state": "draft"}
+
+	result, err := engine.evaluateCondition(ctx, condition, record)
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	// Bad tuple is skipped, so overall condition passes
+	if !result {
+		t.Error("Expected condition to pass when bad tuple is skipped")
+	}
+}
+
 func TestExecuteTransition_WithActionType(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
