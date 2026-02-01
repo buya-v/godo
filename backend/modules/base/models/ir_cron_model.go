@@ -1,0 +1,30 @@
+package models
+
+import "github.com/buya-v/godo/internal/orm/registry"
+
+func init() {
+	irCronFields := map[string]*registry.Field{
+		"id":              registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":            registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"model_id":        registry.NewField("model_id", "many2one", "Model", false, false, false, "ir.model", "", "", "", nil),
+		"model_name":      registry.NewField("model_name", "char", "Model Name", false, false, false, "", "", "", "", nil),
+		"code":            registry.NewField("code", "char", "Method/Action", false, false, false, "", "", "", "", nil),
+		"cron_expression": registry.NewField("cron_expression", "char", "Cron Expression", false, false, false, "", "", "", "", nil),
+		"interval_number": registry.NewField("interval_number", "integer", "Interval Number", false, false, false, "", "", "", "", nil),
+		"interval_type":   registry.NewField("interval_type", "selection", "Interval Type", false, false, false, "", "", "", "", nil),
+		"numbercall":      registry.NewField("numbercall", "integer", "Number of Calls", false, false, false, "", "", "", "", nil),
+		"doall":           registry.NewField("doall", "boolean", "Execute Missed", false, false, false, "", "", "", "", nil),
+		"nextcall":        registry.NewField("nextcall", "datetime", "Next Execution", false, false, false, "", "", "", "", nil),
+		"lastcall":        registry.NewField("lastcall", "datetime", "Last Execution", false, false, false, "", "", "", "", nil),
+		"priority":        registry.NewField("priority", "integer", "Priority", false, false, false, "", "", "", "", nil),
+		"user_id":         registry.NewField("user_id", "many2one", "User", false, false, false, "res.users", "", "", "", nil),
+		"active":          registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"created_at":      registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"updated_at":      registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("ir.cron", "ir_cron", "Scheduled Action", "", irCronFields),
+	); err != nil {
+		panic(err)
+	}
+}

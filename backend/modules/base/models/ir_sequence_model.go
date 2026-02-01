@@ -1,0 +1,26 @@
+package models
+
+import "github.com/buya-v/godo/internal/orm/registry"
+
+func init() {
+	irSequenceFields := map[string]*registry.Field{
+		"id":               registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":             registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"code":             registry.NewField("code", "char", "Sequence Code", true, false, false, "", "", "", "", nil),
+		"prefix":           registry.NewField("prefix", "char", "Prefix", false, false, false, "", "", "", "", nil),
+		"suffix":           registry.NewField("suffix", "char", "Suffix", false, false, false, "", "", "", "", nil),
+		"padding":          registry.NewField("padding", "integer", "Padding", false, false, false, "", "", "", "", nil),
+		"number_next":      registry.NewField("number_next", "integer", "Next Number", false, false, false, "", "", "", "", nil),
+		"number_increment": registry.NewField("number_increment", "integer", "Increment", false, false, false, "", "", "", "", nil),
+		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		"use_date_range":   registry.NewField("use_date_range", "boolean", "Use Date Range", false, false, false, "", "", "", "", nil),
+		"active":           registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"created_at":       registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"updated_at":       registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("ir.sequence", "ir_sequence", "Sequence", "", irSequenceFields),
+	); err != nil {
+		panic(err)
+	}
+}
