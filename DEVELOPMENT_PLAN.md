@@ -1,7 +1,7 @@
 # GODO Development Plan
 
 **Created:** January 2026
-**Last Updated:** January 29, 2026
+**Last Updated:** February 1, 2026
 **Status:** Active Development
 
 ---
@@ -28,7 +28,7 @@ GODO is an **85% complete** Go-based ERP platform inspired by Odoo. The core inf
 ### Codebase Metrics
 | Area | Files | Lines | Test Coverage |
 |------|-------|-------|---------------|
-| Backend (Go) | 238 | ~55,000 | 80%+ in 12 core packages; 47-79% in 13 others; 0% in 5 new enterprise packages |
+| Backend (Go) | 238 | ~55,000 | 80%+ in 14 core packages; 35-76% in 16 others |
 | Frontend (TS/TSX) | 103 | ~23,500 | 85%+ (98 tests) |
 | E2E Tests | 16 specs | Playwright | Full coverage |
 
@@ -121,34 +121,29 @@ These have been reviewed and addressed.
 | `internal/api/middleware/` | 73.4% | 80% | ⚠️ Needs work |
 | `modules/base/models/` | 72.6% | 80% | ⚠️ Needs work |
 | `internal/orm/registry/` | 71.8% | 80% | ⚠️ Needs work |
-| `internal/security/` | 70.1% | 80% | ⚠️ Needs work |
+| `internal/cron/` | 81.8% | 60% | ✅ **COMPLETE** |
+| `internal/sequence/` | 81.3% | 60% | ✅ **COMPLETE** |
+| `internal/security/` | 76.3% | 80% | ⚠️ Close |
 | `internal/modules/` | 69.0% | 60% | ✅ Above target |
+| `internal/attachment/` | 63.6% | 60% | ✅ Above target |
 | `internal/db/` | 63.5% | 60% | ✅ Above target |
 | `internal/orm/company/` | 58.8% | 60% | ⚠️ Close |
+| `internal/workflow/` | 57.9% | 80% | ❌ Needs work |
+| `internal/report/` | 57.1% | 60% | ⚠️ Close |
+| `internal/actions/` | 53.3% | 60% | ⚠️ Close |
 | `internal/i18n/` | 53.3% | 60% | ⚠️ Needs work |
 | `internal/cache/` | 51.4% | 60% | ⚠️ Needs work |
-| `internal/workflow/` | 50.9% | 80% | ❌ Needs work |
-| `internal/api/rest/` | 47.5% | 60% | ❌ Needs work |
-| `internal/models/` | 33.7% | 60% | ❌ Needs work |
-
-**Enterprise packages with zero coverage (newly added):**
-
-| Package | Current | Target | Status |
-|---------|---------|--------|--------|
-| `internal/actions/` | 0% | 60% | ❌ No tests |
-| `internal/attachment/` | 0% | 60% | ❌ No tests |
-| `internal/cron/` | 0% | 60% | ❌ No tests |
-| `internal/report/` | 0% | 60% | ❌ No tests |
-| `internal/sequence/` | 0% | 60% | ❌ No tests |
+| `internal/api/rest/` | 49.5% | 60% | ❌ Needs work |
+| `internal/models/` | 35.3% | 60% | ❌ Needs work |
 
 #### 2.2 Test Strategy
-- [ ] Improve workflow engine coverage from 51% to 80%
+- [ ] Improve workflow engine coverage from 58% to 80%
 - [ ] Add integration tests for module installation/upgrade
-- [x] Add API endpoint tests for all REST routes ✅ **DONE** (but coverage at 47.5% — many edge cases untested)
+- [x] Add API endpoint tests for all REST routes ✅ **DONE** (coverage at 49.5% — many edge cases untested)
 - [x] Add edge case tests for ORM operations ✅ **DONE** (81.3% coverage achieved)
-- [ ] Add tests for new enterprise packages (actions, attachment, cron, report, sequence)
-- [ ] Improve security package coverage from 70% to 80%
-- [ ] Improve models package coverage from 34% to 60%
+- [x] Add tests for enterprise packages ✅ **DONE** — cron 82%, sequence 81%, attachment 64%, report 57%, actions 53%
+- [ ] Improve security package coverage from 76% to 80%
+- [ ] Improve models package coverage from 35% to 60%
 
 #### 2.3 Frontend Test Gaps
 - [x] KanbanView - drag-drop logic ✅ 17 tests
@@ -156,7 +151,7 @@ These have been reviewed and addressed.
 - [x] GraphView - chart rendering ✅ 16 tests
 - [x] Redux slices - state management ✅ 45 tests (uiSlice, viewSlice, recordSlice)
 
-**Deliverable:** CI passes with 80% backend coverage gate ⚠️ **PARTIALLY ACHIEVED** — 12 of 32 packages at 80%+, 5 new enterprise packages untested
+**Deliverable:** CI passes with 80% backend coverage gate ⚠️ **PARTIALLY ACHIEVED** — 14 of 30 packages at 80%+, all enterprise packages now have tests
 
 ---
 
@@ -259,7 +254,7 @@ All modules now have:
   - `POST /api/v1/workflow/:model/:id/transitions` - Get available transitions
   - `POST /api/v1/workflow/:model/:id/execute` - Execute transition
   - `GET /api/v1/workflow/:model/:id/history` - Get transition history
-- [x] Test coverage: 51% (unit tests for condition evaluation, transitions, helpers)
+- [x] Test coverage: 58% (unit tests for condition evaluation, transitions, helpers, group restrictions)
 
 #### Features
 - Workflow states with sequence, fold, is_start, is_terminal flags
@@ -306,9 +301,9 @@ All modules now have:
 |-------|----------|--------|--------|
 | ~~Auth bypass in dev mode~~ | `middleware/auth.go` | Security | ✅ Resolved |
 | ~~Error suppression~~ | `create.go`, `write.go` | Data integrity | ✅ Resolved |
-| Workflow tests | `internal/workflow/` | Quality | ⚠️ 50.9% coverage (needs 80%) |
+| Workflow tests | `internal/workflow/` | Quality | ⚠️ 57.9% coverage (needs 80%) |
 | ~~4 modules incomplete~~ | `modules/*/` | Feature gaps | ✅ All complete |
-| Core package coverage | `internal/*/` | Quality | ⚠️ 12 packages at 80%+, but rest/security/models need work |
+| Core package coverage | `internal/*/` | Quality | ⚠️ 14 packages at 80%+, but rest/security/models/workflow need work |
 | ~~Duplicate CRM file~~ | `modules/crm/models.go` | Confusion | ✅ N/A |
 
 ### Medium Priority (Address This Quarter)
@@ -320,9 +315,9 @@ All modules now have:
 | ~~Pivot client-side only~~ | `PivotView.tsx` | Scalability | ✅ Fixed (uses readGroup) |
 | ~~Field access default~~ | `field_access.go` | Security | ✅ Configurable, default-deny in production |
 | No request caching | `middleware/etag.go` | Performance | ✅ Done |
-| Enterprise package tests | `actions/`, `attachment/`, `cron/`, `report/`, `sequence/` | Quality | ❌ 0% coverage |
-| REST endpoint coverage | `api/rest/` | Quality | ⚠️ 47.5% (many edge cases untested) |
-| Security coverage | `internal/security/` | Quality | ⚠️ 70.1% (needs 80%) |
+| Enterprise package tests | `actions/`, `attachment/`, `cron/`, `report/`, `sequence/` | Quality | ✅ Tests added (53-82% coverage) |
+| REST endpoint coverage | `api/rest/` | Quality | ⚠️ 49.5% (many edge cases untested) |
+| Security coverage | `internal/security/` | Quality | ⚠️ 76.3% (needs 80%) |
 
 ### Low Priority (Backlog)
 
@@ -370,7 +365,7 @@ All modules now have:
 ### M1: Production Ready ⚠️
 - [x] All critical security issues resolved
 - [x] No silent error suppression
-- [ ] 80% backend test coverage ⚠️ **IN PROGRESS** — 12 core packages at 80%+; workflow (51%), api/rest (48%), security (70%), models (34%), and 5 enterprise packages (0%) still need work
+- [ ] 80% backend test coverage ⚠️ **IN PROGRESS** — 14 packages at 80%+; workflow (58%), api/rest (50%), security (76%), models (35%) still need work; enterprise packages now tested (53-82%)
 - [x] Security documentation complete ✅ `docs/SECURITY.md`
 
 ### M2: Feature Complete ✅
