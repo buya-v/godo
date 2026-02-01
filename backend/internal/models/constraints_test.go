@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/constraint"
@@ -148,6 +149,52 @@ func TestConstraintFields(t *testing.T) {
 				t.Errorf("user_login_unique fields = %v, want [login]", c.Fields)
 			}
 		}
+	}
+}
+
+func TestEmailFormatCheckFunc(t *testing.T) {
+	t.Parallel()
+	validator := constraint.NewValidator(nil)
+	RegisterConstraints(nil, validator)
+
+	// Find the email format constraint
+	var checkFunc func(ctx context.Context, dbPool interface{}, values map[string]interface{}) error
+	for _, c := range validator.GetConstraints("res.partner") {
+		if c.Name == "partner_email_format" && c.CheckFunc != nil {
+			checkFunc = func(ctx context.Context, dbPool interface{}, values map[string]interface{}) error {
+				return c.CheckFunc(ctx, nil, values)
+			}
+			break
+		}
+	}
+	if checkFunc == nil {
+		t.Fatal("Could not find partner_email_format CheckFunc")
+	}
+
+	ctx := context.Background()
+
+	// Valid email should not error
+	err := checkFunc(ctx, nil, map[string]interface{}{"email": "test@example.com"})
+	if err != nil {
+		t.Errorf("Expected no error for valid email, got: %v", err)
+	}
+
+	// Invalid email should error
+	err = checkFunc(ctx, nil, map[string]interface{}{"email": "not-an-email"})
+	if err == nil {
+		t.Error("Expected error for invalid email")
+	}
+
+	// Empty email should not error (optional)
+	err = checkFunc(ctx, nil, map[string]interface{}{"email": ""})
+	if err != nil {
+		t.Errorf("Expected no error for empty email, got: %v", err)
+	}
+
+	// Missing email should not error (optional)
+	err = checkFunc(ctx, nil, map[string]interface{}{"name": "Test"})
+	if err != nil {
+		t.Errorf("Expected no error for missing email field, got: %v", err)
 	}
 }
 

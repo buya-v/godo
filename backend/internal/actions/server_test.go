@@ -440,3 +440,154 @@ func TestExecuteCodeAction_HandlerReturnsError(t *testing.T) {
 		t.Errorf("Expected 'handler error', got %v", err)
 	}
 }
+
+func TestExecuteObjectWrite_InvalidJSON(t *testing.T) {
+	t.Parallel()
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+	}
+	reg.Register(registry.NewModel("test.json.model", "test_json_model", "Test JSON", "", fields))
+
+	executor := NewServerActionExecutor(nil, reg)
+	ctx := context.Background()
+
+	action := map[string]interface{}{
+		"value": "{invalid json",
+	}
+	activeCtx := &ActionContext{
+		ActiveIDs:   []int64{1},
+		ActiveModel: "test.json.model",
+	}
+
+	_, err := executor.executeObjectWrite(ctx, action, activeCtx)
+	if err == nil {
+		t.Error("Expected error for invalid JSON in value")
+	}
+}
+
+func TestExecuteObjectWrite_ModelNotInRegistry(t *testing.T) {
+	t.Parallel()
+	reg := registry.NewRegistry()
+	executor := NewServerActionExecutor(nil, reg)
+	ctx := context.Background()
+
+	action := map[string]interface{}{
+		"value": `{"name":"test"}`,
+	}
+	activeCtx := &ActionContext{
+		ActiveIDs:   []int64{1},
+		ActiveModel: "nonexistent.model",
+	}
+
+	_, err := executor.executeObjectWrite(ctx, action, activeCtx)
+	if err == nil {
+		t.Error("Expected error when model not in registry")
+	}
+}
+
+func TestExecuteMultiAction_ChildIDsFromString_Parsed(t *testing.T) {
+	t.Parallel()
+	executor := NewServerActionExecutor(nil, nil)
+	ctx := context.Background()
+
+	// child_ids as valid JSON string with empty array (no children to execute)
+	action := map[string]interface{}{
+		"child_ids": "[]",
+	}
+
+	_, err := executor.executeMultiAction(ctx, action, nil)
+	if err == nil {
+		t.Error("Expected error for empty child IDs")
+	}
+	if err.Error() != "no child actions defined" {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+func TestExecuteMultiAction_ChildIDsNonNumericSkipped(t *testing.T) {
+	t.Parallel()
+	executor := NewServerActionExecutor(nil, nil)
+	ctx := context.Background()
+
+	// All child IDs are strings (non-numeric), so they're skipped and the result is empty
+	action := map[string]interface{}{
+		"child_ids": []interface{}{"skip1", "skip2"},
+	}
+
+	result, err := executor.executeMultiAction(ctx, action, nil)
+	if err != nil {
+		t.Fatalf("executeMultiAction() unexpected error: %v", err)
+	}
+	resultMap, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatal("Expected map result")
+	}
+	children := resultMap["children"].([]interface{})
+	if len(children) != 0 {
+		t.Errorf("Expected 0 child results (all skipped), got %d", len(children))
+	}
+}
+
+func TestExecuteObjectCreate_InvalidJSON(t *testing.T) {
+	t.Parallel()
+	executor := NewServerActionExecutor(nil, nil)
+	ctx := context.Background()
+
+	// crud_model_id is needed but since it requires DB, we test with int64 type
+	// but without DB it will fail at ReadOne - test the type assertion path
+	action := map[string]interface{}{
+		"crud_model_id": "not_an_int64",
+	}
+
+	_, err := executor.executeObjectCreate(ctx, action, nil)
+	if err == nil {
+		t.Error("Expected error for non-int64 crud_model_id")
+	}
+	if err.Error() != "no crud_model_id defined" {
+		t.Errorf("Unexpected error: %v", err)
+	}
+}
+
+func TestExecuteCodeAction_AllContextFields(t *testing.T) {
+	t.Parallel()
+	executor := NewServerActionExecutor(nil, nil)
+	ctx := context.Background()
+
+	var receivedParams map[string]interface{}
+	executor.RegisterHandler("full_ctx", func(ctx context.Context, params map[string]interface{}) (interface{}, error) {
+		receivedParams = params
+		return "ok", nil
+	})
+
+	action := map[string]interface{}{
+		"code": "full_ctx",
+	}
+	activeCtx := &ActionContext{
+		ActiveID:    10,
+		ActiveIDs:   []int64{10, 20, 30},
+		ActiveModel: "res.partner",
+		UserID:      5,
+		CompanyID:   3,
+	}
+
+	_, err := executor.executeCodeAction(ctx, action, activeCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if receivedParams["active_id"] != int64(10) {
+		t.Errorf("active_id = %v, want 10", receivedParams["active_id"])
+	}
+	if receivedParams["user_id"] != int64(5) {
+		t.Errorf("user_id = %v, want 5", receivedParams["user_id"])
+	}
+	if receivedParams["company_id"] != int64(3) {
+		t.Errorf("company_id = %v, want 3", receivedParams["company_id"])
+	}
+	ids, ok := receivedParams["active_ids"].([]int64)
+	if !ok || len(ids) != 3 {
+		t.Errorf("active_ids = %v, want [10 20 30]", receivedParams["active_ids"])
+	}
+}

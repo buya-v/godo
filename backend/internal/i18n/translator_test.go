@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -274,6 +275,142 @@ func intPtr(i int) *int {
 	return &i
 }
 
+func TestJoinStrings(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		strs     []string
+		sep      string
+		expected string
+	}{
+		{"empty slice", []string{}, " OR ", ""},
+		{"single element", []string{"a"}, " OR ", "a"},
+		{"two elements", []string{"a", "b"}, " OR ", "a OR b"},
+		{"three elements", []string{"x", "y", "z"}, ", ", "x, y, z"},
+		{"empty separator", []string{"a", "b"}, "", "ab"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := joinStrings(tt.strs, tt.sep)
+			if result != tt.expected {
+				t.Errorf("joinStrings(%v, %q) = %q, want %q", tt.strs, tt.sep, result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestGetSupportedLocales(t *testing.T) {
+	t.Parallel()
+	locales := GetSupportedLocales()
+	if len(locales) == 0 {
+		t.Fatal("Expected at least one supported locale")
+	}
+	if len(locales) != len(DefaultLocales) {
+		t.Errorf("Expected %d locales, got %d", len(DefaultLocales), len(locales))
+	}
+}
+
+func TestNewLoader(t *testing.T) {
+	t.Parallel()
+	loader := NewLoader(nil)
+	if loader == nil {
+		t.Fatal("Expected non-nil loader")
+	}
+	if loader.translator == nil {
+		t.Error("Expected translator to be initialized")
+	}
+}
+
+func TestLoader_LoadModuleTranslations_NoI18nDir(t *testing.T) {
+	t.Parallel()
+	loader := NewLoader(nil)
+	ctx := context.Background()
+
+	// Non-existent directory - should return nil (no error)
+	err := loader.LoadModuleTranslations(ctx, "/nonexistent/path", "test_module")
+	if err != nil {
+		t.Errorf("Expected nil error for missing i18n dir, got: %v", err)
+	}
+}
+
+func TestLoader_LoadTranslationFile_InvalidJSON(t *testing.T) {
+	t.Parallel()
+	loader := NewLoader(nil)
+	ctx := context.Background()
+
+	// Create a temp file with invalid JSON
+	tmpDir := t.TempDir()
+	tmpFile := tmpDir + "/bad.json"
+	os.WriteFile(tmpFile, []byte("not json"), 0644)
+
+	err := loader.LoadTranslationFile(ctx, tmpFile, "test_module")
+	if err == nil {
+		t.Error("Expected error for invalid JSON")
+	}
+}
+
+func TestLoader_LoadTranslationFile_FileNotFound(t *testing.T) {
+	t.Parallel()
+	loader := NewLoader(nil)
+	ctx := context.Background()
+
+	err := loader.LoadTranslationFile(ctx, "/nonexistent/file.json", "test_module")
+	if err == nil {
+		t.Error("Expected error for missing file")
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_Empty(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	results, err := tr.GetTranslationsBatch(ctx, []TranslationKey{}, "en_US")
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if len(results) != 0 {
+		t.Errorf("Expected empty results, got %d", len(results))
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_CacheHit(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Pre-populate cache
+	tr.updateCache("model,field", "fr_FR", "Cached")
+
+	keys := []TranslationKey{{Name: "model,field", ResID: nil}}
+	results, err := tr.GetTranslationsBatch(ctx, keys, "fr_FR")
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if results["model,field"] != "Cached" {
+		t.Errorf("Expected 'Cached', got %q", results["model,field"])
+	}
+}
+
+func TestTranslator_GetTranslation_DefaultLang(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+
+	// Pre-populate cache for en_US
+	tr.updateCache("key", "en_US", "Value")
+
+	key := TranslationKey{Name: "key", ResID: nil}
+	// Empty lang should default to en_US
+	value, err := tr.GetTranslation(context.Background(), key, "", "fallback")
+	if err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	if value != "Value" {
+		t.Errorf("Expected 'Value' from cache with default lang, got %q", value)
+	}
+}
+
 // DB-dependent tests
 func TestTranslator_GetTranslation_WithDB(t *testing.T) {
 	pool := setupTestDB(t)
@@ -439,6 +576,87 @@ func TestTranslator_LoadTranslations(t *testing.T) {
 	if tr.cache["load.test,field1"]["pt_BR"] != "Valor 1" {
 		t.Error("expected cache to be populated with field1")
 	}
+}
+
+func TestLoader_LoadModuleTranslations_WithFiles(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	loader := NewLoader(pool)
+	ctx := context.Background()
+
+	// Create temp module dir with i18n subfolder
+	tmpDir := t.TempDir()
+	i18nDir := filepath.Join(tmpDir, "i18n")
+	os.Mkdir(i18nDir, 0755)
+
+	// Write a translation file
+	content := `{
+		"lang": "fr_FR",
+		"translations": {
+			"res.partner,name": "Nom"
+		}
+	}`
+	os.WriteFile(filepath.Join(i18nDir, "fr_FR.json"), []byte(content), 0644)
+
+	err := loader.LoadModuleTranslations(ctx, tmpDir, "test_module")
+	if err != nil {
+		t.Fatalf("LoadModuleTranslations() error = %v", err)
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_WithDB(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	// Set translations
+	key1 := TranslationKey{Name: "batch.test,field1", ResID: nil}
+	tr.SetTranslation(ctx, key1, "de_DE", "Wert1")
+
+	key2 := TranslationKey{Name: "batch.test,field2", ResID: nil}
+	tr.SetTranslation(ctx, key2, "de_DE", "Wert2")
+
+	// Clear cache so batch query hits DB
+	tr.ClearCache()
+
+	results, err := tr.GetTranslationsBatch(ctx, []TranslationKey{key1, key2}, "de_DE")
+	if err != nil {
+		t.Fatalf("GetTranslationsBatch() error = %v", err)
+	}
+	if len(results) < 2 {
+		t.Errorf("Expected at least 2 results, got %d", len(results))
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_WithResID(t *testing.T) {
+	pool := setupTestDB(t)
+	if pool == nil {
+		t.Skip("Skipping DB test - no database connection")
+	}
+	defer pool.Close()
+
+	tr := NewTranslator(pool)
+	ctx := context.Background()
+
+	resID := 42
+	key := TranslationKey{Name: "batch.resid,field", ResID: &resID}
+	tr.SetTranslation(ctx, key, "it_IT", "Valore")
+	tr.ClearCache()
+
+	results, err := tr.GetTranslationsBatch(ctx, []TranslationKey{key}, "it_IT")
+	if err != nil {
+		t.Fatalf("GetTranslationsBatch() error = %v", err)
+	}
+	_ = results // Just verify no error
 }
 
 func TestTranslator_GetAvailableLanguages(t *testing.T) {

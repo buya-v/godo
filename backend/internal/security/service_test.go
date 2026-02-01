@@ -316,3 +316,101 @@ func TestGetUserInfo_Caching(t *testing.T) {
 		t.Error("Expected different pointer after cache invalidation")
 	}
 }
+
+func TestService_LoadAccessRights(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+
+	err := service.LoadAccessRights(ctx)
+	if err != nil {
+		t.Fatalf("LoadAccessRights() error = %v", err)
+	}
+}
+
+func TestService_LoadFieldAccessRights(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+
+	err := service.LoadFieldAccessRights(ctx)
+	if err != nil {
+		t.Fatalf("LoadFieldAccessRights() error = %v", err)
+	}
+}
+
+func TestService_LoadRecordRules(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+
+	err := service.LoadRecordRules(ctx)
+	if err != nil {
+		t.Fatalf("LoadRecordRules() error = %v", err)
+	}
+}
+
+func TestCheckAccess_Superuser(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+
+	// Superuser (ID=1) should have access
+	allowed, err := service.CheckAccess(ctx, "res.partner", PermRead, 1)
+	if err != nil {
+		t.Fatalf("CheckAccess() error = %v", err)
+	}
+	// ID 1 may or may not be superuser depending on DB state; just verify no error
+	_ = allowed
+}
+
+func TestCheckFieldAccess_Superuser(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+
+	allowed, err := service.CheckFieldAccess(ctx, "res.partner", "name", PermRead, 1)
+	if err != nil {
+		t.Fatalf("CheckFieldAccess() error = %v", err)
+	}
+	_ = allowed
+}
+
+func TestApplyRecordRules_ValidUser(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	baseDomain := []interface{}{[]interface{}{"active", "=", true}}
+	result, err := service.ApplyRecordRules(ctx, "res.partner", baseDomain, userID)
+	if err != nil {
+		t.Fatalf("ApplyRecordRules() error = %v", err)
+	}
+	if len(result) < len(baseDomain) {
+		t.Error("Expected result to contain at least the base domain")
+	}
+}
+
+func TestGetAuditLogger(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+
+	service := NewService(pool)
+	logger := service.GetAuditLogger()
+	if logger != nil {
+		t.Error("Expected nil audit logger (placeholder)")
+	}
+}

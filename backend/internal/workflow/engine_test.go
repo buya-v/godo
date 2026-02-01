@@ -2,9 +2,12 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestNewEngine(t *testing.T) {
@@ -779,6 +782,237 @@ func TestEvaluateCondition_BadTuple(t *testing.T) {
 	if !result {
 		t.Error("Expected condition to pass when bad tuple is skipped")
 	}
+}
+
+func TestIntegration_GetWorkflow(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	// Check tables exist
+	var exists int
+	err := pool.QueryRow(ctx, "SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_workflow'").Scan(&exists)
+	if err != nil {
+		t.Skip("Skipping: ir_workflow table does not exist")
+	}
+
+	engine := NewEngine(pool)
+	modelName := fmt.Sprintf("test.wf.%d", time.Now().UnixNano())
+
+	// Create workflow
+	var wfID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow (name, model, state_field, active)
+		VALUES ($1, $2, 'state', true) RETURNING id
+	`, "Test Workflow", modelName).Scan(&wfID)
+	if err != nil {
+		t.Fatalf("Failed to create workflow: %v", err)
+	}
+	defer func() {
+		pool.Exec(ctx, "DELETE FROM ir_workflow_history WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow_transition WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow_state WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow WHERE id = $1", wfID)
+	}()
+
+	// Create states
+	var draftID, confirmedID int64
+	pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow_state (workflow_id, name, label, sequence, is_start, is_terminal, fold)
+		VALUES ($1, 'draft', 'Draft', 10, true, false, false) RETURNING id
+	`, wfID).Scan(&draftID)
+	pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow_state (workflow_id, name, label, sequence, is_start, is_terminal, fold)
+		VALUES ($1, 'confirmed', 'Confirmed', 20, false, false, false) RETURNING id
+	`, wfID).Scan(&confirmedID)
+
+	// Create transition
+	pool.Exec(ctx, `
+		INSERT INTO ir_workflow_transition (workflow_id, name, from_state_id, to_state_id, sequence, active)
+		VALUES ($1, 'Confirm', $2, $3, 10, true)
+	`, wfID, draftID, confirmedID)
+
+	// Test GetWorkflow
+	wf, err := engine.GetWorkflow(ctx, modelName)
+	if err != nil {
+		t.Fatalf("GetWorkflow() error = %v", err)
+	}
+	if wf.Model != modelName {
+		t.Errorf("Model = %q, want %q", wf.Model, modelName)
+	}
+	if wf.StateField != "state" {
+		t.Errorf("StateField = %q, want 'state'", wf.StateField)
+	}
+	if len(wf.States) != 2 {
+		t.Errorf("Expected 2 states, got %d", len(wf.States))
+	}
+	if len(wf.Transitions) != 1 {
+		t.Errorf("Expected 1 transition, got %d", len(wf.Transitions))
+	}
+}
+
+func TestIntegration_GetWorkflow_NotFound(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	var exists int
+	if err := pool.QueryRow(ctx, "SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_workflow'").Scan(&exists); err != nil {
+		t.Skip("Skipping: ir_workflow table does not exist")
+	}
+
+	engine := NewEngine(pool)
+
+	_, err := engine.GetWorkflow(ctx, "nonexistent.model.workflow")
+	if err == nil {
+		t.Error("Expected error for nonexistent workflow")
+	}
+}
+
+func TestIntegration_GetHistory(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	var exists int
+	if err := pool.QueryRow(ctx, "SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_workflow'").Scan(&exists); err != nil {
+		t.Skip("Skipping: ir_workflow table does not exist")
+	}
+
+	engine := NewEngine(pool)
+	modelName := fmt.Sprintf("test.hist.%d", time.Now().UnixNano())
+
+	// Create a workflow for the history entry
+	var wfID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow (name, model, state_field, active)
+		VALUES ($1, $2, 'state', true) RETURNING id
+	`, "History Test WF", modelName).Scan(&wfID)
+	if err != nil {
+		t.Fatalf("Failed to create workflow: %v", err)
+	}
+	defer func() {
+		pool.Exec(ctx, "DELETE FROM ir_workflow_history WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow WHERE id = $1", wfID)
+	}()
+
+	// Insert history record
+	pool.Exec(ctx, `
+		INSERT INTO ir_workflow_history (workflow_id, model, record_id, from_state, to_state, reason)
+		VALUES ($1, $2, 1, 'draft', 'confirmed', 'Test reason')
+	`, wfID, modelName)
+
+	history, err := engine.GetHistory(ctx, modelName, 1)
+	if err != nil {
+		t.Fatalf("GetHistory() error = %v", err)
+	}
+	if len(history) < 1 {
+		t.Error("Expected at least 1 history entry")
+	}
+	if len(history) > 0 {
+		if history[0].FromState != "draft" {
+			t.Errorf("FromState = %q, want 'draft'", history[0].FromState)
+		}
+		if history[0].ToState != "confirmed" {
+			t.Errorf("ToState = %q, want 'confirmed'", history[0].ToState)
+		}
+	}
+}
+
+func TestIntegration_GetHistory_Empty(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	var exists int
+	if err := pool.QueryRow(ctx, "SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_workflow_history'").Scan(&exists); err != nil {
+		t.Skip("Skipping: ir_workflow_history table does not exist")
+	}
+
+	engine := NewEngine(pool)
+
+	history, err := engine.GetHistory(ctx, "nonexistent.model", 99999)
+	if err != nil {
+		t.Fatalf("GetHistory() error = %v", err)
+	}
+	if len(history) != 0 {
+		t.Errorf("Expected empty history, got %d entries", len(history))
+	}
+}
+
+func TestIntegration_RecordHistory(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	var exists int
+	if err := pool.QueryRow(ctx, "SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_workflow'").Scan(&exists); err != nil {
+		t.Skip("Skipping: ir_workflow table does not exist")
+	}
+
+	engine := NewEngine(pool)
+	modelName := fmt.Sprintf("test.rechist.%d", time.Now().UnixNano())
+
+	var wfID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow (name, model, state_field, active)
+		VALUES ($1, $2, 'state', true) RETURNING id
+	`, "RecordHistory Test", modelName).Scan(&wfID)
+	if err != nil {
+		t.Fatalf("Failed to create workflow: %v", err)
+	}
+	defer func() {
+		pool.Exec(ctx, "DELETE FROM ir_workflow_history WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow WHERE id = $1", wfID)
+	}()
+
+	wf := &Workflow{ID: wfID, Model: modelName}
+	err = engine.recordHistory(ctx, wf, 1, "draft", "confirmed", 0, 0, "integration test")
+	if err != nil {
+		t.Fatalf("recordHistory() error = %v", err)
+	}
+
+	// Verify it was recorded
+	history, err := engine.GetHistory(ctx, modelName, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) < 1 {
+		t.Error("Expected history entry after recordHistory()")
+	}
+}
+
+func TestIntegration_GetUserGroups(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	engine := NewEngine(pool)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	groups, err := engine.getUserGroups(ctx, userID)
+	if err != nil {
+		t.Fatalf("getUserGroups() error = %v", err)
+	}
+	// Just verify no error - user may or may not have groups
+	_ = groups
 }
 
 func TestExecuteTransition_WithActionType(t *testing.T) {

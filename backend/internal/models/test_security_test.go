@@ -66,26 +66,26 @@ func TestCreateTestGroup(t *testing.T) {
 func TestAssignUserToGroup(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SharedTestDB(t)
-
 	ctx := context.Background()
 
-	// Create test user
-	err := CreateTestUser(ctx, pool)
-	if err != nil {
-		t.Fatalf("CreateTestUser failed: %v", err)
-	}
+	// Use a unique user to avoid interference from parallel tests that
+	// delete/recreate the shared "test" user via SetupTestSecurity
+	userID := testutil.GetTestUserID(ctx, pool, t)
 
-	// Get user ID
-	var userID int64
-	err = pool.QueryRow(ctx, `SELECT id FROM res_users WHERE login = 'test'`).Scan(&userID)
+	// Create a unique group for this test
+	var groupID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment, created_at, updated_at)
+		VALUES ('assign_test_group', 'test', NOW(), NOW())
+		ON CONFLICT DO NOTHING
+		RETURNING id
+	`).Scan(&groupID)
 	if err != nil {
-		t.Fatalf("failed to get user ID: %v", err)
-	}
-
-	// Create test group
-	groupID, err := CreateTestGroup(ctx, pool)
-	if err != nil {
-		t.Fatalf("CreateTestGroup failed: %v", err)
+		// Group might already exist from a previous run
+		err = pool.QueryRow(ctx, `SELECT id FROM res_groups WHERE name = 'assign_test_group'`).Scan(&groupID)
+		if err != nil {
+			t.Fatalf("failed to get/create test group: %v", err)
+		}
 	}
 
 	// Assign user to group
