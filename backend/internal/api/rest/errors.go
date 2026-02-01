@@ -33,6 +33,7 @@ type APIError struct {
 	Code        ErrorCode `json:"code"`
 	Message     string    `json:"message"`
 	Details     string    `json:"details,omitempty"`
+	Model       string    `json:"model,omitempty"`
 	Field       string    `json:"field,omitempty"`
 	Suggestion  string    `json:"suggestion,omitempty"`
 	HTTPStatus  int       `json:"-"`
@@ -49,6 +50,7 @@ var (
 	fkViolationRegex     = regexp.MustCompile(`violates foreign key constraint "([^"]+)"`)
 	checkViolationRegex  = regexp.MustCompile(`violates check constraint "([^"]+)"`)
 	notNullRegex         = regexp.MustCompile(`null value in column "([^"]+)"`)
+	modelInfoRegex       = regexp.MustCompile(`on model ([a-z0-9.]+)`)
 )
 
 // Common field name mappings for user-friendly display
@@ -112,17 +114,28 @@ func TranslateError(err error) *APIError {
 
 	// Access denied errors
 	if strings.Contains(errMsg, "access denied") || strings.Contains(errMsg, "permission denied") {
+		model := ""
+		if matches := modelInfoRegex.FindStringSubmatch(errMsg); len(matches) > 1 {
+			model = matches[1]
+		}
 		return &APIError{
 			Code:       ErrCodeAccessDenied,
 			Message:    "You don't have permission to perform this action",
 			Details:    extractAccessDeniedDetails(errMsg),
+			Model:      model,
 			HTTPStatus: http.StatusForbidden,
 		}
 	}
 
 	// Constraint validation errors
 	if strings.Contains(errMsg, "constraint validation failed") {
-		return parseConstraintError(errMsg)
+		apiErr := parseConstraintError(errMsg)
+		if apiErr.Model == "" {
+			if matches := modelInfoRegex.FindStringSubmatch(errMsg); len(matches) > 1 {
+				apiErr.Model = matches[1]
+			}
+		}
+		return apiErr
 	}
 
 	// Bulk operation limit errors
@@ -328,10 +341,15 @@ func parseConstraintError(errMsg string) *APIError {
 	// Format: "constraint validation failed: field_name: error message"
 	parts := strings.SplitN(errMsg, ": ", 3)
 	if len(parts) >= 3 {
+		model := ""
+		if matches := modelInfoRegex.FindStringSubmatch(errMsg); len(matches) > 1 {
+			model = matches[1]
+		}
 		return &APIError{
 			Code:       ErrCodeConstraint,
 			Message:    parts[2],
 			Field:      parts[1],
+			Model:      model,
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
@@ -344,6 +362,9 @@ func parseConstraintError(errMsg string) *APIError {
 
 // extractAccessDeniedDetails extracts useful info from access denied messages
 func extractAccessDeniedDetails(errMsg string) string {
+	if matches := modelInfoRegex.FindStringSubmatch(errMsg); len(matches) > 1 {
+		return "You may need additional permissions to access " + matches[1]
+	}
 	if strings.Contains(errMsg, "model") {
 		return "You may need additional permissions to access this resource"
 	}
@@ -353,9 +374,20 @@ func extractAccessDeniedDetails(errMsg string) string {
 // RespondWithError sends a user-friendly error response
 func RespondWithError(c *gin.Context, err error) {
 	apiErr := TranslateError(err)
+	
+	// Try to get model from context if not set in error
+	if apiErr.Model == "" {
+		if m, exists := c.Get("model"); exists {
+			if modelStr, ok := m.(string); ok {
+				apiErr.Model = modelStr
+			}
+		}
+	}
+
 	c.JSON(apiErr.HTTPStatus, gin.H{
 		"error":      apiErr.Message,
 		"code":       apiErr.Code,
+		"model":      apiErr.Model,
 		"field":      apiErr.Field,
 		"details":    apiErr.Details,
 		"suggestion": apiErr.Suggestion,
@@ -366,9 +398,20 @@ func RespondWithError(c *gin.Context, err error) {
 func RespondWithErrorStatus(c *gin.Context, status int, err error) {
 	apiErr := TranslateError(err)
 	apiErr.HTTPStatus = status
+
+	// Try to get model from context if not set in error
+	if apiErr.Model == "" {
+		if m, exists := c.Get("model"); exists {
+			if modelStr, ok := m.(string); ok {
+				apiErr.Model = modelStr
+			}
+		}
+	}
+
 	c.JSON(status, gin.H{
 		"error":      apiErr.Message,
 		"code":       apiErr.Code,
+		"model":      apiErr.Model,
 		"field":      apiErr.Field,
 		"details":    apiErr.Details,
 		"suggestion": apiErr.Suggestion,

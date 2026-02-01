@@ -7,13 +7,13 @@ import (
 	"os"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/constraint"
-	dom "godo/internal/orm/domain"
-	"godo/internal/orm/operations"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 )
 
 func handleShell(dbPool *db.Pool) {

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
-	"godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/actions"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -92,20 +95,53 @@ func (r *Router) executeWindowAction(ctx context.Context, c *gin.Context, action
 
 // executeServerAction executes a server action
 func (r *Router) executeServerAction(ctx context.Context, c *gin.Context, actionID int64) {
-	// Read the action
-	action, err := operations.ReadOne(ctx, r.dbPool, r.registry, "ir.actions.server", "ir_actions_server", actionID, nil)
-	if err != nil {
-		r.respondWithError(c, 404, fmt.Errorf("action not found: %w", err))
+	executor := actions.GetServerActionExecutorOrNil()
+	if executor == nil {
+		// Fall back to basic response
+		action, err := operations.ReadOne(ctx, r.dbPool, r.registry, "ir.actions.server", "ir_actions_server", actionID, nil)
+		if err != nil {
+			r.respondWithError(c, 404, fmt.Errorf("action not found: %w", err))
+			return
+		}
+		c.JSON(200, gin.H{
+			"type":      "server",
+			"action_id": actionID,
+			"name":      action["name"],
+			"message":   "Server action executor not initialized",
+		})
 		return
 	}
 
-	// For now, server actions are not implemented (would need code execution)
-	// Return action info for now
+	// Build action context from request
+	actionCtx := &actions.ActionContext{}
+
+	// Get user ID from context
+	if userID, ok := security.GetUserID(ctx); ok {
+		actionCtx.UserID = userID
+	}
+
+	// Get active_id and active_ids from query params or request body
+	if activeID := c.Query("active_id"); activeID != "" {
+		if id, err := strconv.ParseInt(activeID, 10, 64); err == nil {
+			actionCtx.ActiveID = id
+			actionCtx.ActiveIDs = []int64{id}
+		}
+	}
+	if activeModel := c.Query("active_model"); activeModel != "" {
+		actionCtx.ActiveModel = activeModel
+	}
+
+	// Execute the action
+	result, err := executor.Execute(ctx, actionID, actionCtx)
+	if err != nil {
+		r.respondWithError(c, 500, err)
+		return
+	}
+
 	c.JSON(200, gin.H{
 		"type":      "server",
 		"action_id": actionID,
-		"name":      action["name"],
-		"message":   "Server actions not yet implemented",
+		"result":    result,
 	})
 }
 

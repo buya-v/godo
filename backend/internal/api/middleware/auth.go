@@ -5,12 +5,12 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"godo/internal/auth"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/config"
 	"github.com/rs/zerolog/log"
 )
 
 // AuthMiddleware provides basic authentication middleware
-// For now, it's a placeholder - full implementation will check JWT tokens
 func AuthMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Skip authentication for health check and API info
@@ -80,7 +80,7 @@ func OptionalAuthMiddleware() gin.HandlerFunc {
 				} else {
 					// Invalid token - don't set user ID, let security middleware handle it
 					// This prevents unauthorized access
-					log.Warn().Err(err).Msg("Invalid token")
+					log.Warn().Err(err).Msg("Invalid token in optional auth")
 					c.Set("uid", int64(0))
 				}
 			} else {
@@ -88,11 +88,19 @@ func OptionalAuthMiddleware() gin.HandlerFunc {
 				c.Set("uid", int64(0))
 			}
 		} else {
-			// No auth header - default to admin for development (but this should be changed in production)
-			// For now, we'll use 0 to force proper authentication
+			// No auth header - set uid to 0 (unauthenticated)
+			// uid=0 has no groups and no access rights, enforcing proper authentication
 			c.Set("uid", int64(0))
+			
+			// In production, log unauthenticated requests for auditing
+			if cfg := config.GetOrNil(); cfg != nil && !cfg.Security.Development {
+				log.Info().
+					Str("path", c.Request.URL.Path).
+					Str("method", c.Request.Method).
+					Str("ip", c.ClientIP()).
+					Msg("Unauthenticated request in production")
+			}
 		}
 		c.Next()
 	}
 }
-

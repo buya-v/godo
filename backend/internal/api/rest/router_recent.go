@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -40,7 +40,7 @@ func (r *Router) GetRecentRecords(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -115,7 +115,7 @@ func (r *Router) TrackRecentRecord(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -199,7 +199,7 @@ func (r *Router) ClearRecentRecords(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -241,7 +241,7 @@ func (r *Router) DeleteRecentRecord(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -283,24 +283,34 @@ func (r *Router) DeleteRecentRecord(c *gin.Context) {
 }
 
 // getCurrentUserID gets the current user ID from context
-func (r *Router) getCurrentUserID(ctx context.Context) (int64, bool) {
+func (r *Router) getCurrentUserID(c *gin.Context) (int64, bool) {
 	// Try security context first
-	userID, ok := security.GetUserID(ctx)
+	userID, ok := security.GetUserID(c.Request.Context())
 	if ok && userID > 0 {
 		return userID, true
 	}
 
 	// Fallback: check gin context
-	if ginCtx, ok := ctx.(*gin.Context); ok {
-		if uid, exists := ginCtx.Get("user_id"); exists {
-			switch v := uid.(type) {
-			case int64:
-				return v, true
-			case int:
-				return int64(v), true
-			case float64:
-				return int64(v), true
-			}
+	// Check "uid" first (standard from AuthMiddleware)
+	if uid, exists := c.Get("uid"); exists {
+		switch v := uid.(type) {
+		case int64:
+			return v, true
+		case int:
+			return int64(v), true
+		case float64:
+			return int64(v), true
+		}
+	}
+	// Legacy check for "user_id"
+	if uid, exists := c.Get("user_id"); exists {
+		switch v := uid.(type) {
+		case int64:
+			return v, true
+		case int:
+			return int64(v), true
+		case float64:
+			return int64(v), true
 		}
 	}
 
