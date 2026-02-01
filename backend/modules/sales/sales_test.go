@@ -4,12 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/env"
-	"godo/internal/orm/operations"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func createTables(t *testing.T, pool *db.Pool) {

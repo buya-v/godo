@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"godo/internal/modules"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/modules"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 
 	// Import the base module to trigger its init() function
-	_ "godo/modules/base"
+	_ "github.com/buya-v/godo/modules/base"
 )
 
 func TestModuleDiscovery(t *testing.T) {
@@ -68,7 +68,7 @@ func TestModuleDiscovery(t *testing.T) {
 
 func TestModelRegistrationViaInit(t *testing.T) {
 	t.Parallel()
-	// The blank import above `_ "godo/modules/base"`
+	// The blank import above `_ "github.com/buya-v/godo/modules/base"`
 	// should have triggered the init() functions in the base module's models package,
 	// registering the models with the global registry.
 

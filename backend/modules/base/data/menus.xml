@@ -45,6 +45,46 @@
             <field name="sequence">50</field>
             <field name="active">true</field>
         </record>
+
+        <!-- Technical Menu (parent) -->
+        <record id="menu_technical" model="ir.ui.menu">
+            <field name="name">Technical</field>
+            <field name="parent_id" ref="base.menu_settings"/>
+            <field name="sequence">100</field>
+            <field name="active">true</field>
+        </record>
+
+        <!-- System Parameters -->
+        <record id="menu_system_parameters" model="ir.ui.menu">
+            <field name="name">System Parameters</field>
+            <field name="parent_id" ref="base.menu_technical"/>
+            <field name="sequence">10</field>
+            <field name="active">true</field>
+        </record>
+
+        <!-- Sequences -->
+        <record id="menu_sequences" model="ir.ui.menu">
+            <field name="name">Sequences</field>
+            <field name="parent_id" ref="base.menu_technical"/>
+            <field name="sequence">20</field>
+            <field name="active">true</field>
+        </record>
+
+        <!-- Scheduled Actions -->
+        <record id="menu_cron_jobs" model="ir.ui.menu">
+            <field name="name">Scheduled Actions</field>
+            <field name="parent_id" ref="base.menu_technical"/>
+            <field name="sequence">30</field>
+            <field name="active">true</field>
+        </record>
+
+        <!-- Report Actions -->
+        <record id="menu_reports" model="ir.ui.menu">
+            <field name="name">Report Actions</field>
+            <field name="parent_id" ref="base.menu_technical"/>
+            <field name="sequence">40</field>
+            <field name="active">true</field>
+        </record>
     </data>
 </odoo>
 
