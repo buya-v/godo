@@ -47,8 +47,9 @@ export const login = createAsyncThunk(
     try {
       const response = await apiClient.login(credentials);
       return response;
-    } catch (error: any) {
-      return rejectWithValue(error.message || 'Login failed');
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Login failed';
+      return rejectWithValue(message);
     }
   }
 );
@@ -58,9 +59,10 @@ export const logout = createAsyncThunk(
   async (_, { rejectWithValue }) => {
     try {
       await apiClient.logout();
-    } catch (error: any) {
+    } catch (error: unknown) {
       // Even if logout API call fails, clear local state
-      return rejectWithValue(error.message);
+      const message = error instanceof Error ? error.message : 'Logout failed';
+      return rejectWithValue(message);
     }
   }
 );

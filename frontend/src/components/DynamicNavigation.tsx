@@ -34,6 +34,11 @@ import {
   ExpandLess,
   ExpandMore,
   Logout as LogoutIcon,
+  Tune as TuneIcon,
+  FormatListNumbered as SequenceIcon,
+  Schedule as ScheduleIcon,
+  Description as ReportIcon,
+  AdminPanelSettings as AdminIcon,
 } from '@mui/icons-material';
 import { AppDispatch, RootState } from '../store/store';
 import { logout } from '../store/slices/authSlice';
@@ -57,6 +62,14 @@ const iconMap: { [key: string]: React.ReactNode } = {
   'Access Rights': <SecurityIcon />,
   'Field Access Rights': <SecurityIcon />,
   'Record Rules': <SecurityIcon />,
+  // Technical administration
+  'Technical': <AdminIcon />,
+  'System Parameters': <TuneIcon />,
+  'Sequences': <SequenceIcon />,
+  'Scheduled Actions': <ScheduleIcon />,
+  'Cron Jobs': <ScheduleIcon />,
+  'Reports': <ReportIcon />,
+  'Report Actions': <ReportIcon />,
 };
 
 // Get icon for menu item
@@ -158,6 +171,13 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
       const specialRoutes: { [key: string]: string } = {
         'Apps': '/apps',
         'Home': '/',
+        // Technical administration pages
+        'System Parameters': '/system-parameters',
+        'Sequences': '/sequences',
+        'Scheduled Actions': '/cron-jobs',
+        'Cron Jobs': '/cron-jobs',
+        'Reports': '/reports',
+        'Report Actions': '/reports',
       };
       const route = specialRoutes[menu.name];
       if (route) {
@@ -196,9 +216,30 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         navigate(specialRoute);
         return;
       }
-      // Navigate to model list view
+      // Navigate to model list view with action context
       const modelPath = action.res_model.replace(/\./g, '/');
-      navigate(`/${modelPath}`);
+
+      // Parse domain string to array (backend stores domain as JSON string)
+      let parsedDomain: any[] = [];
+      if (action.domain && typeof action.domain === 'string') {
+        try {
+          parsedDomain = JSON.parse(action.domain);
+        } catch (e) {
+          console.warn('Failed to parse action domain:', action.domain);
+        }
+      } else if (Array.isArray(action.domain)) {
+        parsedDomain = action.domain;
+      }
+
+      navigate(`/${modelPath}`, {
+        state: {
+          actionId: action.id,
+          domain: parsedDomain,
+          viewMode: action.view_mode,
+          limit: action.limit,
+          actionName: action.name,
+        },
+      });
     } else if (action.url) {
       // URL action - has url field
       if (action.target === 'new') {

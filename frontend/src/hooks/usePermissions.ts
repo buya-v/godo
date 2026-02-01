@@ -62,13 +62,13 @@ export function usePermissions(): UsePermissionsResult {
           domain: [],
           fields: ['id'],
           limit: 1,
-        }).then(() => true).catch((err: any) => {
+        }).then(() => true).catch((err: unknown) => {
           // Check if it's a permission error
-          const errorMessage = err?.message || '';
-          const isPermissionError = errorMessage.includes('access denied') || 
+          const errorMessage = err instanceof Error ? err.message : '';
+          const isPermissionError = errorMessage.includes('access denied') ||
                                     errorMessage.includes('permission') ||
                                     errorMessage.includes('403');
-          
+
           if (isPermissionError) {
             return false; // No permission
           } else {
@@ -76,24 +76,25 @@ export function usePermissions(): UsePermissionsResult {
             throw err;
           }
         });
-        
+
         // Race between API call and timeout
         const hasAccess = await Promise.race([apiPromise, timeoutPromise]);
-        
+
         // Cache the result
         permissionCache.set(cacheKey, hasAccess);
         permissionCacheTime.set(cacheKey, Date.now());
         return hasAccess;
-      } catch (apiErr: any) {
+      } catch {
         // On any error (including timeout), assume no access
         const hasAccess = false;
         permissionCache.set(cacheKey, hasAccess);
         permissionCacheTime.set(cacheKey, Date.now());
         return hasAccess;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Permission check failed:', err);
-      setError(err.message);
+      const message = err instanceof Error ? err.message : 'Permission check failed';
+      setError(message);
       return false;
     } finally {
       setLoading(false);

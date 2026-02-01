@@ -34,8 +34,9 @@ export const fetchRecords = createAsyncThunk(
       // We use searchReadWithCount to get both records and count
       const response = await modelService.searchReadWithCount(model, params || {});
       return { model, ...response };
-    } catch (error: any) {
-      return rejectWithValue(error.message || 'Failed to fetch records');
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to fetch records';
+      return rejectWithValue(message);
     }
   }
 );
@@ -50,8 +51,9 @@ export const updateRecord = createAsyncThunk(
       // Re-fetch the record to get the updated values
       const record = await modelService.read(model, id);
       return { model, record };
-    } catch (error: any) {
-      return rejectWithValue(error.message || 'Failed to update record');
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to update record';
+      return rejectWithValue(message);
     }
   }
 );

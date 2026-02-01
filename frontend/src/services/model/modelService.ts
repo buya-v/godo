@@ -1,18 +1,11 @@
 import { apiClient } from '../api';
+import { Domain, ModelRecord } from '../../types';
 
-// Note: The Record and Domain interfaces are illustrative.
-// In a real app, these would be more strongly typed based on model schemas.
-export interface Domain {
-  [key: string]: any;
-}
-
-export interface ModelRecord {
-  id: number;
-  [key: string]: any;
-}
+// Re-export types for backward compatibility
+export type { Domain, ModelRecord } from '../../types';
 
 export interface SearchReadParams {
-  domain?: any[];
+  domain?: Domain;
   fields?: string[];
   limit?: number;
   offset?: number;
@@ -61,14 +54,14 @@ export class ModelService {
     await Promise.all(promises);
   }
 
-  async callMethod(model: string, method: string, _args: any[] = [], _kwargs: Partial<ModelRecord> = {}): Promise<any> {
+  async callMethod(model: string, method: string, _args: unknown[] = [], _kwargs: Partial<ModelRecord> = {}): Promise<unknown> {
     // The main apiClient does not have a 'callMethod' equivalent.
     // This would need to be added to the apiClient and backend router if needed.
     console.error(`Error: callMethod for ${model}.${method} is not implemented.`);
     throw new Error(`Method ${method} not implemented on model ${model}`);
   }
 
-  async search(model: string, domain: any[], limit?: number, offset?: number): Promise<number[]> {
+  async search(model: string, domain: Domain, limit?: number, offset?: number): Promise<number[]> {
     const response = await this.client.searchRead<ModelRecord>(model, {
       domain,
       limit,
@@ -78,7 +71,7 @@ export class ModelService {
     return response.records.map(r => r.id);
   }
 
-  async count(model: string, domain: any[]): Promise<number> {
+  async count(model: string, domain: Domain): Promise<number> {
     const response = await this.client.searchRead<ModelRecord>(model, {
       domain,
       limit: 1, // We only need the count, not the records
@@ -86,7 +79,17 @@ export class ModelService {
     });
     return response.count || 0;
   }
+
+  async readGroup(model: string, params: {
+    domain?: Domain;
+    group_by: string[];
+    aggregates?: Record<string, string>;
+    order?: string;
+    limit?: number;
+    offset?: number;
+  }) {
+    return this.client.readGroup(model, params);
+  }
 }
 
 export const modelService = new ModelService();
-

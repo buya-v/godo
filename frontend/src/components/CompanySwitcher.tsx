@@ -56,11 +56,15 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
         limit: 1000, // Load all companies
         order: 'name ASC',
       });
-      setCompanies(result.records as Company[]);
-      
+      const mappedCompanies: Company[] = result.records.map(r => ({
+        id: r.id,
+        name: String(r.name || ''),
+      }));
+      setCompanies(mappedCompanies);
+
       // If no company is selected and we have companies, select the first one
-      if (!selectedCompanyId && result.records.length > 0) {
-        const firstCompany = result.records[0] as Company;
+      if (!selectedCompanyId && mappedCompanies.length > 0) {
+        const firstCompany = mappedCompanies[0];
         setSelectedCompanyId(firstCompany.id);
         if (onCompanyChange) {
           onCompanyChange(firstCompany.id);

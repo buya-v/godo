@@ -51,6 +51,7 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
   const [error, setError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+  const [eventTitle, setEventTitle] = useState('');
   const [eventDialogOpen, setEventDialogOpen] = useState(false);
   const [eventMenuAnchor, setEventMenuAnchor] = useState<{ el: HTMLElement; event: CalendarEvent } | null>(null);
   const [draggedEvent, setDraggedEvent] = useState<CalendarEvent | null>(null);
@@ -434,6 +435,11 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
 
   const handleEdit = (event: CalendarEvent) => {
     setSelectedEvent(event);
+    setEventTitle(event[titleField] || '');
+    const eventDate = event[dateField] || event[startDateField];
+    if (eventDate) {
+      setSelectedDate(typeof eventDate === 'string' ? parseISO(eventDate) : new Date(eventDate));
+    }
     setEventDialogOpen(true);
     handleEventMenuClose();
   };
@@ -448,6 +454,35 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
       }
     }
     handleEventMenuClose();
+  };
+
+  const handleSave = async () => {
+    try {
+      setLoading(true);
+      const date = selectedDate || new Date();
+      const dateStr = dateFnsFormat(date, 'yyyy-MM-dd');
+
+      const values = {
+        [titleField]: eventTitle,
+        [dateField]: dateStr,
+      };
+
+      if (selectedEvent) {
+        await apiClient.update(model, selectedEvent.id, values);
+      } else {
+        await apiClient.create(model, values);
+      }
+
+      setEventDialogOpen(false);
+      setSelectedEvent(null);
+      setSelectedDate(null);
+      setEventTitle('');
+      loadEvents();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save event');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (loading) {
@@ -556,41 +591,62 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
           setEventDialogOpen(false);
           setSelectedDate(null);
           setSelectedEvent(null);
+          setEventTitle('');
         }}
         maxWidth="sm"
         fullWidth
       >
         <DialogTitle>
-          {selectedEvent ? 'Edit Event' : 'Create Event'}
+          {selectedEvent ? 'Edit Event' : 'Quick Create Event'}
         </DialogTitle>
         <DialogContent>
+          <TextField
+            fullWidth
+            label="Title"
+            value={eventTitle}
+            onChange={(e) => setEventTitle(e.target.value)}
+            sx={{ mt: 2 }}
+            autoFocus
+          />
           <TextField
             fullWidth
             label="Date"
             type="date"
             value={selectedDate ? dateFnsFormat(selectedDate, 'yyyy-MM-dd') : dateFnsFormat(new Date(), 'yyyy-MM-dd')}
             onChange={(e) => setSelectedDate(new Date(e.target.value))}
-            sx={{ mt: 1 }}
+            sx={{ mt: 2 }}
             InputLabelProps={{ shrink: true }}
           />
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => {
-            setEventDialogOpen(false);
-            setSelectedDate(null);
-            setSelectedEvent(null);
-          }}>
-            Cancel
-          </Button>
-          <Button
-            variant="contained"
+        <DialogActions sx={{ p: 2, justifyContent: 'space-between' }}>
+          <Button 
             onClick={() => {
               const date = selectedDate || new Date();
-              window.location.href = `/${model.replace('.', '/')}/new?${dateField}=${dateFnsFormat(date, 'yyyy-MM-dd')}`;
+              window.location.href = selectedEvent 
+                ? `/${model.replace('.', '/')}/${selectedEvent.id}/edit`
+                : `/${model.replace('.', '/')}/new?${dateField}=${dateFnsFormat(date, 'yyyy-MM-dd')}${eventTitle ? `&${titleField}=${encodeURIComponent(eventTitle)}` : ''}`;
             }}
           >
-            {selectedEvent ? 'Update' : 'Create'}
+            Edit Full Details
           </Button>
+          <Box>
+            <Button onClick={() => {
+              setEventDialogOpen(false);
+              setSelectedDate(null);
+              setSelectedEvent(null);
+              setEventTitle('');
+            }}>
+              Cancel
+            </Button>
+            <Button
+              variant="contained"
+              onClick={handleSave}
+              disabled={!eventTitle}
+              sx={{ ml: 1 }}
+            >
+              {selectedEvent ? 'Update' : 'Save'}
+            </Button>
+          </Box>
         </DialogActions>
       </Dialog>
     </Box>

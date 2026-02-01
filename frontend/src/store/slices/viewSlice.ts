@@ -2,7 +2,7 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit'
 
 interface ViewState {
   currentView: string | null
-  viewData: Record<string, any>
+  viewData: Record<string, unknown>
 }
 
 const initialState: ViewState = {
@@ -17,7 +17,7 @@ const viewSlice = createSlice({
     setCurrentView: (state, action: PayloadAction<string>) => {
       state.currentView = action.payload
     },
-    setViewData: (state, action: PayloadAction<{ viewId: string; data: any }>) => {
+    setViewData: (state, action: PayloadAction<{ viewId: string; data: unknown }>) => {
       state.viewData[action.payload.viewId] = action.payload.data
     },
     clearView: (state, action: PayloadAction<string>) => {
@@ -31,4 +31,3 @@ const viewSlice = createSlice({
 
 export const { setCurrentView, setViewData, clearView } = viewSlice.actions
 export default viewSlice.reducer
-

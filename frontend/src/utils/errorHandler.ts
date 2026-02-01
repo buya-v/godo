@@ -5,7 +5,7 @@
 export interface ApiError {
   error: string;
   message?: string;
-  details?: any;
+  details?: Record<string, unknown>;
 }
 
 /**
@@ -28,24 +28,27 @@ export const isExpectedError = (errorMessage: string): boolean => {
   );
 };
 
-export const handleApiError = (error: any): string => {
+export const handleApiError = (error: unknown): string => {
   if (error instanceof Error) {
     return error.message;
   }
-  
+
   if (typeof error === 'string') {
     return error;
   }
-  
-  if (error?.error) {
-    return error.error;
+
+  if (error && typeof error === 'object' && 'error' in error) {
+    return String((error as { error: unknown }).error);
   }
-  
+
   return 'An unexpected error occurred';
 };
 
-export const isNetworkError = (error: any): boolean => {
-  return error?.message?.includes('fetch') || 
-         error?.message?.includes('network') ||
-         error?.name === 'TypeError';
+export const isNetworkError = (error: unknown): boolean => {
+  if (error instanceof Error) {
+    return error.message.includes('fetch') ||
+           error.message.includes('network') ||
+           error.name === 'TypeError';
+  }
+  return false;
 };

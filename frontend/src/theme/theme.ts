@@ -1,7 +1,38 @@
 import { createTheme, Theme } from '@mui/material/styles';
 
-export const createAppTheme = (mode: 'light' | 'dark'): Theme => {
+// RTL languages list
+const RTL_LANGUAGES = ['ar', 'he', 'fa', 'ur', 'yi', 'ps', 'sd'];
+
+// Check if language is RTL
+export const isRTLLanguage = (language: string): boolean => {
+  const langCode = language.split('_')[0].toLowerCase();
+  return RTL_LANGUAGES.includes(langCode);
+};
+
+export interface ThemeOptions {
+  mode: 'light' | 'dark';
+  direction?: 'ltr' | 'rtl';
+  language?: string;
+}
+
+export const createAppTheme = (modeOrOptions: 'light' | 'dark' | ThemeOptions): Theme => {
+  // Handle both simple mode and full options
+  let mode: 'light' | 'dark';
+  let direction: 'ltr' | 'rtl' = 'ltr';
+
+  if (typeof modeOrOptions === 'string') {
+    mode = modeOrOptions;
+  } else {
+    mode = modeOrOptions.mode;
+    if (modeOrOptions.direction) {
+      direction = modeOrOptions.direction;
+    } else if (modeOrOptions.language) {
+      direction = isRTLLanguage(modeOrOptions.language) ? 'rtl' : 'ltr';
+    }
+  }
+
   return createTheme({
+    direction,
     palette: {
       mode,
       primary: {
