@@ -18,6 +18,7 @@ type Model struct {
 	fields      map[string]*Field
 	description string
 	state       string
+	transient   bool // Transient models are temporary (wizards, etc.)
 }
 
 // Field represents a field definition
@@ -73,6 +74,25 @@ func (m *Model) Table() string { return m.table }
 func (m *Model) Fields() map[string]*Field { return m.fields }
 func (m *Model) Description() string { return m.description }
 func (m *Model) State() string { return m.state }
+func (m *Model) Transient() bool { return m.transient }
+
+// SetTransient marks the model as transient (temporary, for wizards)
+func (m *Model) SetTransient() *Model {
+	m.transient = true
+	return m
+}
+
+// NewTransientModel creates a new transient model (for wizards, temporary data)
+func NewTransientModel(name, table, description string, fields map[string]*Field) *Model {
+	return &Model{
+		name:        name,
+		table:       table,
+		fields:      fields,
+		description: description,
+		state:       "",
+		transient:   true,
+	}
+}
 
 // Getter methods for Field
 func (f *Field) Name() string { return f.name }

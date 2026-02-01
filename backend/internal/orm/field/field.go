@@ -23,6 +23,7 @@ const (
 	TypeMonetary  Type = "monetary"
 	TypeRelated   Type = "related"
 	TypeFunction  Type = "function"
+	TypeReference Type = "reference" // Dynamic reference to any model
 )
 
 // Field represents a field definition
@@ -210,8 +211,45 @@ func (f *Field) GetSQLType() string {
 		return "JSONB"
 	case TypeMonetary:
 		return "NUMERIC"
+	case TypeReference:
+		// Reference fields store "model,id" format as VARCHAR
+		return "VARCHAR(255)"
 	default:
 		return "TEXT"
 	}
+}
+
+// ParseReference parses a reference field value ("model,id") into model and id
+func ParseReference(value string) (model string, id int64, err error) {
+	if value == "" {
+		return "", 0, nil
+	}
+
+	// Find the last comma (in case model name contains comma)
+	lastComma := -1
+	for i := len(value) - 1; i >= 0; i-- {
+		if value[i] == ',' {
+			lastComma = i
+			break
+		}
+	}
+
+	if lastComma < 0 {
+		return "", 0, fmt.Errorf("invalid reference format: %s", value)
+	}
+
+	model = value[:lastComma]
+	var parsedID int64
+	_, err = fmt.Sscanf(value[lastComma+1:], "%d", &parsedID)
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid reference ID: %s", value[lastComma+1:])
+	}
+
+	return model, parsedID, nil
+}
+
+// FormatReference formats a model and id into a reference value
+func FormatReference(model string, id int64) string {
+	return fmt.Sprintf("%s,%d", model, id)
 }
 

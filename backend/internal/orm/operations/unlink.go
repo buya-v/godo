@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/db/query"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/db/query"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/rs/zerolog/log"
 )

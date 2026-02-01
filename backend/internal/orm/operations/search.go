@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/db/query"
-	"godo/internal/orm/company"
-	dom "godo/internal/orm/domain"
-	"godo/internal/orm/env"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/db/query"
+	"github.com/buya-v/godo/internal/orm/company"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/security"
 )
 
 // Search searches for records matching a domain
@@ -38,9 +38,9 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	builder := query.NewBuilder(table)
 
-	// Parse domain to WHERE clause
+	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.Parse(domain, "")
+		where, args, err := dom.ParseWithContext(ctx, domain, "")
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -98,9 +98,9 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 func Count(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (int, error) {
 	builder := query.NewBuilder(table)
 
-	// Parse domain to WHERE clause
+	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.Parse(domain, "")
+		where, args, err := dom.ParseWithContext(ctx, domain, "")
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -147,9 +147,9 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	builder := query.NewBuilder(table)
 
-	// Parse domain to WHERE clause
+	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.Parse(domain, "")
+		where, args, err := dom.ParseWithContext(ctx, domain, "")
 		if err != nil {
 			return false, fmt.Errorf("failed to parse domain: %w", err)
 		}

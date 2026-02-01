@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/db/query"
-	"godo/internal/orm/computed"
-	dom "godo/internal/orm/domain"
-	"godo/internal/orm/env"
-	"godo/internal/orm/registry"
-	"godo/internal/orm/translation"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/db/query"
+	"github.com/buya-v/godo/internal/orm/computed"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/translation"
+	"github.com/buya-v/godo/internal/security"
 )
 
 // Read reads records by IDs
