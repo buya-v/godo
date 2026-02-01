@@ -3,7 +3,7 @@ package testutil
 import (
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // RegisterTestModels registers a set of common models used in tests

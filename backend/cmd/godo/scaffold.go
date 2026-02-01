@@ -207,8 +207,8 @@ import (
 	modelsContent := fmt.Sprintf(`package models
 
 import (
-	"godo/internal/orm/field"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/field"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func init() {

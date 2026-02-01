@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"time"
 
-	"godo/internal/i18n"
+	"github.com/buya-v/godo/internal/i18n"
 
 	"github.com/gin-gonic/gin"
 )

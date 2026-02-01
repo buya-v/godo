@@ -4,10 +4,10 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/orm/computed"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestUnlinkWithRegistry(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // setupTestDB creates a test database connection

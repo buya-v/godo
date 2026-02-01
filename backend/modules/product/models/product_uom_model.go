@@ -1,6 +1,6 @@
 package models
 
-import "godo/internal/orm/registry"
+import "github.com/buya-v/godo/internal/orm/registry"
 
 func init() {
 	productUomFields := map[string]*registry.Field{

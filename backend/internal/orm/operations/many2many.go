@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // HandleMany2manyFields processes many2many fields in values map

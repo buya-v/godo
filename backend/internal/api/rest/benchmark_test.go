@@ -12,14 +12,14 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"godo/internal/auth"
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/constraint"
-	"godo/internal/orm/operations"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func setupBenchmarkRouter(b *testing.B) (*gin.Engine, *db.Pool, *registry.Registry) {

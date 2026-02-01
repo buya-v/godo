@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // Loader loads translation files from modules

@@ -3,10 +3,10 @@ package models_test
 import (
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	// Import the models package from the base module to ensure its init() functions are run
-	_ "godo/modules/base/models"
+	_ "github.com/buya-v/godo/modules/base/models"
 )
 
 func TestBaseModelsRegistration(t *testing.T) {

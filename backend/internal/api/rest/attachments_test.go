@@ -10,7 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"godo/internal/attachment"
+	"github.com/buya-v/godo/internal/attachment"
 )
 
 func TestAttachments(t *testing.T) {

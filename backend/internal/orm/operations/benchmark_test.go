@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/constraint"
-	"godo/internal/orm/domain"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func setupBenchmarkDB(b *testing.B) (*db.Pool, *registry.Registry) {

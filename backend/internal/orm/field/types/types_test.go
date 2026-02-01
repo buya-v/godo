@@ -3,7 +3,7 @@ package types
 import (
 	"testing"
 
-	"godo/internal/orm/field"
+	"github.com/buya-v/godo/internal/orm/field"
 )
 
 func TestCharField(t *testing.T) {

@@ -595,7 +595,7 @@ func generateCoverageReport() {
 			} else {
 				emoji = "❌"
 			}
-			shortPkg := strings.TrimPrefix(pkg, "godo/")
+			shortPkg := strings.TrimPrefix(pkg, "github.com/buya-v/godo/")
 			fmt.Printf("  %s %s: %.1f%%\n", emoji, shortPkg, pct)
 		}
 	}

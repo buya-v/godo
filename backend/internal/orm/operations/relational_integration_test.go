@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // TestMany2manyIntegration tests many2many operations with real database

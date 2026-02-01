@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // AssertionHelper provides assertion helpers for tests

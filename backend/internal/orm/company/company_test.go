@@ -3,7 +3,7 @@ package company
 import (
 	"testing"
 
-	dom "godo/internal/orm/domain"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 )
 
 func TestAddCompanyDomain_ZeroCompanyID(t *testing.T) {

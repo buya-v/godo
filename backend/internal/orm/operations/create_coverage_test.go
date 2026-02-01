@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/orm/registry"
-	"godo/internal/security"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestToInt64(t *testing.T) {

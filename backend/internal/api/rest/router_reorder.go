@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"

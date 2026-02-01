@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"godo/internal/db"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // setupProductTestRouter sets up a test router with product models

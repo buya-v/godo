@@ -5,5 +5,5 @@ package cooperative
 
 import (
 	// Import models package to trigger init() registration
-	_ "godo/modules/cooperative/models"
+	_ "github.com/buya-v/godo/modules/cooperative/models"
 )

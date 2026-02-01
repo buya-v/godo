@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 
 	"github.com/gin-gonic/gin"
 )

@@ -3,7 +3,7 @@ package models
 import (
 	"testing"
 
-	"godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/constraint"
 )
 
 func TestIsValidEmail(t *testing.T) {

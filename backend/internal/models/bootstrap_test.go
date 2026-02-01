@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/models"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/models"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // TestBootstrapDefaultUserAlreadyExists tests when admin user already exists

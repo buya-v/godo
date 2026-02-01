@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"godo/internal/config"
-	"godo/internal/db"
-	"godo/internal/logger"
+	"github.com/buya-v/godo/internal/config"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/logger"
 
 	"github.com/rs/zerolog/log"
 )

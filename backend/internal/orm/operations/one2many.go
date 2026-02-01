@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/constraint"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // HandleOne2manyFields processes one2many fields in values map

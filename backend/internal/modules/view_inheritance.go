@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // ViewInheritanceManager handles view inheritance resolution and merging

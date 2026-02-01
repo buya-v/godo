@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // Translator provides internationalization functionality

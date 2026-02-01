@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"

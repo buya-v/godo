@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // FieldConverter converts and validates field values based on model field definitions

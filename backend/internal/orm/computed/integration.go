@@ -3,7 +3,7 @@ package computed
 import (
 	"fmt"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // RegisterComputedField registers a computed field and its dependencies

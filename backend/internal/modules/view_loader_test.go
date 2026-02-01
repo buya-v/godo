@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestViewLoader_LoadViews(t *testing.T) {

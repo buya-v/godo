@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func TestCall_ModelNotFound(t *testing.T) {

@@ -15,10 +15,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"godo/internal/auth"
-	"godo/internal/config"
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/config"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // SecurityService defines the interface for security operations in tests

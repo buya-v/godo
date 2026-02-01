@@ -3,9 +3,9 @@ package models_test
 import (
 	"testing"
 
-	"godo/internal/models"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/models"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // TestRegisterComputedFieldsWithPartner tests registration with a proper registry

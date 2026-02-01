@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -38,7 +38,7 @@ func (r *Router) GetFavorites(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -116,7 +116,7 @@ func (r *Router) AddFavorite(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -202,7 +202,7 @@ func (r *Router) RemoveFavorite(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",
@@ -245,7 +245,7 @@ func (r *Router) CheckFavorite(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	// Get current user ID
-	userID, ok := r.getCurrentUserID(ctx)
+	userID, ok := r.getCurrentUserID(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "Authentication required",

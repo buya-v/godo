@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // ViewLoader handles loading XML view definitions

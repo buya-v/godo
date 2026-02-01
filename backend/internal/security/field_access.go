@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"godo/internal/config"
+	"github.com/buya-v/godo/internal/config"
 )
 
 // FieldAccessRight represents a field-level access right

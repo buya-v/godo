@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // CachedView represents a cached view with metadata

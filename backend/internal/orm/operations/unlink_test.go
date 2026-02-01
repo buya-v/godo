@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestUnlink(t *testing.T) {

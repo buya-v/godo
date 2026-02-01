@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"

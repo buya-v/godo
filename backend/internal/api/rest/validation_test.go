@@ -3,7 +3,7 @@ package rest
 import (
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func createTestModel() *registry.Model {

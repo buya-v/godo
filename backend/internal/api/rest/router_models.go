@@ -26,6 +26,12 @@ func (r *Router) SetupModelInfoRoutes() {
 func (r *Router) GetModelInfo(c *gin.Context) {
 	modelName := c.Param("model")
 
+	// Check if model exists in registry
+	if !r.registry.Exists(modelName) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Model not found"})
+		return
+	}
+
 	ctx := c.Request.Context()
 
 	// Query ir_model for the display name

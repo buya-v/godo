@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // viewParserTestCounter provides unique identifiers for test isolation

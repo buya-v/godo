@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"godo/internal/auth"
-	"godo/internal/config"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/config"
 )
 
 var cfgOnce sync.Once

@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"godo/internal/cron"
+	"github.com/buya-v/godo/internal/cron"
 )
 
 func TestCron(t *testing.T) {

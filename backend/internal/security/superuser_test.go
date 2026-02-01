@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // superuserTestCounter provides unique identifiers for test isolation

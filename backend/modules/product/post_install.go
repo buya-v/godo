@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/orm/computed"
-	"godo/internal/orm/registry"
-	"godo/internal/modules"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/modules"
 )
 
 func init() {

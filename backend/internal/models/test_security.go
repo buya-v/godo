@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/auth"
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // CreateTestUser creates a test user with limited permissions for security testing

@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/modules"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/modules"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/rs/zerolog/log"
 )

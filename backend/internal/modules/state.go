@@ -3,7 +3,7 @@ package modules
 import (
 	"context"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // StateManager handles module state management in the database

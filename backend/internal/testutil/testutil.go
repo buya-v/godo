@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 

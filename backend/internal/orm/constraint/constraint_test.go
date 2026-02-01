@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"godo/internal/db"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestValidatorAddConstraint(t *testing.T) {

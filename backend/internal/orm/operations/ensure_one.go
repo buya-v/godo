@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	dom "godo/internal/orm/domain"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 )
 
 // EnsureOne searches for records matching a domain and ensures exactly one record exists

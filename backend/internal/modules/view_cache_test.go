@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestViewCache_GetByID(t *testing.T) {

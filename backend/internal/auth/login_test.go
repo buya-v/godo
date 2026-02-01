@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/auth"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // loginTestCounter provides unique identifiers for test isolation

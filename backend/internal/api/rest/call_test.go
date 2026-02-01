@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func TestCallMethod(t *testing.T) {

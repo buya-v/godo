@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"godo/internal/db"
-	dom "godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/db"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 )
 
 // EnhancedViewParser provides advanced XML view parsing capabilities

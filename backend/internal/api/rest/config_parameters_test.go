@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/config"
+	"github.com/buya-v/godo/internal/config"
 )
 
 func TestConfigParameters(t *testing.T) {

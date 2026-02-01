@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"godo/internal/orm/operations"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"

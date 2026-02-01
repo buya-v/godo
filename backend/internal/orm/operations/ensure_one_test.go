@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	dom "godo/internal/orm/domain"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestEnsureOne_NoRecords(t *testing.T) {

@@ -3,8 +3,8 @@ package middleware
 import (
 	"strconv"
 
-	"godo/internal/orm/env"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-	"godo/internal/config"
+	"github.com/buya-v/godo/internal/config"
 )
 
 var (

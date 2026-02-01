@@ -1,7 +1,7 @@
 package types
 
 import (
-	"godo/internal/orm/field"
+	"github.com/buya-v/godo/internal/orm/field"
 )
 
 // Integer creates a new integer field

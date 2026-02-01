@@ -7,9 +7,9 @@ import (
 	"strings"
 	"sync"
 
-	"godo/internal/config"
-	"godo/internal/db"
-	dom "godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/config"
+	"github.com/buya-v/godo/internal/db"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 
 	"github.com/rs/zerolog/log"
 )

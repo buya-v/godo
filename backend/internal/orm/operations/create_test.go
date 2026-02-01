@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/orm/computed"
-	"godo/internal/orm/constraint"
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestCreate(t *testing.T) {

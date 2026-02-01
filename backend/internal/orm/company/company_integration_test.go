@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
-	"godo/internal/db"
-	"godo/internal/orm/company"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/company"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // hasCompanyIDColumn checks if res_users table has company_id column

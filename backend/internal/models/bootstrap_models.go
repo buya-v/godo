@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // BootstrapModels creates ir_model entries for all registered models

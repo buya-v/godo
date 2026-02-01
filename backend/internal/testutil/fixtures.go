@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 
 	"golang.org/x/crypto/argon2"
 )

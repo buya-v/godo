@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // toFloat64 converts various numeric types to float64

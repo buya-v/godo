@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestDataLoader_LoadData_CSV(t *testing.T) {

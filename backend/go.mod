@@ -1,4 +1,4 @@
-module godo
+module github.com/buya-v/godo
 
 go 1.24.0
 

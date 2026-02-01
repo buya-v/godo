@@ -1,7 +1,7 @@
 package project
 
 import (
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func init() {

@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"time"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"

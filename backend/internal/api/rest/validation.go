@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // convertBooleanFields converts integer 0/1 to boolean false/true for boolean fields

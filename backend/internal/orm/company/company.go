@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 
-	"godo/internal/db"
-	dom "godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/db"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 )
 
 // GetUserCompany gets the user's default company ID

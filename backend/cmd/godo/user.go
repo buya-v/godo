@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"godo/internal/auth"
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/db"
 	"github.com/rs/zerolog/log"
 )
 

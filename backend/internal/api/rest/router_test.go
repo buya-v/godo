@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"godo/internal/db"
-	"godo/internal/orm/registry"
-	"godo/internal/security"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // routerTestCounter provides unique identifiers for test isolation

@@ -2,7 +2,7 @@ package crm
 
 import (
 	// Import models to register them
-	_ "godo/modules/crm/models"
+	_ "github.com/buya-v/godo/modules/crm/models"
 )
 
 // This file imports the models package to trigger its init() function

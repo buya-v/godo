@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	dom "godo/internal/orm/domain"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 )
 
 func TestNewEngine(t *testing.T) {

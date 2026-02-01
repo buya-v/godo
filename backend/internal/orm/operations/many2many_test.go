@@ -3,7 +3,7 @@ package operations
 import (
 	"testing"
 
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 func TestGetJunctionTableName(t *testing.T) {

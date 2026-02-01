@@ -3,7 +3,7 @@ package security
 import (
 	"context"
 
-	"godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/domain"
 )
 
 // RecordRule represents a record rule definition

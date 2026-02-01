@@ -7,8 +7,8 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"godo/internal/config"
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/config"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // LoginRequest represents a login request

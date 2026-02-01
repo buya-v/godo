@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 )
 
 // DebugSecurityState prints current security state for debugging

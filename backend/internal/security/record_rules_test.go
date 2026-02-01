@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	dom "godo/internal/orm/domain"
-	"godo/internal/testutil"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // recordRulesTestCounter provides unique identifiers for test isolation

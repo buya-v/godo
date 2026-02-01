@@ -3,9 +3,9 @@ package rest
 import (
 	"net/http"
 
-	"godo/internal/db"
-	"godo/internal/modules"
-	"godo/internal/security"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/modules"
+	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"

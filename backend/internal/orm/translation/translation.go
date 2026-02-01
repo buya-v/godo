@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/i18n"
-	"godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/i18n"
+	"github.com/buya-v/godo/internal/orm/env"
 )
 
 // TranslateFields translates translatable fields in records using batch queries.

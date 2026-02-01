@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/constraint"
 )
 
 // RegisterConstraints registers all constraints for models

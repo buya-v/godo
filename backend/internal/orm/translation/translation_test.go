@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"godo/internal/i18n"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/i18n"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestTranslateFields(t *testing.T) {

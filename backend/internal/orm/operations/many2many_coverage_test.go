@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/orm/registry"
-	"godo/internal/testutil"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestParseMany2manyCommandsInvalidNested(t *testing.T) {

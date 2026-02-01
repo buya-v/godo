@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"godo/internal/sequence"
+	"github.com/buya-v/godo/internal/sequence"
 )
 
 func TestSequences(t *testing.T) {

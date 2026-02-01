@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/i18n"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/i18n"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // Loader is responsible for loading a module's non-Go assets, such as

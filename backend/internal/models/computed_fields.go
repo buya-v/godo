@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/db"
-	"godo/internal/orm/computed"
-	"godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"godo/internal/db"
+	"github.com/buya-v/godo/internal/db"
 
 	"github.com/rs/zerolog/log"
 )

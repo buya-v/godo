@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	"godo/internal/db"
-	"godo/internal/orm/operations"
-	dom "godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 )
 
 // BootstrapDefaultUser creates a default admin user if it doesn't exist

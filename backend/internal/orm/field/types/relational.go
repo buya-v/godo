@@ -1,7 +1,7 @@
 package types
 
 import (
-	"godo/internal/orm/field"
+	"github.com/buya-v/godo/internal/orm/field"
 )
 
 // Many2one creates a new many2one field
