@@ -24,9 +24,6 @@ WORKDIR /app
 # Copy the binary from builder
 COPY --from=builder /app/server .
 
-# Copy modules directory
-COPY --from=builder /app/modules ./modules
-
 # Expose port
 EXPOSE 8080
 
