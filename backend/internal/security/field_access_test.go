@@ -1059,3 +1059,112 @@ func TestFieldAccess_ServiceReload(t *testing.T) {
 	}
 }
 
+func TestFieldAccessChecker_NilSafety(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	var nilFac *FieldAccessChecker
+
+	// Calling AddRight with nil receiver or nil right should not panic
+	nilFac.AddRight(nil)
+	nilFac.AddRight(&FieldAccessRight{Model: "m", FieldName: "f"})
+
+	fac := NewFieldAccessChecker()
+	fac.AddRight(nil)
+
+	// Calling Clear, HasRules, GetRights on nil receiver
+	nilFac.Clear()
+	if nilFac.HasRules("m", "f") {
+		t.Error("expected false for HasRules on nil receiver")
+	}
+	if nilFac.GetRights("m", "f") != nil {
+		t.Error("expected nil for GetRights on nil receiver")
+	}
+
+	// Calling Check on nil receiver
+	allowed, err := nilFac.Check(ctx, "m", "f", PermRead, 1, nil)
+	if err != nil || allowed {
+		t.Errorf("expected false, nil on nil receiver, got %v, %v", allowed, err)
+	}
+
+	// Calling GetAccessibleFields on nil receiver
+	fields, err := nilFac.GetAccessibleFields(ctx, "m", PermRead, 1, nil, []string{"f"})
+	if err != nil || fields != nil {
+		t.Errorf("expected nil, nil on nil receiver, got %v, %v", fields, err)
+	}
+
+	// Uninitialized struct (rights == nil)
+	uninitFac := &FieldAccessChecker{DefaultAllow: true}
+	uninitFac.AddRight(&FieldAccessRight{Model: "m", FieldName: "f", Read: true, Active: true})
+	allowedUninit, err := uninitFac.CheckRead(ctx, "m", "f", 1, nil)
+	if err != nil || !allowedUninit {
+		t.Errorf("expected true for uninit struct after AddRight, got %v, %v", allowedUninit, err)
+	}
+
+	uninitEmpty := &FieldAccessChecker{DefaultAllow: true}
+	allowedEmpty, err := uninitEmpty.CheckRead(ctx, "m", "f", 1, nil)
+	if err != nil || !allowedEmpty {
+		t.Errorf("expected DefaultAllow=true for empty uninit struct, got %v, %v", allowedEmpty, err)
+	}
+	accFields, err := uninitEmpty.GetAccessibleFields(ctx, "m", PermRead, 1, nil, []string{"f"})
+	if err != nil || len(accFields) != 1 {
+		t.Errorf("expected [f] for empty uninit struct with DefaultAllow=true, got %v, %v", accFields, err)
+	}
+}
+
+func TestFieldAccessChecker_Clear_HasRules_GetRights(t *testing.T) {
+	t.Parallel()
+
+	fac := NewFieldAccessChecker()
+	fac.DefaultAllow = false
+
+	if fac.HasRules("res.partner", "name") {
+		t.Error("expected HasRules=false initially")
+	}
+	if rights := fac.GetRights("res.partner", "name"); rights != nil {
+		t.Errorf("expected nil rights initially, got %v", rights)
+	}
+
+	right1 := &FieldAccessRight{
+		Model:     "res.partner",
+		FieldName: "name",
+		Group:     "sales",
+		Read:      true,
+		Write:     true,
+		Active:    true,
+	}
+	fac.AddRight(right1)
+
+	if !fac.HasRules("res.partner", "name") {
+		t.Error("expected HasRules=true after AddRight")
+	}
+	if fac.HasRules("res.partner", "other") {
+		t.Error("expected HasRules=false for other field")
+	}
+	if fac.HasRules("other.model", "name") {
+		t.Error("expected HasRules=false for other model")
+	}
+
+	rights := fac.GetRights("res.partner", "name")
+	if len(rights) != 1 || rights[0].Group != "sales" {
+		t.Errorf("unexpected rights returned: %v", rights)
+	}
+
+	// Verify mutating returned slice doesn't mutate internal slice
+	rights[0] = nil
+	freshRights := fac.GetRights("res.partner", "name")
+	if len(freshRights) != 1 || freshRights[0] == nil {
+		t.Error("expected fresh rights to remain intact")
+	}
+
+	// Test Clear
+	fac.Clear()
+	if fac.HasRules("res.partner", "name") {
+		t.Error("expected HasRules=false after Clear()")
+	}
+	if fac.GetRights("res.partner", "name") != nil {
+		t.Error("expected nil rights after Clear()")
+	}
+}
+
+
