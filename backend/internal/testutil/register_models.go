@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
@@ -30,7 +31,7 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 	if !reg.Exists("res.users") {
 		if err := reg.Register(
 			registry.NewModel("res.users", "res_users", "Users", "", resUserFields),
-		); err != nil {
+		); err != nil && !strings.Contains(err.Error(), "already registered") {
 			t.Fatalf("Failed to register res.users model for test: %v", err)
 		}
 	}
@@ -44,7 +45,7 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 	if !reg.Exists("ir.model") {
 		if err := reg.Register(
 			registry.NewModel("ir.model", "ir_model", "Models", "", irModelFields),
-		); err != nil {
+		); err != nil && !strings.Contains(err.Error(), "already registered") {
 			t.Fatalf("Failed to register ir.model model for test: %v", err)
 		}
 	}
@@ -62,7 +63,7 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 	if !reg.Exists("res.partner") {
 		if err := reg.Register(
 			registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),
-		); err != nil {
+		); err != nil && !strings.Contains(err.Error(), "already registered") {
 			t.Fatalf("Failed to register res.partner model for test: %v", err)
 		}
 	}
