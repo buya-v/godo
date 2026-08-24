@@ -1211,3 +1211,82 @@ func TestWriteRestriction_TableDriven(t *testing.T) {
 	}
 }
 
+func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wsys_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.sys%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "System Fields Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWSys"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	// Only name has explicit field access, system fields like id, created_at, updated_at do not have rules
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES ($1, 'name', $2, true, true, true, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"created_at": registry.NewField("created_at", "datetime", "Created At", false, false, false, "", "", "", "", nil),
+		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "System Fields Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	_ = secService.LoadAccessRights(ctx)
+	_ = secService.LoadFieldAccessRights(ctx)
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Updating permitted field 'name' along with system fields 'id', 'created_at', 'updated_at'
+	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{
+		"id":         userID,
+		"name":       "System Field Test Name",
+		"created_at": time.Now(),
+		"updated_at": time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("Expected Write to succeed when passing system fields alongside permitted fields, got: %v", err)
+	}
+}
+
+
