@@ -2,12 +2,15 @@ package operations
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/constraint"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -545,3 +548,666 @@ func TestWriteIDIsFiltered(t *testing.T) {
 		t.Errorf("ID should remain %d, got %d", id, currentID)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Unit Tests for Write Restrictions during ORM Write Operations
+// ---------------------------------------------------------------------------
+
+func TestWriteRestriction_ModelAccessDenied(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wmodel_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.model%s", suffix)
+
+	// Create ir_model
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Write Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	// Create group
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWModel"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	// Create user in group
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	// Model access right with perm_read = true, perm_write = false
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, false, false, false, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model_access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Write Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Attempt to write should fail with model access denied
+	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{"name": "Denied Write"})
+	if err == nil {
+		t.Fatal("Expected Write to fail with model write restriction, but got nil")
+	}
+	if !strings.Contains(err.Error(), "no write permission on model") {
+		t.Errorf("Expected error containing 'no write permission on model', got: %v", err)
+	}
+}
+
+func TestWriteRestriction_FieldAccessDenied_SingleField(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wfield_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.field%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Write Field Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWField"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	// Model access: write is permitted at model level
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	// Field access: email has perm_write = false
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, true, true, true),
+		($1, 'email', $2, true, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":    registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Write Field Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load access rights: %v", err)
+	}
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Attempt to write to restricted field 'email'
+	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{"email": "restricted@test.com"})
+	if err == nil {
+		t.Fatal("Expected Write to fail for restricted field 'email', got nil")
+	}
+	if !strings.Contains(err.Error(), "no write permission on field(s): email") {
+		t.Errorf("Expected error containing 'no write permission on field(s): email', got: %v", err)
+	}
+}
+
+func TestWriteRestriction_FieldAccessDenied_MultipleFields(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wmultifield_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.multifield%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Write MultiField Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWMultiField"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	// Restrict both email and login
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'email', $2, true, false, false, true),
+		($1, 'login', $2, true, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":    registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"login": registry.NewField("login", "char", "Login", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Write MultiField Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load access rights: %v", err)
+	}
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Attempt to write to both restricted fields
+	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{
+		"email": "restricted@test.com",
+		"login": "restricted_login",
+	})
+	if err == nil {
+		t.Fatal("Expected Write to fail for multiple restricted fields, got nil")
+	}
+	if !strings.Contains(err.Error(), "no write permission on field(s):") {
+		t.Errorf("Expected 'no write permission on field(s):', got: %v", err)
+	}
+	if !strings.Contains(err.Error(), "email") || !strings.Contains(err.Error(), "login") {
+		t.Errorf("Expected error to list both email and login, got: %v", err)
+	}
+}
+
+func TestWriteRestriction_AllowedFieldWrite(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wallowed_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.allowed%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Write Allowed Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWAllowed"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	// name is writeable
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES ($1, 'name', $2, true, true, true, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Write Allowed Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load access rights: %v", err)
+	}
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Write to permitted field 'name'
+	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{
+		"name": "Permitted Name Update",
+	})
+	if err != nil {
+		t.Fatalf("Expected Write to succeed for permitted field, got: %v", err)
+	}
+
+	// Verify database update
+	var updatedName string
+	err = pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", userID).Scan(&updatedName)
+	if err != nil {
+		t.Fatalf("Failed to query updated name: %v", err)
+	}
+	if updatedName != "Permitted Name Update" {
+		t.Errorf("Expected name %q, got %q", "Permitted Name Update", updatedName)
+	}
+}
+
+func TestWriteRestriction_SuperuserBypass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wsuper_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.super%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Write Super Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWSuper"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	// Both model write and field write denied to normal groups
+	_, _ = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, false, false, false, true)
+	`, "access_"+suffix, modelID, groupID)
+
+	_, _ = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES ($1, 'name', $2, true, false, false, true)
+	`, modelID, groupID)
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Write Super Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	_ = secService.LoadAccessRights(ctx)
+	_ = secService.LoadFieldAccessRights(ctx)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Superuser context
+	superCtx := security.WithSecurityService(ctx, secService)
+	superCtx = security.WithUserID(superCtx, 1)
+	superCtx = security.WithSuperuser(superCtx, true)
+
+	err = Write(superCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{
+		"name": "Superuser Bypassed Update",
+	})
+	if err != nil {
+		t.Fatalf("Superuser write should succeed regardless of restrictions: %v", err)
+	}
+
+	var updatedName string
+	_ = pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", userID).Scan(&updatedName)
+	if updatedName != "Superuser Bypassed Update" {
+		t.Errorf("Expected %q, got %q", "Superuser Bypassed Update", updatedName)
+	}
+}
+
+func TestWriteRestriction_InvalidUserID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	secService := security.NewService(pool)
+	invalidCtx := security.WithSecurityService(ctx, secService)
+	invalidCtx = security.WithUserID(invalidCtx, 0) // Invalid user ID 0
+	invalidCtx = security.WithSuperuser(invalidCtx, false)
+
+	err := Write(invalidCtx, pool, reg, nil, nil, "res.users", "res_users", []int64{userID}, map[string]interface{}{
+		"name": "Should Fail",
+	})
+	if err == nil {
+		t.Error("Expected Write with invalid user ID to fail, got nil")
+	}
+	if !strings.Contains(err.Error(), "access denied") {
+		t.Errorf("Expected 'access denied' error, got: %v", err)
+	}
+}
+
+func TestWriteRestriction_BulkLimit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create slice of 1001 IDs exceeding BulkOperationLimit (1000)
+	largeIDs := make([]int64, 1001)
+	for i := range largeIDs {
+		largeIDs[i] = int64(i + 1)
+	}
+
+	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", largeIDs, map[string]interface{}{
+		"name": "Bulk Limit Test",
+	})
+	if err == nil {
+		t.Error("Expected Write with >1000 IDs to fail with BulkLimit error, got nil")
+	}
+	if !strings.Contains(err.Error(), "bulk operation limit exceeded") {
+		t.Errorf("Expected bulk operation limit exceeded error, got: %v", err)
+	}
+}
+
+func TestWriteRestriction_WriteOne_SecurityRestrictions(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wone_sec_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.writeone.sec%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "WriteOne Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWOne"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	// Restrict phone field
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, true, true, true),
+		($1, 'phone', $2, true, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":    registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"phone": registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "WriteOne Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	_ = secService.LoadAccessRights(ctx)
+	_ = secService.LoadFieldAccessRights(ctx)
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// WriteOne to restricted field should fail
+	err = WriteOne(userCtx, pool, reg, nil, nil, modelName, "res_users", userID, map[string]interface{}{
+		"phone": "123-456-7890",
+	})
+	if err == nil {
+		t.Error("Expected WriteOne to restricted field 'phone' to fail, got nil")
+	}
+	if !strings.Contains(err.Error(), "no write permission on field(s): phone") {
+		t.Errorf("Expected error mentioning phone, got: %v", err)
+	}
+}
+
+func TestWriteRestriction_TableDriven(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_wtable_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.write.table%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Table Write Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Group')
+		RETURNING id
+	`, "GroupWTable"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create group: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_access (name, model_id, group_id, perm_read, perm_write, perm_create, perm_unlink, active)
+		VALUES ($1, $2, $3, true, true, true, true, true)
+	`, "access_"+suffix, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create model access: %v", err)
+	}
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, true, true, true),
+		($1, 'email', $2, true, false, false, true),
+		($1, 'password', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":     registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"email":    registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"password": registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Table Write Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	_ = secService.LoadAccessRights(ctx)
+	_ = secService.LoadFieldAccessRights(ctx)
+
+	tests := []struct {
+		name        string
+		values      map[string]interface{}
+		isSuperuser bool
+		wantErr     bool
+		errContains string
+	}{
+		{
+			name:        "write permitted field 'name'",
+			values:      map[string]interface{}{"name": "Valid Name"},
+			isSuperuser: false,
+			wantErr:     false,
+		},
+		{
+			name:        "write restricted field 'email'",
+			values:      map[string]interface{}{"email": "restricted@test.com"},
+			isSuperuser: false,
+			wantErr:     true,
+			errContains: "email",
+		},
+		{
+			name:        "write restricted field 'password'",
+			values:      map[string]interface{}{"password": "new_secret_pass"},
+			isSuperuser: false,
+			wantErr:     true,
+			errContains: "password",
+		},
+		{
+			name:        "write mixed fields (name permitted, email restricted)",
+			values:      map[string]interface{}{"name": "New Name", "email": "restricted@test.com"},
+			isSuperuser: false,
+			wantErr:     true,
+			errContains: "email",
+		},
+		{
+			name:        "superuser can write restricted field 'email'",
+			values:      map[string]interface{}{"email": "super_update@test.com"},
+			isSuperuser: true,
+			wantErr:     false,
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			testCtx := security.WithSecurityService(ctx, secService)
+			if tt.isSuperuser {
+				testCtx = security.WithUserID(testCtx, 1)
+				testCtx = security.WithSuperuser(testCtx, true)
+			} else {
+				testCtx = security.WithUserID(testCtx, userID)
+				testCtx = security.WithSuperuser(testCtx, false)
+			}
+
+			err := Write(testCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, tt.values)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Write() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr && tt.errContains != "" {
+				if !strings.Contains(err.Error(), tt.errContains) {
+					t.Errorf("Expected error containing %q, got: %v", tt.errContains, err)
+				}
+			}
+		})
+	}
+}
+

@@ -2,10 +2,14 @@ package operations
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -714,3 +718,547 @@ func TestInferInverseFieldNameForReadEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Unit Tests for Field Filtering during ORM Read Operations
+// ---------------------------------------------------------------------------
+
+func TestReadFieldFiltering_ExplicitSubset(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	requestedFields := []string{"id", "name", "login"}
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, requestedFields)
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+
+	rec := records[0]
+	for _, f := range requestedFields {
+		if rec[f] == nil {
+			t.Errorf("Expected requested field %q to be non-nil in record", f)
+		}
+	}
+}
+
+func TestReadFieldFiltering_SecurityContext_RestrictedField(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_read_sec_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.read.model%s", suffix)
+
+	// Create test model in ir_model
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Read Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	// Create group
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Read Group')
+		RETURNING id
+	`, "Group"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	// Create user in group
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO res_groups_users_rel (uid, gid)
+		VALUES ($1, $2)
+	`, userID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to link user to group: %v", err)
+	}
+
+	// Field access rights: name is readable, secret_data is NOT readable (perm_read = false)
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, false, false, true),
+		($1, 'secret_data', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access rights: %v", err)
+	}
+
+	// Register model in registry
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":          registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":        registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"secret_data": registry.NewField("secret_data", "char", "Secret Data", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Read Model", "base", fields)
+	reg.Register(m)
+
+	// Setup security service
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	// Context for regular user
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Check that accessible fields filter out secret_data
+	accessible, err := secService.GetAccessibleFields(userCtx, modelName, security.PermRead, userID, []string{"name", "secret_data"})
+	if err != nil {
+		t.Fatalf("GetAccessibleFields failed: %v", err)
+	}
+	if len(accessible) != 1 || accessible[0] != "name" {
+		t.Errorf("Expected only [name] to be accessible, got %v", accessible)
+	}
+
+	// Read records with security context
+	records, err := Read(userCtx, pool, reg, modelName, "res_users", []int64{userID}, []string{"name", "secret_data"})
+	if err != nil {
+		t.Fatalf("Read under security context failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+	if records[0]["name"] == nil {
+		t.Error("Expected 'name' field to be present")
+	}
+}
+
+func TestReadFieldFiltering_SecurityContext_SuperuserBypass(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_read_super_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.read.super%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "Super Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test Super Group')
+		RETURNING id
+	`, "GroupSuper"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	// Field access: restricted
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES ($1, 'restricted_field', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":               registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":             registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"restricted_field": registry.NewField("restricted_field", "char", "Restricted", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "Super Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Superuser context
+	superCtx := security.WithSecurityService(ctx, secService)
+	superCtx = security.WithUserID(superCtx, 1)
+	superCtx = security.WithSuperuser(superCtx, true)
+
+	// Superuser accessible fields returns all requested fields
+	allRequested := []string{"name", "restricted_field"}
+	accessible, err := secService.GetAccessibleFields(superCtx, modelName, security.PermRead, 1, allRequested)
+	if err != nil {
+		t.Fatalf("GetAccessibleFields failed: %v", err)
+	}
+	if len(accessible) != 2 {
+		t.Errorf("Expected all 2 fields for superuser, got %v", accessible)
+	}
+
+	// Superuser Read succeeds
+	records, err := Read(superCtx, pool, reg, modelName, "res_users", []int64{userID}, allRequested)
+	if err != nil {
+		t.Fatalf("Read for superuser failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+	if records[0]["name"] == nil {
+		t.Error("Expected name to be present for superuser")
+	}
+}
+
+func TestReadFieldFiltering_SecurityContext_AllRequestedRestricted(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_read_allrest_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.read.allrest%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "AllRest Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'AllRest Group')
+		RETURNING id
+	`, "GroupAllRest"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	// All fields denied
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES ($1, 'secret1', $2, false, false, false, true), ($1, 'secret2', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":      registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":    registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"secret1": registry.NewField("secret1", "char", "Secret1", false, false, false, "", "", "", "", nil),
+		"secret2": registry.NewField("secret2", "char", "Secret2", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "AllRest Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Accessible fields should be empty
+	accessible, err := secService.GetAccessibleFields(userCtx, modelName, security.PermRead, userID, []string{"secret1", "secret2"})
+	if err != nil {
+		t.Fatalf("GetAccessibleFields failed: %v", err)
+	}
+	if len(accessible) != 0 {
+		t.Errorf("Expected 0 accessible fields, got %v", accessible)
+	}
+
+	// Read with all restricted fields should handle gracefully
+	records, err := Read(userCtx, pool, reg, modelName, "res_users", []int64{userID}, []string{"secret1", "secret2"})
+	if err != nil {
+		t.Fatalf("Read should handle empty accessible fields gracefully: %v", err)
+	}
+	if len(records) != 1 {
+		t.Errorf("Expected 1 record, got %d", len(records))
+	}
+}
+
+func TestReadFieldFiltering_ComputedFields_RequestedVsNotRequested(t *testing.T) {
+	// No t.Parallel() - registers compute methods in global registry
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"custom_title": registry.NewField("custom_title", "char", "Custom Title", false, false, false, "", "", "", "compute_custom_title", []string{"name"}),
+	}
+	model := registry.NewModel("test.computed.read", "res_users", "Computed Read Model", "base", fields)
+	reg.Register(model)
+
+	computed.GetMethodRegistry().Register("test.computed.read", "custom_title", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		name, _ := record["name"].(string)
+		return "Computed: " + name, nil
+	})
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// 1. Read with computed field requested
+	recordsWithComputed, err := Read(ctx, pool, reg, "test.computed.read", "res_users", []int64{userID}, []string{"name", "custom_title"})
+	if err != nil {
+		t.Fatalf("Read with computed field failed: %v", err)
+	}
+	if len(recordsWithComputed) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(recordsWithComputed))
+	}
+	if recordsWithComputed[0]["custom_title"] == nil {
+		t.Error("Expected custom_title to be computed and returned")
+	}
+
+	// 2. Read without computed field requested (only "name")
+	recordsWithoutComputed, err := Read(ctx, pool, reg, "test.computed.read", "res_users", []int64{userID}, []string{"name"})
+	if err != nil {
+		t.Fatalf("Read without computed field failed: %v", err)
+	}
+	if len(recordsWithoutComputed) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(recordsWithoutComputed))
+	}
+	if recordsWithoutComputed[0]["name"] == nil {
+		t.Error("Expected name field to be present")
+	}
+}
+
+func TestReadOneFieldFiltering_SecurityContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_readone_sec_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.readone.sec%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "ReadOne Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test ReadOne Group')
+		RETURNING id
+	`, "GroupReadOne"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, _ = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, false, false, true),
+		($1, 'restricted_info', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":              registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":            registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"restricted_info": registry.NewField("restricted_info", "char", "Restricted", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "ReadOne Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	record, err := ReadOne(userCtx, pool, reg, modelName, "res_users", userID, []string{"name", "restricted_info"})
+	if err != nil {
+		t.Fatalf("ReadOne failed: %v", err)
+	}
+	if record == nil {
+		t.Fatal("Expected record, got nil")
+	}
+	if record["name"] == nil {
+		t.Error("Expected name to be present in ReadOne result")
+	}
+}
+
+func TestReadFieldFiltering_MultipleRecords_SecurityContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	// Create 3 test users
+	userIDs := []int64{
+		testutil.GetTestUserID(ctx, pool, t),
+		testutil.GetTestUserID(ctx, pool, t),
+		testutil.GetTestUserID(ctx, pool, t),
+	}
+
+	secService := security.NewService(pool)
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userIDs[0])
+	userCtx = security.WithSuperuser(userCtx, true)
+
+	records, err := Read(userCtx, pool, reg, "res.users", "res_users", userIDs, []string{"id", "name", "login"})
+	if err != nil {
+		t.Fatalf("Read multiple records failed: %v", err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("Expected 3 records, got %d", len(records))
+	}
+	for i, rec := range records {
+		if rec["id"] == nil {
+			t.Errorf("Record %d missing 'id'", i)
+		}
+		if rec["name"] == nil {
+			t.Errorf("Record %d missing 'name'", i)
+		}
+		if rec["login"] == nil {
+			t.Errorf("Record %d missing 'login'", i)
+		}
+	}
+}
+
+func TestReadFieldFiltering_TableDriven(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	tests := []struct {
+		name       string
+		fields     []string
+		wantFields []string
+		wantErr    bool
+	}{
+		{
+			name:       "single field id",
+			fields:     []string{"id"},
+			wantFields: []string{"id"},
+			wantErr:    false,
+		},
+		{
+			name:       "two fields id and name",
+			fields:     []string{"id", "name"},
+			wantFields: []string{"id", "name"},
+			wantErr:    false,
+		},
+		{
+			name:       "multiple fields id, name, login, email",
+			fields:     []string{"id", "name", "login", "email"},
+			wantFields: []string{"id", "name", "login", "email"},
+			wantErr:    false,
+		},
+		{
+			name:       "empty fields list (returns all)",
+			fields:     []string{},
+			wantFields: []string{"id", "name"},
+			wantErr:    false,
+		},
+		{
+			name:       "nil fields list (returns all)",
+			fields:     nil,
+			wantFields: []string{"id", "name"},
+			wantErr:    false,
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, tt.fields)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Read() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if len(records) != 1 {
+				t.Fatalf("Expected 1 record, got %d", len(records))
+			}
+			rec := records[0]
+			for _, expectedField := range tt.wantFields {
+				if rec[expectedField] == nil {
+					t.Errorf("Expected field %q to be present in record", expectedField)
+				}
+			}
+		})
+	}
+}
+
+func TestReadFieldFiltering_NilAndEmptyFieldsComparison(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+
+	// Read with nil fields
+	nilRecords, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, nil)
+	if err != nil {
+		t.Fatalf("Read with nil fields failed: %v", err)
+	}
+
+	// Read with empty fields
+	emptyRecords, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{})
+	if err != nil {
+		t.Fatalf("Read with empty fields failed: %v", err)
+	}
+
+	if len(nilRecords) != 1 || len(emptyRecords) != 1 {
+		t.Fatalf("Expected 1 record each, got %d and %d", len(nilRecords), len(emptyRecords))
+	}
+
+	// Both should return core fields
+	for _, fieldName := range []string{"id", "name", "login", "email", "active"} {
+		if nilRecords[0][fieldName] == nil {
+			t.Errorf("nil fields record missing %q", fieldName)
+		}
+		if emptyRecords[0][fieldName] == nil {
+			t.Errorf("empty fields record missing %q", fieldName)
+		}
+	}
+}
+
