@@ -60,7 +60,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		var restrictedFields []string
 		for fieldName := range values {
 			// Skip system fields
-			if fieldName == "id" || fieldName == "created_at" {
+			if fieldName == "id" || fieldName == "created_at" || fieldName == "updated_at" {
 				continue
 			}
 
