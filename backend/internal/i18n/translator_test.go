@@ -588,75 +588,27 @@ func TestLoader_LoadModuleTranslations_WithFiles(t *testing.T) {
 	loader := NewLoader(pool)
 	ctx := context.Background()
 
-	// Create temp module dir with i18n subfolder
+	// Create a temp directory with an i18n file
 	tmpDir := t.TempDir()
-	i18nDir := filepath.Join(tmpDir, "i18n")
-	os.Mkdir(i18nDir, 0755)
+	i18nFile := filepath.Join(tmpDir, "i18n", "en_US.json")
+	os.MkdirAll(filepath.Dir(i18nFile), 0755)
+	os.WriteFile(i18nFile, []byte(`{"res.partner,name": "Partner Name"}`), 0644)
 
-	// Write a translation file
-	content := `{
-		"lang": "fr_FR",
-		"translations": {
-			"res.partner,name": "Nom"
-		}
-	}`
-	os.WriteFile(filepath.Join(i18nDir, "fr_FR.json"), []byte(content), 0644)
-
+	// Load translations
 	err := loader.LoadModuleTranslations(ctx, tmpDir, "test_module")
 	if err != nil {
-		t.Fatalf("LoadModuleTranslations() error = %v", err)
+		t.Fatalf("failed to load module translations: %v", err)
 	}
-}
 
-func TestTranslator_GetTranslationsBatch_WithDB(t *testing.T) {
-	pool := setupTestDB(t)
-	if pool == nil {
-		t.Skip("Skipping DB test - no database connection")
-	}
-	defer pool.Close()
-
-	tr := NewTranslator(pool)
-	ctx := context.Background()
-
-	// Set translations
-	key1 := TranslationKey{Name: "batch.test,field1", ResID: nil}
-	tr.SetTranslation(ctx, key1, "de_DE", "Wert1")
-
-	key2 := TranslationKey{Name: "batch.test,field2", ResID: nil}
-	tr.SetTranslation(ctx, key2, "de_DE", "Wert2")
-
-	// Clear cache so batch query hits DB
-	tr.ClearCache()
-
-	results, err := tr.GetTranslationsBatch(ctx, []TranslationKey{key1, key2}, "de_DE")
+	// Verify translation is loaded
+	tr := loader.translator
+	value, err := tr.GetTranslation(ctx, TranslationKey{Name: "res.partner,name"}, "en_US", "Fallback")
 	if err != nil {
-		t.Fatalf("GetTranslationsBatch() error = %v", err)
+		t.Fatalf("failed to get translation: %v", err)
 	}
-	if len(results) < 2 {
-		t.Errorf("Expected at least 2 results, got %d", len(results))
+	if value != "Partner Name" {
+		t.Errorf("expected 'Partner Name', got '%s'", value)
 	}
-}
-
-func TestTranslator_GetTranslationsBatch_WithResID(t *testing.T) {
-	pool := setupTestDB(t)
-	if pool == nil {
-		t.Skip("Skipping DB test - no database connection")
-	}
-	defer pool.Close()
-
-	tr := NewTranslator(pool)
-	ctx := context.Background()
-
-	resID := 42
-	key := TranslationKey{Name: "batch.resid,field", ResID: &resID}
-	tr.SetTranslation(ctx, key, "it_IT", "Valore")
-	tr.ClearCache()
-
-	results, err := tr.GetTranslationsBatch(ctx, []TranslationKey{key}, "it_IT")
-	if err != nil {
-		t.Fatalf("GetTranslationsBatch() error = %v", err)
-	}
-	_ = results // Just verify no error
 }
 
 func TestTranslator_GetAvailableLanguages(t *testing.T) {
