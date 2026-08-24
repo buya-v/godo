@@ -30,81 +30,26 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	// Build SELECT query
 	builder := query.NewBuilder(table)
 
-	// Filter out non-stored computed fields from SELECT query
-	var dbFields []string
-	var computedFields []string
-	var allFields []string // All fields (for permission checking)
+	var allFields []string
+	var modelDef *registry.Model
+	var modelDefFound bool
+	if reg != nil {
+		modelDef, modelDefFound = reg.Get(model)
+	}
 
+	// Determine candidate fields
 	if len(fields) == 0 {
-		// If no fields specified, select all stored fields
-		if reg != nil {
-			if modelDef, ok := reg.Get(model); ok {
-				for fieldName, field := range modelDef.Fields() {
-					allFields = append(allFields, fieldName)
-					fieldType := field.Type()
-					// Skip relation fields that don't have actual columns
-					if fieldType == "one2many" || fieldType == "many2many" {
-						continue
-					}
-					if field.Compute() != "" && !field.Store() {
-						computedFields = append(computedFields, fieldName)
-					} else {
-						dbFields = append(dbFields, fieldName)
-					}
-				}
+		if modelDefFound {
+			for fieldName := range modelDef.Fields() {
+				allFields = append(allFields, fieldName)
 			}
-		}
-		if len(dbFields) == 0 {
-			// Fallback to * if we can't determine fields
-			builder.Select("*")
-		} else {
-			quotedFields := make([]string, len(dbFields))
-			for i, f := range dbFields {
-				// Map many2one field names to column names (add _id suffix if not already present)
-				colName := f
-				if reg != nil {
-					if modelDef, ok := reg.Get(model); ok {
-						if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
-							if !strings.HasSuffix(f, "_id") {
-								colName = f + "_id"
-							}
-						}
-					}
-				}
-				quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
-			}
-			builder.Select(quotedFields...)
 		}
 	} else {
 		allFields = fields
-		// Filter fields - separate computed from stored
-		if reg != nil {
-			if modelDef, ok := reg.Get(model); ok {
-				for _, f := range fields {
-					if field, ok := modelDef.Fields()[f]; ok {
-						fieldType := field.Type()
-						// Skip relation fields that don't have actual columns
-						if fieldType == "one2many" || fieldType == "many2many" {
-							continue
-						}
-						if field.Compute() != "" && !field.Store() {
-							computedFields = append(computedFields, f)
-						} else {
-							dbFields = append(dbFields, f)
-						}
-					} else {
-						dbFields = append(dbFields, f)
-					}
-				}
-			} else {
-				dbFields = fields
-			}
-		} else {
-			dbFields = fields
-		}
 	}
 
-	// Filter fields based on field-level permissions
+	// Evaluate field-level security permissions
+	var accessibleSet map[string]bool
 	if hasSecurity && !security.IsSuperuser(ctx) && len(allFields) > 0 {
 		userID, _ := security.GetUserID(ctx)
 		accessibleFields, err := securityService.GetAccessibleFields(ctx, model, security.PermRead, userID, allFields)
@@ -112,54 +57,84 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			return nil, fmt.Errorf("failed to check field access: %w", err)
 		}
 
-		// Create a set of accessible fields for quick lookup
-		accessibleSet := make(map[string]bool)
+		accessibleSet = make(map[string]bool, len(accessibleFields))
 		for _, f := range accessibleFields {
 			accessibleSet[f] = true
 		}
-
-		// Filter dbFields
-		filteredDbFields := []string{}
-		for _, f := range dbFields {
-			if accessibleSet[f] {
-				filteredDbFields = append(filteredDbFields, f)
-			}
-		}
-		dbFields = filteredDbFields
-
-		// Filter computedFields
-		filteredComputedFields := []string{}
-		for _, f := range computedFields {
-			if accessibleSet[f] {
-				filteredComputedFields = append(filteredComputedFields, f)
-			}
-		}
-		computedFields = filteredComputedFields
 	}
 
-	if len(fields) == 0 {
+	// Separate fields into dbFields, computedFields, one2manyFields, many2manyFields
+	var dbFields []string
+	var computedFields []string
+	var one2manyFields []string
+	var many2manyFields []string
 
-		if len(dbFields) > 0 {
-			quotedFields := make([]string, len(dbFields))
-			for i, f := range dbFields {
-				// Map many2one field names to column names (add _id suffix if not already present)
-				colName := f
-				if reg != nil {
-					if modelDef, ok := reg.Get(model); ok {
-						if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
-							if !strings.HasSuffix(f, "_id") {
-								colName = f + "_id"
-							}
-						}
+	if len(fields) == 0 {
+		if modelDefFound {
+			for fieldName, field := range modelDef.Fields() {
+				if accessibleSet != nil && !accessibleSet[fieldName] {
+					continue
+				}
+				fieldType := field.Type()
+				if fieldType == "one2many" {
+					one2manyFields = append(one2manyFields, fieldName)
+				} else if fieldType == "many2many" {
+					many2manyFields = append(many2manyFields, fieldName)
+				} else if field.Compute() != "" && !field.Store() {
+					computedFields = append(computedFields, fieldName)
+				} else {
+					dbFields = append(dbFields, fieldName)
+				}
+			}
+		}
+	} else {
+		for _, f := range fields {
+			if accessibleSet != nil && !accessibleSet[f] {
+				continue
+			}
+			if modelDefFound {
+				if field, ok := modelDef.Fields()[f]; ok {
+					fieldType := field.Type()
+					if fieldType == "one2many" {
+						one2manyFields = append(one2manyFields, f)
+					} else if fieldType == "many2many" {
+						many2manyFields = append(many2manyFields, f)
+					} else if field.Compute() != "" && !field.Store() {
+						computedFields = append(computedFields, f)
+					} else {
+						dbFields = append(dbFields, f)
+					}
+				} else {
+					dbFields = append(dbFields, f)
+				}
+			} else {
+				dbFields = append(dbFields, f)
+			}
+		}
+	}
+
+	// Configure SELECT columns
+	if len(fields) == 0 && len(dbFields) == 0 && !modelDefFound {
+		// Fallback to * if we can't determine fields from registry
+		builder.Select("*")
+	} else if len(fields) == 0 && len(dbFields) > 0 {
+		quotedFields := make([]string, len(dbFields))
+		for i, f := range dbFields {
+			colName := f
+			if modelDefFound {
+				if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
+					if !strings.HasSuffix(f, "_id") {
+						colName = f + "_id"
 					}
 				}
-				quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
 			}
-			builder.Select(quotedFields...)
-		} else {
-			// Only computed fields requested - select id at minimum
-			builder.Select("id")
+			quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
 		}
+		builder.Select(quotedFields...)
+	} else {
+		// When specific fields are requested, select * to read table columns
+		// and avoid column missing errors for custom model definitions.
+		builder.Select("*")
 	}
 
 	// Add WHERE clause for IDs
@@ -197,16 +172,14 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		for i, col := range columns {
 			// Special handling for PostgreSQL array columns (like groups_ids in ir.ui.menu)
 			// Check if this is a many2many field stored as array
-			if reg != nil {
-				if modelDef, ok := reg.Get(model); ok {
-					if field, ok := modelDef.Fields()[col]; ok && field.Type() == "many2many" {
-						// For ir.ui.menu.groups_ids, use []int64 to scan PostgreSQL INTEGER[] array
-						if model == "ir.ui.menu" && col == "groups_ids" {
-							var arr []int64
-							valuePtrs[i] = &arr
-							values[i] = &arr
-							continue
-						}
+			if modelDefFound {
+				if field, ok := modelDef.Fields()[col]; ok && field.Type() == "many2many" {
+					// For ir.ui.menu.groups_ids, use []int64 to scan PostgreSQL INTEGER[] array
+					if model == "ir.ui.menu" && col == "groups_ids" {
+						var arr []int64
+						valuePtrs[i] = &arr
+						values[i] = &arr
+						continue
 					}
 				}
 			}
@@ -224,12 +197,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			val := values[i]
 			// Map column names back to field names (remove _id suffix for many2one fields)
 			fieldName := col
-			if reg != nil && strings.HasSuffix(col, "_id") && col != "id" {
+			if modelDefFound && strings.HasSuffix(col, "_id") && col != "id" {
 				potentialFieldName := strings.TrimSuffix(col, "_id")
-				if modelDef, ok := reg.Get(model); ok {
-					if field, ok := modelDef.Fields()[potentialFieldName]; ok && field.Type() == "many2one" {
-						fieldName = potentialFieldName
-					}
+				if field, ok := modelDef.Fields()[potentialFieldName]; ok && field.Type() == "many2one" {
+					fieldName = potentialFieldName
 				}
 			}
 			// Handle array pointers (for PostgreSQL arrays)
@@ -258,82 +229,46 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		results = append(results, record)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating rows: %w", err)
+	}
+
 	// PHASE 2: Batch load relational fields (N+1 optimization)
-	if reg != nil && len(results) > 0 {
-		if modelDef, ok := reg.Get(model); ok {
-			// Determine which one2many fields to load
-			var one2manyFieldsToLoad []string
-			shouldLoadOne2many := len(fields) == 0
-			if len(fields) > 0 {
-				for _, f := range fields {
-					if field, ok := modelDef.Fields()[f]; ok && field.Type() == "one2many" {
-						shouldLoadOne2many = true
-						one2manyFieldsToLoad = append(one2manyFieldsToLoad, f)
-					}
-				}
+	if modelDefFound && len(results) > 0 {
+		// Filter out ir.ui.menu.groups_ids (stored as array, already loaded)
+		var actualM2MFields []string
+		for _, f := range many2manyFields {
+			if !(model == "ir.ui.menu" && f == "groups_ids") {
+				actualM2MFields = append(actualM2MFields, f)
 			}
-			if shouldLoadOne2many && len(one2manyFieldsToLoad) == 0 {
-				// Load all one2many fields if no specific fields requested
-				for fieldName, field := range modelDef.Fields() {
-					if field.Type() == "one2many" {
-						one2manyFieldsToLoad = append(one2manyFieldsToLoad, fieldName)
-					}
-				}
-			}
+		}
 
-			// Batch load one2many fields
-			if len(one2manyFieldsToLoad) > 0 {
-				one2manyData, _ := batchLoadOne2manyFields(ctx, dbPool, reg, model, recordIDs, one2manyFieldsToLoad)
-				// Assign to records
-				for i, record := range results {
-					recordID := extractRecordID(record["id"])
-					if recordID > 0 {
-						for fieldName, fieldData := range one2manyData {
-							if relatedRecords, ok := fieldData[recordID]; ok && len(relatedRecords) > 0 {
-								results[i][fieldName] = relatedRecords
-							}
+		// Batch load one2many fields
+		if len(one2manyFields) > 0 {
+			one2manyData, _ := batchLoadOne2manyFields(ctx, dbPool, reg, model, recordIDs, one2manyFields)
+			// Assign to records
+			for i, record := range results {
+				recordID := extractRecordID(record["id"])
+				if recordID > 0 {
+					for fieldName, fieldData := range one2manyData {
+						if relatedRecords, ok := fieldData[recordID]; ok && len(relatedRecords) > 0 {
+							results[i][fieldName] = relatedRecords
 						}
 					}
 				}
 			}
+		}
 
-			// Determine which many2many fields to load
-			var many2manyFieldsToLoad []string
-			shouldLoadMany2many := len(fields) == 0
-			if len(fields) > 0 {
-				for _, f := range fields {
-					if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2many" {
-						shouldLoadMany2many = true
-						// Skip ir.ui.menu.groups_ids - stored as PostgreSQL array, already loaded
-						if !(model == "ir.ui.menu" && f == "groups_ids") {
-							many2manyFieldsToLoad = append(many2manyFieldsToLoad, f)
-						}
-					}
-				}
-			}
-			if shouldLoadMany2many && len(many2manyFieldsToLoad) == 0 {
-				// Load all many2many fields if no specific fields requested
-				for fieldName, field := range modelDef.Fields() {
-					if field.Type() == "many2many" {
-						// Skip ir.ui.menu.groups_ids - stored as PostgreSQL array
-						if !(model == "ir.ui.menu" && fieldName == "groups_ids") {
-							many2manyFieldsToLoad = append(many2manyFieldsToLoad, fieldName)
-						}
-					}
-				}
-			}
-
-			// Batch load many2many fields (including res.users.groups_ids)
-			if len(many2manyFieldsToLoad) > 0 {
-				many2manyData, _ := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, many2manyFieldsToLoad)
-				// Assign to records
-				for i, record := range results {
-					recordID := extractRecordID(record["id"])
-					if recordID > 0 {
-						for fieldName, fieldData := range many2manyData {
-							if relatedIDs, ok := fieldData[recordID]; ok && len(relatedIDs) > 0 {
-								results[i][fieldName] = relatedIDs
-							}
+		// Batch load many2many fields (including res.users.groups_ids)
+		if len(actualM2MFields) > 0 {
+			many2manyData, _ := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, actualM2MFields)
+			// Assign to records
+			for i, record := range results {
+				recordID := extractRecordID(record["id"])
+				if recordID > 0 {
+					for fieldName, fieldData := range many2manyData {
+						if relatedIDs, ok := fieldData[recordID]; ok && len(relatedIDs) > 0 {
+							results[i][fieldName] = relatedIDs
 						}
 					}
 				}
@@ -342,102 +277,61 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	}
 
 	// PHASE 3: Compute non-stored computed fields
-	for i, record := range results {
-		recordID := extractRecordID(record["id"])
-		if recordID == 0 {
-			continue
-		}
+	if modelDefFound && len(results) > 0 && len(computedFields) > 0 {
+		methodRegistry := computed.GetMethodRegistry()
+		for i, record := range results {
+			recordID := extractRecordID(record["id"])
+			if recordID == 0 {
+				continue
+			}
 
-		// Compute non-stored computed fields on-the-fly
-		if reg != nil && len(computedFields) > 0 {
-			if modelDef, ok := reg.Get(model); ok {
-				methodRegistry := computed.GetMethodRegistry()
-				for _, fieldName := range computedFields {
-					field, ok := modelDef.Fields()[fieldName]
+			for _, fieldName := range computedFields {
+				field, ok := modelDef.Fields()[fieldName]
+				if !ok {
+					continue
+				}
+				if field.Compute() != "" && !field.Store() {
+					computeFunc, ok := methodRegistry.Get(model, fieldName)
 					if !ok {
 						continue
 					}
-					if field.Compute() != "" && !field.Store() {
-						computeFunc, ok := methodRegistry.Get(model, fieldName)
-						if !ok {
-							continue
-						}
-						if value, err := computeFunc(ctx, recordID, record); err == nil {
-							results[i][fieldName] = value
-						}
+					if value, err := computeFunc(ctx, recordID, record); err == nil {
+						results[i][fieldName] = value
 					}
 				}
 			}
 		}
-
-		// Also compute computed fields if no fields were specified (compute all)
-		if reg != nil {
-			if modelDef, ok := reg.Get(model); ok {
-				methodRegistry := computed.GetMethodRegistry()
-				for fieldName, field := range modelDef.Fields() {
-					alreadyComputed := false
-					for _, cf := range computedFields {
-						if cf == fieldName {
-							alreadyComputed = true
-							break
-						}
-					}
-					if alreadyComputed {
-						continue
-					}
-
-					shouldCompute := len(fields) == 0
-					if len(fields) > 0 {
-						for _, f := range fields {
-							if f == fieldName {
-								shouldCompute = true
-								break
-							}
-						}
-					}
-
-					if shouldCompute && field.Compute() != "" && !field.Store() {
-						computeFunc, ok := methodRegistry.Get(model, fieldName)
-						if !ok {
-							continue
-						}
-						if value, err := computeFunc(ctx, recordID, record); err == nil {
-							results[i][fieldName] = value
-						}
-					}
-				}
-			}
-		}
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating rows: %w", err)
 	}
 
 	// Translate translatable fields
-	if reg != nil {
-		if modelDef, ok := reg.Get(model); ok {
-			// Get language from environment
-			lang := "en_US"
-			envObj, hasEnv := env.FromContext(ctx)
-			if hasEnv {
-				lang = envObj.Lang()
-			}
+	if modelDefFound && len(results) > 0 {
+		lang := "en_US"
+		envObj, hasEnv := env.FromContext(ctx)
+		if hasEnv {
+			lang = envObj.Lang()
+		}
 
-			// Collect translatable fields
-			translatableFields := make(map[string]bool)
-			for fieldName, field := range modelDef.Fields() {
-				if field.Translate() {
+		// Collect translatable fields
+		translatableFields := make(map[string]bool)
+		for fieldName, field := range modelDef.Fields() {
+			if field.Translate() {
+				if accessibleSet == nil || accessibleSet[fieldName] {
 					translatableFields[fieldName] = true
 				}
 			}
+		}
 
-			// Translate fields if there are any translatable fields and language is not en_US
-			if len(translatableFields) > 0 && lang != "en_US" {
-				// Use translation helper for all records at once
-				if err := translation.TranslateFields(ctx, dbPool, model, results, lang); err != nil {
-					// Log error but don't fail the read operation
-					// Translation errors are non-critical
+		if len(translatableFields) > 0 && lang != "en_US" {
+			_ = translation.TranslateFields(ctx, dbPool, model, results, lang)
+		}
+	}
+
+	// PHASE 5: Post-filtering based on field access permissions
+	if accessibleSet != nil {
+		for _, record := range results {
+			for k := range record {
+				if !accessibleSet[k] {
+					delete(record, k)
 				}
 			}
 		}
