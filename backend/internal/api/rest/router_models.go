@@ -6,11 +6,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// ModelFieldInfo represents field-level metadata including permissions
+type ModelFieldInfo struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	ReadOnly    bool   `json:"readonly,omitempty"`
+	Required    bool   `json:"required,omitempty"`
+	Accessible  bool   `json:"accessible"`
+}
+
 // ModelInfo represents metadata about a model
 type ModelInfo struct {
-	Model       string `json:"model"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Model       string           `json:"model"`
+	Name        string           `json:"name"`
+	Description string           `json:"description,omitempty"`
+	Fields      []ModelFieldInfo `json:"fields,omitempty"`
 }
 
 // SetupModelInfoRoutes registers model info routes
@@ -90,3 +100,4 @@ func splitString(s string, delim byte) []string {
 	result = append(result, s[start:])
 	return result
 }
+
