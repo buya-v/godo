@@ -48,9 +48,15 @@ func NewFieldAccessChecker() *FieldAccessChecker {
 
 // AddRight adds a field access right
 func (fac *FieldAccessChecker) AddRight(right *FieldAccessRight) {
+	if fac == nil || right == nil {
+		return
+	}
 	fac.mu.Lock()
 	defer fac.mu.Unlock()
 
+	if fac.rights == nil {
+		fac.rights = make(map[string]map[string][]*FieldAccessRight)
+	}
 	if fac.rights[right.Model] == nil {
 		fac.rights[right.Model] = make(map[string][]*FieldAccessRight)
 	}
@@ -60,10 +66,70 @@ func (fac *FieldAccessChecker) AddRight(right *FieldAccessRight) {
 	fac.rights[right.Model][right.FieldName] = append(fac.rights[right.Model][right.FieldName], right)
 }
 
-// Check checks if a user has permission on a field
-func (fac *FieldAccessChecker) Check(ctx context.Context, model string, fieldName string, permission Permission, userID int64, groups []string) (bool, error) {
+// Clear clears all registered field access rights
+func (fac *FieldAccessChecker) Clear() {
+	if fac == nil {
+		return
+	}
+	fac.mu.Lock()
+	defer fac.mu.Unlock()
+	fac.rights = make(map[string]map[string][]*FieldAccessRight)
+}
+
+// HasRules returns true if any field access rules exist for the model and field
+func (fac *FieldAccessChecker) HasRules(model string, fieldName string) bool {
+	if fac == nil {
+		return false
+	}
 	fac.mu.RLock()
 	defer fac.mu.RUnlock()
+
+	if fac.rights == nil {
+		return false
+	}
+	modelRights, modelExists := fac.rights[model]
+	if !modelExists {
+		return false
+	}
+	fieldRights, fieldExists := modelRights[fieldName]
+	return fieldExists && len(fieldRights) > 0
+}
+
+// GetRights returns a copy of all rights for the given model and field
+func (fac *FieldAccessChecker) GetRights(model string, fieldName string) []*FieldAccessRight {
+	if fac == nil {
+		return nil
+	}
+	fac.mu.RLock()
+	defer fac.mu.RUnlock()
+
+	if fac.rights == nil {
+		return nil
+	}
+	modelRights, modelExists := fac.rights[model]
+	if !modelExists {
+		return nil
+	}
+	fieldRights, fieldExists := modelRights[fieldName]
+	if !fieldExists {
+		return nil
+	}
+	result := make([]*FieldAccessRight, len(fieldRights))
+	copy(result, fieldRights)
+	return result
+}
+
+// Check checks if a user has permission on a field
+func (fac *FieldAccessChecker) Check(ctx context.Context, model string, fieldName string, permission Permission, userID int64, groups []string) (bool, error) {
+	if fac == nil {
+		return false, nil
+	}
+	fac.mu.RLock()
+	defer fac.mu.RUnlock()
+
+	if fac.rights == nil {
+		return fac.DefaultAllow, nil
+	}
 
 	// Check if there are any field-level restrictions for this model/field
 	modelRights, modelExists := fac.rights[model]
@@ -140,8 +206,21 @@ func (fac *FieldAccessChecker) CheckCreate(ctx context.Context, model string, fi
 
 // GetAccessibleFields returns a list of fields that the user can access with the given permission
 func (fac *FieldAccessChecker) GetAccessibleFields(ctx context.Context, model string, permission Permission, userID int64, groups []string, allFields []string) ([]string, error) {
+	if fac == nil {
+		return nil, nil
+	}
+	if len(allFields) == 0 {
+		return []string{}, nil
+	}
 	fac.mu.RLock()
 	defer fac.mu.RUnlock()
+
+	if fac.rights == nil {
+		if fac.DefaultAllow {
+			return allFields, nil
+		}
+		return []string{}, nil
+	}
 
 	// If no field-level restrictions exist for this model, use default policy
 	modelRights, modelExists := fac.rights[model]
