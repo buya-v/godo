@@ -1262,3 +1262,177 @@ func TestReadFieldFiltering_NilAndEmptyFieldsComparison(t *testing.T) {
 	}
 }
 
+func TestReadFieldFiltering_ReadAll_ExcludesRestrictedFields(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_read_all_ex_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.read.allex%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "ReadAll Exclude Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test ReadAll Group')
+		RETURNING id
+	`, "GroupReadAll"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, err = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to link user: %v", err)
+	}
+
+	// Secret field is NOT readable
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, false, false, true),
+		($1, 'secret_notes', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"secret_notes": registry.NewField("secret_notes", "char", "Secret Notes", false, false, false, "", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "ReadAll Exclude Model", "base", fields)
+	reg.Register(m)
+
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Read with fields=nil (read all fields)
+	records, err := Read(userCtx, pool, reg, modelName, "res_users", []int64{userID}, nil)
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+
+	if records[0]["name"] == nil {
+		t.Error("Expected 'name' to be present")
+	}
+	if records[0]["secret_notes"] != nil {
+		t.Errorf("Expected 'secret_notes' to be filtered out, got %v", records[0]["secret_notes"])
+	}
+}
+
+func TestReadFieldFiltering_RestrictedComputedAndRelationalFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	suffix := fmt.Sprintf("_read_comprel_%d", time.Now().UnixNano())
+	modelName := fmt.Sprintf("test.read.comprel%s", suffix)
+
+	var modelID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_model (name, model, state)
+		VALUES ($1, $2, 'manual')
+		RETURNING id
+	`, "CompRel Model "+suffix, modelName).Scan(&modelID)
+	if err != nil {
+		t.Fatalf("Failed to create ir_model: %v", err)
+	}
+
+	var groupID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_groups (name, comment)
+		VALUES ($1, 'Test CompRel Group')
+		RETURNING id
+	`, "GroupCompRel"+suffix).Scan(&groupID)
+	if err != nil {
+		t.Fatalf("Failed to create res_groups: %v", err)
+	}
+
+	userID := testutil.GetTestUserID(ctx, pool, t)
+	_, err = pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to link user: %v", err)
+	}
+
+	// name is allowed; computed_secret and many2many_secret are denied
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
+		VALUES
+		($1, 'name', $2, true, false, false, true),
+		($1, 'computed_secret', $2, false, false, false, true),
+		($1, 'many2many_secret', $2, false, false, false, true)
+	`, modelID, groupID)
+	if err != nil {
+		t.Fatalf("Failed to create field access: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":               registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":             registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"computed_secret":  registry.NewField("computed_secret", "char", "Computed Secret", false, false, false, "", "", "", "compute_secret", []string{"name"}),
+		"many2many_secret": registry.NewField("many2many_secret", "many2many", "M2M Secret", false, false, false, "res.groups", "", "", "", nil),
+	}
+	m := registry.NewModel(modelName, "res_users", "CompRel Model", "base", fields)
+	reg.Register(m)
+
+	computedExecuted := false
+	computed.GetMethodRegistry().Register(modelName, "computed_secret", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		computedExecuted = true
+		return "SecretValue", nil
+	})
+
+	secService := security.NewService(pool)
+	if err := secService.LoadFieldAccessRights(ctx); err != nil {
+		t.Fatalf("Failed to load field access rights: %v", err)
+	}
+
+	userCtx := security.WithSecurityService(ctx, secService)
+	userCtx = security.WithUserID(userCtx, userID)
+	userCtx = security.WithSuperuser(userCtx, false)
+
+	// Read with computed_secret and many2many_secret requested
+	records, err := Read(userCtx, pool, reg, modelName, "res_users", []int64{userID}, []string{"name", "computed_secret", "many2many_secret"})
+	if err != nil {
+		t.Fatalf("Read failed: %v", err)
+	}
+	if len(records) != 1 {
+		t.Fatalf("Expected 1 record, got %d", len(records))
+	}
+
+	if records[0]["name"] == nil {
+		t.Error("Expected 'name' to be present")
+	}
+	if records[0]["computed_secret"] != nil {
+		t.Errorf("Expected 'computed_secret' to be filtered out, got %v", records[0]["computed_secret"])
+	}
+	if records[0]["many2many_secret"] != nil {
+		t.Errorf("Expected 'many2many_secret' to be filtered out, got %v", records[0]["many2many_secret"])
+	}
+	if computedExecuted {
+		t.Error("Expected computed method NOT to be executed for unauthorized field")
+	}
+}
+
+
