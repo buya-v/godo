@@ -365,3 +365,65 @@ func TestLocaleStruct(t *testing.T) {
 		t.Errorf("expected language test, got %s", locale.Language)
 	}
 }
+
+func TestFormatNumber_NegativeAndDecimals(t *testing.T) {
+	tests := []struct {
+		name     string
+		num      float64
+		decimals int
+		locale   *Locale
+		expected string
+	}{
+		{"negative small", -50.25, 2, GetLocale("en_US"), "-50.25"},
+		{"negative 3-digit", -100.5, 1, GetLocale("en_US"), "-100.5"},
+		{"negative thousands", -1234.56, 2, GetLocale("en_US"), "-1,234.56"},
+		{"negative millions", -1234567.89, 2, GetLocale("en_US"), "-1,234,567.89"},
+		{"negative fr_FR", -1234.56, 2, GetLocale("fr_FR"), "-1 234,56"},
+		{"negative de_DE", -1234.56, 2, GetLocale("de_DE"), "-1.234,56"},
+		{"negative decimals 0", -1234.0, 0, GetLocale("en_US"), "-1,234"},
+		{"negative decimals 0 3-digit", -500.0, 0, GetLocale("en_US"), "-500"},
+		{"decimals negative input", 123.456, -1, GetLocale("en_US"), "123"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := FormatNumber(tt.num, tt.decimals, tt.locale)
+			if result != tt.expected {
+				t.Errorf("expected %s, got %s", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestFormatCurrency_AllLocales(t *testing.T) {
+	tests := []struct {
+		localeCode string
+		amount     float64
+		expected   string
+	}{
+		{"en_US", 100.50, "$100.50"},
+		{"en_GB", 100.50, "£100.50"},
+		{"fr_FR", 100.50, "100,50 €"},
+		{"de_DE", 100.50, "100,50 €"},
+		{"ja_JP", 100.00, "¥100.00"},
+		{"zh_CN", 100.50, "¥100.50"},
+		{"pt_BR", 100.50, "R$100,50"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.localeCode, func(t *testing.T) {
+			locale := GetLocale(tt.localeCode)
+			result := FormatCurrency(tt.amount, locale)
+			if result != tt.expected {
+				t.Errorf("expected %s, got %s", tt.expected, result)
+			}
+		})
+	}
+}
+
+func TestGetLocale_Empty(t *testing.T) {
+	locale := GetLocale("")
+	if locale.Code != "en_US" {
+		t.Errorf("expected en_US for empty string, got %s", locale.Code)
+	}
+}

@@ -637,3 +637,158 @@ func TestTranslator_GetAvailableLanguages(t *testing.T) {
 		t.Errorf("expected at least 3 languages, got %d", len(langs))
 	}
 }
+
+func TestTranslator_GetTranslation_ModelFallback(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Populate model-level translation
+	tr.updateCache("res.partner,name", "fr_FR", "Nom du partenaire")
+
+	// Query with res_id that has no record-specific translation
+	resID := 42
+	key := TranslationKey{Name: "res.partner,name", ResID: &resID}
+
+	val, err := tr.GetTranslation(ctx, key, "fr_FR", "Fallback")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if val != "Nom du partenaire" {
+		t.Errorf("expected model fallback 'Nom du partenaire', got %q", val)
+	}
+}
+
+func TestTranslator_GetTranslation_LanguageFallback_DialectToBase(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Base language "fr" cached
+	tr.updateCache("res.partner,name", "fr", "Nom")
+
+	key := TranslationKey{Name: "res.partner,name", ResID: nil}
+	// Requesting dialect "fr_CA"
+	val, err := tr.GetTranslation(ctx, key, "fr_CA", "Fallback")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if val != "Nom" {
+		t.Errorf("expected base language fallback 'Nom', got %q", val)
+	}
+}
+
+func TestTranslator_GetTranslation_LanguageFallback_BaseToDialect(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Dialect "fr_FR" cached
+	tr.updateCache("res.partner,name", "fr_FR", "Nom")
+
+	key := TranslationKey{Name: "res.partner,name", ResID: nil}
+	// Requesting base language "fr"
+	val, err := tr.GetTranslation(ctx, key, "fr", "Fallback")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if val != "Nom" {
+		t.Errorf("expected dialect fallback 'Nom', got %q", val)
+	}
+}
+
+func TestTranslator_GetTranslation_DefaultLangFallback(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// "en_US" cached
+	tr.updateCache("res.partner,name", "en_US", "Partner Name")
+
+	key := TranslationKey{Name: "res.partner,name", ResID: nil}
+	// Requesting non-existent language "ja_JP"
+	val, err := tr.GetTranslation(ctx, key, "ja_JP", "Fallback")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if val != "Partner Name" {
+		t.Errorf("expected default lang fallback 'Partner Name', got %q", val)
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_ModelFallback(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Populate model-level translation in cache
+	tr.updateCache("res.partner,name", "de_DE", "Partnername")
+
+	resID1 := 10
+	resID2 := 20
+	keys := []TranslationKey{
+		{Name: "res.partner,name", ResID: &resID1},
+		{Name: "res.partner,name", ResID: &resID2},
+	}
+
+	results, err := tr.GetTranslationsBatch(ctx, keys, "de_DE")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if results["res.partner,name:10"] != "Partnername" {
+		t.Errorf("expected 'Partnername' for res_id:10, got %q", results["res.partner,name:10"])
+	}
+	if results["res.partner,name:20"] != "Partnername" {
+		t.Errorf("expected 'Partnername' for res_id:20, got %q", results["res.partner,name:20"])
+	}
+}
+
+func TestTranslator_GetTranslationsBatch_LanguageFallback(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	tr.updateCache("res.partner,street", "en_US", "Street Address")
+
+	keys := []TranslationKey{
+		{Name: "res.partner,street", ResID: nil},
+	}
+
+	results, err := tr.GetTranslationsBatch(ctx, keys, "es_ES")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if results["res.partner,street"] != "Street Address" {
+		t.Errorf("expected 'Street Address' fallback, got %q", results["res.partner,street"])
+	}
+}
+
+func TestTranslator_NilDB_Operations(t *testing.T) {
+	t.Parallel()
+	tr := NewTranslator(nil)
+	ctx := context.Background()
+
+	// Set translation without DB should update cache and return nil
+	key := TranslationKey{Name: "test,field", ResID: nil}
+	err := tr.SetTranslation(ctx, key, "en_US", "Test")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Load translations without DB
+	err = tr.LoadTranslations(ctx, "en_US")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Get available languages without DB
+	langs, err := tr.GetAvailableLanguages(ctx)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(langs) == 0 {
+		t.Error("expected at least default language")
+	}
+}

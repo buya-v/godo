@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/buya-v/godo/internal/db"
 )
@@ -28,58 +29,114 @@ type TranslationKey struct {
 	ResID *int   // Optional resource ID for record-specific translations
 }
 
-// GetTranslation retrieves a translation for a given key and language
+// getCandidateLanguages returns a list of language codes to try in fallback order
+func getCandidateLanguages(lang string) []string {
+	if lang == "" {
+		return []string{"en_US"}
+	}
+
+	candidates := []string{lang}
+
+	// Base language fallback (e.g. "fr_FR" -> "fr")
+	if strings.Contains(lang, "_") {
+		parts := strings.Split(lang, "_")
+		if parts[0] != "" && parts[0] != lang {
+			candidates = append(candidates, parts[0])
+		}
+	} else {
+		// If language code only (e.g. "fr"), try default locale for that language (e.g. "fr_FR")
+		for code, loc := range DefaultLocales {
+			if loc.Language == lang && code != lang {
+				candidates = append(candidates, code)
+				break
+			}
+		}
+	}
+
+	// Default language fallback
+	if lang != "en_US" && lang != "en" {
+		candidates = append(candidates, "en_US")
+	}
+
+	return candidates
+}
+
+// GetTranslation retrieves a translation for a given key and language with fallback support
 func (t *Translator) GetTranslation(ctx context.Context, key TranslationKey, lang string, fallback string) (string, error) {
 	if lang == "" {
 		lang = "en_US" // Default language
 	}
 
-	// Check cache first
-	cacheKey := t.buildCacheKey(key.Name, key.ResID)
-	if langMap, exists := t.cache[cacheKey]; exists {
-		if value, exists := langMap[lang]; exists {
-			return value, nil
+	candidates := getCandidateLanguages(lang)
+
+	// Step 1: Check cache across candidate languages
+	for _, candLang := range candidates {
+		// Check exact cache key (with res_id if present)
+		cacheKey := t.buildCacheKey(key.Name, key.ResID)
+		if langMap, exists := t.cache[cacheKey]; exists {
+			if value, exists := langMap[candLang]; exists && value != "" {
+				return value, nil
+			}
+		}
+
+		// If res_id is present, check model-level cache fallback
+		if key.ResID != nil {
+			if langMap, exists := t.cache[key.Name]; exists {
+				if value, exists := langMap[candLang]; exists && value != "" {
+					return value, nil
+				}
+			}
 		}
 	}
 
-	// Query database
-	var value sql.NullString
-	query := `
-		SELECT value
-		FROM ir_translation
-		WHERE name = $1 AND lang = $2
-	`
-	args := []interface{}{key.Name, lang}
-
-	if key.ResID != nil {
-		query += ` AND res_id = $3`
-		args = append(args, *key.ResID)
-	} else {
-		query += ` AND res_id IS NULL`
+	if t.dbPool == nil {
+		return fallback, nil
 	}
 
-	query += ` ORDER BY res_id NULLS LAST LIMIT 1`
+	// Step 2: Query database across candidate languages
+	for _, candLang := range candidates {
+		// If res_id is present, try record-level translation first
+		if key.ResID != nil {
+			var value sql.NullString
+			query := `
+				SELECT value
+				FROM ir_translation
+				WHERE name = $1 AND lang = $2 AND res_id = $3
+				ORDER BY id DESC LIMIT 1
+			`
+			err := t.dbPool.QueryRow(ctx, query, key.Name, candLang, *key.ResID).Scan(&value)
+			if err == nil && value.Valid && value.String != "" {
+				translated := value.String
+				cacheKey := t.buildCacheKey(key.Name, key.ResID)
+				t.updateCache(cacheKey, candLang, translated)
+				return translated, nil
+			}
+		}
 
-	err := t.dbPool.QueryRow(ctx, query, args...).Scan(&value)
-
-	if err == nil && value.Valid {
-		translated := value.String
-		// Update cache
-		t.updateCache(cacheKey, lang, translated)
-		return translated, nil
+		// Try model-level translation (res_id IS NULL)
+		var value sql.NullString
+		query := `
+			SELECT value
+			FROM ir_translation
+			WHERE name = $1 AND lang = $2 AND res_id IS NULL
+			ORDER BY id DESC LIMIT 1
+		`
+		err := t.dbPool.QueryRow(ctx, query, key.Name, candLang).Scan(&value)
+		if err == nil && value.Valid && value.String != "" {
+			translated := value.String
+			t.updateCache(key.Name, candLang, translated)
+			if key.ResID != nil {
+				cacheKey := t.buildCacheKey(key.Name, key.ResID)
+				t.updateCache(cacheKey, candLang, translated)
+			}
+			return translated, nil
+		}
 	}
 
-	// No translation found, log for tracking and return fallback
-	if err != sql.ErrNoRows {
-		// Log actual errors (not just missing translations)
-		// In production, use proper logging
-		_ = err
-	}
-	// Note: Missing translation - could log to metrics/monitoring here
 	return fallback, nil
 }
 
-// GetTranslationsBatch retrieves translations for multiple keys in a single query.
+// GetTranslationsBatch retrieves translations for multiple keys in a single query with fallback support.
 // Returns a map from cache key to translated value.
 func (t *Translator) GetTranslationsBatch(ctx context.Context, keys []TranslationKey, lang string) (map[string]string, error) {
 	if len(keys) == 0 {
@@ -90,87 +147,126 @@ func (t *Translator) GetTranslationsBatch(ctx context.Context, keys []Translatio
 	}
 
 	results := make(map[string]string, len(keys))
+	candidates := getCandidateLanguages(lang)
 
-	// Separate keys into those with res_id and those without, and check cache
-	var uncachedNames []string
-	var uncachedResIDs []interface{} // pairs of (name, res_id)
-	nameSet := make(map[string]bool)
-
+	// Step 1: Check cache across candidate languages
 	for _, key := range keys {
 		cacheKey := t.buildCacheKey(key.Name, key.ResID)
-		if langMap, exists := t.cache[cacheKey]; exists {
-			if value, exists := langMap[lang]; exists {
-				results[cacheKey] = value
+		for _, candLang := range candidates {
+			if langMap, exists := t.cache[cacheKey]; exists {
+				if value, exists := langMap[candLang]; exists && value != "" {
+					results[cacheKey] = value
+					break
+				}
+			}
+			if key.ResID != nil {
+				if langMap, exists := t.cache[key.Name]; exists {
+					if value, exists := langMap[candLang]; exists && value != "" {
+						results[cacheKey] = value
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if t.dbPool == nil {
+		return results, nil
+	}
+
+	// Step 2: Query database across candidate languages for missing translations
+	for _, candLang := range candidates {
+		var uncachedResIDs []interface{} // pairs of (name, res_id)
+
+		for _, key := range keys {
+			cacheKey := t.buildCacheKey(key.Name, key.ResID)
+			if _, exists := results[cacheKey]; exists {
 				continue
 			}
-		}
-		if key.ResID != nil {
-			uncachedResIDs = append(uncachedResIDs, key.Name, *key.ResID)
-		} else if !nameSet[key.Name] {
-			uncachedNames = append(uncachedNames, key.Name)
-			nameSet[key.Name] = true
-		}
-	}
-
-	// Batch query for keys with res_id using (name, res_id) pairs
-	if len(uncachedResIDs) > 0 {
-		// Build a query with OR conditions for (name, res_id) pairs
-		conditions := make([]string, 0, len(uncachedResIDs)/2)
-		args := []interface{}{lang}
-		argIdx := 2
-		for i := 0; i < len(uncachedResIDs); i += 2 {
-			conditions = append(conditions, fmt.Sprintf("(name = $%d AND res_id = $%d)", argIdx, argIdx+1))
-			args = append(args, uncachedResIDs[i], uncachedResIDs[i+1])
-			argIdx += 2
-		}
-
-		query := fmt.Sprintf(`
-			SELECT name, res_id, value
-			FROM ir_translation
-			WHERE lang = $1 AND state = 'translated' AND (%s)
-		`, joinStrings(conditions, " OR "))
-
-		rows, err := t.dbPool.Query(ctx, query, args...)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var name, value string
-				var resID int
-				if err := rows.Scan(&name, &resID, &value); err != nil {
-					continue
-				}
-				cacheKey := fmt.Sprintf("%s:%d", name, resID)
-				results[cacheKey] = value
-				t.updateCache(cacheKey, lang, value)
+			if key.ResID != nil {
+				uncachedResIDs = append(uncachedResIDs, key.Name, *key.ResID)
 			}
 		}
-	}
 
-	// Batch query for keys without res_id
-	if len(uncachedNames) > 0 {
-		args := []interface{}{lang}
-		placeholders := make([]string, len(uncachedNames))
-		for i, name := range uncachedNames {
-			args = append(args, name)
-			placeholders[i] = fmt.Sprintf("$%d", i+2)
+		// Batch query for keys with res_id
+		if len(uncachedResIDs) > 0 {
+			conditions := make([]string, 0, len(uncachedResIDs)/2)
+			args := []interface{}{candLang}
+			argIdx := 2
+			for i := 0; i < len(uncachedResIDs); i += 2 {
+				conditions = append(conditions, fmt.Sprintf("(name = $%d AND res_id = $%d)", argIdx, argIdx+1))
+				args = append(args, uncachedResIDs[i], uncachedResIDs[i+1])
+				argIdx += 2
+			}
+
+			query := fmt.Sprintf(`
+				SELECT name, res_id, value
+				FROM ir_translation
+				WHERE lang = $1 AND state = 'translated' AND (%s)
+			`, joinStrings(conditions, " OR "))
+
+			rows, err := t.dbPool.Query(ctx, query, args...)
+			if err == nil {
+				for rows.Next() {
+					var name, value string
+					var resID int
+					if err := rows.Scan(&name, &resID, &value); err != nil {
+						continue
+					}
+					cacheKey := fmt.Sprintf("%s:%d", name, resID)
+					results[cacheKey] = value
+					t.updateCache(cacheKey, candLang, value)
+				}
+				rows.Close()
+			}
 		}
 
-		query := fmt.Sprintf(`
-			SELECT name, value
-			FROM ir_translation
-			WHERE lang = $1 AND state = 'translated' AND res_id IS NULL AND name IN (%s)
-		`, joinStrings(placeholders, ", "))
+		// Batch query for model-level keys and fallback for missing res_id keys
+		var modelNames []string
+		modelNameSet := make(map[string]bool)
+		for _, key := range keys {
+			cacheKey := t.buildCacheKey(key.Name, key.ResID)
+			if _, exists := results[cacheKey]; exists {
+				continue
+			}
+			if !modelNameSet[key.Name] {
+				modelNames = append(modelNames, key.Name)
+				modelNameSet[key.Name] = true
+			}
+		}
 
-		rows, err := t.dbPool.Query(ctx, query, args...)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var name, value string
-				if err := rows.Scan(&name, &value); err != nil {
-					continue
+		if len(modelNames) > 0 {
+			args := []interface{}{candLang}
+			placeholders := make([]string, len(modelNames))
+			for i, name := range modelNames {
+				args = append(args, name)
+				placeholders[i] = fmt.Sprintf("$%d", i+2)
+			}
+
+			query := fmt.Sprintf(`
+				SELECT name, value
+				FROM ir_translation
+				WHERE lang = $1 AND state = 'translated' AND res_id IS NULL AND name IN (%s)
+			`, joinStrings(placeholders, ", "))
+
+			rows, err := t.dbPool.Query(ctx, query, args...)
+			if err == nil {
+				for rows.Next() {
+					var name, value string
+					if err := rows.Scan(&name, &value); err != nil {
+						continue
+					}
+					t.updateCache(name, candLang, value)
+					for _, key := range keys {
+						if key.Name == name {
+							cacheKey := t.buildCacheKey(key.Name, key.ResID)
+							if _, exists := results[cacheKey]; !exists {
+								results[cacheKey] = value
+							}
+						}
+					}
 				}
-				results[name] = value
-				t.updateCache(name, lang, value)
+				rows.Close()
 			}
 		}
 	}
@@ -210,6 +306,14 @@ func (t *Translator) SetTranslation(ctx context.Context, key TranslationKey, lan
 		lang = "en_US"
 	}
 
+	// Update cache
+	cacheKey := t.buildCacheKey(key.Name, key.ResID)
+	t.updateCache(cacheKey, lang, value)
+
+	if t.dbPool == nil {
+		return nil
+	}
+
 	query := `
 		INSERT INTO ir_translation (name, res_id, lang, value, state)
 		VALUES ($1, $2, $3, $4, 'translated')
@@ -218,12 +322,6 @@ func (t *Translator) SetTranslation(ctx context.Context, key TranslationKey, lan
 	`
 
 	_, err := t.dbPool.Exec(ctx, query, key.Name, key.ResID, lang, value)
-	if err == nil {
-		// Update cache
-		cacheKey := t.buildCacheKey(key.Name, key.ResID)
-		t.updateCache(cacheKey, lang, value)
-	}
-
 	return err
 }
 
@@ -231,6 +329,10 @@ func (t *Translator) SetTranslation(ctx context.Context, key TranslationKey, lan
 func (t *Translator) LoadTranslations(ctx context.Context, lang string) error {
 	if lang == "" {
 		lang = "en_US"
+	}
+
+	if t.dbPool == nil {
+		return nil
 	}
 
 	query := `
@@ -251,12 +353,15 @@ func (t *Translator) LoadTranslations(ctx context.Context, lang string) error {
 			continue
 		}
 
-		cacheKey := t.buildCacheKey(name, nil)
+		var resID *int
 		if resIDStr != "" {
-			// For now, we'll cache without res_id distinction
-			// In production, we'd want a more sophisticated cache key
+			var id int
+			if _, err := fmt.Sscanf(resIDStr, "%d", &id); err == nil {
+				resID = &id
+			}
 		}
 
+		cacheKey := t.buildCacheKey(name, resID)
 		t.updateCache(cacheKey, lang, value)
 	}
 
@@ -286,6 +391,10 @@ func (t *Translator) updateCache(cacheKey, lang, value string) {
 
 // GetAvailableLanguages returns list of available languages
 func (t *Translator) GetAvailableLanguages(ctx context.Context) ([]string, error) {
+	if t.dbPool == nil {
+		return []string{"en_US"}, nil
+	}
+
 	query := `
 		SELECT DISTINCT lang
 		FROM ir_translation
