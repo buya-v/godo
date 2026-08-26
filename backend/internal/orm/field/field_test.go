@@ -91,6 +91,22 @@ func TestWithRelation(t *testing.T) {
 	}
 }
 
+func TestWithInverse(t *testing.T) {
+	f := New("line_ids", TypeOne2many).WithInverse("order_id")
+
+	if f.Inverse != "order_id" {
+		t.Errorf("expected inverse 'order_id', got '%s'", f.Inverse)
+	}
+}
+
+func TestWithInverseField(t *testing.T) {
+	f := New("line_ids", TypeOne2many).WithInverseField("order_id")
+
+	if f.Inverse != "order_id" {
+		t.Errorf("expected inverse 'order_id', got '%s'", f.Inverse)
+	}
+}
+
 func TestWithSelection(t *testing.T) {
 	options := []SelectionItem{
 		{Value: "draft", Label: "Draft"},

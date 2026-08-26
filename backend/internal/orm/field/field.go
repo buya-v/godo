@@ -115,6 +115,18 @@ func (f *Field) WithRelation(relation string) *Field {
 	return f
 }
 
+// WithInverse sets the inverse field name for relational fields
+func (f *Field) WithInverse(inverse string) *Field {
+	f.Inverse = inverse
+	return f
+}
+
+// WithInverseField sets the inverse field name for relational fields
+func (f *Field) WithInverseField(inverseField string) *Field {
+	f.Inverse = inverseField
+	return f
+}
+
 // WithSelection sets the selection options
 func (f *Field) WithSelection(selection []SelectionItem) *Field {
 	f.Selection = selection

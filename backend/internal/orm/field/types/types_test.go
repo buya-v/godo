@@ -172,6 +172,9 @@ func TestOne2manyField(t *testing.T) {
 	if f.Relation != "sale.order.line" {
 		t.Errorf("expected relation 'sale.order.line', got '%s'", f.Relation)
 	}
+	if f.Inverse != "order_id" {
+		t.Errorf("expected inverse 'order_id', got '%s'", f.Inverse)
+	}
 }
 
 func TestMany2manyField(t *testing.T) {
