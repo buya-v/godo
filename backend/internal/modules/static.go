@@ -18,27 +18,251 @@ import (
 
 // StaticHandler handles serving static files from module directories
 type StaticHandler struct {
-	discoverer *Discoverer
-	cacheAge   time.Duration
-	etagCache  map[string]string
-	etagMu     sync.RWMutex
-	isDev      bool
+	discoverer   *Discoverer
+	cacheAge     time.Duration
+	etagCache    map[string]string
+	etagMu       sync.RWMutex
+	contentCache map[string][]byte
+	contentMu    sync.RWMutex
+	isDev        bool
 }
 
 // NewStaticHandler creates a new static file handler
 func NewStaticHandler(discoverer *Discoverer) *StaticHandler {
 	isDev := os.Getenv("GO_ENV") != "production"
 	return &StaticHandler{
-		discoverer: discoverer,
-		cacheAge:   24 * time.Hour, // Default cache age
-		etagCache:  make(map[string]string),
-		isDev:      isDev,
+		discoverer:   discoverer,
+		cacheAge:     24 * time.Hour, // Default cache age
+		etagCache:    make(map[string]string),
+		contentCache: make(map[string][]byte),
+		isDev:        isDev,
 	}
 }
 
 // SetCacheAge sets the max-age for cache headers
 func (h *StaticHandler) SetCacheAge(duration time.Duration) {
 	h.cacheAge = duration
+}
+
+// GetCacheAge returns the current cache max-age duration
+func (h *StaticHandler) GetCacheAge() time.Duration {
+	return h.cacheAge
+}
+
+// SetDev toggles development mode for caching behavior
+func (h *StaticHandler) SetDev(isDev bool) {
+	h.isDev = isDev
+}
+
+// IsDev returns whether development mode is active
+func (h *StaticHandler) IsDev() bool {
+	return h.isDev
+}
+
+// LoadStaticAsset loads a static asset from a module and caches it in memory
+func (h *StaticHandler) LoadStaticAsset(moduleName, assetPath string) ([]byte, string, error) {
+	// Security: prevent directory traversal
+	if strings.Contains(assetPath, "..") || strings.Contains(moduleName, "..") {
+		return nil, "", fmt.Errorf("invalid asset path: directory traversal not allowed")
+	}
+
+	module, err := h.discoverer.GetModule(moduleName)
+	if err != nil {
+		return nil, "", err
+	}
+
+	fullPath := filepath.Join(module.Path, "static", assetPath)
+	if info, err := os.Stat(fullPath); err != nil || info.IsDir() {
+		// Try fallback path directly under module path
+		altPath := filepath.Join(module.Path, assetPath)
+		if altInfo, altErr := os.Stat(altPath); altErr == nil && !altInfo.IsDir() {
+			fullPath = altPath
+		} else {
+			return nil, "", fmt.Errorf("asset %s not found in module %s", assetPath, moduleName)
+		}
+	}
+
+	cacheKey := moduleName + ":" + assetPath
+	h.contentMu.RLock()
+	if content, ok := h.contentCache[cacheKey]; ok {
+		h.contentMu.RUnlock()
+		return content, h.getContentType(assetPath), nil
+	}
+	h.contentMu.RUnlock()
+
+	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read asset file: %w", err)
+	}
+
+	h.contentMu.Lock()
+	if h.contentCache == nil {
+		h.contentCache = make(map[string][]byte)
+	}
+	h.contentCache[cacheKey] = content
+	h.contentMu.Unlock()
+
+	return content, h.getContentType(assetPath), nil
+}
+
+// LoadModuleAssets loads and caches all static assets for a given module
+func (h *StaticHandler) LoadModuleAssets(moduleName string) (map[string][]byte, error) {
+	assets, err := h.ListModuleAssets(moduleName)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make(map[string][]byte)
+	for _, asset := range assets {
+		content, _, err := h.LoadStaticAsset(moduleName, asset)
+		if err != nil {
+			return nil, err
+		}
+		result[asset] = content
+	}
+
+	return result, nil
+}
+
+// PreloadAssets loads and caches all static assets for all discovered modules
+func (h *StaticHandler) PreloadAssets() error {
+	for _, module := range h.discoverer.ListModules() {
+		if _, err := h.LoadModuleAssets(module.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ServeHTTP implements http.Handler for StaticHandler
+func (h *StaticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	// Parse URL pattern: /static/:module/*filepath
+	path := strings.TrimPrefix(r.URL.Path, "/")
+	parts := strings.Split(path, "/")
+	if len(parts) < 3 || parts[0] != "static" {
+		http.NotFound(w, r)
+		return
+	}
+
+	moduleName := parts[1]
+	filePath := strings.Join(parts[2:], "/")
+
+	// Security: prevent directory traversal
+	if strings.Contains(filePath, "..") || strings.Contains(moduleName, "..") {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+
+	// Get module
+	module, err := h.discoverer.GetModule(moduleName)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	// Build full path
+	fullPath := filepath.Join(module.Path, "static", filePath)
+	info, err := os.Stat(fullPath)
+	if err != nil || info.IsDir() {
+		// Try fallback path directly under module path
+		altPath := filepath.Join(module.Path, filePath)
+		if altInfo, altErr := os.Stat(altPath); altErr == nil && !altInfo.IsDir() {
+			fullPath = altPath
+			info = altInfo
+		} else {
+			http.NotFound(w, r)
+			return
+		}
+	}
+
+	// Generate ETag based on file content hash
+	etag := h.getETag(fullPath, info.ModTime())
+
+	// Set content type based on extension
+	contentType := h.getContentType(filePath)
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+
+	// Set ETag header
+	w.Header().Set("ETag", etag)
+
+	// Set Last-Modified header
+	lastModified := info.ModTime().UTC().Format(http.TimeFormat)
+	w.Header().Set("Last-Modified", lastModified)
+
+	// Set Vary and Accept-Ranges headers
+	w.Header().Set("Vary", "Accept-Encoding")
+	w.Header().Set("Accept-Ranges", "bytes")
+
+	// Set cache headers
+	if h.isDev {
+		w.Header().Set("Cache-Control", "no-cache, must-revalidate")
+	} else if h.cacheAge > 0 {
+		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(h.cacheAge.Seconds())))
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+
+	// Check conditional headers: If-None-Match
+	if match := r.Header.Get("If-None-Match"); match != "" {
+		cleanMatch := strings.TrimPrefix(match, "W/")
+		cleanETag := strings.TrimPrefix(etag, "W/")
+		if match == etag || cleanMatch == cleanETag || match == "*" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
+
+	// Check conditional headers: If-Modified-Since
+	if ifModSince := r.Header.Get("If-Modified-Since"); ifModSince != "" {
+		if t, err := http.ParseTime(ifModSince); err == nil {
+			if !info.ModTime().UTC().Truncate(time.Second).After(t.UTC().Truncate(time.Second)) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+	}
+
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Read and serve content (from cache if available)
+	cacheKey := moduleName + ":" + filePath
+	h.contentMu.RLock()
+	cachedContent, hasCached := h.contentCache[cacheKey]
+	h.contentMu.RUnlock()
+
+	if hasCached {
+		w.WriteHeader(http.StatusOK)
+		w.Write(cachedContent)
+		return
+	}
+
+	// Read from disk and populate cache
+	content, err := os.ReadFile(fullPath)
+	if err != nil {
+		http.Error(w, "Failed to read file", http.StatusInternalServerError)
+		return
+	}
+
+	h.contentMu.Lock()
+	if h.contentCache == nil {
+		h.contentCache = make(map[string][]byte)
+	}
+	h.contentCache[cacheKey] = content
+	h.contentMu.Unlock()
+
+	w.WriteHeader(http.StatusOK)
+	w.Write(content)
 }
 
 // ServeStatic returns a gin handler that serves static files from modules
@@ -49,8 +273,11 @@ func (h *StaticHandler) ServeStatic() gin.HandlerFunc {
 		moduleName := c.Param("module")
 		filePath := c.Param("filepath")
 
+		// Strip leading slash if Gin provided it
+		filePath = strings.TrimPrefix(filePath, "/")
+
 		// Security: prevent directory traversal
-		if strings.Contains(filePath, "..") {
+		if strings.Contains(filePath, "..") || strings.Contains(moduleName, "..") {
 			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
@@ -68,20 +295,19 @@ func (h *StaticHandler) ServeStatic() gin.HandlerFunc {
 		// Check if file exists
 		info, err := os.Stat(fullPath)
 		if err != nil || info.IsDir() {
-			c.AbortWithStatus(http.StatusNotFound)
-			return
+			// Fallback path
+			altPath := filepath.Join(module.Path, filePath)
+			if altInfo, altErr := os.Stat(altPath); altErr == nil && !altInfo.IsDir() {
+				fullPath = altPath
+				info = altInfo
+			} else {
+				c.AbortWithStatus(http.StatusNotFound)
+				return
+			}
 		}
 
 		// Generate ETag based on file content hash
 		etag := h.getETag(fullPath, info.ModTime())
-
-		// Check If-None-Match header for conditional GET
-		if match := c.GetHeader("If-None-Match"); match != "" {
-			if match == etag {
-				c.AbortWithStatus(http.StatusNotModified)
-				return
-			}
-		}
 
 		// Set content type based on extension
 		contentType := h.getContentType(filePath)
@@ -92,6 +318,14 @@ func (h *StaticHandler) ServeStatic() gin.HandlerFunc {
 		// Set ETag header
 		c.Header("ETag", etag)
 
+		// Set Last-Modified header
+		lastModified := info.ModTime().UTC().Format(http.TimeFormat)
+		c.Header("Last-Modified", lastModified)
+
+		// Set Vary and Accept-Ranges headers
+		c.Header("Vary", "Accept-Encoding")
+		c.Header("Accept-Ranges", "bytes")
+
 		// Set cache headers
 		if h.isDev {
 			// In development, use no-cache to always check freshness
@@ -99,10 +333,29 @@ func (h *StaticHandler) ServeStatic() gin.HandlerFunc {
 		} else if h.cacheAge > 0 {
 			// In production, use long cache with ETag validation
 			c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", int(h.cacheAge.Seconds())))
+		} else {
+			c.Header("Cache-Control", "no-cache")
 		}
 
-		// Set Last-Modified header
-		c.Header("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
+		// Check If-None-Match header for conditional GET
+		if match := c.GetHeader("If-None-Match"); match != "" {
+			cleanMatch := strings.TrimPrefix(match, "W/")
+			cleanETag := strings.TrimPrefix(etag, "W/")
+			if match == etag || cleanMatch == cleanETag || match == "*" {
+				c.AbortWithStatus(http.StatusNotModified)
+				return
+			}
+		}
+
+		// Check If-Modified-Since header
+		if ifModSince := c.GetHeader("If-Modified-Since"); ifModSince != "" {
+			if t, err := http.ParseTime(ifModSince); err == nil {
+				if !info.ModTime().UTC().Truncate(time.Second).After(t.UTC().Truncate(time.Second)) {
+					c.AbortWithStatus(http.StatusNotModified)
+					return
+				}
+			}
+		}
 
 		// Serve the file
 		c.File(fullPath)
@@ -126,6 +379,9 @@ func (h *StaticHandler) getETag(filePath string, modTime time.Time) string {
 
 	// Cache the result
 	h.etagMu.Lock()
+	if h.etagCache == nil {
+		h.etagCache = make(map[string]string)
+	}
 	h.etagCache[cacheKey] = etag
 	h.etagMu.Unlock()
 
@@ -157,11 +413,11 @@ func (h *StaticHandler) getContentType(filePath string) string {
 	switch ext {
 	case ".css":
 		return "text/css; charset=utf-8"
-	case ".js":
+	case ".js", ".mjs":
 		return "application/javascript; charset=utf-8"
-	case ".json":
+	case ".json", ".map":
 		return "application/json; charset=utf-8"
-	case ".html":
+	case ".html", ".htm":
 		return "text/html; charset=utf-8"
 	case ".xml":
 		return "application/xml; charset=utf-8"
@@ -173,6 +429,8 @@ func (h *StaticHandler) getContentType(filePath string) string {
 		return "image/jpeg"
 	case ".gif":
 		return "image/gif"
+	case ".webp":
+		return "image/webp"
 	case ".ico":
 		return "image/x-icon"
 	case ".woff":
@@ -181,8 +439,16 @@ func (h *StaticHandler) getContentType(filePath string) string {
 		return "font/woff2"
 	case ".ttf":
 		return "font/ttf"
+	case ".otf":
+		return "font/otf"
 	case ".eot":
 		return "application/vnd.ms-fontobject"
+	case ".txt":
+		return "text/plain; charset=utf-8"
+	case ".pdf":
+		return "application/pdf"
+	case ".wasm":
+		return "application/wasm"
 	default:
 		return ""
 	}
@@ -240,10 +506,10 @@ type AssetInfo struct {
 
 // AssetManifest represents a collection of module assets for the frontend
 type AssetManifest struct {
-	CSS    []string     `json:"css"`
-	JS     []string     `json:"js"`
-	Images []AssetInfo  `json:"images,omitempty"`
-	Fonts  []AssetInfo  `json:"fonts,omitempty"`
+	CSS    []string    `json:"css"`
+	JS     []string    `json:"js"`
+	Images []AssetInfo `json:"images,omitempty"`
+	Fonts  []AssetInfo `json:"fonts,omitempty"`
 }
 
 // GetAssetManifest returns CSS and JS files organized for the frontend
@@ -266,7 +532,7 @@ func (h *StaticHandler) GetAssetManifest() map[string]*AssetManifest {
 			switch ext {
 			case ".css":
 				manifest.CSS = append(manifest.CSS, assetURL)
-			case ".js":
+			case ".js", ".mjs":
 				manifest.JS = append(manifest.JS, assetURL)
 			case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico":
 				info := h.getAssetInfo(moduleName, asset)
@@ -285,6 +551,11 @@ func (h *StaticHandler) GetAssetManifest() map[string]*AssetManifest {
 	return result
 }
 
+// GetAssetInfo returns detailed information about an asset
+func (h *StaticHandler) GetAssetInfo(moduleName, asset string) AssetInfo {
+	return h.getAssetInfo(moduleName, asset)
+}
+
 // getAssetInfo returns detailed information about an asset
 func (h *StaticHandler) getAssetInfo(moduleName, asset string) AssetInfo {
 	module, err := h.discoverer.GetModule(moduleName)
@@ -295,13 +566,20 @@ func (h *StaticHandler) getAssetInfo(moduleName, asset string) AssetInfo {
 	fullPath := filepath.Join(module.Path, "static", asset)
 	info, err := os.Stat(fullPath)
 	if err != nil {
-		return AssetInfo{URL: "/static/" + moduleName + "/" + asset}
+		altPath := filepath.Join(module.Path, asset)
+		if altInfo, altErr := os.Stat(altPath); altErr == nil && !altInfo.IsDir() {
+			fullPath = altPath
+			info = altInfo
+		} else {
+			return AssetInfo{URL: "/static/" + moduleName + "/" + asset}
+		}
 	}
 
 	// Get hash for cache busting
 	hash := h.getETag(fullPath, info.ModTime())
 	// Remove quotes from ETag for use in URL
 	hash = strings.Trim(hash, "\"")
+	hash = strings.TrimPrefix(hash, "W/")
 	// Use first 8 chars for brevity
 	if len(hash) > 8 {
 		hash = hash[:8]
@@ -325,11 +603,18 @@ func (h *StaticHandler) GetVersionedAssetURL(moduleName, assetPath string) strin
 	fullPath := filepath.Join(module.Path, "static", assetPath)
 	info, err := os.Stat(fullPath)
 	if err != nil {
-		return "/static/" + moduleName + "/" + assetPath
+		altPath := filepath.Join(module.Path, assetPath)
+		if altInfo, altErr := os.Stat(altPath); altErr == nil && !altInfo.IsDir() {
+			fullPath = altPath
+			info = altInfo
+		} else {
+			return "/static/" + moduleName + "/" + assetPath
+		}
 	}
 
 	hash := h.getETag(fullPath, info.ModTime())
 	hash = strings.Trim(hash, "\"")
+	hash = strings.TrimPrefix(hash, "W/")
 	if len(hash) > 8 {
 		hash = hash[:8]
 	}
@@ -338,11 +623,15 @@ func (h *StaticHandler) GetVersionedAssetURL(moduleName, assetPath string) strin
 	return fmt.Sprintf("/static/%s/%s?v=%s", moduleName, assetPath, hash)
 }
 
-// ClearCache clears the ETag cache (useful after module updates)
+// ClearCache clears both ETag and content caches (useful after module updates)
 func (h *StaticHandler) ClearCache() {
 	h.etagMu.Lock()
 	h.etagCache = make(map[string]string)
 	h.etagMu.Unlock()
+
+	h.contentMu.Lock()
+	h.contentCache = make(map[string][]byte)
+	h.contentMu.Unlock()
 }
 
 // GetAssetStats returns statistics about static assets
