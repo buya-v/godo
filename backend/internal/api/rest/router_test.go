@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/models"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/testutil"
@@ -84,6 +85,8 @@ func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
 		}
 		reg.Register(registry.NewModel("ir.config_parameter", "ir_config_parameter", "System Parameters", "", fields))
 	}
+
+	_ = models.RegisterMethods(pool, reg)
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

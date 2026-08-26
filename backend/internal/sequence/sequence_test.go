@@ -153,8 +153,11 @@ func TestSubstituteDatePatterns(t *testing.T) {
 		{"day of year 3-digit", "%(doy)s", date, "074"},
 		{"week of year 2-digit", "%(woy)s", date, "11"},
 		{"hour 24h", "%(h24)s", date, "14"},
+		{"hour 12h", "%(h12)s", date, "02"},
 		{"minute", "%(min)s", date, "30"},
 		{"second", "%(sec)s", date, "05"},
+		{"range year", "%(range_year)s", date, "2026"},
+		{"range month", "%(range_month)s", date, "03"},
 		{"no pattern", "plain text", date, "plain text"},
 		{"empty string", "", date, ""},
 		{"multiple patterns", "%(year)s-%(month)s", date, "2026-03"},
@@ -1040,4 +1043,310 @@ func TestIntegration_CancelledContext(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error on cancelled context for ListSequences")
 	}
+
+	// NextByID
+	_, err = svc.NextByID(cancelledCtx, 1)
+	if err == nil {
+		t.Error("Expected error on cancelled context for NextByID")
+	}
+
+	// GetSequenceByID
+	_, err = svc.GetSequenceByID(cancelledCtx, 1)
+	if err == nil {
+		t.Error("Expected error on cancelled context for GetSequenceByID")
+	}
+
+	// DeleteSequence
+	err = svc.DeleteSequence(cancelledCtx, 1)
+	if err == nil {
+		t.Error("Expected error on cancelled context for DeleteSequence")
+	}
+
+	// ResetSequenceByID
+	err = svc.ResetSequenceByID(cancelledCtx, 1, 10)
+	if err == nil {
+		t.Error("Expected error on cancelled context for ResetSequenceByID")
+	}
 }
+
+func TestIntegration_NextByID(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.byid.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "NextByID Test",
+		Code:            code,
+		Prefix:          "ID/",
+		Padding:         4,
+		NumberNext:      10,
+		NumberIncrement: 2,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	num1, err := svc.NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() error = %v", err)
+	}
+	if num1 != "ID/0010" {
+		t.Errorf("NextByID() = %q, want %q", num1, "ID/0010")
+	}
+
+	num2, err := svc.NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() error = %v", err)
+	}
+	if num2 != "ID/0012" {
+		t.Errorf("NextByID() = %q, want %q", num2, "ID/0012")
+	}
+
+	// Inactive / non-existent sequence by ID
+	_, err = svc.NextByID(ctx, 999999999)
+	if err == nil {
+		t.Error("Expected error for non-existent sequence ID")
+	}
+}
+
+func TestIntegration_GetSequenceByID(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.getbyid.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "GetByID Test",
+		Code:            code,
+		Prefix:          "GID/",
+		Padding:         3,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	got, err := svc.GetSequenceByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetSequenceByID() error = %v", err)
+	}
+	if got.ID != id || got.Code != code || got.Prefix != "GID/" {
+		t.Errorf("GetSequenceByID() returned %+v", got)
+	}
+
+	// Non-existent ID
+	_, err = svc.GetSequenceByID(ctx, 999999999)
+	if err == nil {
+		t.Error("Expected error for non-existent sequence ID")
+	}
+}
+
+func TestIntegration_DeleteSequence(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.del.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "Delete Test",
+		Code:            code,
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+
+	err = svc.DeleteSequence(ctx, id)
+	if err != nil {
+		t.Fatalf("DeleteSequence() error = %v", err)
+	}
+
+	// Deleting again should fail with not found
+	err = svc.DeleteSequence(ctx, id)
+	if err == nil {
+		t.Error("Expected error deleting already deleted sequence")
+	}
+}
+
+func TestIntegration_ResetSequenceByID(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.resetid.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "ResetByID Test",
+		Code:            code,
+		Prefix:          "RID/",
+		Padding:         4,
+		NumberNext:      100,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	err = svc.ResetSequenceByID(ctx, id, 1)
+	if err != nil {
+		t.Fatalf("ResetSequenceByID() error = %v", err)
+	}
+
+	num, err := svc.NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() error = %v", err)
+	}
+	if num != "RID/0001" {
+		t.Errorf("After reset, NextByID = %q, want %q", num, "RID/0001")
+	}
+
+	// Non-existent ID
+	err = svc.ResetSequenceByID(ctx, 999999999, 1)
+	if err == nil {
+		t.Error("Expected error resetting non-existent sequence ID")
+	}
+}
+
+func TestIntegration_PackageLevelFunctions(t *testing.T) {
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	// Initialize global sequence service
+	InitSequenceService(pool)
+
+	code := fmt.Sprintf("pkg.test.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "Package Helper Test",
+		Code:            code,
+		Prefix:          "PKG-",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+
+	id, err := CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() helper error = %v", err)
+	}
+	defer func() {
+		_ = DeleteSequence(ctx, id)
+	}()
+
+	gotSeq, err := GetSequence(ctx, code)
+	if err != nil {
+		t.Fatalf("GetSequence() helper error = %v", err)
+	}
+	if gotSeq.ID != id {
+		t.Errorf("GetSequence() helper returned ID %d, want %d", gotSeq.ID, id)
+	}
+
+	gotByID, err := GetSequenceByID(ctx, id)
+	if err != nil {
+		t.Fatalf("GetSequenceByID() helper error = %v", err)
+	}
+	if gotByID.Code != code {
+		t.Errorf("GetSequenceByID() helper returned Code %s, want %s", gotByID.Code, code)
+	}
+
+	num, err := NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() helper error = %v", err)
+	}
+	if num != "PKG-0001" {
+		t.Errorf("NextByCode() helper returned %q, want %q", num, "PKG-0001")
+	}
+
+	numComp, err := NextByCodeForCompany(ctx, code, nil)
+	if err != nil {
+		t.Fatalf("NextByCodeForCompany() helper error = %v", err)
+	}
+	if numComp != "PKG-0002" {
+		t.Errorf("NextByCodeForCompany() helper returned %q, want %q", numComp, "PKG-0002")
+	}
+
+	numID, err := NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() helper error = %v", err)
+	}
+	if numID != "PKG-0003" {
+		t.Errorf("NextByID() helper returned %q, want %q", numID, "PKG-0003")
+	}
+
+	updateInfo := &SequenceInfo{
+		Name:            "Updated PKG Sequence",
+		Prefix:          "PKG2-",
+		Padding:         5,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+	err = UpdateSequence(ctx, id, updateInfo)
+	if err != nil {
+		t.Fatalf("UpdateSequence() helper error = %v", err)
+	}
+
+	err = ResetSequence(ctx, code, 10)
+	if err != nil {
+		t.Fatalf("ResetSequence() helper error = %v", err)
+	}
+
+	numAfterReset, err := NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() after reset helper error = %v", err)
+	}
+	if numAfterReset != "PKG2-00010" {
+		t.Errorf("NextByCode() after reset helper returned %q, want %q", numAfterReset, "PKG2-00010")
+	}
+
+	list, err := ListSequences(ctx)
+	if err != nil {
+		t.Fatalf("ListSequences() helper error = %v", err)
+	}
+	if len(list) == 0 {
+		t.Error("ListSequences() helper returned empty list")
+	}
+}
+
