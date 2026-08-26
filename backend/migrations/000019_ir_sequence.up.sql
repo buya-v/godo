@@ -15,6 +15,10 @@ CREATE TABLE IF NOT EXISTS ir_sequence (
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Drop legacy single-column unique constraints if they exist
+ALTER TABLE ir_sequence DROP CONSTRAINT IF EXISTS ir_sequence_code_key;
+ALTER TABLE ir_sequence DROP CONSTRAINT IF EXISTS ir_sequence_name_key;
+
 -- Unique constraint: code + company (or null company for global sequences)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ir_sequence_code_company ON ir_sequence(code, COALESCE(company_id, 0));
 

@@ -3,6 +3,7 @@ package sequence
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 func getTestPool(t *testing.T) *db.Pool {
 	t.Helper()
 	pool := testutil.SharedTestDB(t)
+	if pool != nil {
+		_, _ = pool.Exec(context.Background(), "ALTER TABLE ir_sequence DROP CONSTRAINT IF EXISTS ir_sequence_code_key")
+		_, _ = pool.Exec(context.Background(), "ALTER TABLE ir_sequence DROP CONSTRAINT IF EXISTS ir_sequence_name_key")
+	}
 	return pool
 }
 
@@ -34,16 +39,34 @@ func TestFormatNumber(t *testing.T) {
 			"00001",
 		},
 		{
+			"padding 1",
+			SequenceInfo{Padding: 1, NumberNext: 1},
+			time.Date(2026, 1, 15, 10, 30, 45, 0, time.UTC),
+			"1",
+		},
+		{
 			"padding 3",
 			SequenceInfo{Padding: 3, NumberNext: 42},
 			time.Date(2026, 1, 15, 10, 30, 45, 0, time.UTC),
 			"042",
 		},
 		{
+			"padding 8",
+			SequenceInfo{Padding: 8, NumberNext: 789},
+			time.Date(2026, 1, 15, 10, 30, 45, 0, time.UTC),
+			"00000789",
+		},
+		{
 			"zero padding",
 			SequenceInfo{Padding: 0, NumberNext: 7},
 			time.Date(2026, 1, 15, 10, 30, 45, 0, time.UTC),
 			"7",
+		},
+		{
+			"negative padding",
+			SequenceInfo{Padding: -1, NumberNext: 15},
+			time.Date(2026, 1, 15, 10, 30, 45, 0, time.UTC),
+			"15",
 		},
 		{
 			"with prefix",
@@ -76,10 +99,28 @@ func TestFormatNumber(t *testing.T) {
 			"2026/07/005",
 		},
 		{
+			"prefix and suffix with multiple date patterns",
+			SequenceInfo{Prefix: "INV/%(year)s-%(month)s/", Suffix: "-%(day)s/%(woy)s", Padding: 4, NumberNext: 88},
+			time.Date(2026, 8, 26, 14, 0, 0, 0, time.UTC),
+			"INV/2026-08/0088-26/35",
+		},
+		{
 			"large number exceeds padding",
 			SequenceInfo{Padding: 3, NumberNext: 99999},
 			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			"99999",
+		},
+		{
+			"number is zero",
+			SequenceInfo{Prefix: "DOC-", Padding: 4, NumberNext: 0},
+			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			"DOC-0000",
+		},
+		{
+			"special characters in prefix and suffix",
+			SequenceInfo{Prefix: "[#REF:", Suffix: "#]", Padding: 3, NumberNext: 7},
+			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			"[#REF:007#]",
 		},
 	}
 
@@ -96,32 +137,54 @@ func TestFormatNumber(t *testing.T) {
 func TestSubstituteDatePatterns(t *testing.T) {
 	t.Parallel()
 	svc := &SequenceService{}
-	// 2026-03-15 14:30:05 is a Saturday in week 11, day 74
+	// 2026-03-15 14:30:05 is a Sunday in week 11, day 74
 	date := time.Date(2026, 3, 15, 14, 30, 5, 0, time.UTC)
 
 	tests := []struct {
 		name     string
 		input    string
+		date     time.Time
 		expected string
 	}{
-		{"year 4-digit", "%(year)s", "2026"},
-		{"year 2-digit", "%(y)s", "26"},
-		{"month", "%(month)s", "03"},
-		{"day", "%(day)s", "15"},
-		{"day of year", "%(doy)s", "074"},
-		{"week of year", "%(woy)s", "11"},
-		{"hour 24h", "%(h24)s", "14"},
-		{"minute", "%(min)s", "30"},
-		{"second", "%(sec)s", "05"},
-		{"no pattern", "plain text", "plain text"},
-		{"empty string", "", ""},
-		{"multiple patterns", "%(year)s-%(month)s", "2026-03"},
-		{"mixed text and patterns", "INV/%(year)s/%(month)s/", "INV/2026/03/"},
+		{"year 4-digit", "%(year)s", date, "2026"},
+		{"year 2-digit", "%(y)s", date, "26"},
+		{"month 2-digit", "%(month)s", date, "03"},
+		{"day 2-digit", "%(day)s", date, "15"},
+		{"day of year 3-digit", "%(doy)s", date, "074"},
+		{"week of year 2-digit", "%(woy)s", date, "11"},
+		{"hour 24h", "%(h24)s", date, "14"},
+		{"minute", "%(min)s", date, "30"},
+		{"second", "%(sec)s", date, "05"},
+		{"no pattern", "plain text", date, "plain text"},
+		{"empty string", "", date, ""},
+		{"multiple patterns", "%(year)s-%(month)s", date, "2026-03"},
+		{"mixed text and patterns", "INV/%(year)s/%(month)s/", date, "INV/2026/03/"},
+		{"all patterns in single string", "%(year)s-%(y)s-%(month)s-%(day)s-%(doy)s-%(woy)s-%(h24)s:%(min)s:%(sec)s", date, "2026-26-03-15-074-11-14:30:05"},
+		{"repeated patterns", "%(year)s/%(year)s/%(y)s/%(y)s", date, "2026/2026/26/26"},
+		{"unknown pattern unchanged", "%(unknown)s-%(invalid)s", date, "%(unknown)s-%(invalid)s"},
+		{
+			name:     "leap year day Feb 29",
+			input:    "%(year)s-%(month)s-%(day)s (doy: %(doy)s)",
+			date:     time.Date(2024, 2, 29, 9, 5, 1, 0, time.UTC),
+			expected: "2024-02-29 (doy: 060)",
+		},
+		{
+			name:     "midnight Jan 1 start of year",
+			input:    "%(year)s/%(month)s/%(day)s %(h24)s:%(min)s:%(sec)s doy:%(doy)s woy:%(woy)s",
+			date:     time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			expected: "2026/01/01 00:00:00 doy:001 woy:01",
+		},
+		{
+			name:     "end of year Dec 31 23:59:59",
+			input:    "%(year)s/%(month)s/%(day)s %(h24)s:%(min)s:%(sec)s doy:%(doy)s",
+			date:     time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC),
+			expected: "2026/12/31 23:59:59 doy:365",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := svc.substituteDatePatterns(tt.input, date)
+			result := svc.substituteDatePatterns(tt.input, tt.date)
 			if result != tt.expected {
 				t.Errorf("substituteDatePatterns(%q) = %q, want %q", tt.input, result, tt.expected)
 			}
@@ -138,10 +201,14 @@ func TestWeekOfYear(t *testing.T) {
 		date     time.Time
 		expected int
 	}{
-		{"first week Jan", time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), 2},
-		{"mid year", time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC), 25},
-		{"last week Dec", time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC), 53},
+		{"first week Jan 2026", time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), 2},
+		{"mid year June 2026", time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC), 25},
+		{"last week Dec 2026", time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC), 53},
 		{"Jan 1 2026", time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 1},
+		{"Jan 1 2024", time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), 1},
+		{"Dec 31 2024", time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC), 1},
+		{"Dec 31 2025", time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), 1},
+		{"Dec 31 2020", time.Date(2020, 12, 31, 0, 0, 0, 0, time.UTC), 53},
 	}
 
 	for _, tt := range tests {
@@ -153,6 +220,7 @@ func TestWeekOfYear(t *testing.T) {
 		})
 	}
 }
+
 
 func TestNewSequenceService(t *testing.T) {
 	t.Parallel()
@@ -448,25 +516,528 @@ func TestIntegration_UpdateSequence_NotFound(t *testing.T) {
 	}
 }
 
-func TestInitSequenceService(t *testing.T) {
+func TestGlobalSequenceService(t *testing.T) {
+	// Save original and restore on cleanup
 	old := globalSequenceService
 	defer func() { globalSequenceService = old }()
 
+	// Test nil state
+	globalSequenceService = nil
+	if svc := GetSequenceServiceOrNil(); svc != nil {
+		t.Errorf("GetSequenceServiceOrNil() = %v, want nil", svc)
+	}
+
+	// Test panic when getting uninitialized global service
+	func() {
+		defer func() {
+			r := recover()
+			if r == nil {
+				t.Error("Expected panic from GetSequenceService() when not initialized")
+			}
+			expectedErrMsg := "sequence service not initialized, call InitSequenceService() first"
+			if r != expectedErrMsg {
+				t.Errorf("panic message = %v, want %q", r, expectedErrMsg)
+			}
+		}()
+		GetSequenceService()
+	}()
+
+	// Test InitSequenceService
 	InitSequenceService(nil)
 	if globalSequenceService == nil {
-		t.Error("Expected globalSequenceService to be set")
+		t.Fatal("Expected globalSequenceService to be non-nil after InitSequenceService")
+	}
+
+	// Test GetSequenceService when initialized
+	svc := GetSequenceService()
+	if svc == nil {
+		t.Error("GetSequenceService() returned nil, expected valid service")
+	}
+
+	// Test GetSequenceServiceOrNil when initialized
+	svcOrNil := GetSequenceServiceOrNil()
+	if svcOrNil != svc {
+		t.Errorf("GetSequenceServiceOrNil() = %v, want %v", svcOrNil, svc)
 	}
 }
 
-func TestGetSequenceService_Panic(t *testing.T) {
-	old := globalSequenceService
-	defer func() { globalSequenceService = old }()
+func TestIntegration_CreateWithCompany(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
 
-	globalSequenceService = nil
+	// Create a test company
+	var companyID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		VALUES ($1, $2, TRUE, NOW(), NOW())
+		RETURNING id
+	`, fmt.Sprintf("Seq Test Co %d", time.Now().UnixNano()), "seq_co@example.com").Scan(&companyID)
+	if err != nil {
+		t.Fatalf("Failed to create test company: %v", err)
+	}
 	defer func() {
-		if r := recover(); r == nil {
-			t.Error("Expected panic when globalSequenceService is nil")
-		}
+		_, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", companyID)
 	}()
-	GetSequenceService()
+
+	code := fmt.Sprintf("test.company.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "Company Sequence",
+		Code:            code,
+		Prefix:          "CO/",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		CompanyID:       &companyID,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	got, err := svc.GetSequence(ctx, code)
+	if err != nil {
+		t.Fatalf("GetSequence() error = %v", err)
+	}
+	if got.CompanyID == nil || *got.CompanyID != companyID {
+		t.Errorf("CompanyID = %v, want %d", got.CompanyID, companyID)
+	}
+}
+
+func TestIntegration_NextByCode_InactiveSequence(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.inactive.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "Inactive Sequence",
+		Code:            code,
+		Prefix:          "INA/",
+		Padding:         3,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          false, // Inactive!
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	// NextByCode should fail for inactive sequences
+	num, err := svc.NextByCode(ctx, code)
+	if err == nil {
+		t.Errorf("Expected error for inactive sequence, got number %q", num)
+	}
+}
+
+func TestIntegration_NextByCodeForCompany(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	// Create 2 test companies
+	var company1ID, company2ID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		VALUES ($1, 'co1@example.com', TRUE, NOW(), NOW())
+		RETURNING id
+	`, fmt.Sprintf("Company 1 %d", time.Now().UnixNano())).Scan(&company1ID)
+	if err != nil {
+		t.Fatalf("Create Company 1 error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company1ID) }()
+
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		VALUES ($1, 'co2@example.com', TRUE, NOW(), NOW())
+		RETURNING id
+	`, fmt.Sprintf("Company 2 %d", time.Now().UnixNano())).Scan(&company2ID)
+	if err != nil {
+		t.Fatalf("Create Company 2 error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company2ID) }()
+
+	code := fmt.Sprintf("multi.co.seq.%d", time.Now().UnixNano())
+
+	// 1. Create Global sequence for this code
+	globalSeq := &SequenceInfo{
+		Name:            "Global Sequence",
+		Code:            code,
+		Prefix:          "GLOB/",
+		Padding:         4,
+		NumberNext:      100,
+		NumberIncrement: 1,
+		CompanyID:       nil,
+		Active:          true,
+	}
+	gID, err := svc.CreateSequence(ctx, globalSeq)
+	if err != nil {
+		t.Fatalf("Create global sequence error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", gID) }()
+
+	// 2. Create Company1-specific sequence for the same code
+	co1Seq := &SequenceInfo{
+		Name:            "Company 1 Sequence",
+		Code:            code,
+		Prefix:          "CO1/",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		CompanyID:       &company1ID,
+		Active:          true,
+	}
+	c1ID, err := svc.CreateSequence(ctx, co1Seq)
+	if err != nil {
+		t.Fatalf("Create Company 1 sequence error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", c1ID) }()
+
+	// Test 1: Request with company 1 -> must pick Company 1 sequence
+	num1, err := svc.NextByCodeForCompany(ctx, code, &company1ID)
+	if err != nil {
+		t.Fatalf("NextByCodeForCompany(co1) error = %v", err)
+	}
+	if num1 != "CO1/0001" {
+		t.Errorf("Expected 'CO1/0001' for company 1, got %q", num1)
+	}
+
+	// Test 2: Request with company 2 -> must fallback to Global sequence (since no co2 sequence exists)
+	num2, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+	if err != nil {
+		t.Fatalf("NextByCodeForCompany(co2) error = %v", err)
+	}
+	if num2 != "GLOB/0100" {
+		t.Errorf("Expected 'GLOB/0100' fallback for company 2, got %q", num2)
+	}
+
+	// Test 3: Request with company 2 again -> increments Global sequence
+	num3, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+	if err != nil {
+		t.Fatalf("NextByCodeForCompany(co2) error = %v", err)
+	}
+	if num3 != "GLOB/0101" {
+		t.Errorf("Expected 'GLOB/0101' for company 2 fallback, got %q", num3)
+	}
+
+	// Test 4: Global-only sequence code (no company-specific sequence exists)
+	globalOnlyCode := fmt.Sprintf("global.only.%d", time.Now().UnixNano())
+	goID, err := svc.CreateSequence(ctx, &SequenceInfo{
+		Name:            "Global Only Sequence",
+		Code:            globalOnlyCode,
+		Prefix:          "GONLY/",
+		Padding:         3,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	})
+	if err != nil {
+		t.Fatalf("Create global only sequence error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", goID) }()
+
+	// NextByCode with nil company
+	gNum1, err := svc.NextByCode(ctx, globalOnlyCode)
+	if err != nil {
+		t.Fatalf("NextByCode error = %v", err)
+	}
+	if gNum1 != "GONLY/001" {
+		t.Errorf("Expected 'GONLY/001', got %q", gNum1)
+	}
+
+	// NextByCodeForCompany with company 1 on global-only code -> falls back to global
+	gNum2, err := svc.NextByCodeForCompany(ctx, globalOnlyCode, &company1ID)
+	if err != nil {
+		t.Fatalf("NextByCodeForCompany error = %v", err)
+	}
+	if gNum2 != "GONLY/002" {
+		t.Errorf("Expected 'GONLY/002', got %q", gNum2)
+	}
+}
+
+func TestIntegration_ConcurrentNextByCode(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.concurrent.%d", time.Now().UnixNano())
+	seq := &SequenceInfo{
+		Name:            "Concurrent Test Sequence",
+		Code:            code,
+		Prefix:          "CONC/",
+		Padding:         5,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	}
+
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	numGoroutines := 10
+	numbersPerGoroutine := 10
+	totalNumbers := numGoroutines * numbersPerGoroutine
+
+	var wg sync.WaitGroup
+	generatedNumbers := make(chan string, totalNumbers)
+	errors := make(chan error, totalNumbers)
+
+	wg.Add(numGoroutines)
+	for i := 0; i < numGoroutines; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < numbersPerGoroutine; j++ {
+				num, err := svc.NextByCode(ctx, code)
+				if err != nil {
+					errors <- err
+					return
+				}
+				generatedNumbers <- num
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(generatedNumbers)
+	close(errors)
+
+	for err := range errors {
+		t.Fatalf("Concurrent NextByCode encountered error: %v", err)
+	}
+
+	// Verify all generated numbers are unique
+	seen := make(map[string]bool)
+	count := 0
+	for num := range generatedNumbers {
+		count++
+		if seen[num] {
+			t.Errorf("Duplicate sequence number generated: %s", num)
+		}
+		seen[num] = true
+	}
+
+	if count != totalNumbers {
+		t.Errorf("Generated %d numbers, expected %d", count, totalNumbers)
+	}
+
+	// Verify final state in database
+	finalSeq, err := svc.GetSequence(ctx, code)
+	if err != nil {
+		t.Fatalf("GetSequence() error = %v", err)
+	}
+	expectedNext := int64(1 + totalNumbers)
+	if finalSeq.NumberNext != expectedNext {
+		t.Errorf("Final NumberNext = %d, want %d", finalSeq.NumberNext, expectedNext)
+	}
+}
+
+func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	// Create 2 test companies
+	var company1ID, company2ID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		VALUES ($1, 'conc_co1@example.com', TRUE, NOW(), NOW())
+		RETURNING id
+	`, fmt.Sprintf("Conc Co1 %d", time.Now().UnixNano())).Scan(&company1ID)
+	if err != nil {
+		t.Fatalf("Create company 1 error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company1ID) }()
+
+	err = pool.QueryRow(ctx, `
+		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		VALUES ($1, 'conc_co2@example.com', TRUE, NOW(), NOW())
+		RETURNING id
+	`, fmt.Sprintf("Conc Co2 %d", time.Now().UnixNano())).Scan(&company2ID)
+	if err != nil {
+		t.Fatalf("Create company 2 error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company2ID) }()
+
+	code := fmt.Sprintf("conc.company.%d", time.Now().UnixNano())
+
+	// Global sequence (used as fallback for Company 2)
+	gID, err := svc.CreateSequence(ctx, &SequenceInfo{
+		Name:            "Conc Global Sequence",
+		Code:            code,
+		Prefix:          "G-",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Active:          true,
+	})
+	if err != nil {
+		t.Fatalf("Create global sequence error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", gID) }()
+
+	// Company 1 specific sequence
+	cID, err := svc.CreateSequence(ctx, &SequenceInfo{
+		Name:            "Conc Company 1 Sequence",
+		Code:            code,
+		Prefix:          "C1-",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		CompanyID:       &company1ID,
+		Active:          true,
+	})
+	if err != nil {
+		t.Fatalf("Create company sequence error = %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", cID) }()
+
+	numGoroutines := 6
+	iterations := 5
+
+	var wg sync.WaitGroup
+	wg.Add(numGoroutines * 2)
+
+	fallbackResults := make(chan string, numGoroutines*iterations)
+	companyResults := make(chan string, numGoroutines*iterations)
+
+	// Goroutines requesting for company 2 (which falls back to global sequence)
+	for i := 0; i < numGoroutines; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				num, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+				if err != nil {
+					t.Errorf("Fallback NextByCodeForCompany error: %v", err)
+					return
+				}
+				fallbackResults <- num
+			}
+		}()
+	}
+
+	// Goroutines requesting company 1 sequence
+	for i := 0; i < numGoroutines; i++ {
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				num, err := svc.NextByCodeForCompany(ctx, code, &company1ID)
+				if err != nil {
+					t.Errorf("Company 1 NextByCodeForCompany error: %v", err)
+					return
+				}
+				companyResults <- num
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(fallbackResults)
+	close(companyResults)
+
+	fallbackSet := make(map[string]bool)
+	for n := range fallbackResults {
+		if fallbackSet[n] {
+			t.Errorf("Duplicate global fallback sequence: %s", n)
+		}
+		fallbackSet[n] = true
+	}
+
+	companySet := make(map[string]bool)
+	for n := range companyResults {
+		if companySet[n] {
+			t.Errorf("Duplicate company 1 sequence: %s", n)
+		}
+		companySet[n] = true
+	}
+
+	expectedCount := numGoroutines * iterations
+	if len(fallbackSet) != expectedCount {
+		t.Errorf("Fallback set count = %d, want %d", len(fallbackSet), expectedCount)
+	}
+	if len(companySet) != expectedCount {
+		t.Errorf("Company set count = %d, want %d", len(companySet), expectedCount)
+	}
+}
+
+func TestIntegration_CancelledContext(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	svc := NewSequenceService(pool)
+
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel() // Cancel immediately
+
+	// NextByCode
+	_, err := svc.NextByCode(cancelledCtx, "any.code")
+	if err == nil {
+		t.Error("Expected error on cancelled context for NextByCode")
+	}
+
+	// GetSequence
+	_, err = svc.GetSequence(cancelledCtx, "any.code")
+	if err == nil {
+		t.Error("Expected error on cancelled context for GetSequence")
+	}
+
+	// CreateSequence
+	_, err = svc.CreateSequence(cancelledCtx, &SequenceInfo{Name: "Cancel", Code: "cancel.test"})
+	if err == nil {
+		t.Error("Expected error on cancelled context for CreateSequence")
+	}
+
+	// UpdateSequence
+	err = svc.UpdateSequence(cancelledCtx, 1, &SequenceInfo{Name: "Cancel"})
+	if err == nil {
+		t.Error("Expected error on cancelled context for UpdateSequence")
+	}
+
+	// ResetSequence
+	err = svc.ResetSequence(cancelledCtx, "cancel.test", 1)
+	if err == nil {
+		t.Error("Expected error on cancelled context for ResetSequence")
+	}
+
+	// ListSequences
+	_, err = svc.ListSequences(cancelledCtx)
+	if err == nil {
+		t.Error("Expected error on cancelled context for ListSequences")
+	}
 }
