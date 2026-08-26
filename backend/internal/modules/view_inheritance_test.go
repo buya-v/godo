@@ -2,22 +2,87 @@ package modules
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
+var viewInheritanceTestCounter int64
+
+func uniqueViewTestName(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&viewInheritanceTestCounter, 1))
+}
+
+// createTestView creates a test view and associated ir_model_data record
+func createTestView(t *testing.T, pool *db.Pool, ctx context.Context, model, viewType, arch string, inheritID *int, module, externalID string) int {
+	t.Helper()
+	return createTestViewWithPriority(t, pool, ctx, model, viewType, arch, inheritID, module, externalID, 16, true)
+}
+
+// createTestViewWithPriority creates a test view with specified priority and active state
+func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context, model, viewType, arch string, inheritID *int, module, externalID string, priority int, active bool) int {
+	t.Helper()
+
+	var viewID int
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_ui_view (name, model, type, arch, inherit_id, priority, active, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		RETURNING id
+	`, externalID, model, viewType, arch, inheritID, priority, active).Scan(&viewID)
+	if err != nil {
+		t.Fatalf("Failed to create test view: %v", err)
+	}
+
+	// Create external ID
+	_, err = pool.Exec(ctx, `
+		INSERT INTO ir_model_data (module, name, model, res_id)
+		VALUES ($1, $2, 'ir.ui.view', $3)
+		ON CONFLICT (module, name) DO UPDATE SET res_id = $3
+	`, module, externalID, viewID)
+	if err != nil {
+		t.Fatalf("Failed to create external ID: %v", err)
+	}
+
+	return viewID
+}
+
+// Helper functions for XML inspection
+
+func containsField(xml, fieldName string) bool {
+	return strings.Contains(xml, fmt.Sprintf(`name="%s"`, fieldName)) ||
+		strings.Contains(xml, fmt.Sprintf(`name='%s'`, fieldName))
+}
+
+func containsString(s, substr string) bool {
+	return strings.Contains(s, substr)
+}
+
+func findFieldIndex(xml, fieldName string) int {
+	idx := strings.Index(xml, fmt.Sprintf(`name="%s"`, fieldName))
+	if idx == -1 {
+		idx = strings.Index(xml, fmt.Sprintf(`name='%s'`, fieldName))
+	}
+	return idx
+}
+
+// --- End-to-End View Inheritance Resolution Tests ---
+
 func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
-	t.Parallel()
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
 
 	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("res.partner")
+	baseExtID := uniqueViewTestName("view_partner_form")
+	childExtID := uniqueViewTestName("view_partner_form_inherit")
 
 	// Create base view
-	baseViewID := createTestView(t, pool, ctx, "res.partner", "form", `
+	baseViewID := createTestView(t, pool, ctx, modelName, "form", `
 		<form>
 			<sheet>
 				<group>
@@ -26,14 +91,14 @@ func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
 				</group>
 			</sheet>
 		</form>
-	`, nil, "base", "view_partner_form")
+	`, nil, "base", baseExtID)
 
-	// Create inherited view that adds a field
-	_ = createTestView(t, pool, ctx, "res.partner", "form", `
+	// Create inherited view that adds a field after name
+	_ = createTestView(t, pool, ctx, modelName, "form", `
 		<xpath expr="//field[@name='name']" position="after">
 			<field name="phone"/>
 		</xpath>
-	`, &baseViewID, "custom", "view_partner_form_inherit")
+	`, &baseViewID, "custom", childExtID)
 
 	// Resolve inheritance
 	err := vim.ResolveInheritance(ctx)
@@ -50,21 +115,259 @@ func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
 		t.Fatalf("Failed to query merged view: %v", err)
 	}
 
-	// Check that phone field was added after name field
+	// Check that phone field was added
 	if !containsField(mergedArch, "phone") {
 		t.Error("Merged view should contain 'phone' field")
 	}
 
-	// Verify name field comes before phone field
+	// Verify name field comes before phone field and phone comes before email
 	nameIndex := findFieldIndex(mergedArch, "name")
 	phoneIndex := findFieldIndex(mergedArch, "phone")
-	if nameIndex == -1 || phoneIndex == -1 {
-		t.Error("Both name and phone fields should exist in merged view")
+	emailIndex := findFieldIndex(mergedArch, "email")
+
+	if nameIndex == -1 || phoneIndex == -1 || emailIndex == -1 {
+		t.Errorf("All fields should exist in merged view: name=%d, phone=%d, email=%d", nameIndex, phoneIndex, emailIndex)
 	}
-	if nameIndex >= phoneIndex {
-		t.Error("Name field should come before phone field in merged view")
+	if !(nameIndex < phoneIndex && phoneIndex < emailIndex) {
+		t.Errorf("Expected name < phone < email, got name=%d, phone=%d, email=%d", nameIndex, phoneIndex, emailIndex)
 	}
 }
+
+func TestViewInheritanceManager_ResolveInheritance_ChainedMultiLevel(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("res.partner.chained")
+	baseExtID := uniqueViewTestName("view_base")
+	child1ExtID := uniqueViewTestName("view_child1")
+	child2ExtID := uniqueViewTestName("view_child2")
+
+	// Base View (Root)
+	baseViewID := createTestView(t, pool, ctx, modelName, "form", `
+		<form>
+			<sheet>
+				<field name="id"/>
+			</sheet>
+		</form>
+	`, nil, "base", baseExtID)
+
+	// Child 1 inherits from Base (adds name after id)
+	child1ID := createTestView(t, pool, ctx, modelName, "form", `
+		<xpath expr="//field[@name='id']" position="after">
+			<field name="name"/>
+		</xpath>
+	`, &baseViewID, "module_a", child1ExtID)
+
+	// Child 2 inherits from Child 1 (adds email after name)
+	_ = createTestView(t, pool, ctx, modelName, "form", `
+		<xpath expr="//field[@name='name']" position="after">
+			<field name="email"/>
+		</xpath>
+	`, &child1ID, "module_b", child2ExtID)
+
+	// Resolve inheritance across multi-level chain
+	err := vim.ResolveInheritance(ctx)
+	if err != nil {
+		t.Fatalf("Failed to resolve inheritance: %v", err)
+	}
+
+	// Verify Child 1 merged view has both id, name, and email
+	var child1Arch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, child1ID).Scan(&child1Arch)
+	if err != nil {
+		t.Fatalf("Failed to query child1 view: %v", err)
+	}
+
+	if !containsField(child1Arch, "name") || !containsField(child1Arch, "email") {
+		t.Errorf("Child1 view should contain both 'name' and 'email' fields, got: %s", child1Arch)
+	}
+
+	// Verify Base view has Child 1's modifications merged into it
+	var baseArch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
+	if err != nil {
+		t.Fatalf("Failed to query base view: %v", err)
+	}
+
+	if !containsField(baseArch, "name") {
+		t.Errorf("Base view should contain 'name' field from child1, got: %s", baseArch)
+	}
+}
+
+func TestViewInheritanceManager_ResolveInheritance_MultipleChildrenWithPriority(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("res.partner.priority")
+	baseExtID := uniqueViewTestName("view_base_priority")
+	childLowExtID := uniqueViewTestName("view_child_low")
+	childHighExtID := uniqueViewTestName("view_child_high")
+
+	// Base View
+	baseViewID := createTestViewWithPriority(t, pool, ctx, modelName, "form", `
+		<form>
+			<field name="title"/>
+		</form>
+	`, nil, "base", baseExtID, 16, true)
+
+	// High priority child (priority 32)
+	_ = createTestViewWithPriority(t, pool, ctx, modelName, "form", `
+		<xpath expr="//field[@name='title']" position="after">
+			<field name="high_priority_field"/>
+		</xpath>
+	`, &baseViewID, "module_high", childHighExtID, 32, true)
+
+	// Low priority child (priority 8)
+	_ = createTestViewWithPriority(t, pool, ctx, modelName, "form", `
+		<xpath expr="//field[@name='title']" position="after">
+			<field name="low_priority_field"/>
+		</xpath>
+	`, &baseViewID, "module_low", childLowExtID, 8, true)
+
+	// Resolve inheritance
+	err := vim.ResolveInheritance(ctx)
+	if err != nil {
+		t.Fatalf("Failed to resolve inheritance: %v", err)
+	}
+
+	var baseArch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
+	if err != nil {
+		t.Fatalf("Failed to query base view: %v", err)
+	}
+
+	if !containsField(baseArch, "high_priority_field") || !containsField(baseArch, "low_priority_field") {
+		t.Errorf("Both high and low priority fields should be merged into base view: %s", baseArch)
+	}
+}
+
+func TestViewInheritanceManager_ResolveInheritance_InactiveViewsIgnored(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("res.partner.inactive")
+	baseExtID := uniqueViewTestName("view_base_active")
+	childInactiveExtID := uniqueViewTestName("view_child_inactive")
+
+	// Base View (Active)
+	baseViewID := createTestViewWithPriority(t, pool, ctx, modelName, "form", `
+		<form>
+			<field name="public_field"/>
+		</form>
+	`, nil, "base", baseExtID, 16, true)
+
+	// Inactive child view (active = false)
+	_ = createTestViewWithPriority(t, pool, ctx, modelName, "form", `
+		<xpath expr="//field[@name='public_field']" position="after">
+			<field name="inactive_secret_field"/>
+		</xpath>
+	`, &baseViewID, "custom", childInactiveExtID, 16, false)
+
+	// Resolve inheritance
+	err := vim.ResolveInheritance(ctx)
+	if err != nil {
+		t.Fatalf("Failed to resolve inheritance: %v", err)
+	}
+
+	var baseArch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
+	if err != nil {
+		t.Fatalf("Failed to query base view: %v", err)
+	}
+
+	// Inactive child view modifications should NOT be present
+	if containsField(baseArch, "inactive_secret_field") {
+		t.Errorf("Inactive child view modification should not be applied to base view: %s", baseArch)
+	}
+}
+
+func TestViewInheritanceManager_ResolveInheritance_TreeView(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("product.product.tree")
+	baseExtID := uniqueViewTestName("view_product_tree")
+	childExtID := uniqueViewTestName("view_product_tree_inherit")
+
+	baseViewID := createTestView(t, pool, ctx, modelName, "tree", `
+		<tree string="Products">
+			<field name="name"/>
+			<field name="list_price"/>
+		</tree>
+	`, nil, "product", baseExtID)
+
+	_ = createTestView(t, pool, ctx, modelName, "tree", `
+		<xpath expr="//field[@name='name']" position="after">
+			<field name="default_code"/>
+		</xpath>
+	`, &baseViewID, "custom_product", childExtID)
+
+	err := vim.ResolveInheritance(ctx)
+	if err != nil {
+		t.Fatalf("Failed to resolve inheritance: %v", err)
+	}
+
+	var mergedArch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&mergedArch)
+	if err != nil {
+		t.Fatalf("Failed to query merged tree view: %v", err)
+	}
+
+	if !containsField(mergedArch, "default_code") {
+		t.Errorf("Merged tree view should contain 'default_code', got: %s", mergedArch)
+	}
+	nameIdx := findFieldIndex(mergedArch, "name")
+	codeIdx := findFieldIndex(mergedArch, "default_code")
+	priceIdx := findFieldIndex(mergedArch, "list_price")
+
+	if !(nameIdx < codeIdx && codeIdx < priceIdx) {
+		t.Errorf("Expected name < default_code < list_price in tree view, got indices %d, %d, %d", nameIdx, codeIdx, priceIdx)
+	}
+}
+
+func TestViewInheritanceManager_ResolveInheritance_SearchView(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("crm.lead.search")
+	baseExtID := uniqueViewTestName("view_lead_search")
+	childExtID := uniqueViewTestName("view_lead_search_inherit")
+
+	baseViewID := createTestView(t, pool, ctx, modelName, "search", `
+		<search string="Search Leads">
+			<field name="name"/>
+			<filter name="my_leads" string="My Leads"/>
+		</search>
+	`, nil, "crm", baseExtID)
+
+	_ = createTestView(t, pool, ctx, modelName, "search", `
+		<xpath expr="//filter[@name='my_leads']" position="after">
+			<filter name="unassigned" string="Unassigned Leads"/>
+		</xpath>
+	`, &baseViewID, "crm_custom", childExtID)
+
+	err := vim.ResolveInheritance(ctx)
+	if err != nil {
+		t.Fatalf("Failed to resolve search view inheritance: %v", err)
+	}
+
+	var mergedArch string
+	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&mergedArch)
+	if err != nil {
+		t.Fatalf("Failed to query search view: %v", err)
+	}
+
+	if !strings.Contains(mergedArch, `name="unassigned"`) {
+		t.Errorf("Merged search view should contain unassigned filter, got: %s", mergedArch)
+	}
+}
+
+// --- Unit Tests for MergeView and Position Modifications ---
 
 func TestViewInheritanceManager_MergeView_Replace(t *testing.T) {
 	t.Parallel()
@@ -109,12 +412,15 @@ func TestViewInheritanceManager_MergeView_Inside(t *testing.T) {
 
 	parentArch := `
 		<form>
-			<field name="name"/>
+			<sheet>
+				<group name="main_group"/>
+			</sheet>
 		</form>
 	`
 
 	childArch := `
-		<xpath expr="//field[@name='name']" position="inside">
+		<xpath expr="//group[@name='main_group']" position="inside">
+			<field name="name"/>
 			<field name="email"/>
 		</xpath>
 	`
@@ -124,12 +430,9 @@ func TestViewInheritanceManager_MergeView_Inside(t *testing.T) {
 		t.Fatalf("Failed to merge view: %v", err)
 	}
 
-	// Check that both fields exist
-	if !containsField(merged, "name") {
-		t.Error("Merged view should contain name field")
-	}
-	if !containsField(merged, "email") {
-		t.Error("Merged view should contain email field")
+	// Check that both fields exist inside the group
+	if !containsField(merged, "name") || !containsField(merged, "email") {
+		t.Errorf("Merged view should contain name and email inside group, got:\n%s", merged)
 	}
 }
 
@@ -208,6 +511,134 @@ func TestViewInheritanceManager_MergeView_Before(t *testing.T) {
 	}
 }
 
+func TestViewInheritanceManager_MergeView_MultipleModifications(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+
+	parentArch := `
+		<form>
+			<header>
+				<button name="action_draft" string="Draft"/>
+			</header>
+			<sheet>
+				<group name="contact_group">
+					<field name="name"/>
+					<field name="email"/>
+				</group>
+			</sheet>
+		</form>
+	`
+
+	childArch := `
+		<odoo>
+			<xpath expr="//button[@name='action_draft']" position="after">
+				<button name="action_confirm" string="Confirm" class="btn-primary"/>
+			</xpath>
+			<xpath expr="//field[@name='name']" position="after">
+				<field name="title"/>
+			</xpath>
+			<xpath expr="//field[@name='email']" position="replace">
+				<field name="email" required="1"/>
+			</xpath>
+		</odoo>
+	`
+
+	merged, err := vim.mergeView(parentArch, childArch, 1)
+	if err != nil {
+		t.Fatalf("Failed to merge multiple modifications: %v", err)
+	}
+
+	if !strings.Contains(merged, `name="action_confirm"`) {
+		t.Error("Expected action_confirm button in merged view")
+	}
+	if !containsField(merged, "title") {
+		t.Error("Expected title field in merged view")
+	}
+	if !strings.Contains(merged, `required="1"`) {
+		t.Error("Expected email field to have required=\"1\" in merged view")
+	}
+
+	// Verify order of fields
+	nameIdx := findFieldIndex(merged, "name")
+	titleIdx := findFieldIndex(merged, "title")
+	emailIdx := findFieldIndex(merged, "email")
+
+	if !(nameIdx < titleIdx && titleIdx < emailIdx) {
+		t.Errorf("Expected name < title < email, got %d, %d, %d", nameIdx, titleIdx, emailIdx)
+	}
+}
+
+func TestViewInheritanceManager_MergeView_FieldSyntax(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+
+	parentArch := `
+		<form>
+			<field name="name"/>
+			<field name="phone"/>
+		</form>
+	`
+
+	// Using direct field modification syntax: <field name="..." position="...">
+	childArch := `
+		<field name="name" position="after">
+			<field name="email"/>
+		</field>
+	`
+
+	merged, err := vim.mergeView(parentArch, childArch, 1)
+	if err != nil {
+		t.Fatalf("Failed to merge view using field syntax: %v", err)
+	}
+
+	nameIdx := findFieldIndex(merged, "name")
+	emailIdx := findFieldIndex(merged, "email")
+	phoneIdx := findFieldIndex(merged, "phone")
+
+	if !(nameIdx < emailIdx && emailIdx < phoneIdx) {
+		t.Errorf("Expected name < email < phone, got name=%d, email=%d, phone=%d", nameIdx, emailIdx, phoneIdx)
+	}
+}
+
+func TestViewInheritanceManager_MergeView_ErrorCases(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+
+	parentArch := `<form><field name="name"/></form>`
+
+	t.Run("non-existent target node", func(t *testing.T) {
+		childArch := `<xpath expr="//field[@name='nonexistent']" position="after"><field name="code"/></xpath>`
+		_, err := vim.mergeView(parentArch, childArch, 1)
+		if err == nil {
+			t.Error("Expected error when target node does not exist")
+		}
+	})
+
+	t.Run("unsupported xpath expression", func(t *testing.T) {
+		childArch := `<xpath expr="//div[contains(@class,'foo')]" position="replace"><div/></xpath>`
+		_, err := vim.mergeView(parentArch, childArch, 1)
+		if err == nil {
+			t.Error("Expected error for unsupported xpath expression")
+		}
+	})
+
+	t.Run("invalid position", func(t *testing.T) {
+		childArch := `<xpath expr="//field[@name='name']" position="invalid_position"><field name="code"/></xpath>`
+		_, err := vim.mergeView(parentArch, childArch, 1)
+		if err == nil {
+			t.Error("Expected error for invalid position")
+		}
+	})
+}
+
+// --- Tree Building and Graph Tests ---
+
 func TestViewInheritanceManager_BuildInheritanceTree(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -215,49 +646,70 @@ func TestViewInheritanceManager_BuildInheritanceTree(t *testing.T) {
 
 	vim := NewViewInheritanceManager(pool)
 
-	// Create parent view
-	parentID := createTestView(t, pool, ctx, "res.partner", "form", "<form><field name=\"name\"/></form>", nil, "base", "view_parent")
+	t.Run("valid single parent-child tree", func(t *testing.T) {
+		parentID := createTestView(t, pool, ctx, "res.partner", "form", "<form><field name=\"name\"/></form>", nil, "base", uniqueViewTestName("view_parent"))
+		childID := createTestView(t, pool, ctx, "res.partner", "form", "<form><field name=\"email\"/></form>", &parentID, "custom", uniqueViewTestName("view_child"))
 
-	// Create child view
-	childID := createTestView(t, pool, ctx, "res.partner", "form", "<form><field name=\"email\"/></form>", &parentID, "custom", "view_child")
+		nodes, err := vim.loadInheritanceGraph(ctx)
+		if err != nil {
+			t.Fatalf("Failed to load inheritance graph: %v", err)
+		}
 
-	// Load inheritance graph
-	nodes, err := vim.loadInheritanceGraph(ctx)
-	if err != nil {
-		t.Fatalf("Failed to load inheritance graph: %v", err)
-	}
+		if nodes[parentID] == nil || nodes[childID] == nil {
+			t.Fatal("Parent and child nodes must exist in graph")
+		}
 
-	// Verify nodes exist
-	if nodes[parentID] == nil {
-		t.Error("Parent node should exist")
-	}
-	if nodes[childID] == nil {
-		t.Error("Child node should exist")
-	}
+		rootNodes, err := vim.buildInheritanceTree(ctx, nodes)
+		if err != nil {
+			t.Fatalf("Failed to build inheritance tree: %v", err)
+		}
 
-	// Build tree
-	rootNodes, err := vim.buildInheritanceTree(ctx, nodes)
-	if err != nil {
-		t.Fatalf("Failed to build inheritance tree: %v", err)
-	}
-
-	// Verify parent is a root node
-	foundParent := false
-	for _, root := range rootNodes {
-		if root.ViewID == parentID {
-			foundParent = true
-			// Verify child is linked
-			if len(root.Children) != 1 {
-				t.Errorf("Parent should have 1 child, got %d", len(root.Children))
-			}
-			if root.Children[0].ViewID != childID {
-				t.Error("Child view ID mismatch")
+		foundParent := false
+		for _, root := range rootNodes {
+			if root.ViewID == parentID {
+				foundParent = true
+				if len(root.Children) != 1 {
+					t.Errorf("Parent should have 1 child, got %d", len(root.Children))
+				}
+				if root.Children[0].ViewID != childID {
+					t.Errorf("Child view ID mismatch: got %d, expected %d", root.Children[0].ViewID, childID)
+				}
 			}
 		}
-	}
-	if !foundParent {
-		t.Error("Parent should be a root node")
-	}
+		if !foundParent {
+			t.Error("Parent should be a root node in tree")
+		}
+	})
+
+	t.Run("missing parent error", func(t *testing.T) {
+		nonExistentParentID := 99999999
+		nodes := map[int]*InheritanceNode{
+			100: {
+				ViewID:    100,
+				Model:     "res.partner",
+				InheritID: &nonExistentParentID,
+			},
+		}
+
+		_, err := vim.buildInheritanceTree(ctx, nodes)
+		if err == nil {
+			t.Error("Expected error when parent view does not exist in nodes map")
+		}
+		if !strings.Contains(err.Error(), "parent view 99999999 not found for view 100") {
+			t.Errorf("Expected descriptive error message, got: %v", err)
+		}
+	})
+
+	t.Run("empty nodes map", func(t *testing.T) {
+		nodes := make(map[int]*InheritanceNode)
+		rootNodes, err := vim.buildInheritanceTree(ctx, nodes)
+		if err != nil {
+			t.Fatalf("buildInheritanceTree() error = %v", err)
+		}
+		if len(rootNodes) != 0 {
+			t.Errorf("Expected 0 root nodes for empty map, got %d", len(rootNodes))
+		}
+	})
 }
 
 func TestViewInheritanceManager_ParseInheritanceModifications(t *testing.T) {
@@ -269,7 +721,7 @@ func TestViewInheritanceManager_ParseInheritanceModifications(t *testing.T) {
 	tests := []struct {
 		name      string
 		childArch string
-		expected  int // expected number of modifications
+		expected  int
 	}{
 		{
 			name: "xpath modification",
@@ -312,6 +764,18 @@ func TestViewInheritanceManager_ParseInheritanceModifications(t *testing.T) {
 			`,
 			expected: 1,
 		},
+		{
+			name: "mixed xpath and field modifications",
+			childArch: `
+				<xpath expr="//field[@name='name']" position="after">
+					<field name="phone"/>
+				</xpath>
+				<field name="email" position="replace">
+					<field name="email" required="1"/>
+				</field>
+			`,
+			expected: 2,
+		},
 	}
 
 	for _, tt := range tests {
@@ -328,57 +792,6 @@ func TestViewInheritanceManager_ParseInheritanceModifications(t *testing.T) {
 	}
 }
 
-// Helper functions
-
-func createTestView(t *testing.T, pool *db.Pool, ctx context.Context, model, viewType, arch string, inheritID *int, module, externalID string) int {
-	t.Helper()
-
-	var viewID int
-	err := pool.QueryRow(ctx, `
-		INSERT INTO ir_ui_view (name, model, type, arch, inherit_id, priority, active, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 16, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-		RETURNING id
-	`, externalID, model, viewType, arch, inheritID).Scan(&viewID)
-	if err != nil {
-		t.Fatalf("Failed to create test view: %v", err)
-	}
-
-	// Create external ID
-	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_model_data (module, name, model, res_id)
-		VALUES ($1, $2, 'ir.ui.view', $3)
-		ON CONFLICT (module, name) DO UPDATE SET res_id = $3
-	`, module, externalID, viewID)
-	if err != nil {
-		t.Fatalf("Failed to create external ID: %v", err)
-	}
-
-	return viewID
-}
-
-func containsField(xml, fieldName string) bool {
-	pattern := `name="` + fieldName + `"`
-	return containsString(xml, pattern)
-}
-
-func containsString(s, substr string) bool {
-	return strings.Contains(s, substr)
-}
-
-func findFieldIndex(xml, fieldName string) int {
-	pattern := `name="` + fieldName + `"`
-	return findStringIndex(xml, pattern)
-}
-
-func findStringIndex(s, substr string) int {
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if s[i:i+len(substr)] == substr {
-			return i
-		}
-	}
-	return -1
-}
-
 func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SharedTestDB(t)
@@ -392,10 +805,16 @@ func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
 		wantEnd    int
 	}{
 		{
-			name:       "self-closing field",
+			name:       "self-closing field without space",
 			xml:        `<form><field name="name"/></form>`,
 			startIndex: 6,
 			wantEnd:    26,
+		},
+		{
+			name:       "self-closing field with space",
+			xml:        `<form><field name="name" /></form>`,
+			startIndex: 6,
+			wantEnd:    27,
 		},
 		{
 			name:       "field with closing tag",
@@ -404,10 +823,10 @@ func TestViewInheritanceManager_FindFieldEnd(t *testing.T) {
 			wantEnd:    40,
 		},
 		{
-			name:       "no closing found",
+			name:       "no closing found fallback",
 			xml:        `<form><field name="name">`,
 			startIndex: 6,
-			wantEnd:    25, // fallback to len(xml)
+			wantEnd:    25,
 		},
 	}
 
@@ -462,4 +881,61 @@ func TestViewInheritanceManager_ExtractFieldName(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestViewInheritanceManager_ApplyFieldModification_Details(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+
+	t.Run("single quotes in parent field attribute", func(t *testing.T) {
+		parentXML := `<form><field name='user_id'/></form>`
+		res, err := vim.applyFieldModification(parentXML, "user_id", "after", `<field name="company_id"/>`)
+		if err != nil {
+			t.Fatalf("applyFieldModification() error = %v", err)
+		}
+		if !containsField(res, "company_id") {
+			t.Errorf("expected company_id in result: %s", res)
+		}
+	})
+
+	t.Run("inside position on self-closing field", func(t *testing.T) {
+		parentXML := `<form><field name="order_lines"/></form>`
+		res, err := vim.applyFieldModification(parentXML, "order_lines", "inside", `<tree><field name="product_id"/></tree>`)
+		if err != nil {
+			t.Fatalf("applyFieldModification() error = %v", err)
+		}
+		expectedSnippet := `<field name="order_lines"><tree><field name="product_id"/></tree></field>`
+		if !strings.Contains(res, expectedSnippet) {
+			t.Errorf("expected %q in result: %s", expectedSnippet, res)
+		}
+	})
+
+	t.Run("before position with empty content", func(t *testing.T) {
+		parentXML := `<form><field name="name"/></form>`
+		res, err := vim.applyFieldModification(parentXML, "name", "before", "")
+		if err != nil {
+			t.Fatalf("applyFieldModification() error = %v", err)
+		}
+		if res != parentXML {
+			t.Errorf("expected unchanged XML for empty before content, got %s", res)
+		}
+	})
+
+	t.Run("unknown position returns error", func(t *testing.T) {
+		parentXML := `<form><field name="name"/></form>`
+		_, err := vim.applyFieldModification(parentXML, "name", "unsupported", `<field name="test"/>`)
+		if err == nil {
+			t.Error("expected error for unknown position")
+		}
+	})
+
+	t.Run("field not found returns error", func(t *testing.T) {
+		parentXML := `<form><field name="name"/></form>`
+		_, err := vim.applyFieldModification(parentXML, "nonexistent", "after", `<field name="test"/>`)
+		if err == nil {
+			t.Error("expected error when target field is not found")
+		}
+	})
 }
