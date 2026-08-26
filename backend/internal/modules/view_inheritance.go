@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/xml"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -136,6 +137,18 @@ func (vim *ViewInheritanceManager) buildInheritanceTree(ctx context.Context, nod
 				return nil, fmt.Errorf("parent view %d not found for view %d", *node.InheritID, node.ViewID)
 			}
 			parent.Children = append(parent.Children, node)
+		}
+	}
+
+	// Sort children of each node by priority (higher priority first)
+	for _, node := range nodes {
+		if len(node.Children) > 1 {
+			sort.SliceStable(node.Children, func(i, j int) bool {
+				if node.Children[i].Priority != node.Children[j].Priority {
+					return node.Children[i].Priority > node.Children[j].Priority
+				}
+				return node.Children[i].ViewID < node.Children[j].ViewID
+			})
 		}
 	}
 

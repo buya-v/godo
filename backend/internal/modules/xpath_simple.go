@@ -48,27 +48,19 @@ func (xp *SimpleXPathParser) FindNode(xmlContent string, xpathExpr string) (stri
 
 // findElementByAttribute finds an XML element by attribute value
 func (xp *SimpleXPathParser) findElementByAttribute(xmlContent, elementName, attrName, attrValue string) (string, int, int, error) {
-	// Try both single and double quotes
-	patterns := []string{
-		fmt.Sprintf(`<%s %s="%s"`, elementName, attrName, attrValue),
-		fmt.Sprintf(`<%s %s='%s'`, elementName, attrName, attrValue),
-		fmt.Sprintf(`<%s %s="%s">`, elementName, attrName, attrValue),
-		fmt.Sprintf(`<%s %s='%s'>`, elementName, attrName, attrValue),
+	escapedVal := regexp.QuoteMeta(attrValue)
+	rePattern := fmt.Sprintf(`<%s(?:\s+[^>]*?)?\s+%s=['"]%s['"][^>]*>`, elementName, attrName, escapedVal)
+	re, err := regexp.Compile(rePattern)
+	if err != nil {
+		return "", -1, -1, fmt.Errorf("invalid regex for element <%s %s='%s'>: %w", elementName, attrName, attrValue, err)
 	}
 
-	var startIdx = -1
-
-	for _, pattern := range patterns {
-		idx := strings.Index(xmlContent, pattern)
-		if idx != -1 {
-			startIdx = idx
-			break
-		}
-	}
-
-	if startIdx == -1 {
+	loc := re.FindStringIndex(xmlContent)
+	if loc == nil {
 		return "", -1, -1, fmt.Errorf("element <%s %s='%s'> not found", elementName, attrName, attrValue)
 	}
+
+	startIdx := loc[0]
 
 	// Find the end of the element
 	endIdx := xp.findElementEnd(xmlContent, startIdx, elementName)
@@ -81,28 +73,25 @@ func (xp *SimpleXPathParser) findElementByAttribute(xmlContent, elementName, att
 
 // findElementEnd finds the end index of an XML element
 func (xp *SimpleXPathParser) findElementEnd(xmlContent string, startIdx int, elementName string) int {
-	// Check if it's self-closing
-	selfCloseIdx := strings.Index(xmlContent[startIdx:], "/>")
-	if selfCloseIdx != -1 {
-		// Check if there's a space before />
-		beforeSlash := xmlContent[startIdx : startIdx+selfCloseIdx]
-		if strings.Contains(beforeSlash, "<"+elementName) {
-			return startIdx + selfCloseIdx + 2
-		}
-	}
-
-	// Find opening tag end
-	openTagEnd := strings.Index(xmlContent[startIdx:], ">")
-	if openTagEnd == -1 {
+	// Find the end of the opening tag
+	firstGt := strings.Index(xmlContent[startIdx:], ">")
+	if firstGt == -1 {
 		return len(xmlContent)
 	}
-	openTagEnd += startIdx + 1
 
-	// Find closing tag
+	// Check if the opening tag itself is self-closing (e.g. <field ... />)
+	openingTag := xmlContent[startIdx : startIdx+firstGt+1]
+	trimmedOpeningTag := strings.TrimSpace(openingTag[:len(openingTag)-1])
+	if strings.HasSuffix(trimmedOpeningTag, "/") {
+		return startIdx + firstGt + 1
+	}
+
+	// Not self-closing; find the matching closing tag </elementName>
+	openTagEnd := startIdx + firstGt + 1
 	closingTag := "</" + elementName + ">"
 	closingIdx := strings.Index(xmlContent[openTagEnd:], closingTag)
 	if closingIdx == -1 {
-		// Self-closing or malformed, return after opening tag
+		// Malformed or no closing tag found, return after opening tag
 		return openTagEnd
 	}
 
