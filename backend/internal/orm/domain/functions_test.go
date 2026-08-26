@@ -775,3 +775,87 @@ func TestParseSimpleWithContext_AdvancedScenarios(t *testing.T) {
 		t.Error("expected error for invalid simple domain condition")
 	}
 }
+
+func TestEvaluateDomainValue_CompanyFunctions(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyCompanyID, int64(99))
+
+	// Test company_id()
+	res := EvaluateDomainValue(ctx, "company_id()")
+	if res != int64(99) {
+		t.Errorf("expected 99, got %v", res)
+	}
+
+	// Test company()
+	res = EvaluateDomainValue(ctx, "company()")
+	if res != int64(99) {
+		t.Errorf("expected 99, got %v", res)
+	}
+
+	// Test active_ids()
+	res = EvaluateDomainValue(ctx, "active_ids()")
+	if slice, ok := res.([]interface{}); !ok || len(slice) != 0 {
+		t.Errorf("expected empty slice, got %v", res)
+	}
+
+	// Test active_model()
+	res = EvaluateDomainValue(ctx, "active_model()")
+	if res != "" {
+		t.Errorf("expected empty string, got %v", res)
+	}
+}
+
+func TestEvaluateDomain_SliceValueEvaluation(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(42))
+	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(84))
+
+	domain := Domain{
+		[]interface{}{"user_id", "in", []interface{}{"user.id", "uid()"}},
+		[]interface{}{"company_id", "in", []string{"company_id()", "user.company_id"}},
+	}
+
+	res := EvaluateDomain(ctx, domain)
+	if len(res) != 2 {
+		t.Fatalf("expected 2 conditions, got %d", len(res))
+	}
+
+	c0 := res[0].([]interface{})
+	slice0 := c0[2].([]interface{})
+	if len(slice0) != 2 || slice0[0] != int64(42) || slice0[1] != int64(42) {
+		t.Errorf("expected [42, 42], got %v", slice0)
+	}
+
+	c1 := res[1].([]interface{})
+	slice1 := c1[2].([]interface{})
+	if len(slice1) != 2 || slice1[0] != int64(84) || slice1[1] != int64(84) {
+		t.Errorf("expected [84, 84], got %v", slice1)
+	}
+}
+
+func TestParseWithContext_TypedSlicesIn(t *testing.T) {
+	ctx := context.Background()
+
+	// int64 slice
+	domain64 := Domain{
+		[]interface{}{"id", "in", []int64{1, 2, 3}},
+	}
+	sql, args, err := ParseWithContext(ctx, domain64, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != `"id" IN ($1, $2, $3)` || len(args) != 3 {
+		t.Errorf("expected IN with 3 args, got sql=%q, args=%v", sql, args)
+	}
+
+	// string slice
+	domainStr := Domain{
+		[]interface{}{"state", "not in", []string{"draft", "cancel"}},
+	}
+	sql, args, err = ParseWithContext(ctx, domainStr, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != `"state" NOT IN ($1, $2)` || len(args) != 2 {
+		t.Errorf("expected NOT IN with 2 args, got sql=%q, args=%v", sql, args)
+	}
+}
+
