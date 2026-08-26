@@ -26,6 +26,8 @@ describe('Navigation', () => {
 
     expect(screen.getByText('godo')).toBeInTheDocument();
     expect(screen.getByText('Partners')).toBeInTheDocument();
+    expect(screen.getByText('Products')).toBeInTheDocument();
+    expect(screen.getByText('Apps')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
   });
 
@@ -44,6 +46,30 @@ describe('Navigation', () => {
     expect(partnersButton).toHaveClass('Mui-selected');
   });
 
+  it('should highlight active menu item for products', () => {
+    renderWithRouter(['/products']);
+
+    const productsButton = screen.getByRole('button', { name: /products/i });
+    expect(productsButton).toBeInTheDocument();
+    expect(productsButton).toHaveClass('Mui-selected');
+  });
+
+  it('should highlight active menu item for apps', () => {
+    renderWithRouter(['/apps']);
+
+    const appsButton = screen.getByRole('button', { name: /apps/i });
+    expect(appsButton).toBeInTheDocument();
+    expect(appsButton).toHaveClass('Mui-selected');
+  });
+
+  it('should highlight active menu item on nested sub-path', () => {
+    renderWithRouter(['/partners/123/edit']);
+
+    const partnersButton = screen.getByRole('button', { name: /partners/i });
+    expect(partnersButton).toBeInTheDocument();
+    expect(partnersButton).toHaveClass('Mui-selected');
+  });
+
   it('should expand Settings menu when clicked', async () => {
     renderWithRouter(['/']);
 
@@ -51,9 +77,11 @@ describe('Navigation', () => {
     fireEvent.click(settingsButton);
 
     await waitFor(() => {
+      expect(screen.getByText('Companies')).toBeInTheDocument();
       expect(screen.getByText('Users')).toBeInTheDocument();
       expect(screen.getByText('Groups')).toBeInTheDocument();
       expect(screen.getByText('Access Rights')).toBeInTheDocument();
+      expect(screen.getByText('Field Access Rights')).toBeInTheDocument();
       expect(screen.getByText('Record Rules')).toBeInTheDocument();
     });
   });
@@ -62,9 +90,11 @@ describe('Navigation', () => {
     renderWithRouter(['/users']);
 
     // Settings submenu should be expanded and visible
+    expect(screen.getByText('Companies')).toBeInTheDocument();
     expect(screen.getByText('Users')).toBeInTheDocument();
     expect(screen.getByText('Groups')).toBeInTheDocument();
     expect(screen.getByText('Access Rights')).toBeInTheDocument();
+    expect(screen.getByText('Field Access Rights')).toBeInTheDocument();
     expect(screen.getByText('Record Rules')).toBeInTheDocument();
   });
 
@@ -130,13 +160,35 @@ describe('Navigation', () => {
     expect(groupsButton).toHaveClass('Mui-selected');
   });
 
+  it('should highlight active companies submenu item', () => {
+    renderWithRouter(['/companies']);
+
+    expect(screen.getByText('Companies')).toBeInTheDocument();
+    const companiesButton = screen.getByRole('button', { name: /companies/i });
+    expect(companiesButton).toHaveClass('Mui-selected');
+  });
+
+  it('should highlight active field access rights submenu item', () => {
+    renderWithRouter(['/field-access-rights']);
+
+    expect(screen.getByText('Field Access Rights')).toBeInTheDocument();
+    const fieldAccessButton = screen.getByRole('button', { name: /field access rights/i });
+    expect(fieldAccessButton).toHaveClass('Mui-selected');
+  });
+
+  it('should highlight active record rules submenu item', () => {
+    renderWithRouter(['/record-rules']);
+
+    expect(screen.getByText('Record Rules')).toBeInTheDocument();
+    const recordRulesButton = screen.getByRole('button', { name: /record rules/i });
+    expect(recordRulesButton).toHaveClass('Mui-selected');
+  });
+
   it('should handle controlled open prop', () => {
     const onClose = vi.fn();
     renderWithRouter(['/'], { open: false, onClose, variant: 'temporary' });
 
-    // When controlled, the drawer should respect the open prop
-    // We can't easily test drawer visibility without more setup,
-    // but we can verify the component accepts the prop
+    // When controlled, the drawer should accept the prop
     expect(screen.getByText('Partners')).toBeInTheDocument();
   });
 
