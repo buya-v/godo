@@ -119,6 +119,7 @@ func (r *Router) SetupRoutes() {
 		api.GET("/sequence", r.ListSequences)
 		api.GET("/sequence/:code", r.GetSequence)
 		api.POST("/sequence/:code/next", r.NextSequence)
+		api.POST("/sequence/:code/reset", r.ResetSequence)
 
 		// Cron jobs
 		api.GET("/cron", r.ListCronJobs)
