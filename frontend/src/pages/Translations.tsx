@@ -109,10 +109,7 @@ const Translations: React.FC = () => {
 
   const loadAvailableLanguages = async () => {
     try {
-      const response = await apiClient.customRequest<{ languages: string[] | null }>(
-        '/i18n/languages',
-        { method: 'GET' }
-      );
+      const response = await apiClient.getAvailableLanguages();
       setAvailableLanguages(response.languages || []);
     } catch (err) {
       console.error('Failed to load languages:', err);
@@ -121,10 +118,7 @@ const Translations: React.FC = () => {
 
   const loadSupportedLocales = async () => {
     try {
-      const response = await apiClient.customRequest<{ locales: LocaleInfo[] }>(
-        '/i18n/locales',
-        { method: 'GET' }
-      );
+      const response = await apiClient.getSupportedLocales();
       setSupportedLocales(response.locales || []);
     } catch (err) {
       console.error('Failed to load locales:', err);
@@ -136,16 +130,12 @@ const Translations: React.FC = () => {
       setLoading(true);
       setError(null);
 
-      const params = new URLSearchParams();
-      params.set('limit', rowsPerPage.toString());
-      params.set('offset', (page * rowsPerPage).toString());
-      if (selectedLang) params.set('lang', selectedLang);
-      if (searchQuery) params.set('search', searchQuery);
-
-      const response = await apiClient.customRequest<{
-        translations: Translation[];
-        total: number;
-      }>(`/i18n/translations?${params.toString()}`, { method: 'GET' });
+      const response = await apiClient.listTranslations({
+        limit: rowsPerPage,
+        offset: page * rowsPerPage,
+        lang: selectedLang || undefined,
+        search: searchQuery || undefined,
+      });
 
       setTranslations(response.translations || []);
       setTotal(response.total || 0);
@@ -178,18 +168,11 @@ const Translations: React.FC = () => {
   const handleSave = async () => {
     try {
       setLoading(true);
-      const body: Record<string, unknown> = {
+      await apiClient.setTranslation({
         name: formName,
         lang: formLang,
         value: formValue,
-      };
-      if (formResId) {
-        body.res_id = parseInt(formResId, 10);
-      }
-
-      await apiClient.customRequest('/i18n/translation', {
-        method: 'POST',
-        body: JSON.stringify(body),
+        res_id: formResId ? parseInt(formResId, 10) : undefined,
       });
       setDialogOpen(false);
       loadTranslations();
@@ -209,9 +192,7 @@ const Translations: React.FC = () => {
     }
     try {
       setLoading(true);
-      await apiClient.customRequest(`/i18n/translation/${trans.id}`, {
-        method: 'DELETE',
-      });
+      await apiClient.deleteTranslation(trans.id);
       loadTranslations();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to delete translation';

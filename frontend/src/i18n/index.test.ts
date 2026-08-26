@@ -251,4 +251,87 @@ describe('I18nManager', () => {
       expect(languages).toContain('en_US');
     });
   });
+
+  describe('candidate language fallback', () => {
+    beforeEach(() => {
+      i18n.clear();
+    });
+
+    it('falls back to base language when regional language translation is missing', () => {
+      // fr has the translation, but fr_CA does not
+      i18n.addTranslations('fr', {
+        'save': 'Enregistrer',
+      });
+      i18n.setLanguage('fr_CA');
+      expect(i18n.t('save')).toBe('Enregistrer');
+    });
+
+    it('falls back to default fallback language (en_US) when neither regional nor base is found', () => {
+      i18n.addTranslations('en_US', {
+        'cancel': 'Cancel',
+      });
+      i18n.setLanguage('de_DE');
+      expect(i18n.t('cancel')).toBe('Cancel');
+    });
+
+    it('prefers exact regional match over base language and default fallback', () => {
+      i18n.addTranslations('en_US', { 'color': 'Color' });
+      i18n.addTranslations('en', { 'color': 'Color' });
+      i18n.addTranslations('en_GB', { 'color': 'Colour' });
+
+      i18n.setLanguage('en_GB');
+      expect(i18n.t('color')).toBe('Colour');
+    });
+  });
+
+  describe('tRecord (record field translations)', () => {
+    beforeEach(() => {
+      i18n.clear();
+    });
+
+    it('translates specific record when record translation exists', () => {
+      i18n.addRecordTranslations('fr_FR', 'product.product,name', {
+        '1': 'Ordinateur portable',
+        '2': 'Souris sans fil',
+      });
+      i18n.setLanguage('fr_FR');
+
+      expect(i18n.tRecord('product.product', 'name', 1, 'Laptop')).toBe('Ordinateur portable');
+      expect(i18n.tRecord('product.product', 'name', 2, 'Mouse')).toBe('Souris sans fil');
+    });
+
+    it('supports dot-separated model.field notation in record translation', () => {
+      i18n.addRecordTranslations('es_ES', 'res.partner.name', {
+        '10': 'Acme España',
+      });
+      i18n.setLanguage('es_ES');
+
+      expect(i18n.tRecord('res.partner', 'name', 10, 'Acme Spain')).toBe('Acme España');
+    });
+
+    it('falls back to base language record translation', () => {
+      i18n.addRecordTranslations('fr', 'product.product,name', {
+        '5': 'Bureau',
+      });
+      i18n.setLanguage('fr_BE');
+
+      expect(i18n.tRecord('product.product', 'name', 5, 'Desk')).toBe('Bureau');
+    });
+
+    it('falls back to model-level translation when record-specific translation is not found', () => {
+      i18n.addTranslations('fr_FR', {
+        'product.product,name': 'Nom du produit',
+      });
+      i18n.setLanguage('fr_FR');
+
+      // resId 99 has no record-specific translation
+      expect(i18n.tRecord('product.product', 'name', 99, 'Fallback Desk')).toBe('Nom du produit');
+    });
+
+    it('returns provided fallback value when neither record nor model translation exists', () => {
+      i18n.setLanguage('fr_FR');
+      expect(i18n.tRecord('product.product', 'name', 999, 'Default Product Name')).toBe('Default Product Name');
+    });
+  });
 });
+
