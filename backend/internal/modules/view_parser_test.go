@@ -832,3 +832,291 @@ func TestEnhancedViewParser_FullIntegration_NestedWithRefsAndEval(t *testing.T) 
 	}
 }
 
+func TestEnhancedViewParser_DataTagWrapper(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	parser := NewEnhancedViewParser(pool)
+
+	t.Run("odoo data wrapper", func(t *testing.T) {
+		xmlData := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+	<data noupdate="1">
+		<record id="wrapped_view_1" model="ir.ui.view">
+			<field name="name">Wrapped View 1</field>
+			<field name="model">res.partner</field>
+			<field name="type">form</field>
+			<field name="arch" type="xml">
+				<form string="Partner 1"><field name="name"/></form>
+			</field>
+		</record>
+		<record id="wrapped_view_2" model="ir.ui.view">
+			<field name="name">Wrapped View 2</field>
+			<field name="model">res.partner</field>
+			<field name="type">list</field>
+			<field name="arch" type="xml">
+				<list string="Partners 2"><field name="name"/></list>
+			</field>
+		</record>
+	</data>
+</odoo>`)
+
+		viewData, err := parser.ParseEnhancedView(ctx, xmlData)
+		if err != nil {
+			t.Fatalf("ParseEnhancedView() error = %v", err)
+		}
+		if len(viewData.Records) != 2 {
+			t.Fatalf("expected 2 records, got %d", len(viewData.Records))
+		}
+		if viewData.Records[0].ID != "wrapped_view_1" || viewData.Records[0].View.Name != "Wrapped View 1" {
+			t.Errorf("record 0 mismatch: %+v", viewData.Records[0])
+		}
+		if viewData.Records[1].ID != "wrapped_view_2" || viewData.Records[1].View.Name != "Wrapped View 2" {
+			t.Errorf("record 1 mismatch: %+v", viewData.Records[1])
+		}
+	})
+
+	t.Run("data root wrapper", func(t *testing.T) {
+		xmlData := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<data>
+	<record id="data_root_view" model="ir.ui.view">
+		<field name="name">Data Root View</field>
+		<field name="model">res.company</field>
+		<field name="type">form</field>
+		<field name="arch" type="xml">
+			<form string="Company"><field name="name"/></form>
+		</field>
+	</record>
+</data>`)
+
+		viewData, err := parser.ParseEnhancedView(ctx, xmlData)
+		if err != nil {
+			t.Fatalf("ParseEnhancedView() error = %v", err)
+		}
+		if len(viewData.Records) != 1 {
+			t.Fatalf("expected 1 record, got %d", len(viewData.Records))
+		}
+		if viewData.Records[0].ID != "data_root_view" || viewData.Records[0].View.Name != "Data Root View" {
+			t.Errorf("record mismatch: %+v", viewData.Records[0])
+		}
+	})
+}
+
+func TestEnhancedViewParser_MultipleFieldElements(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	refParent := uniqueExternalID("parent_view")
+	_, err := pool.Exec(ctx, `
+		INSERT INTO ir_model_data (module, name, model, res_id)
+		VALUES ('base', $1, 'ir.ui.view', 888)
+	`, refParent)
+	if err != nil {
+		t.Fatalf("Failed to insert test external ID: %v", err)
+	}
+
+	parser := NewEnhancedViewParser(pool)
+
+	xmlData := []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+	<record id="full_partner_form" model="ir.ui.view">
+		<field name="name">res.partner.form.custom</field>
+		<field name="model">res.partner</field>
+		<field name="type">form</field>
+		<field name="priority" eval="20"/>
+		<field name="inherit_id" ref="base.%s"/>
+		<field name="domain">[('is_company', '=', True)]</field>
+		<field name="context">{'default_is_company': True, 'group_by': ['country_id']}</field>
+		<field name="arch" type="xml">
+			<form string="Custom Partner">
+				<sheet>
+					<field name="name"/>
+					<field name="email"/>
+				</sheet>
+			</form>
+		</field>
+	</record>
+</odoo>`, refParent))
+
+	viewData, err := parser.ParseEnhancedView(ctx, xmlData)
+	if err != nil {
+		t.Fatalf("ParseEnhancedView() error = %v", err)
+	}
+	if len(viewData.Records) != 1 {
+		t.Fatalf("expected 1 record, got %d", len(viewData.Records))
+	}
+
+	rec := viewData.Records[0]
+	if rec.ID != "full_partner_form" {
+		t.Errorf("rec.ID = %s, want full_partner_form", rec.ID)
+	}
+	if rec.View.Name != "res.partner.form.custom" {
+		t.Errorf("rec.View.Name = %s, want res.partner.form.custom", rec.View.Name)
+	}
+	if rec.View.Model != "res.partner" {
+		t.Errorf("rec.View.Model = %s, want res.partner", rec.View.Model)
+	}
+	if rec.View.Type != "form" {
+		t.Errorf("rec.View.Type = %s, want form", rec.View.Type)
+	}
+	if rec.View.Priority != 20 {
+		t.Errorf("rec.View.Priority = %d, want 20", rec.View.Priority)
+	}
+	if rec.View.Inherit != fmt.Sprintf("base.%s", refParent) {
+		t.Errorf("rec.View.Inherit = %s, want base.%s", rec.View.Inherit, refParent)
+	}
+	if rec.View.Domain != "[('is_company', '=', True)]" {
+		t.Errorf("rec.View.Domain = %s, want [('is_company', '=', True)]", rec.View.Domain)
+	}
+
+	// Test GetContext
+	ctxMap := parser.GetContext(&rec.View)
+	if ctxMap["default_is_company"] != true {
+		t.Errorf("expected default_is_company true, got %v", ctxMap["default_is_company"])
+	}
+	if groups, ok := ctxMap["group_by"].([]interface{}); !ok || len(groups) != 1 || groups[0] != "country_id" {
+		t.Errorf("expected group_by ['country_id'], got %v", ctxMap["group_by"])
+	}
+
+	// Test GetDomain
+	domain, err := parser.GetDomain(&rec.View)
+	if err != nil || len(domain) != 1 {
+		t.Fatalf("GetDomain() failed or wrong length: %v, len=%d", err, len(domain))
+	}
+
+	// Test GetProcessedArch
+	arch := parser.GetProcessedArch(&rec.View)
+	if !strings.Contains(arch, "<form string=\"Custom Partner\">") {
+		t.Errorf("processed arch missing form tag, got:\n%s", arch)
+	}
+}
+
+func TestEnhancedViewParser_ContextAdvanced(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	parser := NewEnhancedViewParser(pool)
+
+	tests := []struct {
+		name       string
+		contextStr string
+		verify     func(t *testing.T, res map[string]interface{})
+	}{
+		{
+			name:       "nested dictionaries and lists",
+			contextStr: `{'default_parent_id': 1, 'nested': {'flag': True, 'count': 42}, 'tags': ['urgent', 'vip']}`,
+			verify: func(t *testing.T, res map[string]interface{}) {
+				if res["default_parent_id"] != int64(1) && res["default_parent_id"] != float64(1) {
+					t.Errorf("default_parent_id = %v", res["default_parent_id"])
+				}
+				nested, ok := res["nested"].(map[string]interface{})
+				if !ok {
+					t.Fatalf("nested is not map: %v", res["nested"])
+				}
+				if nested["flag"] != true {
+					t.Errorf("nested.flag = %v", nested["flag"])
+				}
+				tags, ok := res["tags"].([]interface{})
+				if !ok || len(tags) != 2 {
+					t.Fatalf("tags is not []interface{} of len 2: %v", res["tags"])
+				}
+				if tags[0] != "urgent" || tags[1] != "vip" {
+					t.Errorf("tags = %v", tags)
+				}
+			},
+		},
+		{
+			name:       "numbers booleans and none",
+			contextStr: `{'active_test': False, 'rate': 3.14, 'offset': -5, 'note': None}`,
+			verify: func(t *testing.T, res map[string]interface{}) {
+				if res["active_test"] != false {
+					t.Errorf("active_test = %v", res["active_test"])
+				}
+				if res["rate"] != 3.14 {
+					t.Errorf("rate = %v", res["rate"])
+				}
+				if res["offset"] != int64(-5) && res["offset"] != float64(-5) {
+					t.Errorf("offset = %v", res["offset"])
+				}
+				if res["note"] != nil {
+					t.Errorf("note = %v", res["note"])
+				}
+			},
+		},
+		{
+			name:       "escaped quotes in strings",
+			contextStr: `{'title': 'O\'Reilly', "desc": "Double \"quote\""}`,
+			verify: func(t *testing.T, res map[string]interface{}) {
+				if res["title"] != "O'Reilly" {
+					t.Errorf("title = %q, want O'Reilly", res["title"])
+				}
+				if res["desc"] != "Double \"quote\"" {
+					t.Errorf("desc = %q, want Double \"quote\"", res["desc"])
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			view := &EnhancedViewDef{Context: tt.contextStr}
+			ctxMap := parser.GetContext(view)
+			if ctxMap == nil {
+				t.Fatalf("GetContext() returned nil")
+			}
+			tt.verify(t, ctxMap)
+		})
+	}
+}
+
+func TestEnhancedViewParser_EvalExpressionsAdvanced(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	refTarget := uniqueExternalID("eval_ref_act")
+	_, err := pool.Exec(ctx, `
+		INSERT INTO ir_model_data (module, name, model, res_id)
+		VALUES ('base', $1, 'ir.actions.act_window', 777)
+	`, refTarget)
+	if err != nil {
+		t.Fatalf("Failed to insert test external ID: %v", err)
+	}
+
+	parser := NewEnhancedViewParser(pool)
+
+	t.Run("arithmetic in evaluateExpression", func(t *testing.T) {
+		res, err := parser.evaluateExpression(ctx, "10 + 20")
+		if err != nil || res != "30" {
+			t.Errorf("evaluateExpression('10 + 20') = %s, %v, want 30", res, err)
+		}
+
+		res, err = parser.evaluateExpression(ctx, "50 - 15")
+		if err != nil || res != "35" {
+			t.Errorf("evaluateExpression('50 - 15') = %s, %v, want 35", res, err)
+		}
+	})
+
+	t.Run("ref call in expression", func(t *testing.T) {
+		expr := fmt.Sprintf("ref('base.%s')", refTarget)
+		res, err := parser.evaluateExpression(ctx, expr)
+		if err != nil || res != "777" {
+			t.Errorf("evaluateExpression(%s) = %s, %v, want 777", expr, res, err)
+		}
+	})
+
+	t.Run("single quote eval and ref in XML", func(t *testing.T) {
+		input := fmt.Sprintf(`<form><button ref='base.%s' eval='True'/></form>`, refTarget)
+		resolved := parser.resolveRefs(ctx, input)
+		if !strings.Contains(resolved, `ref='777'`) {
+			t.Errorf("resolveRefs with single quote failed: %s", resolved)
+		}
+
+		processed, err := parser.processEval(ctx, resolved)
+		if err != nil || !strings.Contains(processed, `true`) {
+			t.Errorf("processEval with single quote failed: %s, %v", processed, err)
+		}
+	})
+}
+
+
