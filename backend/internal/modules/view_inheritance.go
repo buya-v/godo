@@ -160,6 +160,11 @@ func (vim *ViewInheritanceManager) buildInheritanceTree(ctx context.Context, nod
 		}
 	}
 
+	// Sort root nodes deterministically by ViewID
+	sort.SliceStable(rootNodes, func(i, j int) bool {
+		return rootNodes[i].ViewID < rootNodes[j].ViewID
+	})
+
 	return rootNodes, nil
 }
 
@@ -175,9 +180,6 @@ func (vim *ViewInheritanceManager) processInheritanceChain(ctx context.Context, 
 	// If this node has children, merge them
 	if len(node.Children) > 0 {
 		mergedArch := node.Arch
-
-		// Sort children by priority (higher priority first)
-		// Children are already sorted by priority from SQL query
 
 		// Merge each child into the parent
 		for _, child := range node.Children {
@@ -195,6 +197,7 @@ func (vim *ViewInheritanceManager) processInheritanceChain(ctx context.Context, 
 			WHERE id = $2
 		`, mergedArch, node.ViewID)
 		if err == nil {
+			node.Arch = mergedArch
 			// Invalidate cache for this view
 			vim.viewCache.InvalidateByID(node.ViewID)
 			vim.viewCache.InvalidateByModel(node.Model)
@@ -239,105 +242,89 @@ type InheritanceModification struct {
 
 // parseInheritanceModifications parses child view XML to extract modifications
 func (vim *ViewInheritanceManager) parseInheritanceModifications(childArch string) ([]InheritanceModification, error) {
+	childArch = strings.TrimSpace(childArch)
+	if childArch == "" {
+		return nil, nil
+	}
+
+	// Wrap in a temporary root element to ensure valid single-root XML
+	wrappedXML := "<root>" + childArch + "</root>"
+	decoder := xml.NewDecoder(strings.NewReader(wrappedXML))
+	decoder.Strict = false
+
 	var modifications []InheritanceModification
 
-	// Parse the child view XML
-	var childData struct {
-		XMLName xml.Name `xml:"odoo"`
-		XPath   []struct {
-			Expr     string `xml:"expr,attr"`
-			Position string `xml:"position,attr"`
-			Content  string `xml:",innerxml"`
-		} `xml:"xpath"`
-		Fields []struct {
-			Name     string `xml:"name,attr"`
-			Position string `xml:"position,attr"`
-			Content  string `xml:",innerxml"`
-		} `xml:"field"`
-	}
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			break
+		}
 
-	decoder := xml.NewDecoder(strings.NewReader(childArch))
-	if err := decoder.Decode(&childData); err != nil {
-		// Try parsing as direct modifications (without odoo wrapper)
-		return vim.parseDirectModifications(childArch)
-	}
+		se, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
 
-	// Extract XPath modifications
-	for _, xp := range childData.XPath {
-		modifications = append(modifications, InheritanceModification{
-			XPath:    xp.Expr,
-			Position: xp.Position,
-			Content:  strings.TrimSpace(xp.Content),
-		})
-	}
+		if se.Name.Local == "xpath" {
+			var expr, position string
+			for _, attr := range se.Attr {
+				if attr.Name.Local == "expr" {
+					expr = attr.Value
+				} else if attr.Name.Local == "position" {
+					position = attr.Value
+				}
+			}
 
-	// Extract field-based modifications (simpler syntax)
-	for _, field := range childData.Fields {
-		if field.Position != "" {
-			modifications = append(modifications, InheritanceModification{
-				XPath:    fmt.Sprintf("//field[@name='%s']", field.Name),
-				Position: field.Position,
-				Content:  strings.TrimSpace(field.Content),
-			})
+			var elem struct {
+				Content string `xml:",innerxml"`
+			}
+			if err := decoder.DecodeElement(&elem, &se); err == nil {
+				if expr != "" && position != "" {
+					modifications = append(modifications, InheritanceModification{
+						XPath:    expr,
+						Position: position,
+						Content:  strings.TrimSpace(elem.Content),
+					})
+				}
+			}
+		} else if se.Name.Local == "field" {
+			var name, position string
+			for _, attr := range se.Attr {
+				if attr.Name.Local == "name" {
+					name = attr.Value
+				} else if attr.Name.Local == "position" {
+					position = attr.Value
+				}
+			}
+
+			if position != "" {
+				var elem struct {
+					Content string `xml:",innerxml"`
+				}
+				if err := decoder.DecodeElement(&elem, &se); err == nil {
+					if name != "" {
+						modifications = append(modifications, InheritanceModification{
+							XPath:    fmt.Sprintf("//field[@name='%s']", name),
+							Position: position,
+							Content:  strings.TrimSpace(elem.Content),
+						})
+					}
+				}
+			}
 		}
 	}
 
-	return modifications, nil
+	if len(modifications) > 0 {
+		return modifications, nil
+	}
+
+	// Fallback to manual string parsing if XML decoder found nothing (e.g. malformed or partial XML)
+	return vim.parseXPathElementsManually(childArch)
 }
 
-// parseDirectModifications parses modifications without odoo wrapper
+// parseDirectModifications parses modifications without odoo wrapper (delegates to parseInheritanceModifications)
 func (vim *ViewInheritanceManager) parseDirectModifications(childArch string) ([]InheritanceModification, error) {
-	var modifications []InheritanceModification
-
-	// Normalize whitespace
-	childArch = strings.TrimSpace(childArch)
-
-	// Wrap in a temporary root element to handle multiple top-level elements
-	wrappedXML := "<root>" + childArch + "</root>"
-
-	var root struct {
-		XPath []struct {
-			Expr     string `xml:"expr,attr"`
-			Position string `xml:"position,attr"`
-			Content  string `xml:",innerxml"`
-		} `xml:"xpath"`
-		Fields []struct {
-			Name     string `xml:"name,attr"`
-			Position string `xml:"position,attr"`
-			Content  string `xml:",innerxml"`
-		} `xml:"field"`
-	}
-
-	decoder := xml.NewDecoder(strings.NewReader(wrappedXML))
-	decoder.Strict = false // Allow more lenient parsing
-	if err := decoder.Decode(&root); err != nil {
-		// If parsing fails, try manual string extraction
-		return vim.parseXPathElementsManually(childArch)
-	}
-
-	// Extract XPath modifications
-	for _, xp := range root.XPath {
-		if xp.Expr != "" {
-			modifications = append(modifications, InheritanceModification{
-				XPath:    xp.Expr,
-				Position: xp.Position,
-				Content:  strings.TrimSpace(xp.Content),
-			})
-		}
-	}
-
-	// Extract field-based modifications
-	for _, field := range root.Fields {
-		if field.Position != "" && field.Name != "" {
-			modifications = append(modifications, InheritanceModification{
-				XPath:    fmt.Sprintf("//field[@name='%s']", field.Name),
-				Position: field.Position,
-				Content:  strings.TrimSpace(field.Content),
-			})
-		}
-	}
-
-	return modifications, nil
+	return vim.parseInheritanceModifications(childArch)
 }
 
 // parseXPathElementsManually extracts xpath elements using string matching (fallback)
@@ -361,24 +348,30 @@ func (vim *ViewInheritanceManager) parseXPathElementsManually(childArch string) 
 
 		xpathElement := remaining[startIdx:endIdx]
 
-		// Extract expr attribute
-		exprStart := strings.Index(xpathElement, `expr="`)
+		// Extract expr attribute (handles double and single quotes)
 		var expr string
-		if exprStart != -1 {
+		if exprStart := strings.Index(xpathElement, `expr="`); exprStart != -1 {
 			exprStart += len(`expr="`)
-			exprEnd := strings.Index(xpathElement[exprStart:], `"`)
-			if exprEnd != -1 {
+			if exprEnd := strings.Index(xpathElement[exprStart:], `"`); exprEnd != -1 {
+				expr = xpathElement[exprStart : exprStart+exprEnd]
+			}
+		} else if exprStart := strings.Index(xpathElement, `expr='`); exprStart != -1 {
+			exprStart += len(`expr='`)
+			if exprEnd := strings.Index(xpathElement[exprStart:], `'`); exprEnd != -1 {
 				expr = xpathElement[exprStart : exprStart+exprEnd]
 			}
 		}
 
-		// Extract position attribute
-		posStart := strings.Index(xpathElement, `position="`)
+		// Extract position attribute (handles double and single quotes)
 		var position string
-		if posStart != -1 {
+		if posStart := strings.Index(xpathElement, `position="`); posStart != -1 {
 			posStart += len(`position="`)
-			posEnd := strings.Index(xpathElement[posStart:], `"`)
-			if posEnd != -1 {
+			if posEnd := strings.Index(xpathElement[posStart:], `"`); posEnd != -1 {
+				position = xpathElement[posStart : posStart+posEnd]
+			}
+		} else if posStart := strings.Index(xpathElement, `position='`); posStart != -1 {
+			posStart += len(`position='`)
+			if posEnd := strings.Index(xpathElement[posStart:], `'`); posEnd != -1 {
 				position = xpathElement[posStart : posStart+posEnd]
 			}
 		}
@@ -407,7 +400,7 @@ func (vim *ViewInheritanceManager) parseXPathElementsManually(childArch string) 
 }
 
 // applyModification applies a single modification to the parent XML string
-// Now supports XPath expressions via SimpleXPathParser
+// Supports XPath expressions via SimpleXPathParser
 func (vim *ViewInheritanceManager) applyModification(parentArch string, mod InheritanceModification) (string, error) {
 	// Try XPath parser first (supports common patterns)
 	if vim.xpathParser.ValidateXPath(mod.XPath) {
@@ -474,23 +467,30 @@ func (vim *ViewInheritanceManager) applyFieldModification(
 
 	case "inside":
 		// Insert content inside the field element (before closing tag)
+		firstGt := strings.Index(fieldElement, ">")
+		if firstGt != -1 {
+			opening := fieldElement[:firstGt+1]
+			trimmed := strings.TrimSpace(opening[:len(opening)-1])
+			if strings.HasSuffix(trimmed, "/") {
+				// Self-closing tag, convert to opening + content + closing
+				fieldNameAttr := vim.extractFieldName(fieldElement)
+				if fieldNameAttr == "" {
+					fieldNameAttr = fieldName
+				}
+				newField := fmt.Sprintf(`<field name="%s">%s</field>`, fieldNameAttr, strings.TrimSpace(content))
+				return parentArch[:fieldStart] + newField + parentArch[fieldEnd:], nil
+			}
+		}
+
+		closeTagIdx := strings.LastIndex(fieldElement, "</field>")
+		if closeTagIdx != -1 {
+			return parentArch[:fieldStart] + fieldElement[:closeTagIdx] + strings.TrimSpace(content) + fieldElement[closeTagIdx:] + parentArch[fieldEnd:], nil
+		}
 		closingTagIndex := strings.LastIndex(fieldElement, ">")
 		if closingTagIndex == -1 {
 			return parentArch, fmt.Errorf("invalid field element structure")
 		}
-		// Check if it's self-closing
-		if closingTagIndex > 0 && fieldElement[closingTagIndex-1] == '/' {
-			// Self-closing tag, convert to opening + content + closing
-			fieldNameAttr := vim.extractFieldName(fieldElement)
-			if fieldNameAttr == "" {
-				fieldNameAttr = fieldName
-			}
-			newField := fmt.Sprintf(`<field name="%s">%s</field>`, fieldNameAttr, strings.TrimSpace(content))
-			return parentArch[:fieldStart] + newField + parentArch[fieldEnd:], nil
-		} else {
-			// Has closing tag, insert before it
-			return parentArch[:fieldStart] + fieldElement[:closingTagIndex+1] + strings.TrimSpace(content) + fieldElement[closingTagIndex+1:] + parentArch[fieldEnd:], nil
-		}
+		return parentArch[:fieldStart] + fieldElement[:closingTagIndex+1] + strings.TrimSpace(content) + fieldElement[closingTagIndex+1:] + parentArch[fieldEnd:], nil
 
 	case "after":
 		// Insert content after the field element
@@ -512,30 +512,87 @@ func (vim *ViewInheritanceManager) applyFieldModification(
 // Helper functions for string-based XML manipulation
 func (vim *ViewInheritanceManager) findFieldEnd(xml string, startIndex int) int {
 	// Find the end of the field element
-	// Look for either self-closing /> or closing </field>
-
-	// First, check if it's self-closing
-	selfCloseIndex := strings.Index(xml[startIndex:], "/>")
-	if selfCloseIndex != -1 {
-		return startIndex + selfCloseIndex + 2
+	firstGt := strings.Index(xml[startIndex:], ">")
+	if firstGt == -1 {
+		return len(xml)
 	}
 
-	// Otherwise, find the closing tag
-	closingTag := "</field>"
-	closingIndex := strings.Index(xml[startIndex:], closingTag)
-	if closingIndex != -1 {
-		return startIndex + closingIndex + len(closingTag)
+	openingTag := xml[startIndex : startIndex+firstGt+1]
+	trimmedOpeningTag := strings.TrimSpace(openingTag[:len(openingTag)-1])
+	if strings.HasSuffix(trimmedOpeningTag, "/") {
+		return startIndex + firstGt + 1
 	}
 
-	// Fallback: return end of string (shouldn't happen)
-	return len(xml)
+	// Not self-closing; find matching </field> taking nested <field> into account
+	openTagEnd := startIndex + firstGt + 1
+	depth := 1
+	pos := openTagEnd
+
+	for pos < len(xml) {
+		idx := strings.Index(xml[pos:], "<")
+		if idx == -1 {
+			break
+		}
+		tagStart := pos + idx
+
+		if strings.HasPrefix(xml[tagStart:], "</field") {
+			rem := xml[tagStart+len("</field"):]
+			remTrimmed := strings.TrimLeft(rem, " \t\r\n")
+			if strings.HasPrefix(remTrimmed, ">") {
+				gtIdx := strings.Index(xml[tagStart:], ">")
+				if gtIdx != -1 {
+					tagEnd := tagStart + gtIdx + 1
+					depth--
+					if depth == 0 {
+						return tagEnd
+					}
+					pos = tagEnd
+					continue
+				}
+			}
+		}
+
+		if strings.HasPrefix(xml[tagStart:], "<field") {
+			afterNameIdx := tagStart + len("<field")
+			if afterNameIdx < len(xml) {
+				ch := xml[afterNameIdx]
+				if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/' || ch == '>' {
+					gtIdx := strings.Index(xml[tagStart:], ">")
+					if gtIdx != -1 {
+						tagEnd := tagStart + gtIdx + 1
+						tagStr := xml[tagStart:tagEnd]
+						trimmedTag := strings.TrimSpace(tagStr[:len(tagStr)-1])
+						if !strings.HasSuffix(trimmedTag, "/") {
+							depth++
+						}
+						pos = tagEnd
+						continue
+					}
+				}
+			}
+		}
+
+		pos = tagStart + 1
+	}
+
+	// Fallback: return end of opening tag
+	return openTagEnd
 }
 
 func (vim *ViewInheritanceManager) extractFieldName(fieldElement string) string {
 	// Extract name attribute from field element
 	nameStart := strings.Index(fieldElement, `name="`)
 	if nameStart == -1 {
-		return ""
+		nameStart = strings.Index(fieldElement, `name='`)
+		if nameStart == -1 {
+			return ""
+		}
+		nameStart += 6
+		nameEnd := strings.Index(fieldElement[nameStart:], `'`)
+		if nameEnd == -1 {
+			return ""
+		}
+		return fieldElement[nameStart : nameStart+nameEnd]
 	}
 	nameStart += 6 // len(`name="`)
 	nameEnd := strings.Index(fieldElement[nameStart:], `"`)
