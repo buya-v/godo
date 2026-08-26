@@ -225,6 +225,7 @@ func TestAllFieldTypesHaveCorrectDefaults(t *testing.T) {
 		Many2one("test", "res.partner"),
 		One2many("test", "res.partner", "partner_id"),
 		Many2many("test", "res.partner"),
+		Related("test", "res.partner"),
 	}
 
 	for _, f := range fields {
@@ -240,5 +241,137 @@ func TestAllFieldTypesHaveCorrectDefaults(t *testing.T) {
 		if f.Readonly {
 			t.Errorf("field %s should have Readonly=false by default", f.Name)
 		}
+	}
+}
+
+func TestRelatedField(t *testing.T) {
+	f := Related("partner_name", "partner_id.name")
+
+	if f.Name != "partner_name" {
+		t.Errorf("expected name 'partner_name', got '%s'", f.Name)
+	}
+	if f.Type != field.TypeRelated {
+		t.Errorf("expected type TypeRelated, got '%s'", f.Type)
+	}
+	if f.Relation != "partner_id.name" {
+		t.Errorf("expected relation 'partner_id.name', got '%s'", f.Relation)
+	}
+}
+
+func TestRelatedFieldChaining(t *testing.T) {
+	f := Related("user_email", "user_id.email").
+		WithDescription("User Email").
+		SetReadonly().
+		SetRequired().
+		WithHelp("Email fetched from related user")
+
+	if f.Name != "user_email" {
+		t.Errorf("expected name 'user_email', got '%s'", f.Name)
+	}
+	if f.Description != "User Email" {
+		t.Errorf("expected description 'User Email', got '%s'", f.Description)
+	}
+	if !f.Readonly {
+		t.Error("expected Readonly to be true")
+	}
+	if !f.Required {
+		t.Error("expected Required to be true")
+	}
+	if f.Help != "Email fetched from related user" {
+		t.Errorf("expected help 'Email fetched from related user', got '%s'", f.Help)
+	}
+}
+
+func TestRelatedFieldValidation(t *testing.T) {
+	validField := Related("user_email", "user_id.email")
+	if err := validField.Validate(); err != nil {
+		t.Errorf("expected valid related field, got error: %v", err)
+	}
+
+	invalidFieldNoRelation := Related("user_email", "")
+	if err := invalidFieldNoRelation.Validate(); err == nil {
+		t.Error("expected error for related field without relation")
+	}
+
+	invalidFieldNoName := Related("", "user_id.email")
+	if err := invalidFieldNoName.Validate(); err == nil {
+		t.Error("expected error for related field without name")
+	}
+}
+
+func TestRelatedFieldStored(t *testing.T) {
+	// By default, Related fields created via types.Related have Store=true
+	fDefault := Related("partner_name", "partner_id.name")
+	if !fDefault.Store {
+		t.Error("expected default Related field to have Store=true")
+	}
+
+	// Non-stored Related field
+	fNotStored := Related("partner_name", "partner_id.name").NotStored()
+	if fNotStored.Store {
+		t.Error("expected NotStored Related field to have Store=false")
+	}
+}
+
+func TestTransientField(t *testing.T) {
+	f := Transient("wizard_action")
+
+	if f.Name != "wizard_action" {
+		t.Errorf("expected name 'wizard_action', got '%s'", f.Name)
+	}
+	if f.Type != field.TypeTransient {
+		t.Errorf("expected type TypeTransient, got '%s'", f.Type)
+	}
+	if f.Store {
+		t.Error("expected transient field to have Store=false")
+	}
+}
+
+func TestTransientFieldChaining(t *testing.T) {
+	f := Transient("confirmation_step").
+		WithDescription("Current Step").
+		WithDefault("step_1").
+		WithHelp("Wizard confirmation step")
+
+	if f.Name != "confirmation_step" {
+		t.Errorf("expected name 'confirmation_step', got '%s'", f.Name)
+	}
+	if f.Description != "Current Step" {
+		t.Errorf("expected description 'Current Step', got '%s'", f.Description)
+	}
+	if f.Default != "step_1" {
+		t.Errorf("expected default 'step_1', got '%v'", f.Default)
+	}
+	if f.Help != "Wizard confirmation step" {
+		t.Errorf("expected help 'Wizard confirmation step', got '%s'", f.Help)
+	}
+	if f.Store {
+		t.Error("expected transient field to remain not stored after chaining")
+	}
+}
+
+func TestTransientFieldValidation(t *testing.T) {
+	validField := Transient("wizard_state")
+	if err := validField.Validate(); err != nil {
+		t.Errorf("expected valid transient field, got error: %v", err)
+	}
+
+	invalidFieldNoName := Transient("")
+	if err := invalidFieldNoName.Validate(); err == nil {
+		t.Error("expected error for transient field without name")
+	}
+}
+
+func TestTransientFieldDefaults(t *testing.T) {
+	f := Transient("temp_code")
+
+	if f.Store {
+		t.Error("expected transient field to have Store=false")
+	}
+	if f.Required {
+		t.Error("expected transient field to have Required=false by default")
+	}
+	if f.Readonly {
+		t.Error("expected transient field to have Readonly=false by default")
 	}
 }

@@ -34,3 +34,8 @@ func JSON(name string) *field.Field {
 	return field.New(name, field.TypeJSON)
 }
 
+// Transient creates a new transient field (not stored in database)
+func Transient(name string) *field.Field {
+	return field.New(name, field.TypeTransient).NotStored()
+}
+
