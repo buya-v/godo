@@ -62,6 +62,10 @@ services:
     environment:
       - VITE_API_BASE_URL=http://localhost:8081/api/v1
       - VITE_PROXY_TARGET=http://backend:8080
+      - CHOKIDAR_USEPOLLING=true
+      - WATCHPACK_POLLING=true
+      - VITE_USE_POLLING=true
+      - TAILWIND_MODE=watch
     ports:
       - "4000:3000"
     volumes:

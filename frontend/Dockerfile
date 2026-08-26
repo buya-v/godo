@@ -1,6 +1,9 @@
 # Build stage
 FROM node:18-alpine AS builder
 
+# Install native dependencies required for some modern frontend build tools
+RUN apk add --no-cache python3 make g++
+
 WORKDIR /app
 
 # Copy package files first for better caching
@@ -12,6 +15,7 @@ COPY . .
 
 # Build the application
 ENV NODE_ENV=production
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 RUN npm run build
 
 # Production stage - lightweight nginx server
