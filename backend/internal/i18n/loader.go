@@ -40,59 +40,83 @@ func (l *Loader) LoadTranslationFile(ctx context.Context, filePath string, modul
 		return fmt.Errorf("failed to read translation file: %w", err)
 	}
 
+	// First try structured format
 	var translationFile TranslationFile
-	if err := json.Unmarshal(data, &translationFile); err != nil {
+	if err := json.Unmarshal(data, &translationFile); err == nil && (len(translationFile.Translations) > 0 || len(translationFile.Records) > 0) {
+		lang := translationFile.Lang
+		if lang == "" {
+			lang = strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
+		}
+
+		// Load general translations
+		for key, value := range translationFile.Translations {
+			parts := strings.SplitN(key, ",", 2)
+			if len(parts) != 2 {
+				continue
+			}
+
+			translationKey := TranslationKey{
+				Name:  key,
+				ResID: nil,
+			}
+
+			if err := l.translator.SetTranslation(ctx, translationKey, lang, value); err != nil {
+				return fmt.Errorf("failed to set translation for %s: %w", key, err)
+			}
+		}
+
+		// Load record-specific translations
+		for recordKey, translations := range translationFile.Records {
+			// Record key format: "model,field,record_id"
+			for fieldKey, value := range translations {
+				// Field key format: "field" or "model,field"
+				fullKey := recordKey
+				if !strings.Contains(fieldKey, ",") {
+					// If field key doesn't include model, prepend it
+					parts := strings.SplitN(recordKey, ",", 2)
+					if len(parts) > 0 {
+						fullKey = fmt.Sprintf("%s,%s", parts[0], fieldKey)
+					}
+				}
+
+				// Extract res_id from record key if present
+				parts := strings.SplitN(recordKey, ",", 3)
+				var resID *int
+				if len(parts) == 3 {
+					if parsedID, err := strconv.Atoi(parts[2]); err == nil {
+						resID = &parsedID
+					}
+				}
+
+				translationKey := TranslationKey{
+					Name:  fullKey,
+					ResID: resID,
+				}
+
+				if err := l.translator.SetTranslation(ctx, translationKey, lang, value); err != nil {
+					return fmt.Errorf("failed to set record translation for %s: %w", fullKey, err)
+				}
+			}
+		}
+
+		return nil
+	}
+
+	// Try flat map format
+	var flatMap map[string]string
+	if err := json.Unmarshal(data, &flatMap); err != nil {
 		return fmt.Errorf("failed to parse translation file: %w", err)
 	}
 
-	// Load general translations
-	for key, value := range translationFile.Translations {
-		parts := strings.SplitN(key, ",", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
+	lang := strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath))
+	for key, value := range flatMap {
 		translationKey := TranslationKey{
 			Name:  key,
 			ResID: nil,
 		}
 
-		if err := l.translator.SetTranslation(ctx, translationKey, translationFile.Lang, value); err != nil {
+		if err := l.translator.SetTranslation(ctx, translationKey, lang, value); err != nil {
 			return fmt.Errorf("failed to set translation for %s: %w", key, err)
-		}
-	}
-
-	// Load record-specific translations
-	for recordKey, translations := range translationFile.Records {
-		// Record key format: "model,field,record_id"
-		for fieldKey, value := range translations {
-			// Field key format: "field" or "model,field"
-			fullKey := recordKey
-			if !strings.Contains(fieldKey, ",") {
-				// If field key doesn't include model, prepend it
-				parts := strings.SplitN(recordKey, ",", 2)
-				if len(parts) > 0 {
-					fullKey = fmt.Sprintf("%s,%s", parts[0], fieldKey)
-				}
-			}
-
-			// Extract res_id from record key if present
-			parts := strings.SplitN(recordKey, ",", 3)
-			var resID *int
-			if len(parts) == 3 {
-				if parsedID, err := strconv.Atoi(parts[2]); err == nil {
-					resID = &parsedID
-				}
-			}
-
-			translationKey := TranslationKey{
-				Name:  fullKey,
-				ResID: resID,
-			}
-
-			if err := l.translator.SetTranslation(ctx, translationKey, translationFile.Lang, value); err != nil {
-				return fmt.Errorf("failed to set record translation for %s: %w", fullKey, err)
-			}
 		}
 	}
 
