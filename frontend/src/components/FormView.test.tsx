@@ -152,5 +152,23 @@ describe('FormView', () => {
 
     expect(screen.getByText('Email already exists')).toBeInTheDocument();
   });
-});
 
+  // Sticky Header and Scrolling Tests
+  it('should render sticky header', () => {
+    render(<FormView {...defaultProps} />);
+
+    const header = screen.getByText('Test Form');
+    expect(header).toHaveClass('sticky-header');
+  });
+
+  it('should handle scrolling and sticky header', async () => {
+    render(<FormView {...defaultProps} />);
+
+    const form = screen.getByRole('form');
+    fireEvent.scroll(form, { target: { scrollTop: 1000 } });
+
+    await waitFor(() => {
+      expect(screen.getByText('Test Form')).toHaveClass('sticky-header');
+    });
+  });
+});
