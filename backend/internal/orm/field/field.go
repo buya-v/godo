@@ -24,6 +24,7 @@ const (
 	TypeRelated   Type = "related"
 	TypeFunction  Type = "function"
 	TypeReference Type = "reference" // Dynamic reference to any model
+	TypeTransient Type = "transient"
 )
 
 // Field represents a field definition
@@ -148,6 +149,29 @@ func (f *Field) SetCompanyDependent() *Field {
 	return f
 }
 
+// Related sets the field as related to another field via a relation path
+func (f *Field) Related(relationPath string) *Field {
+	f.Type = TypeRelated
+	f.Relation = relationPath
+	f.Store = false
+	return f
+}
+
+// StoredRelated sets the field as a stored related field
+func (f *Field) StoredRelated(relationPath string) *Field {
+	f.Type = TypeRelated
+	f.Relation = relationPath
+	f.Store = true
+	return f
+}
+
+// SetTransient sets the field as transient (not stored in database)
+func (f *Field) SetTransient() *Field {
+	f.Type = TypeTransient
+	f.Store = false
+	return f
+}
+
 // Validate validates the field definition
 func (f *Field) Validate() error {
 	if f.Name == "" {
@@ -159,7 +183,7 @@ func (f *Field) Validate() error {
 	}
 
 	// Validate relational fields
-	if f.Type == TypeMany2one || f.Type == TypeOne2many || f.Type == TypeMany2many {
+	if f.Type == TypeMany2one || f.Type == TypeOne2many || f.Type == TypeMany2many || f.Type == TypeRelated {
 		if f.Relation == "" {
 			return fmt.Errorf("relational field %s must have a relation", f.Name)
 		}
@@ -214,6 +238,10 @@ func (f *Field) GetSQLType() string {
 	case TypeReference:
 		// Reference fields store "model,id" format as VARCHAR
 		return "VARCHAR(255)"
+	case TypeRelated:
+		return "VARCHAR(255)"
+	case TypeTransient:
+		return "TEXT"
 	default:
 		return "TEXT"
 	}

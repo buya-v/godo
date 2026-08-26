@@ -19,3 +19,8 @@ func Many2many(name string, relation string) *field.Field {
 	return field.New(name, field.TypeMany2many).WithRelation(relation)
 }
 
+// Related creates a new related field pointing to a relation path (e.g. "partner_id.name")
+func Related(name string, relation string) *field.Field {
+	return field.New(name, field.TypeRelated).WithRelation(relation)
+}
+

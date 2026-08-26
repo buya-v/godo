@@ -150,6 +150,45 @@ func TestSetCompanyDependent(t *testing.T) {
 	}
 }
 
+func TestRelated(t *testing.T) {
+	f := New("user_email", TypeChar).Related("user_id.email")
+
+	if f.Type != TypeRelated {
+		t.Errorf("expected type TypeRelated, got %v", f.Type)
+	}
+	if f.Relation != "user_id.email" {
+		t.Errorf("expected relation 'user_id.email', got '%s'", f.Relation)
+	}
+	if f.Store {
+		t.Error("expected Store to be false for related field by default")
+	}
+}
+
+func TestStoredRelated(t *testing.T) {
+	f := New("user_email", TypeChar).StoredRelated("user_id.email")
+
+	if f.Type != TypeRelated {
+		t.Errorf("expected type TypeRelated, got %v", f.Type)
+	}
+	if f.Relation != "user_id.email" {
+		t.Errorf("expected relation 'user_id.email', got '%s'", f.Relation)
+	}
+	if !f.Store {
+		t.Error("expected Store to be true for stored related field")
+	}
+}
+
+func TestSetTransient(t *testing.T) {
+	f := New("wizard_field", TypeChar).SetTransient()
+
+	if f.Type != TypeTransient {
+		t.Errorf("expected type TypeTransient, got %v", f.Type)
+	}
+	if f.Store {
+		t.Error("expected Store to be false for transient field")
+	}
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -190,6 +229,21 @@ func TestValidate(t *testing.T) {
 			name:    "many2many without relation",
 			field:   New("tag_ids", TypeMany2many),
 			wantErr: true,
+		},
+		{
+			name:    "related without relation",
+			field:   New("partner_name", TypeRelated),
+			wantErr: true,
+		},
+		{
+			name:    "related with relation",
+			field:   New("partner_name", TypeRelated).WithRelation("partner_id.name"),
+			wantErr: false,
+		},
+		{
+			name:    "transient field valid",
+			field:   New("temp_field", TypeTransient),
+			wantErr: false,
 		},
 		{
 			name:    "selection without options",
@@ -243,6 +297,9 @@ func TestGetSQLType(t *testing.T) {
 		{TypeHTML, "TEXT"},
 		{TypeJSON, "JSONB"},
 		{TypeMonetary, "NUMERIC"},
+		{TypeReference, "VARCHAR(255)"},
+		{TypeRelated, "VARCHAR(255)"},
+		{TypeTransient, "TEXT"},
 		{"unknown", "TEXT"}, // Default case
 	}
 
@@ -292,6 +349,7 @@ func TestTypeConstants(t *testing.T) {
 		TypeDate, TypeDateTime, TypeBinary, TypeSelection,
 		TypeMany2one, TypeOne2many, TypeMany2many,
 		TypeHTML, TypeJSON, TypeMonetary, TypeRelated, TypeFunction,
+		TypeReference, TypeTransient,
 	}
 
 	for _, typ := range types {
