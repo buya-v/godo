@@ -288,7 +288,7 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		args = append(args, valueStr)
 
 	case OpIn:
-		if values, ok := cond.Value.([]interface{}); ok && len(values) > 0 {
+		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {
 			placeholders := make([]string, len(values))
 			for i, val := range values {
 				placeholders[i] = fmt.Sprintf("$%d", argIndex+i+1)
@@ -300,7 +300,7 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		}
 
 	case OpNotIn:
-		if values, ok := cond.Value.([]interface{}); ok && len(values) > 0 {
+		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {
 			placeholders := make([]string, len(values))
 			for i, val := range values {
 				placeholders[i] = fmt.Sprintf("$%d", argIndex+i+1)
@@ -395,4 +395,42 @@ func Validate(domain Domain) error {
 	}
 	return nil
 }
+
+// toInterfaceSlice converts various slice types to []interface{}
+func toInterfaceSlice(val interface{}) ([]interface{}, bool) {
+	if val == nil {
+		return nil, false
+	}
+	switch v := val.(type) {
+	case []interface{}:
+		return v, true
+	case []int64:
+		res := make([]interface{}, len(v))
+		for i, x := range v {
+			res[i] = x
+		}
+		return res, true
+	case []int:
+		res := make([]interface{}, len(v))
+		for i, x := range v {
+			res[i] = x
+		}
+		return res, true
+	case []string:
+		res := make([]interface{}, len(v))
+		for i, x := range v {
+			res[i] = x
+		}
+		return res, true
+	case []float64:
+		res := make([]interface{}, len(v))
+		for i, x := range v {
+			res[i] = x
+		}
+		return res, true
+	default:
+		return nil, false
+	}
+}
+
 

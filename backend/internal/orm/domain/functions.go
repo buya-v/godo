@@ -70,17 +70,29 @@ var builtinFunctions = map[string]func(*FunctionContext) interface{}{
 	"user": func(fc *FunctionContext) interface{} {
 		return fc.UserID
 	},
+	"company_id": func(fc *FunctionContext) interface{} {
+		return fc.CompanyID
+	},
+	"company": func(fc *FunctionContext) interface{} {
+		return fc.CompanyID
+	},
 	"active_id": func(fc *FunctionContext) interface{} {
 		// Returns 0 if not in context - typically set when editing a record
 		return int64(0)
 	},
+	"active_ids": func(fc *FunctionContext) interface{} {
+		return []interface{}{}
+	},
+	"active_model": func(fc *FunctionContext) interface{} {
+		return ""
+	},
 }
 
 // functionPattern matches function calls like today(), now(), etc.
-var functionPattern = regexp.MustCompile(`^(\w+)\(\)$`)
+var functionPattern = regexp.MustCompile(`(?i)^(\w+)\(\)$`)
 
 // contextPattern matches context expressions like user.company_id
-var contextPattern = regexp.MustCompile(`^(user|context)\.(\w+)$`)
+var contextPattern = regexp.MustCompile(`(?i)^(user|context)\.(\w+)$`)
 
 // EvaluateDomainValue evaluates a single domain value, replacing functions with actual values
 func EvaluateDomainValue(ctx context.Context, value interface{}) interface{} {
@@ -90,9 +102,10 @@ func EvaluateDomainValue(ctx context.Context, value interface{}) interface{} {
 
 // evaluateValue evaluates a value with the given function context
 func evaluateValue(fc *FunctionContext, value interface{}) interface{} {
-	if str, ok := value.(string); ok {
+	switch val := value.(type) {
+	case string:
 		// Check for function call pattern: function()
-		if matches := functionPattern.FindStringSubmatch(str); len(matches) == 2 {
+		if matches := functionPattern.FindStringSubmatch(val); len(matches) == 2 {
 			funcName := strings.ToLower(matches[1])
 			if fn, exists := builtinFunctions[funcName]; exists {
 				return fn(fc)
@@ -100,33 +113,53 @@ func evaluateValue(fc *FunctionContext, value interface{}) interface{} {
 		}
 
 		// Check for simple function name without parentheses (legacy support)
-		lowerStr := strings.ToLower(str)
+		lowerStr := strings.ToLower(val)
 		if fn, exists := builtinFunctions[lowerStr]; exists {
 			return fn(fc)
 		}
 
 		// Check for context expressions: user.field or context.field
-		if matches := contextPattern.FindStringSubmatch(str); len(matches) == 3 {
+		if matches := contextPattern.FindStringSubmatch(val); len(matches) == 3 {
 			return evaluateContextExpression(fc, matches[1], matches[2])
 		}
 
 		// Check for date arithmetic expressions
-		if strings.HasPrefix(str, "today()") || strings.HasPrefix(str, "now()") {
-			return evaluateDateExpression(fc, str)
+		if strings.HasPrefix(lowerStr, "today()") || strings.HasPrefix(lowerStr, "now()") {
+			return evaluateDateExpression(fc, val)
 		}
-	}
 
-	return value
+		return val
+
+	case []interface{}:
+		evaluatedSlice := make([]interface{}, len(val))
+		for i, item := range val {
+			evaluatedSlice[i] = evaluateValue(fc, item)
+		}
+		return evaluatedSlice
+
+	case []string:
+		evaluatedSlice := make([]interface{}, len(val))
+		for i, item := range val {
+			evaluatedSlice[i] = evaluateValue(fc, item)
+		}
+		return evaluatedSlice
+
+	default:
+		return value
+	}
 }
 
 // evaluateContextExpression evaluates expressions like user.company_id
 func evaluateContextExpression(fc *FunctionContext, prefix, field string) interface{} {
+	prefix = strings.ToLower(prefix)
+	field = strings.ToLower(field)
+
 	switch prefix {
 	case "user":
 		switch field {
-		case "id":
+		case "id", "uid":
 			return fc.UserID
-		case "company_id":
+		case "company_id", "company":
 			return fc.CompanyID
 		case "partner_id":
 			// Would require database lookup - return placeholder
@@ -137,13 +170,13 @@ func evaluateContextExpression(fc *FunctionContext, prefix, field string) interf
 		}
 	case "context":
 		switch field {
-		case "uid":
+		case "uid", "user_id", "user":
 			return fc.UserID
-		case "company_id":
+		case "company_id", "company":
 			return fc.CompanyID
 		case "lang":
 			return "en_US" // Default language
-		case "tz":
+		case "tz", "timezone":
 			return fc.Timezone.String()
 		default:
 			return nil
@@ -155,18 +188,19 @@ func evaluateContextExpression(fc *FunctionContext, prefix, field string) interf
 // evaluateDateExpression evaluates date arithmetic expressions
 // Supports: today() + 7, today() - 30, now() + 1
 func evaluateDateExpression(fc *FunctionContext, expr string) interface{} {
-	expr = strings.TrimSpace(expr)
+	trimmed := strings.TrimSpace(expr)
+	lower := strings.ToLower(trimmed)
 
 	// Remove function call part
 	var baseTime time.Time
 	var remaining string
 
-	if strings.HasPrefix(expr, "today()") {
+	if strings.HasPrefix(lower, "today()") {
 		baseTime = time.Date(fc.Now.Year(), fc.Now.Month(), fc.Now.Day(), 0, 0, 0, 0, fc.Timezone)
-		remaining = strings.TrimPrefix(expr, "today()")
-	} else if strings.HasPrefix(expr, "now()") {
+		remaining = strings.TrimPrefix(lower, "today()")
+	} else if strings.HasPrefix(lower, "now()") {
 		baseTime = fc.Now
-		remaining = strings.TrimPrefix(expr, "now()")
+		remaining = strings.TrimPrefix(lower, "now()")
 	} else {
 		return expr // Not a date expression
 	}
@@ -174,7 +208,7 @@ func evaluateDateExpression(fc *FunctionContext, expr string) interface{} {
 	remaining = strings.TrimSpace(remaining)
 	if remaining == "" {
 		// Simple today() or now()
-		if strings.HasPrefix(expr, "today") {
+		if strings.HasPrefix(lower, "today") {
 			return baseTime.Format("2006-01-02")
 		}
 		return baseTime.Format("2006-01-02 15:04:05")
@@ -196,7 +230,7 @@ func evaluateDateExpression(fc *FunctionContext, expr string) interface{} {
 		}
 	}
 
-	if strings.HasPrefix(expr, "today") {
+	if strings.HasPrefix(lower, "today") {
 		return baseTime.Format("2006-01-02")
 	}
 	return baseTime.Format("2006-01-02 15:04:05")
