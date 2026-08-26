@@ -459,3 +459,319 @@ func TestParseSimpleWithContext(t *testing.T) {
 		t.Errorf("expected arg 20, got %v", args[0])
 	}
 }
+
+func TestEvaluateDomainValue_CaseInsensitiveFunctions(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(999))
+
+	// TODAY()
+	result := EvaluateDomainValue(ctx, "TODAY()")
+	str, ok := result.(string)
+	if !ok {
+		t.Fatalf("expected string, got %T", result)
+	}
+	expected := time.Now().Format("2006-01-02")
+	if str != expected {
+		t.Errorf("expected %s, got %s", expected, str)
+	}
+
+	// UID()
+	result = EvaluateDomainValue(ctx, "UID()")
+	if result != int64(999) {
+		t.Errorf("expected 999, got %v", result)
+	}
+
+	// NOW()
+	result = EvaluateDomainValue(ctx, "NOW()")
+	str, ok = result.(string)
+	if !ok || len(str) < 10 {
+		t.Errorf("expected datetime string, got %v", result)
+	}
+
+	// CONTEXT_TODAY()
+	result = EvaluateDomainValue(ctx, "CONTEXT_TODAY()")
+	if result != expected {
+		t.Errorf("expected %s, got %v", expected, result)
+	}
+
+	// CURRENT_DATE()
+	result = EvaluateDomainValue(ctx, "CURRENT_DATE()")
+	if result != expected {
+		t.Errorf("expected %s, got %v", expected, result)
+	}
+}
+
+func TestEvaluateDomainValue_UnknownFunction(t *testing.T) {
+	ctx := context.Background()
+
+	// An unknown function call should be returned as the literal string
+	result := EvaluateDomainValue(ctx, "unknown_func()")
+	if result != "unknown_func()" {
+		t.Errorf("expected 'unknown_func()', got %v", result)
+	}
+
+	result = EvaluateDomainValue(ctx, "custom_fn()")
+	if result != "custom_fn()" {
+		t.Errorf("expected 'custom_fn()', got %v", result)
+	}
+}
+
+func TestEvaluateDomainValue_ComplexTypes(t *testing.T) {
+	ctx := context.Background()
+
+	// Float
+	if res := EvaluateDomainValue(ctx, 3.14159); res != 3.14159 {
+		t.Errorf("expected 3.14159, got %v", res)
+	}
+
+	// Boolean
+	if res := EvaluateDomainValue(ctx, true); res != true {
+		t.Errorf("expected true, got %v", res)
+	}
+	if res := EvaluateDomainValue(ctx, false); res != false {
+		t.Errorf("expected false, got %v", res)
+	}
+
+	// Nil
+	if res := EvaluateDomainValue(ctx, nil); res != nil {
+		t.Errorf("expected nil, got %v", res)
+	}
+
+	// Slice
+	sliceVal := []interface{}{1, 2, 3}
+	resSlice := EvaluateDomainValue(ctx, sliceVal)
+	if res, ok := resSlice.([]interface{}); !ok || len(res) != 3 {
+		t.Errorf("expected slice of len 3, got %v", resSlice)
+	}
+}
+
+func TestEvaluateContextExpression_Patterns(t *testing.T) {
+	ctx := context.Background()
+
+	// Invalid context expressions (not matching regex) should return original value
+	if res := EvaluateDomainValue(ctx, "user."); res != "user." {
+		t.Errorf("expected 'user.', got %v", res)
+	}
+	if res := EvaluateDomainValue(ctx, "context."); res != "context." {
+		t.Errorf("expected 'context.', got %v", res)
+	}
+	if res := EvaluateDomainValue(ctx, "other.field"); res != "other.field" {
+		t.Errorf("expected 'other.field', got %v", res)
+	}
+	if res := EvaluateDomainValue(ctx, "user.nested.field"); res != "user.nested.field" {
+		t.Errorf("expected 'user.nested.field', got %v", res)
+	}
+}
+
+func TestEvaluateDateExpression_MoreArithmetic(t *testing.T) {
+	ctx := context.Background()
+
+	// today() + 0
+	res := EvaluateDomainValue(ctx, "today() + 0")
+	expected := time.Now().Format("2006-01-02")
+	if res != expected {
+		t.Errorf("expected %s, got %v", expected, res)
+	}
+
+	// today() - 0
+	res = EvaluateDomainValue(ctx, "today() - 0")
+	if res != expected {
+		t.Errorf("expected %s, got %v", expected, res)
+	}
+
+	// today() + 365
+	res = EvaluateDomainValue(ctx, "today() + 365")
+	expectedFuture := time.Now().AddDate(0, 0, 365).Format("2006-01-02")
+	if res != expectedFuture {
+		t.Errorf("expected %s, got %v", expectedFuture, res)
+	}
+
+	// today() - 365
+	res = EvaluateDomainValue(ctx, "today() - 365")
+	expectedPast := time.Now().AddDate(0, 0, -365).Format("2006-01-02")
+	if res != expectedPast {
+		t.Errorf("expected %s, got %v", expectedPast, res)
+	}
+
+	// now() + 0
+	resNow := EvaluateDomainValue(ctx, "now() + 0")
+	if str, ok := resNow.(string); !ok || len(str) < 10 {
+		t.Errorf("expected formatted datetime, got %v", resNow)
+	}
+
+	// now() - 10
+	resNowMinus := EvaluateDomainValue(ctx, "now() - 10")
+	if str, ok := resNowMinus.(string); !ok || len(str) < 10 {
+		t.Errorf("expected formatted datetime, got %v", resNowMinus)
+	}
+}
+
+func TestEvaluateDomain_ComplexMixedExpressions(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(777))
+	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(888))
+
+	domain := Domain{
+		[]interface{}{"create_uid", "=", "user.id"},
+		[]interface{}{"company_id", "=", "context.company_id"},
+		[]interface{}{"create_date", ">=", "today() - 7"},
+		[]interface{}{"write_date", "<=", "now()"},
+		[]interface{}{"partner_id", "=", "user.partner_id"},
+		[]interface{}{"lang", "=", "context.lang"},
+		[]interface{}{"tz", "=", "context.tz"},
+	}
+
+	result := EvaluateDomain(ctx, domain)
+	if len(result) != 7 {
+		t.Fatalf("expected 7 conditions, got %d", len(result))
+	}
+
+	c0 := result[0].([]interface{})
+	if c0[2] != int64(777) {
+		t.Errorf("expected user.id 777, got %v", c0[2])
+	}
+
+	c1 := result[1].([]interface{})
+	if c1[2] != int64(888) {
+		t.Errorf("expected company_id 888, got %v", c1[2])
+	}
+
+	c2 := result[2].([]interface{})
+	expectedDate := time.Now().AddDate(0, 0, -7).Format("2006-01-02")
+	if c2[2] != expectedDate {
+		t.Errorf("expected today() - 7 %s, got %v", expectedDate, c2[2])
+	}
+
+	c3 := result[3].([]interface{})
+	if str, ok := c3[2].(string); !ok || len(str) < 10 {
+		t.Errorf("expected datetime string, got %v", c3[2])
+	}
+
+	c4 := result[4].([]interface{})
+	if c4[2] != int64(777) {
+		t.Errorf("expected partner_id 777, got %v", c4[2])
+	}
+
+	c5 := result[5].([]interface{})
+	if c5[2] != "en_US" {
+		t.Errorf("expected context.lang en_US, got %v", c5[2])
+	}
+
+	c6 := result[6].([]interface{})
+	if str, ok := c6[2].(string); !ok || str == "" {
+		t.Errorf("expected non-empty context.tz, got %v", c6[2])
+	}
+}
+
+func TestParseWithContext_AdvancedScenarios(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(55))
+	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(12))
+
+	// Test 1: Nil context handling / empty domain
+	sql, args, err := ParseWithContext(context.Background(), Domain{}, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != "" || len(args) != 0 {
+		t.Errorf("expected empty SQL and args for empty domain, got sql=%q, args=%v", sql, args)
+	}
+
+	// Test 2: Unknown context variable produces IS NULL in SQL
+	domainUnknown := Domain{
+		[]interface{}{"custom_field", "=", "user.non_existent"},
+	}
+	sql, args, err = ParseWithContext(ctx, domainUnknown, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != `"custom_field" IS NULL` {
+		t.Errorf("expected '\"custom_field\" IS NULL', got %q", sql)
+	}
+	if len(args) != 0 {
+		t.Errorf("expected 0 args for IS NULL, got %d", len(args))
+	}
+
+	// Test 3: Unknown context variable with != produces IS NOT NULL in SQL
+	domainUnknownNot := Domain{
+		[]interface{}{"custom_field", "!=", "user.non_existent"},
+	}
+	sql, args, err = ParseWithContext(ctx, domainUnknownNot, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != `"custom_field" IS NOT NULL` {
+		t.Errorf("expected '\"custom_field\" IS NOT NULL', got %q", sql)
+	}
+
+	// Test 4: Complex nested domain with logical OR and AND and functions
+	complexDomain := Domain{
+		[]interface{}{"|",
+			[]interface{}{"&",
+				[]interface{}{"user_id", "=", "user.id"},
+				[]interface{}{"date", ">=", "today() - 14"},
+			},
+			[]interface{}{"company_id", "=", "context.company_id"},
+		},
+	}
+	sql, args, err = ParseWithContext(ctx, complexDomain, "res_lead")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql == "" {
+		t.Error("expected non-empty SQL")
+	}
+	if len(args) != 3 {
+		t.Fatalf("expected 3 args, got %d (%v)", len(args), args)
+	}
+	if args[0] != int64(55) {
+		t.Errorf("expected arg[0] to be 55, got %v", args[0])
+	}
+	expected14 := time.Now().AddDate(0, 0, -14).Format("2006-01-02")
+	if args[1] != expected14 {
+		t.Errorf("expected arg[1] to be %s, got %v", expected14, args[1])
+	}
+	if args[2] != int64(12) {
+		t.Errorf("expected arg[2] to be 12, got %v", args[2])
+	}
+}
+
+func TestParseSimpleWithContext_AdvancedScenarios(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(33))
+	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(44))
+
+	// Test empty domain
+	sql, args, err := ParseSimpleWithContext(ctx, Domain{}, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql != "" || len(args) != 0 {
+		t.Errorf("expected empty SQL and args, got sql=%q, args=%v", sql, args)
+	}
+
+	// Test multiple conditions with table alias
+	domain := Domain{
+		[]interface{}{"user_id", "=", "user.id"},
+		[]interface{}{"company_id", "=", "context.company_id"},
+		[]interface{}{"date", ">=", "today() + 7"},
+	}
+	sql, args, err = ParseSimpleWithContext(ctx, domain, "p")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sql == "" {
+		t.Error("expected non-empty SQL")
+	}
+	if len(args) != 3 {
+		t.Fatalf("expected 3 args, got %d", len(args))
+	}
+	if args[0] != int64(33) || args[1] != int64(44) {
+		t.Errorf("unexpected args: %v", args)
+	}
+
+	// Test invalid condition structure in simple domain
+	invalidDomain := Domain{
+		[]interface{}{"user_id", "="},
+	}
+	_, _, err = ParseSimpleWithContext(ctx, invalidDomain, "")
+	if err == nil {
+		t.Error("expected error for invalid simple domain condition")
+	}
+}

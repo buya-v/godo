@@ -219,6 +219,19 @@ func evaluateDomainRecursive(fc *FunctionContext, domain Domain) Domain {
 	for i, item := range domain {
 		switch v := item.(type) {
 		case []interface{}:
+			// Check if slice is a logical group like ["|", cond1, cond2]
+			if len(v) > 0 {
+				if op, isString := v[0].(string); isString && (op == "|" || op == "&" || op == "!") {
+					nestedDomain := make(Domain, len(v))
+					for j, nested := range v {
+						nestedDomain[j] = nested
+					}
+					evaluated := evaluateDomainRecursive(fc, nestedDomain)
+					result[i] = []interface{}(evaluated)
+					continue
+				}
+			}
+
 			if len(v) >= 3 {
 				// Condition tuple: [field, operator, value]
 				newCond := make([]interface{}, len(v))

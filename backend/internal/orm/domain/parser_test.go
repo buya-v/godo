@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"context"
 	"testing"
+	"time"
 )
 
 func TestParseDomain(t *testing.T) {
@@ -779,5 +781,155 @@ func TestParseSimpleSingleElement(t *testing.T) {
 	}
 	if len(args) != 0 {
 		t.Errorf("ParseSimple() should return empty args for non-tuple elements, got: %v", args)
+	}
+}
+
+// Test ParseWithContext with various domain expression functions and context variables
+func TestParseDomainWithFunctionsAndContext(t *testing.T) {
+	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(101))
+	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(202))
+
+	tests := []struct {
+		name         string
+		domain       Domain
+		tableAlias   string
+		expectedSQL  string
+		expectedArgs []interface{}
+		wantErr      bool
+	}{
+		{
+			name: "today function equality",
+			domain: Domain{
+				[]interface{}{"date", "=", "today()"},
+			},
+			expectedSQL:  `"date" = $1`,
+			expectedArgs: []interface{}{time.Now().Format("2006-01-02")},
+			wantErr:      false,
+		},
+		{
+			name: "user.id context variable",
+			domain: Domain{
+				[]interface{}{"user_id", "=", "user.id"},
+			},
+			expectedSQL:  `"user_id" = $1`,
+			expectedArgs: []interface{}{int64(101)},
+			wantErr:      false,
+		},
+		{
+			name: "user.company_id context variable",
+			domain: Domain{
+				[]interface{}{"company_id", "=", "user.company_id"},
+			},
+			expectedSQL:  `"company_id" = $1`,
+			expectedArgs: []interface{}{int64(202)},
+			wantErr:      false,
+		},
+		{
+			name: "today() date arithmetic in comparison",
+			domain: Domain{
+				[]interface{}{"date", ">=", "today() - 30"},
+				[]interface{}{"date", "<=", "today() + 30"},
+			},
+			expectedSQL: `"date" >= $1 AND "date" <= $2`,
+			expectedArgs: []interface{}{
+				time.Now().AddDate(0, 0, -30).Format("2006-01-02"),
+				time.Now().AddDate(0, 0, 30).Format("2006-01-02"),
+			},
+			wantErr: false,
+		},
+		{
+			name: "context variables in OR condition with table alias",
+			domain: Domain{
+				[]interface{}{"|",
+					[]interface{}{"create_uid", "=", "user.id"},
+					[]interface{}{"company_id", "=", "context.company_id"},
+				},
+			},
+			tableAlias:  "t",
+			expectedSQL: `(t.create_uid = $1 OR t.company_id = $2)`,
+			expectedArgs: []interface{}{
+				int64(101),
+				int64(202),
+			},
+			wantErr: false,
+		},
+		{
+			name: "unknown user context variable becomes IS NULL",
+			domain: Domain{
+				[]interface{}{"manager_id", "=", "user.manager_id"},
+			},
+			expectedSQL:  `"manager_id" IS NULL`,
+			expectedArgs: nil,
+			wantErr:      false,
+		},
+		{
+			name: "uid() legacy function in domain condition",
+			domain: Domain{
+				[]interface{}{"owner_id", "=", "uid()"},
+			},
+			expectedSQL:  `"owner_id" = $1`,
+			expectedArgs: []interface{}{int64(101)},
+			wantErr:      false,
+		},
+		{
+			name: "context.lang and context.uid expressions",
+			domain: Domain{
+				[]interface{}{"lang", "=", "context.lang"},
+				[]interface{}{"author_id", "=", "context.uid"},
+			},
+			expectedSQL: `"lang" = $1 AND "author_id" = $2`,
+			expectedArgs: []interface{}{
+				"en_US",
+				int64(101),
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sql, args, err := ParseWithContext(ctx, tt.domain, tt.tableAlias)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseWithContext() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if sql != tt.expectedSQL {
+					t.Errorf("ParseWithContext() sql = %q, expected %q", sql, tt.expectedSQL)
+				}
+				if len(args) != len(tt.expectedArgs) {
+					t.Fatalf("ParseWithContext() args count = %d, expected %d (%v vs %v)", len(args), len(tt.expectedArgs), args, tt.expectedArgs)
+				}
+				for i, arg := range args {
+					if arg != tt.expectedArgs[i] {
+						t.Errorf("ParseWithContext() args[%d] = %v, expected %v", i, arg, tt.expectedArgs[i])
+					}
+				}
+			}
+		})
+	}
+}
+
+// Test ParseDomain with string context keys ("uid", "company_id")
+func TestParseDomainWithStringContextKeys(t *testing.T) {
+	ctx := context.WithValue(context.Background(), "uid", int64(888))
+	ctx = context.WithValue(ctx, "company_id", int64(999))
+
+	domain := Domain{
+		[]interface{}{"user_id", "=", "user.id"},
+		[]interface{}{"company_id", "=", "user.company_id"},
+	}
+
+	sql, args, err := ParseWithContext(ctx, domain, "")
+	if err != nil {
+		t.Fatalf("ParseWithContext() error = %v", err)
+	}
+
+	expectedSQL := `"user_id" = $1 AND "company_id" = $2`
+	if sql != expectedSQL {
+		t.Errorf("expected SQL %q, got %q", expectedSQL, sql)
+	}
+
+	if len(args) != 2 || args[0] != int64(888) || args[1] != int64(999) {
+		t.Errorf("expected args [888, 999], got %v", args)
 	}
 }
