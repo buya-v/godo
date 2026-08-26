@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io/fs"
@@ -199,68 +200,49 @@ func (vl *ViewLoader) insertView(ctx context.Context, record ViewRecord, moduleN
 	return err
 }
 
-// Simple XML parser for basic view structures
-// This is a simplified implementation - a full implementation would handle
-// more complex XML structures, inheritance, etc.
-
 // insertEnhancedView inserts an enhanced view into the database
 func (vl *ViewLoader) insertEnhancedView(ctx context.Context, record EnhancedViewRecord, moduleName string) error {
 	// Get arch content
 	archContent := vl.enhancedParser.GetProcessedArch(&record.View)
 
-	// Get domain and context (stored as JSON strings in database)
+	// Get domain and context
 	domain, _ := vl.enhancedParser.GetDomain(&record.View)
-	context := vl.enhancedParser.GetContext(&record.View)
+	contextMap := vl.enhancedParser.GetContext(&record.View)
 
-	// Convert domain to string for storage
+	// Convert domain to JSON string for storage
 	domainStr := ""
 	if len(domain) > 0 {
-		domainStr = fmt.Sprintf("%v", domain)
+		if b, err := json.Marshal(domain); err == nil {
+			domainStr = string(b)
+		} else {
+			domainStr = fmt.Sprintf("%v", domain)
+		}
+	} else if record.View.Domain != "" {
+		domainStr = record.View.Domain
 	}
 
-	// Convert context to string for storage (simplified)
+	// Convert context to JSON string for storage
 	contextStr := ""
-	if len(context) > 0 {
-		contextStr = fmt.Sprintf("%v", context)
+	if len(contextMap) > 0 {
+		if b, err := json.Marshal(contextMap); err == nil {
+			contextStr = string(b)
+		} else {
+			contextStr = fmt.Sprintf("%v", contextMap)
+		}
+	} else if record.View.Context != "" {
+		contextStr = record.View.Context
 	}
 
-	// Check if view already exists
-	var existingID int
-	err := vl.dbPool.QueryRow(ctx, `
-		SELECT irv.id
-		FROM ir_ui_view irv
-		JOIN ir_model_data imd ON imd.res_id = irv.id
-		WHERE imd.module = $1 AND imd.name = $2
-	`, moduleName, record.ID).Scan(&existingID)
-
-	if err == nil {
-		// View exists, update it
-		// Update basic fields first
-		_, err = vl.dbPool.Exec(ctx, `
-			UPDATE ir_ui_view
-			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), updated_at = CURRENT_TIMESTAMP
-			WHERE id = $6
-		`, record.View.Name, record.Model, record.View.Type, archContent, record.View.Priority, existingID)
-
-		// Update domain and context if columns exist (using separate UPDATE to handle missing columns gracefully)
-		if domainStr != "" || contextStr != "" {
-			_, _ = vl.dbPool.Exec(ctx, `
-				UPDATE ir_ui_view
-				SET domain = COALESCE($1, domain), context = COALESCE($2, context)
-				WHERE id = $3
-			`, domainStr, contextStr, existingID)
-		}
-		if err == nil {
-			vl.viewCache.InvalidateByID(existingID)
-			vl.viewCache.InvalidateByModel(record.Model)
-		}
-		return err
+	targetModel := record.Model
+	if (targetModel == "" || targetModel == "ir.ui.view") && record.View.Model != "" {
+		targetModel = record.View.Model
 	}
 
 	// Resolve inherit_id reference if present
 	var inheritID *int
-	if record.View.Inherit != "" {
-		parts := strings.SplitN(record.View.Inherit, ".", 2)
+	inheritRef := record.View.Inherit
+	if inheritRef != "" {
+		parts := strings.SplitN(inheritRef, ".", 2)
 		if len(parts) == 2 {
 			var resolvedID int
 			err := vl.dbPool.QueryRow(ctx, `
@@ -275,27 +257,57 @@ func (vl *ViewLoader) insertEnhancedView(ctx context.Context, record EnhancedVie
 		}
 	}
 
+	// Check if view already exists
+	var existingID int
+	err := vl.dbPool.QueryRow(ctx, `
+		SELECT irv.id
+		FROM ir_ui_view irv
+		JOIN ir_model_data imd ON imd.res_id = irv.id
+		WHERE imd.module = $1 AND imd.name = $2
+	`, moduleName, record.ID).Scan(&existingID)
+
+	if err == nil {
+		// View exists, update it
+		_, err = vl.dbPool.Exec(ctx, `
+			UPDATE ir_ui_view
+			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), inherit_id = COALESCE($6, inherit_id), updated_at = CURRENT_TIMESTAMP
+			WHERE id = $7
+		`, record.View.Name, targetModel, record.View.Type, archContent, record.View.Priority, inheritID, existingID)
+
+		// Update domain and context if columns exist
+		if domainStr != "" || contextStr != "" {
+			_, _ = vl.dbPool.Exec(ctx, `
+				UPDATE ir_ui_view
+				SET domain = COALESCE(NULLIF($1, ''), domain), context = COALESCE(NULLIF($2, ''), context)
+				WHERE id = $3
+			`, domainStr, contextStr, existingID)
+		}
+		if err == nil {
+			vl.viewCache.InvalidateByID(existingID)
+			vl.viewCache.InvalidateByModel(targetModel)
+		}
+		return err
+	}
+
 	// View doesn't exist, insert it
-	// Note: domain and context columns may not exist in older schemas
-	// Use COALESCE to handle NULL gracefully
 	var viewID int
 	err = vl.dbPool.QueryRow(ctx, `
 		INSERT INTO ir_ui_view (name, model, type, arch, priority, inherit_id, active, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, COALESCE($5, 16), $6, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		RETURNING id
-	`, record.View.Name, record.Model, record.View.Type, archContent, record.View.Priority, inheritID).Scan(&viewID)
-
-	// Update domain and context if columns exist (using separate UPDATE to handle missing columns gracefully)
-	if domainStr != "" || contextStr != "" {
-		_, _ = vl.dbPool.Exec(ctx, `
-			UPDATE ir_ui_view
-			SET domain = COALESCE($1, domain), context = COALESCE($2, context)
-			WHERE id = $3
-		`, domainStr, contextStr, viewID)
-	}
+	`, record.View.Name, targetModel, record.View.Type, archContent, record.View.Priority, inheritID).Scan(&viewID)
 
 	if err != nil {
 		return fmt.Errorf("failed to insert view: %w", err)
+	}
+
+	// Update domain and context if present
+	if domainStr != "" || contextStr != "" {
+		_, _ = vl.dbPool.Exec(ctx, `
+			UPDATE ir_ui_view
+			SET domain = NULLIF($1, ''), context = NULLIF($2, '')
+			WHERE id = $3
+		`, domainStr, contextStr, viewID)
 	}
 
 	// Create external ID record
@@ -307,7 +319,7 @@ func (vl *ViewLoader) insertEnhancedView(ctx context.Context, record EnhancedVie
 
 	if err == nil {
 		vl.viewCache.InvalidateByID(viewID)
-		vl.viewCache.InvalidateByModel(record.Model)
+		vl.viewCache.InvalidateByModel(targetModel)
 	}
 
 	return err
