@@ -288,3 +288,111 @@ func TestSequences_Reset_ForbiddenForNonSuperuser(t *testing.T) {
 	}
 }
 
+func TestSequences_CallKw_NextByCode(t *testing.T) {
+	t.Parallel()
+
+	router, pool := setupTestRouter(t)
+	sequence.InitSequenceService(pool)
+	ctx := context.Background()
+
+	code := fmt.Sprintf("callkw.seq.%d", time.Now().UnixNano())
+	_, err := pool.Exec(ctx, `
+		INSERT INTO ir_sequence (name, code, prefix, padding, number_next, number_increment, active)
+		VALUES ('CallKW Sequence', $1, 'CKW/', 4, 1, 1, true)
+	`, code)
+	if err != nil {
+		t.Fatalf("Failed to create sequence: %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE code = $1", code) }()
+
+	// Call next_by_code via call_kw endpoint with args
+	callBody := map[string]interface{}{
+		"args": []interface{}{code},
+	}
+	bodyBytes, _ := json.Marshal(callBody)
+	req := httptest.NewRequest("POST", "/api/v1/ir.sequence/call_kw/next_by_code", bytes.NewReader(bodyBytes))
+	req.Header.Set("Authorization", "Bearer admin")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	var resStr string
+	if err := json.Unmarshal(w.Body.Bytes(), &resStr); err != nil {
+		t.Fatalf("Failed to unmarshal response: %v, body: %s", err, w.Body.String())
+	}
+	if resStr != "CKW/0001" {
+		t.Errorf("Expected CKW/0001, got %q", resStr)
+	}
+
+	// Call next_by_code with kwargs
+	callKwargsBody := map[string]interface{}{
+		"kwargs": map[string]interface{}{
+			"code": code,
+		},
+	}
+	bodyBytes2, _ := json.Marshal(callKwargsBody)
+	req2 := httptest.NewRequest("POST", "/api/v1/ir.sequence/call_kw/next_by_code", bytes.NewReader(bodyBytes2))
+	req2.Header.Set("Authorization", "Bearer admin")
+	req2.Header.Set("Content-Type", "application/json")
+	w2 := httptest.NewRecorder()
+	router.engine.ServeHTTP(w2, req2)
+
+	if w2.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", w2.Code, w2.Body.String())
+	}
+	var resStr2 string
+	json.Unmarshal(w2.Body.Bytes(), &resStr2)
+	if resStr2 != "CKW/0002" {
+		t.Errorf("Expected CKW/0002, got %q", resStr2)
+	}
+}
+
+func TestSequences_CallKw_NextByID(t *testing.T) {
+	t.Parallel()
+
+	router, pool := setupTestRouter(t)
+	sequence.InitSequenceService(pool)
+	ctx := context.Background()
+
+	code := fmt.Sprintf("callkw.id.%d", time.Now().UnixNano())
+	var id int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_sequence (name, code, prefix, padding, number_next, number_increment, active)
+		VALUES ('CallKW Next By ID', $1, 'IDCKW/', 3, 5, 1, true)
+		RETURNING id
+	`, code).Scan(&id)
+	if err != nil {
+		t.Fatalf("Failed to create sequence: %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id) }()
+
+	// Call next via call_kw endpoint with ids
+	callBody := map[string]interface{}{
+		"ids": []int64{id},
+	}
+	bodyBytes, _ := json.Marshal(callBody)
+	req := httptest.NewRequest("POST", "/api/v1/ir.sequence/call_kw/next", bytes.NewReader(bodyBytes))
+	req.Header.Set("Authorization", "Bearer admin")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200, got %d. Body: %s", w.Code, w.Body.String())
+	}
+
+	var resStr string
+	if err := json.Unmarshal(w.Body.Bytes(), &resStr); err != nil {
+		t.Fatalf("Failed to unmarshal response: %v", err)
+	}
+	if resStr != "IDCKW/005" {
+		t.Errorf("Expected IDCKW/005, got %q", resStr)
+	}
+}
+
+
+

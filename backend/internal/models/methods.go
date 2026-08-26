@@ -7,6 +7,7 @@ import (
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/sequence"
 )
 
 // RegisterMethods registers general model methods
@@ -50,6 +51,53 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 
 			return true, nil
+		})
+	}
+
+	// Register methods for ir.sequence
+	if reg.Exists("ir.sequence") {
+		methodRegistry.Register("ir.sequence", "next_by_code", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			seqService := sequence.GetSequenceServiceOrNil()
+			if seqService == nil {
+				return nil, fmt.Errorf("sequence service not initialized")
+			}
+			code := ""
+			if len(args) > 0 {
+				if c, ok := args[0].(string); ok {
+					code = c
+				}
+			} else if kwargs != nil {
+				if c, ok := kwargs["code"].(string); ok {
+					code = c
+				}
+			}
+			if code == "" {
+				return nil, fmt.Errorf("sequence code is required")
+			}
+			var companyID *int64
+			if kwargs != nil {
+				if compID, ok := kwargs["company_id"].(float64); ok {
+					id := int64(compID)
+					companyID = &id
+				} else if compID, ok := kwargs["company_id"].(int64); ok {
+					companyID = &compID
+				} else if compID, ok := kwargs["company_id"].(int); ok {
+					id := int64(compID)
+					companyID = &id
+				}
+			}
+			return seqService.NextByCodeForCompany(ctx, code, companyID)
+		})
+
+		methodRegistry.Register("ir.sequence", "next", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			seqService := sequence.GetSequenceServiceOrNil()
+			if seqService == nil {
+				return nil, fmt.Errorf("sequence service not initialized")
+			}
+			if len(ids) == 0 {
+				return nil, fmt.Errorf("sequence id is required")
+			}
+			return seqService.NextByID(ctx, ids[0])
 		})
 	}
 
