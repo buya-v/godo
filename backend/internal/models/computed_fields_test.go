@@ -2,9 +2,11 @@ package models
 
 import (
 	"context"
+	"fmt"
 	"math/big"
 	"testing"
 
+	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -442,3 +444,443 @@ func TestComputeFunctions_PriceSubtotal(t *testing.T) {
 		})
 	}
 }
+
+// TestRegisterComputedFields_RelatedFieldDependencies tests that RegisterComputedFields
+// correctly tracks related field dependencies (e.g., partner_id.country_id) in the dependency graph.
+func TestRegisterComputedFields_RelatedFieldDependencies(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	reg := registry.NewRegistry()
+
+	// Base models: res.partner
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"email":        registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"country_id":   registry.NewField("country_id", "many2one", "Country", false, false, false, "res.country", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	// Model with related field dependencies: sale.order
+	orderFields := map[string]*registry.Field{
+		"id":                 registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":               registry.NewField("name", "char", "Order Reference", true, false, false, "", "", "", "", nil),
+		"partner_id":         registry.NewField("partner_id", "many2one", "Customer", true, false, false, "res.partner", "", "", "", nil),
+		"partner_country_id": registry.NewField("partner_country_id", "many2one", "Partner Country", false, true, false, "res.country", "", "", "_compute_partner_country", []string{"partner_id.country_id"}),
+		"partner_name":       registry.NewField("partner_name", "char", "Partner Name", false, true, false, "", "", "", "_compute_partner_name", []string{"partner_id.name"}),
+		"partner_email":      registry.NewField("partner_email", "char", "Partner Email", false, true, false, "", "", "", "_compute_partner_email", []string{"partner_id.email"}),
+	}
+	reg.Register(registry.NewModel("sale.order", "sale_order", "Sales Order", "", orderFields))
+
+	err := RegisterComputedFields(nil, reg)
+	if err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+
+	// Verify dependencies registered in graph for sale.order.partner_country_id
+	depsCountry := graph.GetDependencies("sale.order.partner_country_id")
+	if len(depsCountry) != 1 || depsCountry[0] != "partner_id.country_id" {
+		t.Errorf("expected dependencies [partner_id.country_id], got %v", depsCountry)
+	}
+
+	// Verify dependencies registered for sale.order.partner_name
+	depsName := graph.GetDependencies("sale.order.partner_name")
+	if len(depsName) != 1 || depsName[0] != "partner_id.name" {
+		t.Errorf("expected dependencies [partner_id.name], got %v", depsName)
+	}
+
+	// Verify dependencies registered for sale.order.partner_email
+	depsEmail := graph.GetDependencies("sale.order.partner_email")
+	if len(depsEmail) != 1 || depsEmail[0] != "partner_id.email" {
+		t.Errorf("expected dependencies [partner_id.email], got %v", depsEmail)
+	}
+
+	// Verify dependents lookup for related field partner_id.country_id
+	dependentsCountry := graph.GetDependents("partner_id.country_id")
+	if len(dependentsCountry) != 1 || dependentsCountry[0] != "sale.order.partner_country_id" {
+		t.Errorf("expected dependents of partner_id.country_id to be [sale.order.partner_country_id], got %v", dependentsCountry)
+	}
+
+	// Verify dependents lookup for related field partner_id.name
+	dependentsName := graph.GetDependents("partner_id.name")
+	if len(dependentsName) != 1 || dependentsName[0] != "sale.order.partner_name" {
+		t.Errorf("expected dependents of partner_id.name to be [sale.order.partner_name], got %v", dependentsName)
+	}
+}
+
+// TestComputedFields_MultiLevelAndChainedDependencies tests chained cascading dependencies
+// starting from a related field (partner_id.country_id).
+func TestComputedFields_MultiLevelAndChainedDependencies(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	reg := registry.NewRegistry()
+
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	// sale.order with multi-level dependencies:
+	// partner_id.country_id -> partner_country_id -> tax_rate -> amount_tax -> amount_total
+	orderFields := map[string]*registry.Field{
+		"id":                 registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"partner_id":         registry.NewField("partner_id", "many2one", "Customer", true, false, false, "res.partner", "", "", "", nil),
+		"amount_untaxed":     registry.NewField("amount_untaxed", "float", "Untaxed", false, false, false, "", "", "", "", nil),
+		"partner_country_id": registry.NewField("partner_country_id", "char", "Partner Country", false, true, false, "", "", "", "_compute_country", []string{"partner_id.country_id"}),
+		"tax_rate":           registry.NewField("tax_rate", "float", "Tax Rate", false, true, false, "", "", "", "_compute_tax_rate", []string{"sale.order.partner_country_id"}),
+		"amount_tax":         registry.NewField("amount_tax", "float", "Tax Amount", false, true, false, "", "", "", "_compute_amount_tax", []string{"sale.order.tax_rate", "sale.order.amount_untaxed"}),
+		"amount_total":       registry.NewField("amount_total", "float", "Total", false, true, false, "", "", "", "_compute_amount_total", []string{"sale.order.amount_tax", "sale.order.amount_untaxed"}),
+	}
+	reg.Register(registry.NewModel("sale.order", "sale_order", "Sales Order", "", orderFields))
+
+	err := RegisterComputedFields(nil, reg)
+	if err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+
+	// GetAllDependents on partner_id.country_id should return the entire chain:
+	// sale.order.partner_country_id, sale.order.tax_rate, sale.order.amount_tax, sale.order.amount_total
+	allDeps := graph.GetAllDependents("partner_id.country_id")
+	expectedFields := map[string]bool{
+		"sale.order.partner_country_id": false,
+		"sale.order.tax_rate":           false,
+		"sale.order.amount_tax":         false,
+		"sale.order.amount_total":       false,
+	}
+
+	for _, dep := range allDeps {
+		if _, ok := expectedFields[dep]; ok {
+			expectedFields[dep] = true
+		}
+	}
+
+	for field, found := range expectedFields {
+		if !found {
+			t.Errorf("expected field %s in GetAllDependents(partner_id.country_id), all returned: %v", field, allDeps)
+		}
+	}
+
+	// Validate dependencies should pass with no cycles
+	if err := graph.ValidateDependencies(); err != nil {
+		t.Errorf("expected no circular dependency, got %v", err)
+	}
+}
+
+// TestComputedFields_RecomputeManager_RelatedFieldTrigger tests triggering recomputation
+// based on related field changes.
+func TestComputedFields_RecomputeManager_RelatedFieldTrigger(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	// Setup graph with related field dependencies
+	graph.AddDependency("sale.order.partner_country_id", []string{"sale.order.partner_id.country_id", "partner_id.country_id"})
+	graph.AddDependency("sale.order.customer_address", []string{"partner_id.street", "partner_id.city"})
+
+	rm := computed.NewRecomputeManager(nil)
+
+	// Trigger recomputation when partner_id.country_id changes on order records 42 and 43
+	rm.MarkDependents("sale.order", "partner_id.country_id", []int64{42, 43})
+
+	pending := rm.GetPending()
+	orderCountryPending, ok := pending["sale.order.partner_country_id"]
+	if !ok {
+		t.Fatalf("expected sale.order.partner_country_id to be marked for recompute, got pending: %v", pending)
+	}
+
+	if !orderCountryPending[42] || !orderCountryPending[43] {
+		t.Errorf("expected records 42 and 43 to be marked, got %v", orderCountryPending)
+	}
+
+	// Trigger recompute directly for customer address
+	rm.MarkForRecompute("sale.order", "customer_address", []int64{42})
+	pending = rm.GetPending()
+	if !pending["sale.order.customer_address"][42] {
+		t.Errorf("expected customer_address on record 42 to be marked")
+	}
+
+	// Test clearing specific pending field
+	rm.ClearPending("sale.order", "partner_country_id")
+	pending = rm.GetPending()
+	if _, ok := pending["sale.order.partner_country_id"]; ok {
+		t.Error("expected sale.order.partner_country_id to be cleared from pending")
+	}
+
+	// Customer address should still be pending
+	if !pending["sale.order.customer_address"][42] {
+		t.Error("expected customer_address on record 42 to remain pending after selective clear")
+	}
+
+	// Test clear all
+	rm.ClearAllPending()
+	if len(rm.GetPending()) != 0 {
+		t.Errorf("expected 0 pending items after ClearAllPending, got %d", len(rm.GetPending()))
+	}
+}
+
+// TestComputedFields_DirectRegistrationWithRelatedDependencies tests direct registration
+// via computed.RegisterComputedField and helper functions.
+func TestComputedFields_DirectRegistrationWithRelatedDependencies(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	orderFields := map[string]*registry.Field{
+		"id":              registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"partner_id":      registry.NewField("partner_id", "many2one", "Partner", false, false, false, "res.partner", "", "", "", nil),
+		"partner_country": registry.NewField("partner_country", "char", "Partner Country", false, true, false, "", "", "", "_compute_partner_country", []string{"partner_id.country_id"}),
+	}
+	orderModel := registry.NewModel("sale.order", "sale_order", "Sale Order", "", orderFields)
+
+	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		country, _ := record["partner_country"].(string)
+		if country == "" {
+			return "Unknown Country", nil
+		}
+		return country, nil
+	}
+
+	err := computed.RegisterComputedField(orderModel, "partner_country", "_compute_partner_country", []string{"partner_id.country_id"}, computeFunc)
+	if err != nil {
+		t.Fatalf("RegisterComputedField error: %v", err)
+	}
+
+	// Check IsComputed
+	if !computed.IsComputed(orderModel, "partner_country") {
+		t.Error("expected partner_country to be identified as computed")
+	}
+
+	if computed.IsComputed(orderModel, "partner_id") {
+		t.Error("partner_id should not be identified as computed")
+	}
+
+	// Check GetComputedFields
+	computedFields := computed.GetComputedFields(orderModel)
+	if len(computedFields) != 1 || computedFields[0] != "partner_country" {
+		t.Errorf("expected [partner_country], got %v", computedFields)
+	}
+
+	// Check dependency graph
+	deps := graph.GetDependencies("sale.order.partner_country")
+	if len(deps) != 1 || deps[0] != "partner_id.country_id" {
+		t.Errorf("expected [partner_id.country_id], got %v", deps)
+	}
+}
+
+// TestComputedFields_RelatedFieldComputeLogic tests compute function logic for resolving
+// related field data.
+func TestComputedFields_RelatedFieldComputeLogic(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	// Compute function simulating resolution of related partner fields (partner_id.country_id and partner_id.name)
+	computePartnerSummary := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		partnerName, _ := record["partner_name"].(string)
+		partnerCountry, _ := record["partner_country"].(string)
+
+		if partnerName == "" && partnerCountry == "" {
+			return "[Unknown Partner]", nil
+		}
+		if partnerCountry == "" {
+			return partnerName, nil
+		}
+		if partnerName == "" {
+			return fmt.Sprintf("Partner in %s", partnerCountry), nil
+		}
+		return fmt.Sprintf("%s (%s)", partnerName, partnerCountry), nil
+	}
+
+	tests := []struct {
+		name     string
+		record   map[string]interface{}
+		expected string
+	}{
+		{
+			name:     "both partner name and country present",
+			record:   map[string]interface{}{"partner_name": "Acme Corp", "partner_country": "US"},
+			expected: "Acme Corp (US)",
+		},
+		{
+			name:     "only partner name present",
+			record:   map[string]interface{}{"partner_name": "Acme Corp", "partner_country": ""},
+			expected: "Acme Corp",
+		},
+		{
+			name:     "only country present",
+			record:   map[string]interface{}{"partner_name": "", "partner_country": "France"},
+			expected: "Partner in France",
+		},
+		{
+			name:     "neither present",
+			record:   map[string]interface{}{},
+			expected: "[Unknown Partner]",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			val, err := computePartnerSummary(ctx, 1, tt.record)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if val != tt.expected {
+				t.Errorf("got %v, want %v", val, tt.expected)
+			}
+		})
+	}
+}
+
+// TestComputedFields_CircularDependencyDetection tests circular dependency validation
+// when related fields form loops.
+func TestComputedFields_CircularDependencyDetection(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	// Add circular related field dependencies: A -> B -> A
+	graph.AddDependency("sale.order.partner_country_id", []string{"res.partner.order_country"})
+	graph.AddDependency("res.partner.order_country", []string{"sale.order.partner_country_id"})
+
+	err := graph.ValidateDependencies()
+	if err == nil {
+		t.Error("expected circular dependency validation error, got nil")
+	}
+}
+
+// TestComputedFields_MultipleRelatedFieldsAndOverlappingDependencies tests multiple computed fields
+// that depend on distinct and overlapping related fields on a single model.
+func TestComputedFields_MultipleRelatedFieldsAndOverlappingDependencies(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	reg := registry.NewRegistry()
+
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"email":        registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	invoiceFields := map[string]*registry.Field{
+		"id":               registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"partner_id":       registry.NewField("partner_id", "many2one", "Partner", false, false, false, "res.partner", "", "", "", nil),
+		"partner_country":  registry.NewField("partner_country", "char", "Partner Country", false, true, false, "", "", "", "_compute_country", []string{"partner_id.country_id"}),
+		"partner_info":     registry.NewField("partner_info", "char", "Partner Info", false, true, false, "", "", "", "_compute_info", []string{"partner_id.name", "partner_id.email", "partner_id.country_id"}),
+		"partner_greeting": registry.NewField("partner_greeting", "char", "Greeting", false, true, false, "", "", "", "_compute_greeting", []string{"partner_id.name"}),
+	}
+	reg.Register(registry.NewModel("account.invoice", "account_invoice", "Invoice", "", invoiceFields))
+
+	err := RegisterComputedFields(nil, reg)
+	if err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+
+	// Dependents of partner_id.country_id should be partner_country and partner_info
+	countryDependents := graph.GetDependents("partner_id.country_id")
+	if len(countryDependents) != 2 {
+		t.Fatalf("expected 2 dependents for partner_id.country_id, got %d (%v)", len(countryDependents), countryDependents)
+	}
+
+	// Dependents of partner_id.name should be partner_info and partner_greeting
+	nameDependents := graph.GetDependents("partner_id.name")
+	if len(nameDependents) != 2 {
+		t.Fatalf("expected 2 dependents for partner_id.name, got %d (%v)", len(nameDependents), nameDependents)
+	}
+}
+
+// TestComputedFields_ComplexHierarchy_CompanyPartnerOrder tests a multi-model business hierarchy
+// ensuring all computed dependencies and related field paths are properly registered and tracked.
+func TestComputedFields_ComplexHierarchy_CompanyPartnerOrder(t *testing.T) {
+	graph := computed.GetGraph()
+	graph.Clear()
+	defer graph.Clear()
+
+	reg := registry.NewRegistry()
+
+	// 1. res.country
+	countryFields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"code": registry.NewField("code", "char", "Code", true, false, false, "", "", "", "", nil),
+	}
+	reg.Register(registry.NewModel("res.country", "res_country", "Country", "", countryFields))
+
+	// 2. res.company
+	companyFields := map[string]*registry.Field{
+		"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":        registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"currency_id": registry.NewField("currency_id", "many2one", "Currency", false, false, false, "res.currency", "", "", "", nil),
+	}
+	reg.Register(registry.NewModel("res.company", "res_company", "Company", "", companyFields))
+
+	// 3. res.partner
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"country_id":   registry.NewField("country_id", "many2one", "Country", false, false, false, "res.country", "", "", "", nil),
+		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	// 4. sale.order
+	orderFields := map[string]*registry.Field{
+		"id":                 registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":               registry.NewField("name", "char", "Order Reference", true, false, false, "", "", "", "", nil),
+		"partner_id":         registry.NewField("partner_id", "many2one", "Customer", true, false, false, "res.partner", "", "", "", nil),
+		"company_id":         registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		"partner_country_id": registry.NewField("partner_country_id", "many2one", "Partner Country", false, true, false, "res.country", "", "", "_compute_partner_country", []string{"partner_id.country_id"}),
+		"company_currency":   registry.NewField("company_currency", "many2one", "Company Currency", false, true, false, "res.currency", "", "", "_compute_currency", []string{"company_id.currency_id"}),
+	}
+	reg.Register(registry.NewModel("sale.order", "sale_order", "Sales Order", "", orderFields))
+
+	// 5. sale.order.line
+	lineFields := map[string]*registry.Field{
+		"id":                 registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"order_id":           registry.NewField("order_id", "many2one", "Order", true, false, false, "sale.order", "", "", "", nil),
+		"quantity":           registry.NewField("quantity", "float", "Quantity", false, false, false, "", "", "", "", nil),
+		"price_unit":         registry.NewField("price_unit", "float", "Unit Price", false, false, false, "", "", "", "", nil),
+		"price_subtotal":     registry.NewField("price_subtotal", "float", "Subtotal", false, true, false, "", "", "", "_compute_amount", []string{"quantity", "price_unit"}),
+		"order_partner_name": registry.NewField("order_partner_name", "char", "Order Customer", false, true, false, "", "", "", "_compute_order_partner", []string{"order_id.partner_id.name"}),
+	}
+	reg.Register(registry.NewModel("sale.order.line", "sale_order_line", "Sale Order Line", "", lineFields))
+
+	err := RegisterComputedFields(nil, reg)
+	if err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+
+	// Verify sale.order dependencies
+	orderCountryDeps := graph.GetDependencies("sale.order.partner_country_id")
+	if len(orderCountryDeps) != 1 || orderCountryDeps[0] != "partner_id.country_id" {
+		t.Errorf("expected [partner_id.country_id], got %v", orderCountryDeps)
+	}
+
+	orderCurrDeps := graph.GetDependencies("sale.order.company_currency")
+	if len(orderCurrDeps) != 1 || orderCurrDeps[0] != "company_id.currency_id" {
+		t.Errorf("expected [company_id.currency_id], got %v", orderCurrDeps)
+	}
+
+	// Verify sale.order.line multi-hop dependency order_id.partner_id.name
+	lineOrderPartnerDeps := graph.GetDependencies("sale.order.line.order_partner_name")
+	if len(lineOrderPartnerDeps) != 1 || lineOrderPartnerDeps[0] != "order_id.partner_id.name" {
+		t.Errorf("expected [order_id.partner_id.name], got %v", lineOrderPartnerDeps)
+	}
+
+	// Verify dependents lookup
+	partnerCountryDependents := graph.GetDependents("partner_id.country_id")
+	if len(partnerCountryDependents) != 1 || partnerCountryDependents[0] != "sale.order.partner_country_id" {
+		t.Errorf("expected [sale.order.partner_country_id], got %v", partnerCountryDependents)
+	}
+}
+
