@@ -5,11 +5,21 @@ import (
 	"sync"
 )
 
+// RelatedDependency tracks cross-model dependencies
+type RelatedDependency struct {
+	SourceModel string
+	SourceField string
+	TargetModel string
+	RelField    string
+	TargetField string
+}
+
 // DependencyGraph tracks field dependencies for computed fields
 type DependencyGraph struct {
-	dependencies map[string][]string // field -> dependencies
-	dependents   map[string][]string // field -> dependents
-	mu           sync.RWMutex
+	dependencies      map[string][]string // field -> dependencies
+	dependents        map[string][]string // field -> dependents
+	relatedDependents map[string][]RelatedDependency // source_model.field -> related dependencies
+	mu                sync.RWMutex
 }
 
 var globalGraph *DependencyGraph
@@ -19,8 +29,9 @@ var once sync.Once
 func GetGraph() *DependencyGraph {
 	once.Do(func() {
 		globalGraph = &DependencyGraph{
-			dependencies: make(map[string][]string),
-			dependents:   make(map[string][]string),
+			dependencies:      make(map[string][]string),
+			dependents:        make(map[string][]string),
+			relatedDependents: make(map[string][]RelatedDependency),
 		}
 	})
 	return globalGraph
@@ -133,11 +144,36 @@ func (g *DependencyGraph) ValidateDependencies() error {
 	return nil
 }
 
+// AddRelatedDependency adds a cross-model dependency
+func (g *DependencyGraph) AddRelatedDependency(sourceModel, sourceField, targetModel, relField, targetField string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	key := fmt.Sprintf("%s.%s", sourceModel, sourceField)
+	g.relatedDependents[key] = append(g.relatedDependents[key], RelatedDependency{
+		SourceModel: sourceModel,
+		SourceField: sourceField,
+		TargetModel: targetModel,
+		RelField:    relField,
+		TargetField: targetField,
+	})
+}
+
+// GetRelatedDependencies returns related dependencies for a field
+func (g *DependencyGraph) GetRelatedDependencies(sourceModel, sourceField string) []RelatedDependency {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	key := fmt.Sprintf("%s.%s", sourceModel, sourceField)
+	return g.relatedDependents[key]
+}
+
 // Clear clears all dependencies
 func (g *DependencyGraph) Clear() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.dependencies = make(map[string][]string)
 	g.dependents = make(map[string][]string)
+	g.relatedDependents = make(map[string][]RelatedDependency)
 }
 
