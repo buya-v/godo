@@ -1685,6 +1685,61 @@ func TestPDFReportTemplateFuncs_Extended(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("formatDecimal and formatCurrency", func(t *testing.T) {
+		decFn := funcs["formatDecimal"].(func(interface{}, int) string)
+		currFn := funcs["formatCurrency"].(func(interface{}, ...string) string)
+
+		if got := decFn(123.4567, 2); got != "123.46" {
+			t.Errorf("formatDecimal(123.4567, 2) = %q, want 123.46", got)
+		}
+		if got := decFn(10, 2); got != "10.00" {
+			t.Errorf("formatDecimal(10, 2) = %q, want 10.00", got)
+		}
+
+		if got := currFn(123.45); got != "$123.45" {
+			t.Errorf("formatCurrency(123.45) = %q, want $123.45", got)
+		}
+		if got := currFn(123.45, "€"); got != "€123.45" {
+			t.Errorf("formatCurrency(123.45, €) = %q, want €123.45", got)
+		}
+	})
+
+	t.Run("arithmetic and utility helpers", func(t *testing.T) {
+		addFn := funcs["add"].(func(interface{}, interface{}) float64)
+		subFn := funcs["sub"].(func(interface{}, interface{}) float64)
+		mulFn := funcs["mul"].(func(interface{}, interface{}) float64)
+		divFn := funcs["div"].(func(interface{}, interface{}) float64)
+		joinFn := funcs["join"].(func(string, []string) string)
+		defFn := funcs["default"].(func(interface{}, interface{}) interface{})
+
+		if got := addFn(10, 5); got != 15 {
+			t.Errorf("add(10, 5) = %v, want 15", got)
+		}
+		if got := subFn(10, 5); got != 5 {
+			t.Errorf("sub(10, 5) = %v, want 5", got)
+		}
+		if got := mulFn(10, 5); got != 50 {
+			t.Errorf("mul(10, 5) = %v, want 50", got)
+		}
+		if got := divFn(10, 2); got != 5 {
+			t.Errorf("div(10, 2) = %v, want 5", got)
+		}
+		if got := divFn(10, 0); got != 0 {
+			t.Errorf("div(10, 0) = %v, want 0", got)
+		}
+
+		if got := joinFn(", ", []string{"a", "b", "c"}); got != "a, b, c" {
+			t.Errorf("join = %q, want 'a, b, c'", got)
+		}
+
+		if got := defFn("fallback", nil); got != "fallback" {
+			t.Errorf("default(fallback, nil) = %v, want fallback", got)
+		}
+		if got := defFn("fallback", "value"); got != "value" {
+			t.Errorf("default(fallback, value) = %v, want value", got)
+		}
+	})
 }
 
 func TestReportEngine_Lifecycle_Extended(t *testing.T) {

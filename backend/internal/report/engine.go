@@ -298,9 +298,86 @@ func (e *ReportEngine) templateFuncs() template.FuncMap {
 		"formatNumber": func(n interface{}) string {
 			return fmt.Sprintf("%v", n)
 		},
+		"formatDecimal": func(n interface{}, decimals int) string {
+			switch v := n.(type) {
+			case float64:
+				return fmt.Sprintf(fmt.Sprintf("%%.%df", decimals), v)
+			case float32:
+				return fmt.Sprintf(fmt.Sprintf("%%.%df", decimals), float64(v))
+			case int:
+				return fmt.Sprintf(fmt.Sprintf("%%.%df", decimals), float64(v))
+			case int64:
+				return fmt.Sprintf(fmt.Sprintf("%%.%df", decimals), float64(v))
+			default:
+				return fmt.Sprintf("%v", n)
+			}
+		},
+		"formatCurrency": func(amount interface{}, symbol ...string) string {
+			s := "$"
+			if len(symbol) > 0 {
+				s = symbol[0]
+			}
+			switch v := amount.(type) {
+			case float64:
+				return fmt.Sprintf("%s%.2f", s, v)
+			case float32:
+				return fmt.Sprintf("%s%.2f", s, float64(v))
+			case int:
+				return fmt.Sprintf("%s%.2f", s, float64(v))
+			case int64:
+				return fmt.Sprintf("%s%.2f", s, float64(v))
+			default:
+				return fmt.Sprintf("%s%v", s, amount)
+			}
+		},
 		"upper": strings.ToUpper,
 		"lower": strings.ToLower,
 		"title": strings.Title,
+		"safeHTML": func(s string) template.HTML {
+			return template.HTML(s)
+		},
+		"add": func(a, b interface{}) float64 {
+			return toFloat64(a) + toFloat64(b)
+		},
+		"sub": func(a, b interface{}) float64 {
+			return toFloat64(a) - toFloat64(b)
+		},
+		"mul": func(a, b interface{}) float64 {
+			return toFloat64(a) * toFloat64(b)
+		},
+		"div": func(a, b interface{}) float64 {
+			denom := toFloat64(b)
+			if denom == 0 {
+				return 0
+			}
+			return toFloat64(a) / denom
+		},
+		"join": func(sep string, s []string) string {
+			return strings.Join(s, sep)
+		},
+		"default": func(def interface{}, val interface{}) interface{} {
+			if val == nil || val == "" {
+				return def
+			}
+			return val
+		},
+	}
+}
+
+func toFloat64(val interface{}) float64 {
+	switch v := val.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case int32:
+		return float64(v)
+	default:
+		return 0
 	}
 }
 
