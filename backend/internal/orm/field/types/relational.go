@@ -11,7 +11,7 @@ func Many2one(name string, relation string) *field.Field {
 
 // One2many creates a new one2many field
 func One2many(name string, relation string, inverseField string) *field.Field {
-	return field.New(name, field.TypeOne2many).WithRelation(relation)
+	return field.New(name, field.TypeOne2many).WithRelation(relation).WithInverseField(inverseField)
 }
 
 // Many2many creates a new many2many field
