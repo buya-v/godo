@@ -677,3 +677,52 @@ func TestSimpleXPathParser_ParseXMLForXPath(t *testing.T) {
 		t.Logf("ParseXMLForXPath() returned: %v", result)
 	}
 }
+
+func TestSimpleXPathParser_NestedElements(t *testing.T) {
+	parser := NewSimpleXPathParser()
+
+	xmlContent := `<form>
+		<group name="outer_group">
+			<group name="inner_group_1">
+				<field name="f1"/>
+			</group>
+			<group name="inner_group_2">
+				<field name="f2"/>
+			</group>
+		</group>
+	</form>`
+
+	t.Run("find outer group correctly spanning full inner groups", func(t *testing.T) {
+		node, start, end, err := parser.FindNode(xmlContent, `//group[@name='outer_group']`)
+		if err != nil {
+			t.Fatalf("FindNode error: %v", err)
+		}
+		if !strings.Contains(node, "inner_group_1") || !strings.Contains(node, "inner_group_2") {
+			t.Errorf("outer group should contain both inner groups, got: %s", node)
+		}
+		if !strings.HasSuffix(strings.TrimSpace(node), "</group>") {
+			t.Errorf("outer group should end with </group>, got: %s", node)
+		}
+		if xmlContent[start:end] != node {
+			t.Errorf("indices mismatch")
+		}
+	})
+
+	t.Run("after outer group", func(t *testing.T) {
+		res, err := parser.ApplyModification(xmlContent, `//group[@name='outer_group']`, "after", `<group name="second_outer"><field name="f3"/></group>`)
+		if err != nil {
+			t.Fatalf("ApplyModification error: %v", err)
+		}
+		outerIdx := strings.Index(res, `name="outer_group"`)
+		secondIdx := strings.Index(res, `name="second_outer"`)
+		formCloseIdx := strings.Index(res, `</form>`)
+
+		if outerIdx == -1 || secondIdx == -1 || formCloseIdx == -1 {
+			t.Fatalf("missing elements in result: %s", res)
+		}
+		if !(outerIdx < secondIdx && secondIdx < formCloseIdx) {
+			t.Errorf("expected outer < second < formClose, got outer=%d, second=%d, formClose=%d", outerIdx, secondIdx, formCloseIdx)
+		}
+	})
+}
+

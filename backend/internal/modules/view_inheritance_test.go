@@ -939,3 +939,56 @@ func TestViewInheritanceManager_ApplyFieldModification_Details(t *testing.T) {
 		}
 	})
 }
+
+func TestViewInheritanceManager_ParseInheritanceModifications_DataWrappers(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	vim := NewViewInheritanceManager(pool)
+
+	t.Run("odoo and data wrappers", func(t *testing.T) {
+		childArch := `<odoo>
+			<data>
+				<xpath expr="//field[@name='email']" position="after">
+					<field name="phone"/>
+				</xpath>
+				<field name="notes" position="before">
+					<field name="summary"/>
+				</field>
+			</data>
+		</odoo>`
+
+		mods, err := vim.parseInheritanceModifications(childArch)
+		if err != nil {
+			t.Fatalf("Failed to parse modifications: %v", err)
+		}
+		if len(mods) != 2 {
+			t.Fatalf("Expected 2 modifications, got %d", len(mods))
+		}
+		if mods[0].XPath != "//field[@name='email']" || mods[0].Position != "after" {
+			t.Errorf("Unexpected mod 0: %+v", mods[0])
+		}
+		if mods[1].XPath != "//field[@name='notes']" || mods[1].Position != "before" {
+			t.Errorf("Unexpected mod 1: %+v", mods[1])
+		}
+	})
+
+	t.Run("data wrapper only", func(t *testing.T) {
+		childArch := `<data>
+			<xpath expr="//field[@name='name']" position="replace">
+				<field name="display_name"/>
+			</xpath>
+		</data>`
+
+		mods, err := vim.parseInheritanceModifications(childArch)
+		if err != nil {
+			t.Fatalf("Failed to parse modifications: %v", err)
+		}
+		if len(mods) != 1 {
+			t.Fatalf("Expected 1 modification, got %d", len(mods))
+		}
+		if mods[0].XPath != "//field[@name='name']" || mods[0].Position != "replace" {
+			t.Errorf("Unexpected mod: %+v", mods[0])
+		}
+	})
+}
+

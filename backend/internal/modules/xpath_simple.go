@@ -86,16 +86,62 @@ func (xp *SimpleXPathParser) findElementEnd(xmlContent string, startIdx int, ele
 		return startIdx + firstGt + 1
 	}
 
-	// Not self-closing; find the matching closing tag </elementName>
+	// Not self-closing; find the matching closing tag </elementName> taking into account nested elements
 	openTagEnd := startIdx + firstGt + 1
-	closingTag := "</" + elementName + ">"
-	closingIdx := strings.Index(xmlContent[openTagEnd:], closingTag)
-	if closingIdx == -1 {
-		// Malformed or no closing tag found, return after opening tag
-		return openTagEnd
+	depth := 1
+	pos := openTagEnd
+
+	for pos < len(xmlContent) {
+		idx := strings.Index(xmlContent[pos:], "<")
+		if idx == -1 {
+			break
+		}
+		tagStart := pos + idx
+
+		// Check if it's a closing tag: </elementName>
+		if strings.HasPrefix(xmlContent[tagStart:], "</"+elementName) {
+			rem := xmlContent[tagStart+2+len(elementName):]
+			remTrimmed := strings.TrimLeft(rem, " \t\r\n")
+			if strings.HasPrefix(remTrimmed, ">") {
+				gtIdx := strings.Index(xmlContent[tagStart:], ">")
+				if gtIdx != -1 {
+					tagEnd := tagStart + gtIdx + 1
+					depth--
+					if depth == 0 {
+						return tagEnd
+					}
+					pos = tagEnd
+					continue
+				}
+			}
+		}
+
+		// Check if it's an opening tag of the same element name: <elementName
+		if strings.HasPrefix(xmlContent[tagStart:], "<"+elementName) {
+			afterNameIdx := tagStart + 1 + len(elementName)
+			if afterNameIdx < len(xmlContent) {
+				ch := xmlContent[afterNameIdx]
+				if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/' || ch == '>' {
+					gtIdx := strings.Index(xmlContent[tagStart:], ">")
+					if gtIdx != -1 {
+						tagEnd := tagStart + gtIdx + 1
+						tagStr := xmlContent[tagStart:tagEnd]
+						trimmedTag := strings.TrimSpace(tagStr[:len(tagStr)-1])
+						if !strings.HasSuffix(trimmedTag, "/") {
+							depth++
+						}
+						pos = tagEnd
+						continue
+					}
+				}
+			}
+		}
+
+		pos = tagStart + 1
 	}
 
-	return openTagEnd + closingIdx + len(closingTag)
+	// Malformed or no closing tag found, return after opening tag
+	return openTagEnd
 }
 
 // ApplyModification applies an XPath-based modification to XML content
@@ -115,23 +161,28 @@ func (xp *SimpleXPathParser) ApplyModification(xmlContent string, xpathExpr stri
 	case "inside":
 		// Insert content inside the element (before closing tag)
 		// Check if it's self-closing
-		if strings.HasSuffix(element, "/>") || strings.HasSuffix(element, ">") && !strings.Contains(element, "</") {
-			// Self-closing tag, convert to opening + content + closing
-			elementName := xp.extractElementName(element)
-			attributes := xp.extractAttributes(element)
-			newElement := fmt.Sprintf("<%s%s>%s</%s>", elementName, attributes, strings.TrimSpace(newContent), elementName)
-			return xmlContent[:startIdx] + newElement + xmlContent[endIdx:], nil
-		} else {
-			// Has closing tag, insert before it
-			closingTagIdx := strings.LastIndex(element, "</")
-			if closingTagIdx == -1 {
-				return "", fmt.Errorf("invalid element structure")
+		firstGt := strings.Index(element, ">")
+		if firstGt != -1 {
+			opening := element[:firstGt+1]
+			trimmed := strings.TrimSpace(opening[:len(opening)-1])
+			if strings.HasSuffix(trimmed, "/") {
+				// Self-closing tag, convert to opening + content + closing
+				elementName := xp.extractElementName(element)
+				attributes := xp.extractAttributes(element)
+				newElement := fmt.Sprintf("<%s%s>%s</%s>", elementName, attributes, strings.TrimSpace(newContent), elementName)
+				return xmlContent[:startIdx] + newElement + xmlContent[endIdx:], nil
 			}
-			beforeClosing := element[:closingTagIdx]
-			afterClosing := element[closingTagIdx:]
-			newElement := beforeClosing + strings.TrimSpace(newContent) + afterClosing
-			return xmlContent[:startIdx] + newElement + xmlContent[endIdx:], nil
 		}
+
+		// Has closing tag, insert before closing tag
+		closingTagIdx := strings.LastIndex(element, "</")
+		if closingTagIdx == -1 {
+			return "", fmt.Errorf("invalid element structure")
+		}
+		beforeClosing := element[:closingTagIdx]
+		afterClosing := element[closingTagIdx:]
+		newElement := beforeClosing + strings.TrimSpace(newContent) + afterClosing
+		return xmlContent[:startIdx] + newElement + xmlContent[endIdx:], nil
 
 	case "after":
 		// Insert content after the element
