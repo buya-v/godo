@@ -108,9 +108,11 @@ class ApiClient {
       });
   
       if (!response.ok) {
-        const errorData: ApiError = await response.json().catch(() => ({
-          error: `HTTP ${response.status}: ${response.statusText}`,
-        }));
+        const errorData: ApiError = typeof response.json === 'function'
+          ? await response.json().catch(() => ({
+              error: `HTTP ${response.status}: ${response.statusText}`,
+            }))
+          : { error: `HTTP ${response.status}: ${response.statusText || 'Error'}` };
         
         // Handle rate limiting with helpful message
         if (response.status === 429) {
@@ -156,12 +158,12 @@ class ApiClient {
       }
   
       // Handle responses with no content
-      const contentType = response.headers.get("content-type");
-      if (response.status === 204 || !contentType || !contentType.includes("application/json")) {
+      const contentType = response.headers?.get ? response.headers.get("content-type") : "application/json";
+      if (response.status === 204 || (contentType && !contentType.includes("application/json"))) {
         return {} as T;
       }
 
-      return response.json();
+      return typeof response.json === 'function' ? response.json() : (response as unknown as T);
 
     } catch (error: unknown) {
       // Only log unexpected errors (network errors, etc.)
@@ -457,6 +459,84 @@ class ApiClient {
   async checkFavorite(resModel: string, resId: number): Promise<CheckFavoriteResponse> {
     return this.request(`/favorites/check?res_model=${encodeURIComponent(resModel)}&res_id=${resId}`);
   }
+
+  // i18n API
+  async getTranslations(lang: string): Promise<GetTranslationsResponse> {
+    return this.request(`/i18n/${encodeURIComponent(lang)}`);
+  }
+
+  async setTranslation(data: SetTranslationRequest): Promise<{ message: string }> {
+    return this.request('/i18n/translation', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  }
+
+  async getAvailableLanguages(): Promise<{ languages: string[] | null }> {
+    return this.request('/i18n/languages');
+  }
+
+  async getSupportedLocales(): Promise<{ locales: LocaleInfo[] }> {
+    return this.request('/i18n/locales');
+  }
+
+  async listTranslations(params?: ListTranslationsParams): Promise<ListTranslationsResponse> {
+    const queryParams = new URLSearchParams();
+    if (params?.lang) queryParams.append('lang', params.lang);
+    if (params?.search) queryParams.append('search', params.search);
+    if (params?.limit !== undefined) queryParams.append('limit', String(params.limit));
+    if (params?.offset !== undefined) queryParams.append('offset', String(params.offset));
+
+    const query = queryParams.toString();
+    const endpoint = query ? `/i18n/translations?${query}` : '/i18n/translations';
+    return this.request(endpoint);
+  }
+
+  async deleteTranslation(id: number): Promise<{ message: string }> {
+    return this.request(`/i18n/translation/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getLocale(lang: string): Promise<LocaleInfo> {
+    return this.request(`/i18n/locale/${encodeURIComponent(lang)}`);
+  }
+
+  async formatDate(params: FormatDateParams): Promise<FormatDateResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('date', params.date);
+    if (params.lang) queryParams.append('lang', params.lang);
+    return this.request(`/i18n/format/date?${queryParams.toString()}`);
+  }
+
+  async formatTime(params: FormatTimeParams): Promise<FormatTimeResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('time', params.time);
+    if (params.lang) queryParams.append('lang', params.lang);
+    return this.request(`/i18n/format/time?${queryParams.toString()}`);
+  }
+
+  async formatDateTime(params: FormatDateTimeParams): Promise<FormatDateTimeResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('datetime', params.datetime);
+    if (params.lang) queryParams.append('lang', params.lang);
+    return this.request(`/i18n/format/datetime?${queryParams.toString()}`);
+  }
+
+  async formatNumber(params: FormatNumberParams): Promise<FormatNumberResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('number', String(params.number));
+    if (params.lang) queryParams.append('lang', params.lang);
+    if (params.decimals !== undefined) queryParams.append('decimals', String(params.decimals));
+    return this.request(`/i18n/format/number?${queryParams.toString()}`);
+  }
+
+  async formatCurrency(params: FormatCurrencyParams): Promise<FormatCurrencyResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('amount', String(params.amount));
+    if (params.lang) queryParams.append('lang', params.lang);
+    return this.request(`/i18n/format/currency?${queryParams.toString()}`);
+  }
 }
 
 // Menu action types
@@ -584,6 +664,116 @@ export interface CheckFavoriteResponse {
   is_favorite: boolean;
   res_model: string;
   res_id: number;
+}
+
+// i18n types
+export interface LocaleInfo {
+  code: string;
+  language: string;
+  country: string;
+  dateFormat: string;
+  timeFormat: string;
+  dateTimeFormat: string;
+  decimalPoint: string;
+  thousandsSep: string;
+  currency: string;
+}
+
+export interface TranslationItem {
+  id: number;
+  name: string;
+  res_id?: number;
+  lang: string;
+  src: string;
+  value: string;
+  state: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface GetTranslationsResponse {
+  lang: string;
+  translations: Record<string, string>;
+  recordTranslations?: Record<string, Record<string, string>>;
+  locale: LocaleInfo;
+}
+
+export interface SetTranslationRequest {
+  name: string;
+  res_id?: number | null;
+  lang: string;
+  value: string;
+}
+
+export interface ListTranslationsParams {
+  lang?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ListTranslationsResponse {
+  translations: TranslationItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface FormatDateParams {
+  date: string;
+  lang?: string;
+}
+
+export interface FormatDateResponse {
+  date: string;
+  formatted: string;
+  locale: string;
+}
+
+export interface FormatTimeParams {
+  time: string;
+  lang?: string;
+}
+
+export interface FormatTimeResponse {
+  time: string;
+  formatted: string;
+  locale: string;
+}
+
+export interface FormatDateTimeParams {
+  datetime: string;
+  lang?: string;
+}
+
+export interface FormatDateTimeResponse {
+  datetime: string;
+  formatted: string;
+  locale: string;
+}
+
+export interface FormatNumberParams {
+  number: number | string;
+  lang?: string;
+  decimals?: number;
+}
+
+export interface FormatNumberResponse {
+  number: string;
+  formatted: string;
+  locale: string;
+}
+
+export interface FormatCurrencyParams {
+  amount: number | string;
+  lang?: string;
+}
+
+export interface FormatCurrencyResponse {
+  amount: string;
+  formatted: string;
+  locale: string;
+  currency: string;
 }
 
 export const apiClient = new ApiClient();

@@ -1,19 +1,6 @@
-/**
- * Locale utilities for formatting dates, times, numbers, and currency
- */
+import apiClient, { type LocaleInfo } from '../services/api';
 
-export interface LocaleInfo {
-  code: string;
-  language: string;
-  country: string;
-  dateFormat: string;
-  timeFormat: string;
-  dateTimeFormat: string;
-  decimalPoint: string;
-  thousandsSep: string;
-  currency: string;
-}
-
+export type { LocaleInfo };
 export type DateFormatStyle = 'short' | 'medium' | 'long' | 'full';
 export type TimeFormatStyle = 'short' | 'medium' | 'long';
 
@@ -30,20 +17,98 @@ class LocaleManager {
       return this.localeCache.get(lang)!;
     }
 
-    try {
-      const response = await fetch(`/api/v1/i18n/locale/${lang}`);
-      if (!response.ok) {
-        // Fallback to default
-        return this.getDefaultLocale(lang);
+    // Check localStorage if available
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(`godo_locale_${lang}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.code) {
+            this.localeCache.set(lang, parsed);
+            return parsed;
+          }
+        }
+      } catch {
+        // Silently ignore storage parsing errors
       }
-
-      const locale = await response.json();
-      this.localeCache.set(lang, locale);
-      return locale;
-    } catch (error) {
-      console.error(`Failed to load locale for ${lang}:`, error);
-      return this.getDefaultLocale(lang);
     }
+
+    try {
+      const localeData = await apiClient.getLocale(lang);
+      if (localeData && localeData.code) {
+        this.localeCache.set(lang, localeData);
+        return localeData;
+      }
+      const fallback = this.getDefaultLocale(lang);
+      this.localeCache.set(lang, fallback);
+      return fallback;
+    } catch {
+      // Fallback to default
+      const fallback = this.getDefaultLocale(lang);
+      this.localeCache.set(lang, fallback);
+      return fallback;
+    }
+  }
+
+  /**
+   * Get all supported locales from the API or defaults
+   */
+  async getSupportedLocales(): Promise<LocaleInfo[]> {
+    try {
+      const response = await apiClient.getSupportedLocales();
+      if (response && response.locales && Array.isArray(response.locales) && response.locales.length > 0) {
+        response.locales.forEach((loc) => {
+          if (loc && loc.code) {
+            this.localeCache.set(loc.code, loc);
+          }
+        });
+        return response.locales;
+      }
+    } catch {
+      // Fallback to defaults
+    }
+
+    const defaultCodes = [
+      'en_US', 'en_GB', 'fr_FR', 'de_DE', 'es_ES',
+      'it_IT', 'pt_BR', 'ja_JP', 'zh_CN', 'nl_NL', 'ru_RU'
+    ];
+    return defaultCodes.map((code) => this.getDefaultLocale(code));
+  }
+
+  /**
+   * Get locale synchronously from current state, cache, or default
+   */
+  getLocaleSync(lang?: string): LocaleInfo {
+    const localeCode = lang || this.getCurrentLanguageSync();
+    if (this.currentLocale && this.currentLocale.code === localeCode) {
+      return this.currentLocale;
+    }
+    if (this.localeCache.has(localeCode)) {
+      return this.localeCache.get(localeCode)!;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = localStorage.getItem(`godo_locale_${localeCode}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (parsed && parsed.code) {
+            this.localeCache.set(localeCode, parsed);
+            return parsed;
+          }
+        }
+      } catch {
+        // Silently ignore storage parsing errors
+      }
+    }
+    return this.getDefaultLocale(localeCode);
+  }
+
+  /**
+   * Clear in-memory locale cache (useful for testing)
+   */
+  clearCache() {
+    this.localeCache.clear();
+    this.currentLocale = null;
   }
 
   /**
@@ -479,6 +544,49 @@ class LocaleManager {
     } else {
       return 'just now';
     }
+  }
+
+  /**
+   * Format a date using backend API endpoint
+   */
+  async formatDateViaAPI(date: Date | string, lang?: string): Promise<string> {
+    const dateStr = typeof date === 'string' ? date : date.toISOString().split('T')[0];
+    const res = await apiClient.formatDate({ date: dateStr, lang });
+    return res.formatted;
+  }
+
+  /**
+   * Format a time using backend API endpoint
+   */
+  async formatTimeViaAPI(date: Date | string, lang?: string): Promise<string> {
+    const timeStr = typeof date === 'string' ? date : date.toISOString();
+    const res = await apiClient.formatTime({ time: timeStr, lang });
+    return res.formatted;
+  }
+
+  /**
+   * Format a datetime using backend API endpoint
+   */
+  async formatDateTimeViaAPI(date: Date | string, lang?: string): Promise<string> {
+    const dtStr = typeof date === 'string' ? date : date.toISOString();
+    const res = await apiClient.formatDateTime({ datetime: dtStr, lang });
+    return res.formatted;
+  }
+
+  /**
+   * Format a number using backend API endpoint
+   */
+  async formatNumberViaAPI(num: number | string, decimals?: number, lang?: string): Promise<string> {
+    const res = await apiClient.formatNumber({ number: num, decimals, lang });
+    return res.formatted;
+  }
+
+  /**
+   * Format a currency amount using backend API endpoint
+   */
+  async formatCurrencyViaAPI(amount: number | string, lang?: string): Promise<string> {
+    const res = await apiClient.formatCurrency({ amount, lang });
+    return res.formatted;
   }
 
   /**

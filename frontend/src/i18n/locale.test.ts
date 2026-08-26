@@ -277,4 +277,113 @@ describe('LocaleManager', () => {
       expect(info.currency).toBe('EUR');
     });
   });
+
+  describe('getSupportedLocales', () => {
+    it('returns supported locales list', async () => {
+      const locales = await locale.getSupportedLocales();
+      expect(locales.length).toBeGreaterThan(0);
+      const enUS = locales.find(l => l.code === 'en_US');
+      expect(enUS).toBeDefined();
+      expect(enUS?.currency).toBe('USD');
+    });
+  });
+
+  describe('getLocaleSync', () => {
+    it('returns default locale synchronously', () => {
+      const info = locale.getLocaleSync('en_US');
+      expect(info).toBeDefined();
+      expect(info.code).toBe('en_US');
+      expect(info.currency).toBe('USD');
+    });
+
+    it('returns cached locale synchronously after getLocale', async () => {
+      await locale.getLocale('de_DE');
+      const info = locale.getLocaleSync('de_DE');
+      expect(info.code).toBe('de_DE');
+      expect(info.currency).toBe('EUR');
+    });
+  });
+
+  describe('API-based formatting methods', () => {
+    beforeEach(() => {
+      locale.clearCache();
+    });
+
+    it('formatDateViaAPI calls API endpoint and returns formatted date', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          date: '2024-03-15',
+          formatted: '15/03/2024',
+          locale: 'fr_FR',
+        }),
+      } as Response);
+
+      const result = await locale.formatDateViaAPI('2024-03-15', 'fr_FR');
+      expect(result).toBe('15/03/2024');
+      expect(fetchSpy).toHaveBeenCalled();
+      fetchSpy.mockRestore();
+    });
+
+    it('formatTimeViaAPI calls API endpoint and returns formatted time', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          time: '14:30:00',
+          formatted: '14:30',
+          locale: 'fr_FR',
+        }),
+      } as Response);
+
+      const result = await locale.formatTimeViaAPI('14:30:00', 'fr_FR');
+      expect(result).toBe('14:30');
+      fetchSpy.mockRestore();
+    });
+
+    it('formatDateTimeViaAPI calls API endpoint and returns formatted datetime', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          datetime: '2024-03-15T14:30:00Z',
+          formatted: '15/03/2024 14:30',
+          locale: 'fr_FR',
+        }),
+      } as Response);
+
+      const result = await locale.formatDateTimeViaAPI('2024-03-15T14:30:00Z', 'fr_FR');
+      expect(result).toBe('15/03/2024 14:30');
+      fetchSpy.mockRestore();
+    });
+
+    it('formatNumberViaAPI calls API endpoint and returns formatted number', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          number: '1234.56',
+          formatted: '1 234,56',
+          locale: 'fr_FR',
+        }),
+      } as Response);
+
+      const result = await locale.formatNumberViaAPI(1234.56, 2, 'fr_FR');
+      expect(result).toBe('1 234,56');
+      fetchSpy.mockRestore();
+    });
+
+    it('formatCurrencyViaAPI calls API endpoint and returns formatted currency', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          amount: '1234.56',
+          formatted: '1 234,56 €',
+          locale: 'fr_FR',
+          currency: 'EUR',
+        }),
+      } as Response);
+
+      const result = await locale.formatCurrencyViaAPI(1234.56, 'fr_FR');
+      expect(result).toBe('1 234,56 €');
+      fetchSpy.mockRestore();
+    });
+  });
 });
