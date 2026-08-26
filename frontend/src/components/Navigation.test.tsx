@@ -104,8 +104,6 @@ describe('Navigation', () => {
     const partnersButton = screen.getByRole('button', { name: /partners/i });
     fireEvent.click(partnersButton);
 
-    // Navigation should have occurred (MemoryRouter doesn't actually navigate,
-    // but we can check the component rendered correctly)
     await waitFor(() => {
       expect(partnersButton).toBeInTheDocument();
     });
@@ -156,7 +154,6 @@ describe('Navigation', () => {
     expect(screen.getByText('Groups')).toBeInTheDocument();
 
     const groupsButton = screen.getByRole('button', { name: /groups/i });
-    // MUI ListItemButton with selected prop adds Mui-selected class
     expect(groupsButton).toHaveClass('Mui-selected');
   });
 
@@ -188,7 +185,6 @@ describe('Navigation', () => {
     const onClose = vi.fn();
     renderWithRouter(['/'], { open: false, onClose, variant: 'temporary' });
 
-    // When controlled, the drawer should accept the prop
     expect(screen.getByText('Partners')).toBeInTheDocument();
   });
 
@@ -199,7 +195,6 @@ describe('Navigation', () => {
     const partnersButton = screen.getByRole('button', { name: /partners/i });
     fireEvent.click(partnersButton);
 
-    // In temporary variant, onClose should be called
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -210,7 +205,58 @@ describe('Navigation', () => {
     const partnersButton = screen.getByRole('button', { name: /partners/i });
     fireEvent.click(partnersButton);
 
-    // In permanent variant, onClose should not be called
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  describe('Collapsible Sidebar Behavior', () => {
+    it('should render sidebar collapse toggle button', () => {
+      renderWithRouter(['/']);
+
+      const toggleButton = screen.getByRole('button', { name: /collapse sidebar/i });
+      expect(toggleButton).toBeInTheDocument();
+    });
+
+    it('should toggle collapsed state when collapse toggle button is clicked', async () => {
+      renderWithRouter(['/']);
+
+      expect(screen.getByText('godo')).toBeInTheDocument();
+      expect(screen.getByText('Partners')).toBeInTheDocument();
+
+      const collapseButton = screen.getByRole('button', { name: /collapse sidebar/i });
+      fireEvent.click(collapseButton);
+
+      await waitFor(() => {
+        // In collapsed state, text labels are hidden, and expand button is present
+        expect(screen.queryByText('godo')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument();
+      });
+
+      // Click expand button to restore
+      const expandButton = screen.getByRole('button', { name: /expand sidebar/i });
+      fireEvent.click(expandButton);
+
+      await waitFor(() => {
+        expect(screen.getByText('godo')).toBeInTheDocument();
+        expect(screen.getByText('Partners')).toBeInTheDocument();
+      });
+    });
+
+    it('should respect controlled collapsed prop', () => {
+      renderWithRouter(['/'], { collapsed: true });
+
+      // In controlled collapsed mode, text is not visible
+      expect(screen.queryByText('godo')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument();
+    });
+
+    it('should call onToggleCollapse callback when collapse toggle button is clicked', () => {
+      const onToggleCollapse = vi.fn();
+      renderWithRouter(['/'], { onToggleCollapse });
+
+      const toggleButton = screen.getByRole('button', { name: /collapse sidebar/i });
+      fireEvent.click(toggleButton);
+
+      expect(onToggleCollapse).toHaveBeenCalledTimes(1);
+    });
   });
 });

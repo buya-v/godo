@@ -13,6 +13,7 @@ import {
   Box,
   Typography,
   IconButton,
+  Tooltip,
   useMediaQuery,
   useTheme,
   Collapse,
@@ -39,16 +40,23 @@ import {
   Schedule as ScheduleIcon,
   Description as ReportIcon,
   AdminPanelSettings as AdminIcon,
+  ChevronLeft as ChevronLeftIcon,
+  ChevronRight as ChevronRightIcon,
+  Search as SearchIcon,
+  Star as StarIcon,
+  History as HistoryIcon,
 } from '@mui/icons-material';
 import { AppDispatch, RootState } from '../store/store';
 import { logout } from '../store/slices/authSlice';
+import { toggleSidebar } from '../store/slices/uiSlice';
 import apiClient, { MenuItem } from '../services/api';
 import ThemeToggle from './ThemeToggle';
 import GlobalSearch from './GlobalSearch';
 import RecentRecords from './RecentRecords';
 import FavoritesList from './FavoritesList';
 
-const drawerWidth = 240;
+const DRAWER_WIDTH = 240;
+const COLLAPSED_DRAWER_WIDTH = 64;
 
 // Icon mapping - maps common menu names to icons
 const iconMap: { [key: string]: React.ReactNode } = {
@@ -77,16 +85,20 @@ const getIconForMenu = (name: string): React.ReactNode => {
   return iconMap[name] || <FolderIcon />;
 };
 
-interface NavigationProps {
+export interface NavigationProps {
   open?: boolean;
   onClose?: () => void;
   variant?: 'permanent' | 'persistent' | 'temporary';
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 const DynamicNavigation: React.FC<NavigationProps> = ({
   open: controlledOpen,
   onClose,
   variant = 'permanent',
+  collapsed: controlledCollapsed,
+  onToggleCollapse,
 }) => {
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
@@ -94,12 +106,25 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const { user } = useSelector((state: RootState) => state.auth);
+  const sidebarOpen = useSelector((state: RootState) => state.ui?.sidebarOpen ?? true);
+
+  const isCollapsed =
+    controlledCollapsed !== undefined ? controlledCollapsed : !sidebarOpen;
+
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<{ [key: number]: boolean }>({});
   const [menus, setMenus] = useState<MenuItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [userMenuAnchor, setUserMenuAnchor] = useState<null | HTMLElement>(null);
+
+  const handleToggleSidebar = () => {
+    if (onToggleCollapse) {
+      onToggleCollapse();
+    } else {
+      dispatch(toggleSidebar());
+    }
+  };
 
   // Load menus from API
   useEffect(() => {
@@ -112,7 +137,6 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
       } catch (err: any) {
         console.error('Failed to load menus:', err);
         setError(err.message || 'Failed to load menus');
-        // Fallback to empty menu - user will see empty navigation
         setMenus([]);
       } finally {
         setLoading(false);
@@ -127,9 +151,7 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
     if (menus.length === 0) return;
 
     const checkMenuActive = (menu: MenuItem): boolean => {
-      // Check if this menu or any child is active
       if (menu.action?.res_model) {
-        // Simple check - could be enhanced
         const modelPath = `/${menu.action.res_model.replace('.', '/')}`;
         if (location.pathname.includes(modelPath)) {
           return true;
@@ -157,6 +179,14 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
 
   const handleMenuClick = async (menu: MenuItem) => {
     if (menu.children && menu.children.length > 0) {
+      if (isCollapsed && !isMobile) {
+        handleToggleSidebar();
+        setExpandedMenus((prev) => ({
+          ...prev,
+          [menu.id]: true,
+        }));
+        return;
+      }
       // Toggle submenu
       setExpandedMenus((prev) => ({
         ...prev,
@@ -167,11 +197,9 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
 
     // Special handling for menus without actions (like Apps)
     if (!menu.action_id && !menu.action) {
-      // Navigate based on menu name for known special pages
       const specialRoutes: { [key: string]: string } = {
         'Apps': '/apps',
         'Home': '/',
-        // Technical administration pages
         'System Parameters': '/system-parameters',
         'Sequences': '/sequences',
         'Scheduled Actions': '/cron-jobs',
@@ -182,6 +210,7 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
       const route = specialRoutes[menu.name];
       if (route) {
         navigate(route);
+        if (isMobile) setMobileOpen(false);
         return;
       }
     }
@@ -193,21 +222,19 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         handleActionExecution(action);
       } catch (err: any) {
         console.error('Failed to execute action:', err);
-        // Try to navigate based on action in menu object if available
         if (menu.action) {
           handleActionExecution(menu.action);
         }
       }
     } else if (menu.action) {
-      // Action already loaded in menu object
       handleActionExecution(menu.action);
     }
   };
 
   const handleActionExecution = (action: any) => {
-    // Window action - has res_model field
+    if (isMobile) setMobileOpen(false);
+
     if (action.res_model) {
-      // Special handling for certain models that have dedicated pages
       const specialModelRoutes: { [key: string]: string } = {
         'ir.module.module': '/apps',
       };
@@ -216,10 +243,9 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         navigate(specialRoute);
         return;
       }
-      // Navigate to model list view with action context
+
       const modelPath = action.res_model.replace(/\./g, '/');
 
-      // Parse domain string to array (backend stores domain as JSON string)
       let parsedDomain: any[] = [];
       if (action.domain && typeof action.domain === 'string') {
         try {
@@ -241,47 +267,104 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         },
       });
     } else if (action.url) {
-      // URL action - has url field
       if (action.target === 'new') {
         window.open(action.url, '_blank');
       } else {
         window.location.href = action.url;
       }
     } else if (action.model_name || action.model_id) {
-      // Server action - has model_name or model_id
       console.warn('Server actions not yet implemented');
     }
+  };
+
+  const isMenuItemActive = (menu: MenuItem): boolean => {
+    if (menu.action?.res_model) {
+      const modelPath = `/${menu.action.res_model.replace('.', '/')}`;
+      return location.pathname.includes(modelPath);
+    }
+    if (menu.name === 'Apps' && location.pathname === '/apps') return true;
+    if (menu.name === 'Home' && location.pathname === '/') return true;
+    return false;
   };
 
   const renderMenuItems = (items: MenuItem[], level: number = 0) => {
     return items.map((item) => {
       const hasChildren = item.children && item.children.length > 0;
       const isExpanded = expandedMenus[item.id] || false;
-      const isActive = false; // Could be enhanced to check if current route matches
+      const isActive = isMenuItemActive(item);
+
+      const menuButton = (
+        <ListItemButton
+          onClick={() => handleMenuClick(item)}
+          selected={isActive}
+          sx={{
+            minHeight: 48,
+            justifyContent: isCollapsed && !isMobile ? 'center' : 'initial',
+            px: isCollapsed && !isMobile ? 2.5 : 2,
+            mx: 1,
+            borderRadius: 1,
+            color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.85)',
+            '&.Mui-selected': {
+              backgroundColor: 'rgba(144, 202, 249, 0.16)',
+              color: '#90caf9',
+              '&:hover': {
+                backgroundColor: 'rgba(144, 202, 249, 0.24)',
+              },
+            },
+            '&:hover': {
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              color: '#ffffff',
+            },
+          }}
+        >
+          <ListItemIcon
+            sx={{
+              minWidth: 0,
+              mr: isCollapsed && !isMobile ? 0 : 2,
+              justifyContent: 'center',
+              color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.7)',
+            }}
+          >
+            {getIconForMenu(item.name)}
+          </ListItemIcon>
+          {(!isCollapsed || isMobile) && (
+            <>
+              <ListItemText
+                primary={item.name}
+                primaryTypographyProps={{
+                  fontSize: '0.9rem',
+                  fontWeight: isActive ? 600 : 400,
+                }}
+              />
+              {hasChildren &&
+                (isExpanded ? (
+                  <ExpandLess sx={{ color: 'rgba(255, 255, 255, 0.7)' }} />
+                ) : (
+                  <ExpandMore sx={{ color: 'rgba(255, 255, 255, 0.7)' }} />
+                ))}
+            </>
+          )}
+        </ListItemButton>
+      );
 
       return (
         <React.Fragment key={item.id}>
-          <ListItem disablePadding sx={{ pl: level * 2 }}>
-            <ListItemButton
-              onClick={() => handleMenuClick(item)}
-              selected={isActive}
-              sx={{
-                minHeight: 48,
-                '&.Mui-selected': {
-                  backgroundColor: theme.palette.action.selected,
-                },
-              }}
-            >
-              <ListItemIcon sx={{ minWidth: 40 }}>
-                {getIconForMenu(item.name)}
-              </ListItemIcon>
-              <ListItemText primary={item.name} />
-              {hasChildren && (isExpanded ? <ExpandLess /> : <ExpandMore />)}
-            </ListItemButton>
+          <ListItem disablePadding sx={{ display: 'block', mb: 0.5, pl: level * (isCollapsed && !isMobile ? 0 : 1) }}>
+            {isCollapsed && !isMobile ? (
+              <Tooltip title={item.name} placement="right">
+                {menuButton}
+              </Tooltip>
+            ) : (
+              menuButton
+            )}
           </ListItem>
-          {hasChildren && (
+          {hasChildren && (!isCollapsed || isMobile) && (
             <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-              <List component="div" disablePadding>
+              <List
+                component="div"
+                disablePadding
+                sx={{ backgroundColor: 'rgba(0, 0, 0, 0.15)', py: 0.5 }}
+              >
                 {renderMenuItems(item.children!, level + 1)}
               </List>
             </Collapse>
@@ -291,7 +374,6 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
     });
   };
 
-  // Use controlled open if provided, otherwise use mobile state
   const open = controlledOpen !== undefined ? controlledOpen : isMobile ? mobileOpen : true;
 
   const handleUserMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
@@ -315,33 +397,101 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
     navigate('/login');
   };
 
+  const currentWidth = isCollapsed && !isMobile ? COLLAPSED_DRAWER_WIDTH : DRAWER_WIDTH;
+
+  const sidebarDarkStyles = {
+    backgroundColor: '#1e1e2d',
+    color: '#ffffff',
+    borderRight: '1px solid rgba(255, 255, 255, 0.08)',
+    overflowX: 'hidden',
+    transition: theme.transitions.create('width', {
+      easing: theme.transitions.easing.sharp,
+      duration: theme.transitions.duration.enteringScreen,
+    }),
+  };
+
   const drawerContent = (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', color: '#ffffff' }}>
       <Toolbar
         sx={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'flex-end',
-          px: [1],
+          justifyContent: isCollapsed && !isMobile ? 'center' : 'space-between',
+          px: isCollapsed && !isMobile ? 1 : 2,
+          minHeight: 64,
         }}
       >
-        <ThemeToggle />
-        {isMobile && (
-          <IconButton onClick={() => setMobileOpen(false)}>
-            <MenuIcon />
-          </IconButton>
+        {(!isCollapsed || isMobile) && (
+          <Typography
+            variant="h6"
+            noWrap
+            component="div"
+            sx={{
+              fontWeight: 700,
+              letterSpacing: 1,
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            godo
+          </Typography>
         )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <ThemeToggle />
+          {!isMobile && (
+            <Tooltip title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+              <IconButton
+                onClick={handleToggleSidebar}
+                aria-label={isCollapsed ? 'expand sidebar' : 'collapse sidebar'}
+                sx={{
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  '&:hover': { color: '#ffffff', backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+                }}
+                size="small"
+              >
+                {isCollapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+          {isMobile && (
+            <IconButton
+              onClick={() => setMobileOpen(false)}
+              sx={{ color: 'rgba(255, 255, 255, 0.7)' }}
+            >
+              <MenuIcon />
+            </IconButton>
+          )}
+        </Box>
       </Toolbar>
-      <Divider />
+      <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+
       {/* Global Search */}
-      <Box sx={{ p: 1 }}>
-        <GlobalSearch placeholder="Search..." />
-      </Box>
-      <Divider />
-      <Box sx={{ flexGrow: 1, overflow: 'auto' }}>
+      {(!isCollapsed || isMobile) ? (
+        <>
+          <Box sx={{ p: 1 }}>
+            <GlobalSearch placeholder="Search..." />
+          </Box>
+          <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+        </>
+      ) : (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 1 }}>
+          <Tooltip title="Search..." placement="right">
+            <IconButton
+              onClick={handleToggleSidebar}
+              sx={{ color: 'rgba(255, 255, 255, 0.7)', '&:hover': { color: '#ffffff' } }}
+            >
+              <SearchIcon />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
+
+      {/* Menu items */}
+      <Box sx={{ flexGrow: 1, overflowY: 'auto', overflowX: 'hidden', pt: 1 }}>
         {loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', p: 3 }}>
-            <CircularProgress size={24} />
+            <CircularProgress size={24} sx={{ color: '#90caf9' }} />
           </Box>
         ) : error ? (
           <Box sx={{ p: 2 }}>
@@ -351,81 +501,164 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
           </Box>
         ) : menus.length === 0 ? (
           <Box sx={{ p: 2 }}>
-            <Typography variant="body2" color="text.secondary">
+            <Typography variant="body2" sx={{ color: 'rgba(255, 255, 255, 0.5)' }}>
               No menus available
             </Typography>
           </Box>
         ) : (
-          <List>{renderMenuItems(menus)}</List>
+          <List disablePadding>{renderMenuItems(menus)}</List>
         )}
       </Box>
+
       {/* Favorites section */}
-      <Divider />
-      <FavoritesList maxItems={10} collapsible defaultExpanded={false} />
+      {(!isCollapsed || isMobile) ? (
+        <>
+          <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+          <FavoritesList maxItems={10} collapsible defaultExpanded={false} />
+        </>
+      ) : (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 0.5 }}>
+          <Tooltip title="Favorites" placement="right">
+            <IconButton
+              onClick={handleToggleSidebar}
+              sx={{ color: 'rgba(255, 255, 255, 0.7)' }}
+              size="small"
+            >
+              <StarIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
+
       {/* Recent Records section */}
-      <Divider />
-      <RecentRecords maxItems={5} collapsible defaultExpanded={false} />
+      {(!isCollapsed || isMobile) ? (
+        <>
+          <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+          <RecentRecords maxItems={5} collapsible defaultExpanded={false} />
+        </>
+      ) : (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 0.5 }}>
+          <Tooltip title="Recent Records" placement="right">
+            <IconButton
+              onClick={handleToggleSidebar}
+              sx={{ color: 'rgba(255, 255, 255, 0.7)' }}
+              size="small"
+            >
+              <HistoryIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        </Box>
+      )}
+
       {/* User menu section - always at bottom */}
-      <Divider />
-      <Box sx={{ p: 1 }}>
+      <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+      <Box sx={{ p: isCollapsed && !isMobile ? 1 : 1, display: 'flex', justifyContent: 'center' }}>
         <ListItemButton
           onClick={handleUserMenuOpen}
           sx={{
             borderRadius: 1,
+            px: isCollapsed && !isMobile ? 1 : 1.5,
+            justifyContent: isCollapsed && !isMobile ? 'center' : 'initial',
+            width: '100%',
             '&:hover': {
-              backgroundColor: theme.palette.action.hover,
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
             },
           }}
         >
-          <ListItemIcon>
-            <Avatar sx={{ width: 32, height: 32, bgcolor: theme.palette.primary.main }}>
+          <ListItemIcon
+            sx={{
+              minWidth: 0,
+              mr: isCollapsed && !isMobile ? 0 : 1.5,
+              justifyContent: 'center',
+            }}
+          >
+            <Avatar
+              sx={{
+                width: 32,
+                height: 32,
+                bgcolor: '#1976d2',
+                color: '#ffffff',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+              }}
+            >
               {user?.name?.[0]?.toUpperCase() || 'U'}
             </Avatar>
           </ListItemIcon>
-          <ListItemText
-            primary={user?.name || 'User'}
-            secondary={user?.email || user?.login}
-            primaryTypographyProps={{ noWrap: true }}
-            secondaryTypographyProps={{ noWrap: true, variant: 'caption' }}
-          />
+          {(!isCollapsed || isMobile) && (
+            <ListItemText
+              primary={user?.name || 'User'}
+              secondary={user?.email || user?.login}
+              primaryTypographyProps={{
+                noWrap: true,
+                fontSize: '0.875rem',
+                fontWeight: 500,
+                color: '#ffffff',
+              }}
+              secondaryTypographyProps={{
+                noWrap: true,
+                variant: 'caption',
+                sx: { color: 'rgba(255, 255, 255, 0.6)' },
+              }}
+            />
+          )}
         </ListItemButton>
       </Box>
+
       <Menu
         anchorEl={userMenuAnchor}
         open={Boolean(userMenuAnchor)}
         onClose={handleUserMenuClose}
         anchorOrigin={{
           vertical: 'top',
-          horizontal: 'center',
+          horizontal: 'right',
         }}
         transformOrigin={{
           vertical: 'bottom',
-          horizontal: 'center',
+          horizontal: 'left',
+        }}
+        PaperProps={{
+          sx: {
+            minWidth: 180,
+            bgcolor: '#252538',
+            color: '#ffffff',
+            boxShadow: 4,
+            '& .MuiMenuItem-root': {
+              fontSize: '0.875rem',
+              '&:hover': {
+                bgcolor: 'rgba(255, 255, 255, 0.08)',
+              },
+            },
+          },
         }}
       >
-        <MuiMenuItem disabled>
-          <ListItemIcon>
+        <MuiMenuItem disabled sx={{ opacity: '0.85 !important' }}>
+          <ListItemIcon sx={{ color: 'rgba(255, 255, 255, 0.7)' }}>
             <PersonIcon fontSize="small" />
           </ListItemIcon>
-          <Typography variant="body2">{user?.name || 'User'}</Typography>
+          <Typography variant="body2" sx={{ color: '#ffffff', fontWeight: 600 }}>
+            {user?.name || 'User'}
+          </Typography>
         </MuiMenuItem>
-        <MuiMenuItem disabled>
-          <Typography variant="caption" color="text.secondary" sx={{ pl: 4.5 }}>
+        <MuiMenuItem disabled sx={{ opacity: '0.7 !important', pt: 0 }}>
+          <Typography variant="caption" sx={{ color: 'rgba(255, 255, 255, 0.6)', pl: 4.5 }}>
             {user?.email || user?.login}
           </Typography>
         </MuiMenuItem>
-        <Divider />
+        <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
         <MuiMenuItem onClick={handleMyProfile}>
-          <ListItemIcon>
+          <ListItemIcon sx={{ color: 'rgba(255, 255, 255, 0.7)' }}>
             <SettingsIcon fontSize="small" />
           </ListItemIcon>
           My Profile
         </MuiMenuItem>
         <MuiMenuItem onClick={handleLogout}>
-          <ListItemIcon>
+          <ListItemIcon sx={{ color: '#f48fb1' }}>
             <LogoutIcon fontSize="small" />
           </ListItemIcon>
-          Logout
+          <Typography variant="body2" sx={{ color: '#f48fb1' }}>
+            Logout
+          </Typography>
         </MuiMenuItem>
       </Menu>
     </Box>
@@ -438,14 +671,15 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         open={open}
         onClose={onClose || (() => setMobileOpen(false))}
         ModalProps={{
-          keepMounted: true, // Better open performance on mobile
+          keepMounted: true,
         }}
         sx={{
-          width: drawerWidth,
+          width: DRAWER_WIDTH,
           flexShrink: 0,
           '& .MuiDrawer-paper': {
-            width: drawerWidth,
+            width: DRAWER_WIDTH,
             boxSizing: 'border-box',
+            ...sidebarDarkStyles,
           },
         }}
       >
@@ -460,11 +694,12 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         variant="persistent"
         open={open}
         sx={{
-          width: drawerWidth,
+          width: currentWidth,
           flexShrink: 0,
           '& .MuiDrawer-paper': {
-            width: drawerWidth,
+            width: currentWidth,
             boxSizing: 'border-box',
+            ...sidebarDarkStyles,
           },
         }}
       >
@@ -488,10 +723,11 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
             top: 8,
             left: 8,
             zIndex: theme.zIndex.drawer + 1,
-            bgcolor: 'background.paper',
+            bgcolor: '#1e1e2d',
+            color: '#ffffff',
             boxShadow: 1,
             '&:hover': {
-              bgcolor: 'background.paper',
+              bgcolor: '#2a2a3c',
             },
           }}
         >
@@ -502,13 +738,14 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
           open={mobileOpen}
           onClose={() => setMobileOpen(false)}
           ModalProps={{
-            keepMounted: true, // Better open performance on mobile
+            keepMounted: true,
           }}
           sx={{
             display: { xs: 'block', sm: 'none' },
             '& .MuiDrawer-paper': {
-              width: drawerWidth,
+              width: DRAWER_WIDTH,
               boxSizing: 'border-box',
+              ...sidebarDarkStyles,
             },
           }}
         >
@@ -522,12 +759,14 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
     <Drawer
       variant="permanent"
       sx={{
-        width: drawerWidth,
+        width: currentWidth,
         flexShrink: 0,
+        whiteSpace: 'nowrap',
         display: { xs: 'none', sm: 'block' },
         '& .MuiDrawer-paper': {
-          width: drawerWidth,
+          width: currentWidth,
           boxSizing: 'border-box',
+          ...sidebarDarkStyles,
         },
       }}
       open
@@ -538,4 +777,3 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
 };
 
 export default DynamicNavigation;
-
