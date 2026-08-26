@@ -169,6 +169,11 @@ describe('App Shell & Navigation', () => {
       theme: {
         mode: 'light' as const,
       },
+      ui: {
+        loading: false,
+        notifications: [],
+        sidebarOpen: true,
+      },
     };
 
     it('should render authenticated app shell layout with left sidebar and main content', async () => {
@@ -219,6 +224,31 @@ describe('App Shell & Navigation', () => {
       await waitFor(() => {
         expect(screen.queryByText('Companies')).not.toBeInTheDocument();
         expect(screen.getAllByText('Users').length).toBe(1);
+      });
+    });
+
+    it('should toggle sidebar collapse state via sidebar toggle button', async () => {
+      const { store } = renderApp(authenticatedState, '/');
+
+      await waitFor(() => {
+        expect(screen.getByText('Partners')).toBeInTheDocument();
+      });
+
+      const collapseButton = screen.getByRole('button', { name: /collapse sidebar/i });
+      fireEvent.click(collapseButton);
+
+      await waitFor(() => {
+        expect(store.getState().ui.sidebarOpen).toBe(false);
+        expect(screen.getByRole('button', { name: /expand sidebar/i })).toBeInTheDocument();
+      });
+
+      // Expand sidebar again
+      const expandButton = screen.getByRole('button', { name: /expand sidebar/i });
+      fireEvent.click(expandButton);
+
+      await waitFor(() => {
+        expect(store.getState().ui.sidebarOpen).toBe(true);
+        expect(screen.getByRole('button', { name: /collapse sidebar/i })).toBeInTheDocument();
       });
     });
 

@@ -12,6 +12,7 @@ import {
   Box,
   Typography,
   IconButton,
+  Tooltip,
   useMediaQuery,
   useTheme,
   Collapse,
@@ -27,10 +28,13 @@ import {
   Apps as AppsIcon,
   ExpandLess,
   ExpandMore,
+  ChevronLeft as ChevronLeftIcon,
+  ChevronRight as ChevronRightIcon,
 } from '@mui/icons-material';
 import ThemeToggle from './ThemeToggle';
 
-const drawerWidth = 240;
+const DRAWER_WIDTH = 240;
+const COLLAPSED_DRAWER_WIDTH = 64;
 
 interface SubMenuItem {
   label: string;
@@ -63,16 +67,20 @@ const menuItems: MenuItem[] = [
   },
 ];
 
-interface NavigationProps {
+export interface NavigationProps {
   open?: boolean;
   onClose?: () => void;
   variant?: 'permanent' | 'persistent' | 'temporary';
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
 }
 
 const Navigation: React.FC<NavigationProps> = ({
   open: controlledOpen,
   onClose,
   variant = 'permanent',
+  collapsed: controlledCollapsed,
+  onToggleCollapse,
 }) => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -80,21 +88,28 @@ const Navigation: React.FC<NavigationProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
   const [mobileOpen, setMobileOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState<{ [key: string]: boolean }>({});
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+
+  const isCollapsed = controlledCollapsed !== undefined ? controlledCollapsed : internalCollapsed;
+
+  const handleToggleCollapse = () => {
+    if (onToggleCollapse) {
+      onToggleCollapse();
+    } else {
+      setInternalCollapsed((prev) => !prev);
+    }
+  };
 
   const isNavItemActive = (path: string): boolean => {
     if (path === '/') {
       return location.pathname === '/';
     }
-    // Match if the current path is the exact path or a sub-path.
-    // e.g., path '/partners' should be active for '/partners/1'
     return location.pathname === path || location.pathname.startsWith(`${path}/`);
   };
 
-  // Use controlled open if provided, otherwise use mobile state
   const open = controlledOpen !== undefined ? controlledOpen : isMobile ? mobileOpen : true;
 
   // Initialize expanded menus based on current location
-  // Keep menus expanded if they have an active submenu item
   useEffect(() => {
     setExpandedMenus((prevExpanded) => {
       const newExpandedMenus: { [key: string]: boolean } = { ...prevExpanded };
@@ -102,10 +117,8 @@ const Navigation: React.FC<NavigationProps> = ({
         if (item.submenu) {
           const hasActiveSubmenu = item.submenu.some((subItem) => isNavItemActive(subItem.path));
           if (hasActiveSubmenu) {
-            // Always expand if there's an active submenu item
             newExpandedMenus[item.label] = true;
           }
-          // Otherwise, preserve the current state (don't collapse on navigation)
         }
       });
       return newExpandedMenus;
@@ -129,84 +142,264 @@ const Navigation: React.FC<NavigationProps> = ({
   };
 
   const handleMenuToggle = (label: string) => {
+    if (isCollapsed && !isMobile) {
+      handleToggleCollapse();
+      setExpandedMenus((prev) => ({
+        ...prev,
+        [label]: true,
+      }));
+      return;
+    }
     setExpandedMenus((prev) => ({
       ...prev,
       [label]: !prev[label],
     }));
   };
 
+  const currentWidth = isCollapsed && !isMobile ? COLLAPSED_DRAWER_WIDTH : DRAWER_WIDTH;
+
+  const sidebarDarkStyles = {
+    backgroundColor: '#1e1e2d',
+    color: '#ffffff',
+    borderRight: '1px solid rgba(255, 255, 255, 0.08)',
+    overflowX: 'hidden',
+    transition: theme.transitions.create('width', {
+      easing: theme.transitions.easing.sharp,
+      duration: theme.transitions.duration.enteringScreen,
+    }),
+  };
+
   const drawerContent = (
-    <Box>
-      <Toolbar sx={{ display: 'flex', justifyContent: 'space-between' }}>
-        <Typography variant="h6" noWrap component="div">
-          godo
-        </Typography>
-        <ThemeToggle />
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', color: '#ffffff' }}>
+      <Toolbar
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: isCollapsed && !isMobile ? 'center' : 'space-between',
+          px: isCollapsed && !isMobile ? 1 : 2,
+          minHeight: 64,
+        }}
+      >
+        {(!isCollapsed || isMobile) && (
+          <Typography
+            variant="h6"
+            noWrap
+            component="div"
+            sx={{
+              fontWeight: 700,
+              letterSpacing: 1,
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'center',
+            }}
+          >
+            godo
+          </Typography>
+        )}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+          <ThemeToggle />
+          {!isMobile && (
+            <Tooltip title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+              <IconButton
+                onClick={handleToggleCollapse}
+                aria-label={isCollapsed ? 'expand sidebar' : 'collapse sidebar'}
+                sx={{
+                  color: 'rgba(255, 255, 255, 0.7)',
+                  '&:hover': { color: '#ffffff', backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+                }}
+                size="small"
+              >
+                {isCollapsed ? <ChevronRightIcon /> : <ChevronLeftIcon />}
+              </IconButton>
+            </Tooltip>
+          )}
+        </Box>
       </Toolbar>
-      <Divider />
-      <List>
+      <Divider sx={{ borderColor: 'rgba(255, 255, 255, 0.08)' }} />
+      <List sx={{ flexGrow: 1, pt: 1 }}>
         {menuItems.map((item) => {
           if (item.submenu) {
-            // Menu item with submenu
             const isExpanded = expandedMenus[item.label] || false;
             const hasActiveSubmenu = item.submenu.some((subItem) => isNavItemActive(subItem.path));
 
+            const menuButton = (
+              <ListItemButton
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleMenuToggle(item.label);
+                }}
+                sx={{
+                  minHeight: 48,
+                  justifyContent: isCollapsed && !isMobile ? 'center' : 'initial',
+                  px: isCollapsed && !isMobile ? 2.5 : 2,
+                  mx: 1,
+                  borderRadius: 1,
+                  color: 'rgba(255, 255, 255, 0.85)',
+                  '&:hover': {
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    color: '#ffffff',
+                  },
+                }}
+              >
+                <ListItemIcon
+                  sx={{
+                    minWidth: 0,
+                    mr: isCollapsed && !isMobile ? 0 : 2,
+                    justifyContent: 'center',
+                    color: hasActiveSubmenu ? '#90caf9' : 'rgba(255, 255, 255, 0.7)',
+                  }}
+                >
+                  {item.icon}
+                </ListItemIcon>
+                {(!isCollapsed || isMobile) && (
+                  <>
+                    <ListItemText
+                      primary={item.label}
+                      primaryTypographyProps={{
+                        fontSize: '0.9rem',
+                        fontWeight: hasActiveSubmenu ? 600 : 400,
+                        color: hasActiveSubmenu ? '#90caf9' : 'inherit',
+                      }}
+                    />
+                    {isExpanded ? (
+                      <ExpandLess sx={{ color: 'rgba(255, 255, 255, 0.7)' }} />
+                    ) : (
+                      <ExpandMore sx={{ color: 'rgba(255, 255, 255, 0.7)' }} />
+                    )}
+                  </>
+                )}
+              </ListItemButton>
+            );
+
             return (
               <React.Fragment key={item.label}>
-                <ListItem disablePadding>
-                  <ListItemButton 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleMenuToggle(item.label);
-                    }}
-                  >
-                    <ListItemIcon sx={{ color: hasActiveSubmenu ? 'primary.main' : 'inherit' }}>
-                      {item.icon}
-                    </ListItemIcon>
-                    <ListItemText primary={item.label} />
-                    {isExpanded ? <ExpandLess /> : <ExpandMore />}
-                  </ListItemButton>
+                <ListItem disablePadding sx={{ display: 'block', mb: 0.5 }}>
+                  {isCollapsed && !isMobile ? (
+                    <Tooltip title={item.label} placement="right">
+                      {menuButton}
+                    </Tooltip>
+                  ) : (
+                    menuButton
+                  )}
                 </ListItem>
-                <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-                  <List component="div" disablePadding>
-                    {item.submenu.map((subItem) => {
-                      const isActive = isNavItemActive(subItem.path);
-                      return (
-                        <ListItem key={subItem.path} disablePadding>
-                          <ListItemButton
-                            selected={isActive}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleNavigation(subItem.path);
-                            }}
-                            sx={{ pl: 4 }}
-                          >
-                            <ListItemIcon sx={{ color: isActive ? 'primary.main' : 'inherit', minWidth: 40 }}>
-                              {subItem.icon}
-                            </ListItemIcon>
-                            <ListItemText primary={subItem.label} />
-                          </ListItemButton>
-                        </ListItem>
-                      );
-                    })}
-                  </List>
-                </Collapse>
+                {(!isCollapsed || isMobile) && (
+                  <Collapse in={isExpanded} timeout="auto" unmountOnExit>
+                    <List
+                      component="div"
+                      disablePadding
+                      sx={{ backgroundColor: 'rgba(0, 0, 0, 0.15)', py: 0.5 }}
+                    >
+                      {item.submenu.map((subItem) => {
+                        const isActive = isNavItemActive(subItem.path);
+                        return (
+                          <ListItem key={subItem.path} disablePadding sx={{ display: 'block' }}>
+                            <ListItemButton
+                              selected={isActive}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleNavigation(subItem.path);
+                              }}
+                              sx={{
+                                pl: 4,
+                                py: 0.75,
+                                mx: 1,
+                                borderRadius: 1,
+                                color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.75)',
+                                '&.Mui-selected': {
+                                  backgroundColor: 'rgba(144, 202, 249, 0.16)',
+                                  color: '#90caf9',
+                                  '&:hover': {
+                                    backgroundColor: 'rgba(144, 202, 249, 0.24)',
+                                  },
+                                },
+                                '&:hover': {
+                                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                                  color: '#ffffff',
+                                },
+                              }}
+                            >
+                              <ListItemIcon
+                                sx={{
+                                  minWidth: 32,
+                                  color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.6)',
+                                }}
+                              >
+                                {subItem.icon}
+                              </ListItemIcon>
+                              <ListItemText
+                                primary={subItem.label}
+                                primaryTypographyProps={{
+                                  fontSize: '0.85rem',
+                                  fontWeight: isActive ? 600 : 400,
+                                }}
+                              />
+                            </ListItemButton>
+                          </ListItem>
+                        );
+                      })}
+                    </List>
+                  </Collapse>
+                )}
               </React.Fragment>
             );
           } else if (item.path) {
-            // Regular menu item
             const isActive = isNavItemActive(item.path);
-            return (
-              <ListItem key={item.path} disablePadding>
-                <ListItemButton
-                  selected={isActive}
-                  onClick={() => item.path && handleNavigation(item.path)}
+
+            const itemButton = (
+              <ListItemButton
+                selected={isActive}
+                onClick={() => item.path && handleNavigation(item.path)}
+                sx={{
+                  minHeight: 48,
+                  justifyContent: isCollapsed && !isMobile ? 'center' : 'initial',
+                  px: isCollapsed && !isMobile ? 2.5 : 2,
+                  mx: 1,
+                  borderRadius: 1,
+                  color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.85)',
+                  '&.Mui-selected': {
+                    backgroundColor: 'rgba(144, 202, 249, 0.16)',
+                    color: '#90caf9',
+                    '&:hover': {
+                      backgroundColor: 'rgba(144, 202, 249, 0.24)',
+                    },
+                  },
+                  '&:hover': {
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    color: '#ffffff',
+                  },
+                }}
+              >
+                <ListItemIcon
+                  sx={{
+                    minWidth: 0,
+                    mr: isCollapsed && !isMobile ? 0 : 2,
+                    justifyContent: 'center',
+                    color: isActive ? '#90caf9' : 'rgba(255, 255, 255, 0.7)',
+                  }}
                 >
-                  <ListItemIcon sx={{ color: isActive ? 'primary.main' : 'inherit' }}>
-                    {item.icon}
-                  </ListItemIcon>
-                  <ListItemText primary={item.label} />
-                </ListItemButton>
+                  {item.icon}
+                </ListItemIcon>
+                {(!isCollapsed || isMobile) && (
+                  <ListItemText
+                    primary={item.label}
+                    primaryTypographyProps={{
+                      fontSize: '0.9rem',
+                      fontWeight: isActive ? 600 : 400,
+                    }}
+                  />
+                )}
+              </ListItemButton>
+            );
+
+            return (
+              <ListItem key={item.path} disablePadding sx={{ display: 'block', mb: 0.5 }}>
+                {isCollapsed && !isMobile ? (
+                  <Tooltip title={item.label} placement="right">
+                    {itemButton}
+                  </Tooltip>
+                ) : (
+                  itemButton
+                )}
               </ListItem>
             );
           }
@@ -216,64 +409,75 @@ const Navigation: React.FC<NavigationProps> = ({
     </Box>
   );
 
-  // Render mobile menu button
   const MobileMenuButton = () => (
     <IconButton
       color="inherit"
       aria-label="open drawer"
       edge="start"
       onClick={handleDrawerToggle}
-      sx={{ mr: 2, display: { sm: 'none' } }}
+      sx={{
+        mr: 2,
+        display: { sm: 'none' },
+        position: 'fixed',
+        top: 8,
+        left: 8,
+        zIndex: theme.zIndex.drawer + 1,
+        bgcolor: '#1e1e2d',
+        color: '#ffffff',
+        boxShadow: 1,
+        '&:hover': {
+          bgcolor: '#2a2a3c',
+        },
+      }}
     >
       <MenuIcon />
     </IconButton>
   );
 
-  // Use responsive drawer: temporary on mobile, permanent on desktop
   if (variant === 'permanent' && !isMobile) {
     return (
-      <>
-        <Drawer
-          variant="permanent"
-          sx={{
-            width: drawerWidth,
-            flexShrink: 0,
-            display: { xs: 'none', sm: 'block' },
-            '& .MuiDrawer-paper': {
-              width: drawerWidth,
-              boxSizing: 'border-box',
-            },
-          }}
-        >
-          {drawerContent}
-        </Drawer>
-      </>
+      <Drawer
+        variant="permanent"
+        sx={{
+          width: currentWidth,
+          flexShrink: 0,
+          whiteSpace: 'nowrap',
+          display: { xs: 'none', sm: 'block' },
+          '& .MuiDrawer-paper': {
+            width: currentWidth,
+            boxSizing: 'border-box',
+            ...sidebarDarkStyles,
+          },
+        }}
+      >
+        {drawerContent}
+      </Drawer>
     );
   }
 
   return (
     <>
       <Drawer
-        variant="temporary"
+        variant={variant === 'permanent' ? 'temporary' : variant}
         open={open}
-        onClose={handleDrawerToggle}
+        onClose={variant === 'permanent' ? handleDrawerToggle : onClose}
         ModalProps={{
-          keepMounted: true, // Better open performance on mobile
+          keepMounted: true,
         }}
         sx={{
-          display: { xs: 'block', sm: 'none' },
+          display: { xs: 'block', sm: variant === 'permanent' ? 'none' : 'block' },
           '& .MuiDrawer-paper': {
-            width: drawerWidth,
+            width: DRAWER_WIDTH,
             boxSizing: 'border-box',
+            ...sidebarDarkStyles,
           },
         }}
       >
         {drawerContent}
       </Drawer>
-      <MobileMenuButton />
+      {variant === 'permanent' && <MobileMenuButton />}
     </>
   );
 };
 
 export default Navigation;
-
