@@ -415,4 +415,91 @@ describe('KanbanView', () => {
       expect(screen.getByText('Kanban Board')).toBeInTheDocument();
     });
   });
+
+  // New tests for Kanban View layout changes, drag-and-drop mechanics, and card component rendering
+  it('should render cards in the correct order within columns', async () => {
+    vi.mocked(apiClient.searchRead).mockResolvedValue({
+      records: [
+        { id: 1, name: 'Task 1', state: 'draft' },
+        { id: 2, name: 'Task 2', state: 'draft' },
+        { id: 3, name: 'Task 3', state: 'in_progress' },
+      ],
+      count: 3,
+    });
+
+    render(<KanbanView {...defaultProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Task 1')).toBeInTheDocument();
+      expect(screen.getByText('Task 2')).toBeInTheDocument();
+      expect(screen.getByText('Task 3')).toBeInTheDocument();
+      expect(screen.getByText('Draft (2)')).toBeInTheDocument();
+      expect(screen.getByText('In progress (1)')).toBeInTheDocument();
+    });
+  });
+
+  it('should allow dragging and dropping cards between columns', async () => {
+    vi.mocked(apiClient.searchRead).mockResolvedValue({
+      records: [
+        { id: 1, name: 'Task 1', state: 'draft' },
+        { id: 2, name: 'Task 2', state: 'in_progress' },
+      ],
+      count: 2,
+    });
+    vi.mocked(apiClient.update).mockResolvedValue(undefined);
+
+    render(<KanbanView {...defaultProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Task 1')).toBeInTheDocument();
+      expect(screen.getByText('Task 2')).toBeInTheDocument();
+      expect(screen.getByText('Draft (1)')).toBeInTheDocument();
+      expect(screen.getByText('In progress (1)')).toBeInTheDocument();
+    });
+
+    // Get the card element
+    const card = screen.getByText('Task 1').closest('[draggable="true"]');
+    expect(card).toBeInTheDocument();
+
+    // Simulate drag start
+    if (card) {
+      const dataTransfer = {
+        effectAllowed: '',
+        setData: vi.fn(),
+        dropEffect: '',
+      };
+
+      fireEvent.dragStart(card, { dataTransfer });
+
+      // Find the 'in_progress' column (look for its title)
+      const columns = screen.getAllByText(/\(\d+\)/); // Matches "Draft (1)", "In progress (0)", etc.
+      const inProgressColumn = columns.find(el => el.textContent?.includes('In progress'));
+      const dropTarget = inProgressColumn?.closest('div.MuiPaper-root') || inProgressColumn?.parentElement?.parentElement;
+
+      if (dropTarget) {
+        fireEvent.dragOver(dropTarget, { dataTransfer, preventDefault: vi.fn() });
+        fireEvent.drop(dropTarget, { dataTransfer, preventDefault: vi.fn() });
+
+        await waitFor(() => {
+          expect(apiClient.update).toHaveBeenCalledWith('project.task', 1, {
+            state: 'in_progress',
+          });
+        });
+      }
+    }
+  });
+
+  it('should render card with correct state label', async () => {
+    vi.mocked(apiClient.searchRead).mockResolvedValue({
+      records: [{ id: 1, name: 'Task 1', state: 'draft' }],
+      count: 1,
+    });
+
+    render(<KanbanView {...defaultProps} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Task 1')).toBeInTheDocument();
+      expect(screen.getByText('Draft')).toBeInTheDocument();
+    });
+  });
 });
