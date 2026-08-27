@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import CssBaseline from '@mui/material/CssBaseline';
@@ -7,6 +7,7 @@ import ThemeProviderWrapper from './components/ThemeProviderWrapper';
 import ErrorBoundary from './components/ErrorBoundary';
 import DynamicNavigation from './components/DynamicNavigation';
 import ProtectedRoute from './components/ProtectedRoute';
+import CommandPalette from './components/CommandPalette'; // Assuming CommandPalette is in this path
 import { RootState } from './store/store';
 
 // Eager load critical pages (login, home)
@@ -116,6 +117,23 @@ const AuthenticatedAppLayout: React.FC = () => {
 };
 
 const App: React.FC = () => {
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'k' && event.ctrlKey) {
+        event.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [commandPaletteOpen]);
+
   return (
     <ThemeProviderWrapper>
       <CssBaseline />
@@ -134,6 +152,7 @@ const App: React.FC = () => {
           </Routes>
         </BrowserRouter>
       </ErrorBoundary>
+      {commandPaletteOpen && <CommandPalette />}
     </ThemeProviderWrapper>
   );
 };
