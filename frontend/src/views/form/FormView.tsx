@@ -67,6 +67,30 @@ const FormView: React.FC<FormViewProps> = ({ model, recordId }) => {
   return (
     <Paper sx={{ p: 3 }}>
       <Stack spacing={2}>
+        <Stack
+          className="sticky-header"
+          direction="row"
+          spacing={2}
+          justifyContent="flex-end"
+          sx={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 1100,
+            mx: -3,
+            mt: -3,
+            px: 3,
+            py: 2,
+            bgcolor: 'background.paper',
+            borderBottom: 1,
+            borderColor: 'divider',
+            boxShadow: 1,
+          }}
+        >
+          <Button variant="outlined">Discard</Button>
+          <Button variant="contained" onClick={handleSave}>
+            Save
+          </Button>
+        </Stack>
         {fields.map((field) => (
           <FieldWidget
             key={field}
@@ -76,16 +100,9 @@ const FormView: React.FC<FormViewProps> = ({ model, recordId }) => {
             onChange={(value) => handleFieldChange(field, value)}
           />
         ))}
-        <Stack direction="row" spacing={2} justifyContent="flex-end">
-          <Button variant="outlined">Cancel</Button>
-          <Button variant="contained" onClick={handleSave}>
-            Save
-          </Button>
-        </Stack>
       </Stack>
     </Paper>
   )
 }
 
 export default FormView
-
