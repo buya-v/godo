@@ -14,7 +14,6 @@ import {
   InputLabel,
   CircularProgress,
   Tooltip,
-  Chip,
   Tabs,
   Tab,
   Divider,
@@ -67,10 +66,12 @@ interface FormViewProps {
   layout?: FormLayout;
 }
 
+const EMPTY_INITIAL_VALUES: Record<string, any> = {};
+
 const FormView: React.FC<FormViewProps> = ({
   title,
   fields,
-  initialValues = {},
+  initialValues = EMPTY_INITIAL_VALUES,
   onSubmit,
   onCancel,
   loading = false,
@@ -245,17 +246,6 @@ const FormView: React.FC<FormViewProps> = ({
             *
           </Typography>
         )}
-        {isComputed && (
-          <Tooltip title="This field is computed automatically">
-            <Chip
-              icon={<Calculate />}
-              label="Computed"
-              size="small"
-              variant="outlined"
-              sx={{ height: 20, fontSize: '0.7rem' }}
-            />
-          </Tooltip>
-        )}
       </Box>
     );
 
@@ -344,7 +334,7 @@ const FormView: React.FC<FormViewProps> = ({
             label={fieldLabel}
             name={field.name}
             type="number"
-            inputProps={{ step: '0.01' }}
+            inputProps={{ step: '0.01', 'aria-label': field.label }}
             value={values[field.name] || ''}
             onChange={(e) => handleChange(field.name, e.target.value ? parseFloat(e.target.value) : null)}
             required={field.required}
@@ -360,6 +350,7 @@ const FormView: React.FC<FormViewProps> = ({
             fullWidth
             label={fieldLabel}
             name={field.name}
+            inputProps={{ 'aria-label': field.label }}
             multiline
             rows={4}
             value={values[field.name] || ''}
@@ -403,6 +394,7 @@ const FormView: React.FC<FormViewProps> = ({
             fullWidth
             label={fieldLabel}
             name={field.name}
+            inputProps={{ 'aria-label': field.label }}
             type={field.type === 'tel' || field.type === 'url' ? 'text' : field.type}
             value={values[field.name] || ''}
             onChange={(e) => handleChange(field.name, e.target.value)}
@@ -410,7 +402,7 @@ const FormView: React.FC<FormViewProps> = ({
             disabled={isReadonly || loading}
             error={hasError}
             helperText={
-              errorText || (isComputed ? 'This field is computed automatically' : '')
+              errorText || (isComputed ? 'Computed' : '')
             }
             onBlur={() => {
               // Validate on blur for better UX
@@ -577,22 +569,6 @@ const FormView: React.FC<FormViewProps> = ({
 
     return (
       <>
-        {/* Header fields (e.g., statusbar) */}
-        {layout.header && layout.header.length > 0 && (
-          <Box sx={{ mb: 3 }}>
-            <Grid container spacing={2}>
-              {layout.header.map((vf) => {
-                const field = viewFieldToField(vf);
-                return (
-                  <Grid item xs={12} key={field.name}>
-                    {renderField(field)}
-                  </Grid>
-                );
-              })}
-            </Grid>
-          </Box>
-        )}
-
         {/* Sheet groups */}
         {layout.sheet?.map((group, idx) => renderGroup(group, idx))}
 
@@ -622,56 +598,85 @@ const FormView: React.FC<FormViewProps> = ({
 
   return (
     <Paper sx={{ p: 3 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-        <Typography variant="h5">
-          {title}
-        </Typography>
-        {model && recordId && (
-          <FavoriteButton
-            model={model}
-            recordId={recordId}
-            size="medium"
-          />
-        )}
-      </Box>
-      <form onSubmit={handleSubmit}>
-        {/* Use structured layout if available, otherwise render flat fields */}
-        {layout && (layout.sheet || layout.notebook) ? renderLayout() : renderFlatFields()}
-
-        <Box sx={{ display: 'flex', gap: 2, mt: 3, justifyContent: 'flex-end' }}>
-          <Button
-            variant="outlined"
-            startIcon={<Cancel />}
-            onClick={onCancel}
-            disabled={loading}
-          >
-            {readOnly ? 'Back' : cancelLabel}
-          </Button>
-          {readOnly ? (
-            onEdit && (
-              <Button
-                variant="contained"
-                startIcon={<Edit />}
-                onClick={onEdit}
-              >
-                Edit
-              </Button>
-            )
-          ) : (
+      <form onSubmit={handleSubmit} role="form" aria-label={title} noValidate>
+        <Box
+          className="sticky-header"
+          sx={{
+            position: 'sticky',
+            top: 0,
+            zIndex: 1100,
+            mx: -3,
+            mt: -3,
+            mb: 3,
+            px: 3,
+            py: 2,
+            bgcolor: 'background.paper',
+            borderBottom: 1,
+            borderColor: 'divider',
+            boxShadow: 1,
+          }}
+        >
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography variant="h5" className="sticky-header" sx={{ mr: 'auto' }}>
+              {title}
+            </Typography>
+            {model && recordId && (
+              <FavoriteButton
+                model={model}
+                recordId={recordId}
+                size="medium"
+              />
+            )}
             <Button
-              type="submit"
-              variant="contained"
-              startIcon={loading ? <CircularProgress size={20} /> : <Save />}
+              variant="outlined"
+              startIcon={<Cancel />}
+              onClick={onCancel}
               disabled={loading}
             >
-              {submitLabel}
+              {readOnly ? 'Back' : cancelLabel}
             </Button>
+            {readOnly ? (
+              onEdit && (
+                <Button
+                  variant="contained"
+                  startIcon={<Edit />}
+                  onClick={onEdit}
+                >
+                  Edit
+                </Button>
+              )
+            ) : (
+              <Button
+                type="submit"
+                variant="contained"
+                startIcon={loading ? <CircularProgress size={20} /> : <Save />}
+                disabled={loading}
+              >
+                {submitLabel}
+              </Button>
+            )}
+          </Box>
+
+          {/* Status/pipeline fields belong to the sticky action header. */}
+          {layout?.header && layout.header.length > 0 && (
+            <Grid container spacing={2} sx={{ mt: 0 }}>
+              {layout.header.map((vf) => {
+                const field = viewFieldToField(vf);
+                return (
+                  <Grid item xs={12} key={field.name}>
+                    {renderField(field)}
+                  </Grid>
+                );
+              })}
+            </Grid>
           )}
         </Box>
+
+        {/* Use structured layout if available, otherwise render flat fields */}
+        {layout && (layout.sheet || layout.notebook) ? renderLayout() : renderFlatFields()}
       </form>
     </Paper>
   );
 };
 
 export default FormView;
-
