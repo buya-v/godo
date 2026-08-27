@@ -50,6 +50,7 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [draggedCard, setDraggedCard] = useState<{ card: KanbanCard; sourceColumn: string } | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [cardMenuAnchor, setCardMenuAnchor] = useState<{ el: HTMLElement; card: KanbanCard; column: string } | null>(null);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<KanbanCard | null>(null);
@@ -128,46 +129,56 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
     e.dataTransfer.setData('text/html', '');
   };
 
-  const handleDragOver = (e: React.DragEvent) => {
+  const handleDragOver = (e: React.DragEvent, columnId: string) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
+    if (dragOverColumn !== columnId) {
+      setDragOverColumn(columnId);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setDragOverColumn(null);
+    }
   };
 
   const handleDrop = async (e: React.DragEvent, targetColumnId: string) => {
     e.preventDefault();
+    setDragOverColumn(null);
     
     if (!draggedCard || draggedCard.sourceColumn === targetColumnId) {
       setDraggedCard(null);
       return;
     }
 
-    try {
-      // Update the card's state
-      await apiClient.update(model, draggedCard.card.id, {
-        [stateField]: targetColumnId,
-      });
+    const activeDrag = draggedCard;
 
-      // Update local state optimistically
-      setColumns(prevColumns => {
-        const newColumns = prevColumns.map(col => {
-          if (col.id === draggedCard.sourceColumn) {
+    try {
+      // Move immediately so the UI does not wait for the network request.
+      setColumns(prevColumns =>
+        prevColumns.map(col => {
+          if (col.id === activeDrag.sourceColumn) {
             return {
               ...col,
-              cards: col.cards.filter(c => c.id !== draggedCard.card.id),
+              cards: col.cards.filter(c => c.id !== activeDrag.card.id),
             };
           }
           if (col.id === targetColumnId) {
             return {
               ...col,
-              cards: [...col.cards, { ...draggedCard.card, [stateField]: targetColumnId }],
+              cards: [...col.cards, { ...activeDrag.card, [stateField]: targetColumnId }],
             };
           }
           return col;
-        });
-        return newColumns;
-      });
+        })
+      );
 
       setDraggedCard(null);
+
+      await apiClient.update(model, activeDrag.card.id, {
+        [stateField]: targetColumnId,
+      });
     } catch (err: any) {
       setError(err?.message || 'Failed to update card');
       // Reload on error
@@ -177,6 +188,7 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
 
   const handleDragEnd = () => {
     setDraggedCard(null);
+    setDragOverColumn(null);
   };
 
   // Card actions
@@ -262,20 +274,44 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
         </Button>
       </Box>
 
-      <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 2 }}>
+      <Box
+        sx={{
+          display: 'grid',
+          gridAutoFlow: 'column',
+          gridAutoColumns: 'minmax(280px, 1fr)',
+          gap: 2.5,
+          overflowX: 'auto',
+          alignItems: 'start',
+          pb: 2,
+          scrollSnapType: 'x proximity',
+        }}
+      >
         {columns.map((column) => (
           <Paper
             key={column.id}
             sx={{
-              minWidth: 300,
-              maxWidth: 300,
-              bgcolor: 'grey.50',
+              minWidth: 0,
+              maxWidth: 380,
+              bgcolor: dragOverColumn === column.id ? 'action.hover' : 'grey.50',
               p: 2,
               display: 'flex',
               flexDirection: 'column',
-              height: 'fit-content',
+              minHeight: 180,
+              borderRadius: 3,
+              boxShadow: '0 4px 18px rgba(15, 23, 42, 0.06)',
+              scrollSnapAlign: 'start',
+              transition: (theme) => theme.transitions.create(
+                ['background-color', 'box-shadow', 'transform'],
+                { duration: theme.transitions.duration.shorter },
+              ),
+              ...(dragOverColumn === column.id && {
+                boxShadow: '0 10px 28px rgba(15, 23, 42, 0.12)',
+                transform: 'translateY(-2px)',
+              }),
             }}
-            onDragOver={handleDragOver}
+            elevation={0}
+            onDragOver={(e) => handleDragOver(e, column.id)}
+            onDragLeave={handleDragLeave}
             onDrop={(e) => handleDrop(e, column.id)}
           >
             <Typography variant="h6" sx={{ mb: 2, fontWeight: 'bold' }}>
@@ -291,12 +327,21 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
                   onDragEnd={handleDragEnd}
                   sx={{
                     cursor: 'grab',
+                    border: 0,
+                    borderRadius: 2,
+                    boxShadow: '0 3px 12px rgba(15, 23, 42, 0.08)',
+                    opacity: draggedCard?.card.id === card.id ? 0.55 : 1,
+                    transform: draggedCard?.card.id === card.id ? 'scale(0.98)' : 'none',
+                    transition: (theme) => theme.transitions.create(
+                      ['box-shadow', 'opacity', 'transform'],
+                      { duration: theme.transitions.duration.shorter },
+                    ),
                     '&:active': {
                       cursor: 'grabbing',
-                      opacity: 0.5,
                     },
                     '&:hover': {
-                      boxShadow: 3,
+                      boxShadow: '0 8px 22px rgba(15, 23, 42, 0.14)',
+                      transform: 'translateY(-2px)',
                     },
                   }}
                 >
@@ -321,6 +366,13 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
                             sx={{ height: 20, fontSize: '0.7rem' }}
                           />
                         )}
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: 'block', mt: 0.75 }}
+                        >
+                          {column.title}
+                        </Typography>
                       </Box>
                       <IconButton
                         size="small"
@@ -345,9 +397,9 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
                     p: 3,
                     textAlign: 'center',
                     color: 'text.secondary',
-                    border: '2px dashed',
-                    borderColor: 'divider',
-                    borderRadius: 1,
+                    bgcolor: 'action.hover',
+                    borderRadius: 2,
+                    transition: (theme) => theme.transitions.create('background-color'),
                   }}
                 >
                   <Typography variant="body2">Drop cards here</Typography>
