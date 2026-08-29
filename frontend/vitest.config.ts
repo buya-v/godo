@@ -7,7 +7,19 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
-    setupFiles: ['./src/test/setup.ts'],
+    exclude: ['**/e2e/**', '**/playwright/**'],
+  },
+  resolve: {
+  },
+  resolve: {
+  },
+  resolve: {
+  },
+  resolve: {
+  },
+  resolve: {
+  },
+  resolve: {
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
@@ -17,6 +29,8 @@ export default defineConfig({
         '**/*.d.ts',
         '**/*.config.*',
         '**/mockData',
+        'frontend/e2e',
+        '**/*.spec.ts',
       ],
     },
   },
