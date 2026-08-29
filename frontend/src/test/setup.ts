@@ -1,11 +1,4 @@
-import { cleanup } from '@testing-library/react';
-
-afterEach(() => {
-  cleanup();
-  jest.restoreAllMocks();
-  jest.clearAllTimers();
-  jest.resetModules();
-});import '@testing-library/jest-dom';
+import '@testing-library/jest-dom';
 import { expect, afterEach, beforeEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
