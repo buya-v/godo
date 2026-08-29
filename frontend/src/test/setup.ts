@@ -23,5 +23,6 @@ if (typeof globalThis.localStorage === 'undefined') {
 // Cleanup after each test
 afterEach(() => {
   cleanup();
+  jest.restoreAllMocks();
 });
 
