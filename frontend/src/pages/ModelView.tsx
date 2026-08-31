@@ -396,6 +396,21 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   }, []);
 
   // Clear all filters
+
+  const handleRemoveFilter = useCallback((index: number) => {
+    setSearchDomain(prev => {
+      const newDomain = [...prev];
+      newDomain.splice(index, 1);
+      return newDomain.filter((item, i) => {
+        if (typeof item !== 'string') return true;
+        const hasPrev = i > 0 && typeof newDomain[i-1] !== 'string';
+        const hasNext = i < newDomain.length - 1 && typeof newDomain[i+1] !== 'string';
+        return hasPrev || hasNext;
+      });
+    });
+    setPage(0);
+  }, []);
+
   const handleClearFilters = useCallback(() => {
     setSearchText('');
     setSearchDomain([]);
@@ -403,6 +418,15 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   }, []);
 
   // Get searchable fields for advanced search dialog
+
+  const fieldLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    columns.forEach(c => {
+      labels[c.id] = c.label;
+    });
+    return labels;
+  }, [columns]);
+
   const searchableFieldsForDialog = useMemo(() => {
     return columns.map(col => ({
       name: col.id,
@@ -694,6 +718,10 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
           onSortChange={handleSortChange}
           enableInlineEdit={true}
           onDataChange={loadData}
+          activeDomain={searchDomain}
+          onRemoveFilter={handleRemoveFilter}
+          onClearFilters={handleClearFilters}
+          fieldLabels={fieldLabels}
         />
       )}
 
