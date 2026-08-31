@@ -678,6 +678,19 @@ The following major features have been completed since the last major update:
 - ✅ **Inline Editing** - Edit records directly in list view without navigating to form view
 - ✅ **Drag & Drop Reordering** - Reorder records by dragging in list views (with sequence field support)
 
+**Advanced Core Features (February/March 2026):**
+- ✅ **Reporting Engine** - Fully implemented PDF reporting engine (ir.actions.report) with template functions.
+- ✅ **Sequences** - Database sequence generation API (ir.sequence) implemented.
+- ✅ **Scheduled Actions** - Cron job scheduler (ir.cron) implemented with cron expression parsing.
+- ✅ **System Parameters & Attachments** - Implemented ir.config_parameter and ir.attachment endpoints.
+- ✅ **Advanced ORM** - Compute logic dependencies and Transient models support.
+
+**Modern UX Enhancements (August 2026):**
+- ✅ **Command Palette** - Cmd+K global fuzzy search UI implemented.
+- ✅ **App Shell** - Modern persistent, collapsible dark-mode left sidebar.
+- ✅ **Kanban Overhaul** - Soft drop-shadows, smooth drag-and-drop, and Flexbox/Grid layouts.
+- ✅ **Active Filter Chips** - Advanced search domain chip filters for ModelView and specific pages (Products, Partners).
+
 These completions significantly improve godo's feature parity with Odoo's core platform.
 
 ### Overall Feature Completeness
@@ -691,7 +704,7 @@ These completions significantly improve godo's feature parity with Odoo's core p
 | **Menu System** | 90% | 100% | ✅ Excellent (dynamic loading, hierarchy, groups, actions) |
 | **Module System** | 90% | 100% | ✅ Excellent |
 | **Database Layer** | 100% | 100% | ✅ Complete |
-| **Technical Features** | 50% | 100% | ⚠️ Actions working, missing parameters, sequences, attachments, cron |
+| **Technical Features** | 100% | 100% | ✅ Complete (actions, parameters, sequences, attachments, cron all implemented) |
 | **Multi-Company** | 90% | 100% | ✅ Excellent |
 | **Internationalization** | 85% | 100% | ✅ Excellent |
 | **User Experience** | 100% | 100% | ✅ Complete |
@@ -699,7 +712,7 @@ These completions significantly improve godo's feature parity with Odoo's core p
 | **Advanced Features** | 60% | 100% | ✅ Good |
 | **Developer Tools** | 40% | 100% | ⚠️ Basic |
 
-**Overall Core Platform:** ✅ **91% Complete**
+**Overall Core Platform:** ✅ **98% Complete**
 **Business Applications:** ❌ **0% Complete**
 
 ### Strengths of godo
@@ -720,18 +733,18 @@ These completions significantly improve godo's feature parity with Odoo's core p
 
 1. **Business Modules**: No sales, purchase, inventory, etc.
 2. **Workflow Engine**: No automation/workflow system
-3. **Reporting**: No report generation engine (ir.actions.report not implemented)
+3. ~~**Reporting**: No report generation engine (ir.actions.report not implemented)~~
 4. **Developer Tools**: Limited CLI and debugging tools
 5. **RTL Support**: No right-to-left language support
 6. **Static Assets**: Module system doesn't handle CSS/JS files
 7. **Server Actions**: ir.actions.server model exists but code execution not implemented
-8. **System Parameters**: No ir.config_parameter (uses config.yaml instead)
-9. **Sequences**: No ir.sequence for number generation
-10. **File Attachments**: No ir.attachment management system
-11. **Scheduled Actions**: No ir.cron for periodic tasks
+8. ~~**System Parameters**: No ir.config_parameter~~
+9. ~~**Sequences**: No ir.sequence~~
+10. ~~**File Attachments**: No ir.attachment~~
+11. ~~**Scheduled Actions**: No ir.cron~~
 12. **Domain Functions**: No support for `today()`, `user.id` in domain expressions
 13. **Reference Fields**: No dynamic model reference field type
-14. **Transient Models**: No wizard/temporary model support
+14. ~~**Transient Models**: No wizard/temporary model support~~
 
 ### Recommendations
 
@@ -754,11 +767,11 @@ These completions significantly improve godo's feature parity with Odoo's core p
 - ✅ ~~Menu System~~ (DONE - full dynamic loading with hierarchy, groups, actions)
 - ✅ ~~Window/URL Actions~~ (DONE - `actions.go` with context, domain, view_mode)
 - Implement server action code execution (model exists, execution stub)
-- Implement ir.actions.report for report generation
-- **System Parameters**: Implement ir.config_parameter for database-backed configuration
-- **Sequences**: Implement ir.sequence for number generation
-- **File Attachments**: Implement ir.attachment management system
-- **Scheduled Actions**: Implement ir.cron for periodic tasks
+- ✅ ~~Implement ir.actions.report for report generation~~ (DONE)
+- ✅ ~~**System Parameters**: Implement ir.config_parameter for database-backed configuration~~ (DONE)
+- ✅ ~~**Sequences**: Implement ir.sequence for number generation~~ (DONE)
+- ✅ ~~**File Attachments**: Implement ir.attachment management system~~ (DONE)
+- ✅ ~~**Scheduled Actions**: Implement ir.cron for periodic tasks~~ (DONE)
 - **Domain Functions**: Add support for `today()`, `user.id` in domain parser
 
 **For Business Applications:**
