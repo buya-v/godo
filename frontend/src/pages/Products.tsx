@@ -383,7 +383,24 @@ const Products: React.FC = () => {
     return locale.formatNumber(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
-  const productFields = [
+
+  // Handle removing a single filter from the domain
+  const handleRemoveFilter = useCallback((index: number) => {
+    setAdvancedDomain(prev => {
+      const newDomain = [...prev];
+      newDomain.splice(index, 1);
+      return newDomain.filter((item, i) => {
+        if (typeof item !== 'string') return true;
+        const hasPrev = i > 0 && typeof newDomain[i-1] !== 'string';
+        const hasNext = i < newDomain.length - 1 && typeof newDomain[i+1] !== 'string';
+        return hasPrev || hasNext;
+      });
+    });
+    setActiveFilters(prev => prev.filter((_, i) => i !== index));
+    setPage(0);
+  }, []);
+
+  const productFields = useMemo(() => [
     { name: 'name', label: 'Product Name', type: 'text' },
     { name: 'default_code', label: 'Internal Reference', type: 'text' },
     { name: 'barcode', label: 'Barcode', type: 'text' },
@@ -393,7 +410,16 @@ const Products: React.FC = () => {
     { name: 'sale_ok', label: 'Can be Sold', type: 'boolean' },
     { name: 'purchase_ok', label: 'Can be Purchased', type: 'boolean' },
     { name: 'active', label: 'Active', type: 'boolean' },
-  ];
+  ], []);
+
+  // Field labels for filter chips
+  const fieldLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    productFields.forEach(f => {
+      labels[f.name] = f.label;
+    });
+    return labels;
+  }, [productFields]);
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
@@ -556,6 +582,10 @@ const Products: React.FC = () => {
               onColumnsChange={handleColumnsChange}
               enableInlineEdit={true}
               onDataChange={loadProducts}
+              activeDomain={advancedDomain}
+              onRemoveFilter={handleRemoveFilter}
+              onClearFilters={handleClearFilters}
+              fieldLabels={fieldLabels}
             />
           )}
 
