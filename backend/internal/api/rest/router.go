@@ -1074,6 +1074,12 @@ func (r *Router) CallMethod(c *gin.Context) {
 		}
 	}
 
+	// Bulk operation limits (prevent accidental mass updates)
+	if len(req.IDs) > 500 {
+		r.respondWithError(c, 400, fmt.Errorf("bulk operation limit exceeded: maximum 500 records allowed, got %d", len(req.IDs)))
+		return
+	}
+
 	// Default empty values if not provided
 	if req.Args == nil {
 		req.Args = []interface{}{}

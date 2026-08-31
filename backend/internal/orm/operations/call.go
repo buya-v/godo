@@ -6,6 +6,7 @@ import (
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 )
 
 // ErrModelNotFound is returned when a model is not found in registry
@@ -41,9 +42,21 @@ func Call(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		return nil, ErrMethodNotFound{Model: model, Method: method}
 	}
 
-	// TODO: Add security checks here (check if user has permission to call this method)
-	// For now, we assume if they have write permission on the model, they can call methods
-	// but Odoo has more granular control.
+	// Add security checks
+	securityService, hasSecurity := security.FromContext(ctx)
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		// For method calls, we generally require Write permission on the model
+		// as most methods mutate state. In a fully granular system, each method
+		// might have its own permission definition.
+		hasAccess, err := securityService.CheckAccess(ctx, model, security.PermWrite, userID)
+		if err != nil {
+			return nil, err
+		}
+		if !hasAccess {
+			return nil, fmt.Errorf("access denied: user does not have permission to execute methods on model %s", model)
+		}
+	}
 
 	// Execute method
 	return fn(ctx, ids, args, kwargs)

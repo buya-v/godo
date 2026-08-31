@@ -1,6 +1,8 @@
 package cron
 
 import (
+	"github.com/robfig/cron/v3"
+
 	"context"
 	"sync"
 	"time"
@@ -239,8 +241,12 @@ func (s *Scheduler) updateJobState(ctx context.Context, job *CronJob) error {
 func (s *Scheduler) calculateNextCall(job *CronJob, from time.Time) time.Time {
 	// Use cron expression if available
 	if job.CronExpression != "" {
-		// TODO: Parse cron expression
-		// For now, fall back to interval-based calculation
+		parser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
+		schedule, err := parser.Parse(job.CronExpression)
+		if err == nil {
+			return schedule.Next(from)
+		}
+		log.Warn().Err(err).Str("expression", job.CronExpression).Msg("Failed to parse cron expression, falling back to interval")
 	}
 
 	// Calculate based on interval
