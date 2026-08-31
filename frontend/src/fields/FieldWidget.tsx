@@ -1,47 +1,6 @@
 import React from 'react';
-import { TextField, FormControl, InputLabel, Select, MenuItem, Checkbox, FormControlLabel } from '@mui/material';
-import { styled } from '@mui/material/styles';
-
-const CustomTextField = styled(TextField)({
-  '& .MuiInputBase-root': {
-    border: 'none',
-    borderRadius: 4,
-    backgroundColor: '#f5f5f5',
-    transition: 'border-color 0.3s, box-shadow 0.3s',
-    '&:hover': {
-      borderColor: '#ccc',
-    },
-    '&.Mui-focused': {
-      borderColor: '#007bff',
-      boxShadow: '0 0 0 2px #007bff',
-    },
-  },
-  '& .MuiInputBase-input': {
-    padding: '8px 12px',
-  },
-});
-
-const CustomSelect = styled(Select)({
-  '& .MuiSelect-select': {
-    border: 'none',
-    borderRadius: 4,
-    backgroundColor: '#f5f5f5',
-    transition: 'border-color 0.3s, box-shadow 0.3s',
-    '&:hover': {
-      borderColor: '#ccc',
-    },
-    '&.Mui-focused': {
-      borderColor: '#007bff',
-      boxShadow: '0 0 0 2px #007bff',
-    },
-  },
-});
-
-const CustomFormControl = styled(FormControl)({
-  '& .MuiInputLabel-root': {
-    color: '#555',
-  },
-});
+import { TextField, FormControl, FormHelperText, InputLabel, Select, MenuItem, Checkbox, FormControlLabel } from '@mui/material';
+import { borderlessFieldSx } from '../theme/fieldStyles';
 
 interface FieldWidgetProps {
   model: string;
@@ -51,6 +10,8 @@ interface FieldWidgetProps {
   type?: string;
   required?: boolean;
   readonly?: boolean;
+  error?: boolean;
+  helperText?: string;
   options?: Array<{ value: any; label: string }>;
 }
 
@@ -61,6 +22,8 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
   type = 'char',
   required = false,
   readonly = false,
+  error = false,
+  helperText,
   options = [],
 }) => {
   const handleChange = (newValue: any) => {
@@ -71,7 +34,7 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
     case 'char':
     case 'text':
       return (
-        <CustomTextField
+        <TextField
           label={field}
           value={value || ''}
           onChange={(e) => handleChange(e.target.value)}
@@ -80,13 +43,16 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
           fullWidth
           multiline={type === 'text'}
           rows={type === 'text' ? 4 : 1}
+          error={error}
+          helperText={helperText}
+          sx={borderlessFieldSx}
         />
       );
 
     case 'integer':
     case 'float':
       return (
-        <CustomTextField
+        <TextField
           label={field}
           type="number"
           value={value || ''}
@@ -94,6 +60,9 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
           required={required}
           disabled={readonly}
           fullWidth
+          error={error}
+          helperText={helperText}
+          sx={borderlessFieldSx}
         />
       );
 
@@ -113,9 +82,9 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
 
     case 'selection':
       return (
-        <CustomFormControl fullWidth required={required} disabled={readonly}>
+        <FormControl fullWidth required={required} disabled={readonly} error={error} sx={borderlessFieldSx}>
           <InputLabel>{field}</InputLabel>
-          <CustomSelect
+          <Select
             value={value || ''}
             onChange={(e) => handleChange(e.target.value)}
             label={field}
@@ -126,19 +95,23 @@ const FieldWidget: React.FC<FieldWidgetProps> = ({
                 {option.label}
               </MenuItem>
             ))}
-          </CustomSelect>
-        </CustomFormControl>
+          </Select>
+          {helperText && <FormHelperText>{helperText}</FormHelperText>}
+        </FormControl>
       );
 
     default:
       return (
-        <CustomTextField
+        <TextField
           label={field}
           value={value || ''}
           onChange={(e) => handleChange(e.target.value)}
           required={required}
           disabled={readonly}
           fullWidth
+          error={error}
+          helperText={helperText}
+          sx={borderlessFieldSx}
         />
       );
   }

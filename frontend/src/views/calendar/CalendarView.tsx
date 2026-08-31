@@ -235,6 +235,9 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
             return (
               <Paper
                 key={day.toISOString()}
+                role="button"
+                tabIndex={0}
+                aria-label={`Create event on ${dateFnsFormat(day, 'yyyy-MM-dd')}`}
                 sx={{
                   p: 1,
                   minHeight: 100,
@@ -258,6 +261,13 @@ const CalendarView: React.FC<CalendarViewProps> = ({ model, domain = [], context
                 onClick={() => {
                   setSelectedDate(day);
                   setEventDialogOpen(true);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setSelectedDate(day);
+                    setEventDialogOpen(true);
+                  }
                 }}
                 onDragOver={(e) => handleDayDragOver(day, e)}
                 onDragLeave={handleDayDragLeave}

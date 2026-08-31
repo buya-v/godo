@@ -1,46 +1,25 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 const useCommandPalette = () => {
   const [isOpen, setIsOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<string[]>([]);
+  const open = useCallback(() => setIsOpen(true), []);
+  const close = useCallback(() => setIsOpen(false), []);
+  const toggle = useCallback(() => setIsOpen(value => !value), []);
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        setIsOpen(!isOpen);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 'k' && (event.metaKey || event.ctrlKey)) {
+        event.preventDefault();
+        toggle();
+      } else if (event.key === 'Escape') {
+        close();
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [close, toggle]);
 
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    // Simulate fetching results based on query
-    const searchResults = ['Model A', 'Model B', 'Record 1', 'Record 2'].filter(result =>
-      result.toLowerCase().includes(query.toLowerCase())
-    );
-    setResults(searchResults);
-  }, [query]);
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') {
-      setIsOpen(false);
-    }
-  };
-
-  return {
-    isOpen,
-    query,
-    setQuery,
-    results,
-    handleKeyDown,
-  };
+  return { isOpen, open, close, toggle };
 };
 
 export default useCommandPalette;

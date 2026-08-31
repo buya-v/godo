@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { expect, afterEach, beforeEach } from 'vitest';
+import { expect, afterEach, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
 // Mock localStorage for tests
@@ -23,5 +23,7 @@ if (typeof globalThis.localStorage === 'undefined') {
 // Cleanup after each test
 afterEach(() => {
   cleanup();
+  // Keep module-mock implementations intact across tests; reset call history only.
+  vi.clearAllMocks();
+  vi.clearAllTimers();
 });
-

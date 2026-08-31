@@ -18,6 +18,7 @@ import {
   TextField,
   CircularProgress,
 } from '@mui/material';
+import { borderlessFieldSx } from '../theme/fieldStyles';
 import { Add, Edit, Delete } from '@mui/icons-material';
 import { locale } from '../i18n/locale';
 
@@ -219,7 +220,7 @@ const One2manyField: React.FC<One2manyFieldProps> = ({
           No records
         </Typography>
       ) : (
-        <TableContainer component={Paper} variant="outlined">
+        <TableContainer component={Paper} variant="outlined" sx={{ borderColor: 'transparent', backgroundColor: 'action.hover', '&:hover': { borderColor: 'divider' }, '&:focus-within': { borderColor: 'primary.main' } }}>
           <Table size="small">
             <TableHead>
               <TableRow>
@@ -266,6 +267,7 @@ const One2manyField: React.FC<One2manyFieldProps> = ({
             {fields.map(field => (
               <TextField
                 key={field.name}
+                sx={borderlessFieldSx}
                 fullWidth
                 label={field.label}
                 type={getInputType(field.type)}
@@ -345,4 +347,3 @@ function getTypedValue(value: string | boolean, fieldType: string): any {
 }
 
 export default One2manyField;
-

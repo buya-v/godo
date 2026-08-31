@@ -7,6 +7,7 @@ import {
   Autocomplete,
   CircularProgress,
 } from '@mui/material';
+import { borderlessFieldSx } from '../theme/fieldStyles';
 import apiClient from '../services/api';
 
 interface Many2manyFieldProps {
@@ -166,6 +167,7 @@ const Many2manyField: React.FC<Many2manyFieldProps> = ({
           renderInput={(params) => (
             <TextField
               {...params}
+              sx={borderlessFieldSx}
               placeholder={`Search ${relation}...`}
               InputProps={{
                 ...params.InputProps,
@@ -208,4 +210,3 @@ const Many2manyField: React.FC<Many2manyFieldProps> = ({
 };
 
 export default Many2manyField;
-

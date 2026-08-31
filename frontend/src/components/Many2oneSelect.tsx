@@ -7,6 +7,7 @@ import {
   TextField,
   Autocomplete,
 } from '@mui/material';
+import { borderlessFieldSx } from '../theme/fieldStyles';
 import { Add, OpenInNew, Refresh } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../services/api';
@@ -133,6 +134,7 @@ const Many2oneSelect: React.FC<Many2oneSelectProps> = ({
         renderInput={(params) => (
           <TextField
             {...params}
+            sx={borderlessFieldSx}
             label={label}
             required={required}
             error={error}

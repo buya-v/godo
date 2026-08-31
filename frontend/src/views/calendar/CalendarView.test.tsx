@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import CalendarView from './CalendarView';
+import { format } from 'date-fns';
 
 // Mock the API client
 vi.mock('../../services/api', () => ({
@@ -35,6 +36,9 @@ vi.mock('../../i18n/locale', () => ({
 import apiClient from '../../services/api';
 
 describe('CalendarView', () => {
+  const dayButton = (day = 15) => screen.getByRole('button', {
+    name: `Create event on ${format(new Date(new Date().getFullYear(), new Date().getMonth(), day), 'yyyy-MM-dd')}`,
+  });
   const defaultProps = {
     model: 'calendar.event',
     domain: [],
@@ -83,7 +87,7 @@ describe('CalendarView', () => {
       expect(screen.getByRole('button', { name: /month/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /week/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /day/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /create/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^create$/i })).toBeInTheDocument();
     });
   });
 
@@ -272,10 +276,10 @@ describe('CalendarView', () => {
     render(<CalendarView {...defaultProps} />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /create/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^create$/i })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /create/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
 
     expect(window.location.href).toBe('/calendar/event/new');
   });
@@ -289,12 +293,11 @@ describe('CalendarView', () => {
     render(<CalendarView {...defaultProps} />);
 
     await waitFor(() => {
-      // Find day cells (numbers 1-31)
-      expect(screen.getByText('1')).toBeInTheDocument();
+      expect(dayButton()).toBeInTheDocument();
     });
 
     // Click on a day
-    fireEvent.click(screen.getByText('15'));
+    fireEvent.click(dayButton());
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -311,11 +314,11 @@ describe('CalendarView', () => {
     render(<CalendarView {...defaultProps} />);
 
     await waitFor(() => {
-      expect(screen.getByText('1')).toBeInTheDocument();
+      expect(dayButton()).toBeInTheDocument();
     });
 
     // Open dialog
-    fireEvent.click(screen.getByText('15'));
+    fireEvent.click(dayButton());
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -339,11 +342,11 @@ describe('CalendarView', () => {
     render(<CalendarView {...defaultProps} />);
 
     await waitFor(() => {
-      expect(screen.getByText('1')).toBeInTheDocument();
+      expect(dayButton()).toBeInTheDocument();
     });
 
     // Open dialog
-    fireEvent.click(screen.getByText('15'));
+    fireEvent.click(dayButton());
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -466,11 +469,11 @@ describe('CalendarView', () => {
     render(<CalendarView {...defaultProps} />);
 
     await waitFor(() => {
-      expect(screen.getByText('1')).toBeInTheDocument();
+      expect(dayButton()).toBeInTheDocument();
     });
 
     // Open dialog
-    fireEvent.click(screen.getByText('15'));
+    fireEvent.click(dayButton());
 
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument();

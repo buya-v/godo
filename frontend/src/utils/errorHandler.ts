@@ -45,10 +45,11 @@ export const handleApiError = (error: unknown): string => {
 };
 
 export const isNetworkError = (error: unknown): boolean => {
-  if (error instanceof Error) {
-    return error.message.includes('fetch') ||
-           error.message.includes('network') ||
-           error.name === 'TypeError';
-  }
-  return false;
+  if (!error || typeof error !== 'object') return false;
+
+  const candidate = error as { message?: unknown; name?: unknown };
+  const message = typeof candidate.message === 'string' ? candidate.message.toLowerCase() : '';
+  return message.includes('fetch') ||
+         message.includes('network') ||
+         candidate.name === 'TypeError';
 };
