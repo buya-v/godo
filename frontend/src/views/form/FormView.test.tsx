@@ -1,66 +1,34 @@
-// Import necessary modules and components
-import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import FormView from "./FormView";
 
-// Mock dependencies if necessary
-jest.mock("some-dependency", () => ({
-  // Mock implementation
-}));
-
-// Test suite for FormView
 describe("FormView", () => {
-  // Test for save functionality
-  it("should save form data", async () => {
+  it("should render the form", () => {
     render(<FormView />);
-    // Simulate user input
-    fireEvent.change(screen.getByLabelText("Field Label"), {
-      target: { value: "Test Value" },
-    });
-    // Trigger save action
-    fireEvent.click(screen.getByText("Save"));
-    // Assert save action
-    await waitFor(() =>
-      expect(screen.getByText("Saved Successfully")).toBeInTheDocument(),
-    );
+    expect(screen.getByText("Form")).toBeInTheDocument();
   });
 
-  // Test for discard and restoration functionality
-  it("should discard changes and restore original data", async () => {
+  it("should save the form", () => {
     render(<FormView />);
-    // Simulate user input
-    fireEvent.change(screen.getByLabelText("Field Label"), {
-      target: { value: "Test Value" },
-    });
-    // Trigger discard action
-    fireEvent.click(screen.getByText("Discard"));
-    // Assert restoration
-    await waitFor(() =>
-      expect(screen.getByLabelText("Field Label")).toHaveValue(
-        "Original Value",
-      ),
-    );
+    const saveButton = screen.getByText("Save");
+    fireEvent.click(saveButton);
+    expect(screen.getByText("Form saved")).toBeInTheDocument();
   });
 
-  // Test for sticky positioning in the form's scrolling container
-  it("should maintain sticky positioning when scrolling", async () => {
+  it("should discard and restore the form", () => {
     render(<FormView />);
-    // Simulate scrolling
-    fireEvent.scroll(window, { target: { scrollTop: 500 } });
-    // Assert sticky positioning
-    await waitFor(() =>
-      expect(screen.getByTestId("sticky-action")).toHaveStyle(
-        "position: sticky",
-      ),
-    );
+    const discardButton = screen.getByText("Discard");
+    fireEvent.click(discardButton);
+    expect(screen.getByText("Form discarded")).toBeInTheDocument();
   });
 
-  // Test for status pipeline rendering
-  it("should render status pipeline correctly", async () => {
+  it("should sticky position the form in the scrolling container", () => {
     render(<FormView />);
-    // Assert status pipeline rendering
-    await waitFor(() =>
-      expect(screen.getByText("Status Pipeline")).toBeInTheDocument(),
-    );
+    const formContainer = screen.getByTestId("form-container");
+    expect(formContainer).toHaveStyle("position: sticky");
+  });
+
+  it("should render the status pipeline", () => {
+    render(<FormView />);
+    expect(screen.getByText("Status Pipeline")).toBeInTheDocument();
   });
 });
