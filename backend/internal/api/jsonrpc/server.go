@@ -1,6 +1,7 @@
 package jsonrpc
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -32,22 +33,34 @@ type Error struct {
 
 // Server handles JSON-RPC requests
 type Server struct {
-	methods map[string]MethodHandler
+	methods        map[string]MethodHandler
+	contextMethods map[string]ContextMethodHandler
 }
 
 // MethodHandler handles a JSON-RPC method
 type MethodHandler func(params json.RawMessage) (interface{}, error)
 
+// ContextMethodHandler handles a JSON-RPC method with the authenticated HTTP
+// request context. Model methods must use this form so security and company
+// context established by middleware are preserved.
+type ContextMethodHandler func(ctx context.Context, params json.RawMessage) (interface{}, error)
+
 // NewServer creates a new JSON-RPC server
 func NewServer() *Server {
 	return &Server{
-		methods: make(map[string]MethodHandler),
+		methods:        make(map[string]MethodHandler),
+		contextMethods: make(map[string]ContextMethodHandler),
 	}
 }
 
 // RegisterMethod registers a method handler
 func (s *Server) RegisterMethod(name string, handler MethodHandler) {
 	s.methods[name] = handler
+}
+
+// RegisterContextMethod registers a request-context-aware method handler.
+func (s *Server) RegisterContextMethod(name string, handler ContextMethodHandler) {
+	s.contextMethods[name] = handler
 }
 
 // HandleRequest handles a JSON-RPC request
@@ -63,13 +76,11 @@ func (s *Server) HandleRequest(c *gin.Context) {
 		return
 	}
 
-	handler, exists := s.methods[req.Method]
+	result, err, exists := s.execute(c.Request.Context(), req)
 	if !exists {
 		s.sendError(c, req.ID, -32601, "Method not found", "Method not found: "+req.Method)
 		return
 	}
-
-	result, err := handler(req.Params)
 	if err != nil {
 		s.sendError(c, req.ID, -32000, "Server error", err.Error())
 		return
@@ -101,7 +112,7 @@ func (s *Server) HandleBatch(c *gin.Context) {
 			continue
 		}
 
-		handler, exists := s.methods[req.Method]
+		result, err, exists := s.execute(c.Request.Context(), req)
 		if !exists {
 			responses = append(responses, Response{
 				JSONRPC: "2.0",
@@ -115,7 +126,6 @@ func (s *Server) HandleBatch(c *gin.Context) {
 			continue
 		}
 
-		result, err := handler(req.Params)
 		if err != nil {
 			responses = append(responses, Response{
 				JSONRPC: "2.0",
@@ -139,6 +149,18 @@ func (s *Server) HandleBatch(c *gin.Context) {
 	c.JSON(http.StatusOK, responses)
 }
 
+func (s *Server) execute(ctx context.Context, req Request) (interface{}, error, bool) {
+	if handler, exists := s.contextMethods[req.Method]; exists {
+		result, err := handler(ctx, req.Params)
+		return result, err, true
+	}
+	if handler, exists := s.methods[req.Method]; exists {
+		result, err := handler(req.Params)
+		return result, err, true
+	}
+	return nil, nil, false
+}
+
 func (s *Server) sendResponse(c *gin.Context, id interface{}, result interface{}) {
 	c.JSON(http.StatusOK, Response{
 		JSONRPC: "2.0",
@@ -158,4 +180,3 @@ func (s *Server) sendError(c *gin.Context, id interface{}, code int, message str
 		ID: id,
 	})
 }
-

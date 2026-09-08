@@ -14,13 +14,13 @@ import (
 
 // ViewInheritanceManager handles view inheritance resolution and merging
 type ViewInheritanceManager struct {
-	dbPool      *db.Pool
+	dbPool      db.Querier
 	viewCache   *ViewCache
 	xpathParser *SimpleXPathParser
 }
 
 // NewViewInheritanceManager creates a new view inheritance manager
-func NewViewInheritanceManager(dbPool *db.Pool) *ViewInheritanceManager {
+func NewViewInheritanceManager(dbPool db.Querier) *ViewInheritanceManager {
 	return &ViewInheritanceManager{
 		dbPool:      dbPool,
 		viewCache:   NewViewCache(dbPool, 5*time.Minute),

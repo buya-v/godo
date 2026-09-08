@@ -74,13 +74,15 @@ func HandleOne2manyFields(
 }
 
 // processOne2manyField processes a single one2many field
-// Value format: [[0, 0, {...}], [1, id, {...}], [2, id], [4, id, {...}], [5, id]]
+// Value format: [[0, 0, {...}], [1, id, {...}], [2, id], [3, id], [4, id, {...}], [5, id], [6, 0, [ids]]]
 // Where:
 //   - [0, 0, {...}] = create new record
 //   - [1, id, {...}] = update existing record
 //   - [2, id] = delete record
-//   - [4, id, {...}] = link existing record (rare)
-//   - [5, id] = unlink record (rare)
+//   - [3, id] = unlink record (detach, set inverse to NULL)
+//   - [4, id, {...}] = link existing record
+//   - [5, id] = unlink record (legacy alias for detach)
+//   - [6, 0, [ids]] = replace all linked records
 func processOne2manyField(
 	ctx context.Context,
 	dbPool *db.Pool,
@@ -122,12 +124,19 @@ func processOne2manyField(
 
 	// Process commands in order
 	for _, cmd := range commands {
-		switch cmd[0].(int) {
+		opcode, validOpcode := coerceInt64(cmd[0])
+		if !validOpcode {
+			return fmt.Errorf("invalid one2many command opcode")
+		}
+		switch opcode {
 		case 0: // CREATE
 			if len(cmd) < 3 {
 				return fmt.Errorf("create command requires values")
 			}
-			values := cmd[2].(map[string]interface{})
+			values, valuesOK := cmd[2].(map[string]interface{})
+			if !valuesOK {
+				return fmt.Errorf("create command requires values map")
+			}
 			values[inverseFieldName] = parentID
 
 			// Create record using Create function
@@ -140,8 +149,11 @@ func processOne2manyField(
 			if len(cmd) < 3 {
 				return fmt.Errorf("update command requires id and values")
 			}
-			recordID := int64(cmd[1].(int))
-			values := cmd[2].(map[string]interface{})
+			recordID, validID := coerceInt64(cmd[1])
+			values, valuesOK := cmd[2].(map[string]interface{})
+			if !validID || recordID <= 0 || !valuesOK {
+				return fmt.Errorf("update command requires valid id and values map")
+			}
 
 			// Update record using WriteOne function
 			if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), recordID, values); err != nil {
@@ -152,18 +164,51 @@ func processOne2manyField(
 			if len(cmd) < 2 {
 				return fmt.Errorf("delete command requires id")
 			}
-			recordID := int64(cmd[1].(int))
+			recordID, validID := coerceInt64(cmd[1])
+			if !validID || recordID <= 0 {
+				return fmt.Errorf("delete command requires a valid id")
+			}
 
 			// Delete record using Unlink function
 			if err := Unlink(ctx, dbPool, reg, recomputeMgr, relationModel, relationModelDef.Table(), []int64{recordID}); err != nil {
 				return fmt.Errorf("failed to delete one2many record: %w", err)
 			}
 
+		case 3: // UNLINK (detach existing record, set inverse to NULL)
+			if len(cmd) < 2 {
+				return fmt.Errorf("unlink command requires id")
+			}
+			recordID, validID := coerceInt64(cmd[1])
+			if !validID || recordID <= 0 {
+				return fmt.Errorf("unlink command requires a valid id")
+			}
+
+			// Enforce multi-company isolation before detaching an existing record.
+			if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, recordID); err != nil {
+				return fmt.Errorf("failed to unlink one2many record: %w", err)
+			}
+
+			values := map[string]interface{}{inverseFieldName: nil}
+			if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), recordID, values); err != nil {
+				return fmt.Errorf("failed to unlink one2many record: %w", err)
+			}
+
 		case 4: // LINK (link existing record)
 			if len(cmd) < 2 {
 				return fmt.Errorf("link command requires id")
 			}
-			recordID := int64(cmd[1].(int))
+			recordID, validID := coerceInt64(cmd[1])
+			if !validID || recordID <= 0 {
+				return fmt.Errorf("link command requires a valid id")
+			}
+
+			// Enforce multi-company isolation before linking an existing record.
+			if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, recordID); err != nil {
+				return fmt.Errorf("failed to link one2many record: %w", err)
+			}
+			if err := validateRelationCompanyMatch(ctx, dbPool, reg, parentModel, parentID, relationModel, recordID); err != nil {
+				return fmt.Errorf("failed to link one2many record: %w", err)
+			}
 
 			// Update record to set inverse field using WriteOne
 			values := map[string]interface{}{inverseFieldName: parentID}
@@ -175,7 +220,10 @@ func processOne2manyField(
 			if len(cmd) < 2 {
 				return fmt.Errorf("unlink command requires id")
 			}
-			recordID := int64(cmd[1].(int))
+			recordID, validID := coerceInt64(cmd[1])
+			if !validID || recordID <= 0 {
+				return fmt.Errorf("unlink command requires a valid id")
+			}
 
 			// Update record to clear inverse field using WriteOne
 			values := map[string]interface{}{inverseFieldName: nil}
@@ -183,8 +231,47 @@ func processOne2manyField(
 				return fmt.Errorf("failed to unlink one2many record: %w", err)
 			}
 
+		case 6: // SET (replace all linked records)
+			if len(cmd) < 3 {
+				return fmt.Errorf("set command requires mode and ids array")
+			}
+			idsArray, ok := cmd[2].([]interface{})
+			if !ok {
+				return fmt.Errorf("set command requires ids array")
+			}
+			relatedIDs := make([]int64, 0, len(idsArray))
+			for _, id := range idsArray {
+				switch v := id.(type) {
+				case int:
+					relatedIDs = append(relatedIDs, int64(v))
+				case int64:
+					relatedIDs = append(relatedIDs, v)
+				case float64:
+					relatedIDs = append(relatedIDs, int64(v))
+				}
+			}
+			for _, relatedID := range relatedIDs {
+				if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, relatedID); err != nil {
+					return fmt.Errorf("failed to set one2many records: %w", err)
+				}
+				if err := validateRelationCompanyMatch(ctx, dbPool, reg, parentModel, parentID, relationModel, relatedID); err != nil {
+					return fmt.Errorf("failed to set one2many records: %w", err)
+				}
+			}
+
+			// Detach all currently linked children, then link the requested set.
+			if err := unlinkAllOne2manyChildren(ctx, dbPool, relationModelDef.Table(), inverseFieldName, parentID); err != nil {
+				return fmt.Errorf("failed to clear one2many links: %w", err)
+			}
+			for _, relatedID := range relatedIDs {
+				values := map[string]interface{}{inverseFieldName: parentID}
+				if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), relatedID, values); err != nil {
+					return fmt.Errorf("failed to set one2many record: %w", err)
+				}
+			}
+
 		default:
-			return fmt.Errorf("unknown one2many command: %d", cmd[0])
+			return fmt.Errorf("unknown one2many command: %d", opcode)
 		}
 	}
 
@@ -200,6 +287,15 @@ func inferInverseFieldName(fieldName string) string {
 	}
 	// Fallback: just add _id
 	return fieldName + "_id"
+}
+
+// unlinkAllOne2manyChildren clears the inverse many2one link for every child
+// currently pointing at the parent, leaving the child records in place. The
+// inverse field is a many2one, so its column name is the field name with an
+// "_id" suffix (already present from inferInverseFieldName).
+func unlinkAllOne2manyChildren(ctx context.Context, dbPool *db.Pool, table, inverseFieldName string, parentID int64) error {
+	_, err := dbPool.Exec(ctx, fmt.Sprintf(`UPDATE "%s" SET "%s" = NULL WHERE "%s" = $1`, table, inverseFieldName, inverseFieldName), parentID)
+	return err
 }
 
 // parseOne2manyCommands parses one2many value into command array

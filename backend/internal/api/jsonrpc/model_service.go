@@ -1,0 +1,529 @@
+package jsonrpc
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/constraint"
+	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
+)
+
+type modelCall struct {
+	Model  string
+	Method string
+	Args   []interface{}
+	Kwargs map[string]interface{}
+}
+
+type modelCallParams struct {
+	Service string                 `json:"service"`
+	Method  string                 `json:"method"`
+	Args    []interface{}          `json:"args"`
+	Model   string                 `json:"model"`
+	Kwargs  map[string]interface{} `json:"kwargs"`
+}
+
+// RegisterModelService registers the Odoo-shaped "call" method on a JSON-RPC
+// server. Authentication remains JWT-based and is supplied through the HTTP
+// request context by godo middleware.
+func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
+	recompute := computed.NewRecomputeManager(dbPool)
+	constraints := constraint.NewValidator(dbPool)
+	server.RegisterContextMethod("call", func(ctx context.Context, params json.RawMessage) (interface{}, error) {
+		call, err := parseModelCall(params)
+		if err != nil {
+			return nil, err
+		}
+		return executeModelCall(ctx, dbPool, reg, recompute, constraints, call)
+	})
+}
+
+func parseModelCall(raw json.RawMessage) (modelCall, error) {
+	var params modelCallParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return modelCall{}, fmt.Errorf("invalid call parameters: %w", err)
+	}
+
+	if params.Model != "" {
+		return validateModelCall(modelCall{Model: params.Model, Method: params.Method, Args: params.Args, Kwargs: params.Kwargs})
+	}
+	if params.Service != "object" || params.Method != "execute_kw" {
+		return modelCall{}, fmt.Errorf("unsupported service call %q.%q", params.Service, params.Method)
+	}
+
+	// godo's documented JWT form omits database/user/password:
+	// [model, method, args, kwargs]. The standard Odoo transport form is also
+	// accepted, but its credential slots are ignored; a valid godo request
+	// identity must still be present in the HTTP context.
+	var offset int
+	switch len(params.Args) {
+	case 3, 4:
+		offset = 0
+	case 6, 7:
+		offset = 3
+	default:
+		return modelCall{}, fmt.Errorf("execute_kw expects 3/4 JWT arguments or 6/7 Odoo-shaped arguments, got %d", len(params.Args))
+	}
+
+	model, ok := params.Args[offset].(string)
+	if !ok {
+		return modelCall{}, fmt.Errorf("execute_kw model must be a string")
+	}
+	method, ok := params.Args[offset+1].(string)
+	if !ok {
+		return modelCall{}, fmt.Errorf("execute_kw method must be a string")
+	}
+	args, ok := params.Args[offset+2].([]interface{})
+	if !ok {
+		return modelCall{}, fmt.Errorf("execute_kw args must be an array")
+	}
+	kwargs := map[string]interface{}{}
+	if len(params.Args) > offset+3 {
+		var ok bool
+		kwargs, ok = params.Args[offset+3].(map[string]interface{})
+		if !ok {
+			return modelCall{}, fmt.Errorf("execute_kw kwargs must be an object")
+		}
+	}
+	return validateModelCall(modelCall{Model: model, Method: method, Args: args, Kwargs: kwargs})
+}
+
+func validateModelCall(call modelCall) (modelCall, error) {
+	if call.Model == "" || call.Method == "" {
+		return modelCall{}, fmt.Errorf("model and method are required")
+	}
+	if call.Args == nil {
+		call.Args = []interface{}{}
+	}
+	if call.Kwargs == nil {
+		call.Kwargs = map[string]interface{}{}
+	}
+	return call, nil
+}
+
+func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompute *computed.RecomputeManager, constraints *constraint.Validator, call modelCall) (interface{}, error) {
+	model, exists := reg.Get(call.Model)
+	if !exists {
+		return nil, operations.ErrModelNotFound{Model: call.Model}
+	}
+	table := model.Table()
+
+	switch call.Method {
+	case "search":
+		domain, err := domainArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		return operations.Search(ctx, dbPool, call.Model, table, domain, intKeyword(call.Kwargs, "limit"), intKeyword(call.Kwargs, "offset"), stringKeyword(call.Kwargs, "order"))
+	case "search_count":
+		domain, err := domainArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		return operations.Count(ctx, dbPool, call.Model, table, domain)
+	case "search_read", "web_search_read":
+		domain, err := domainArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := operations.Search(ctx, dbPool, call.Model, table, domain, intKeyword(call.Kwargs, "limit"), intKeyword(call.Kwargs, "offset"), stringKeyword(call.Kwargs, "order"))
+		if err != nil {
+			return nil, err
+		}
+		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, stringSlice(call.Kwargs["fields"]))
+	case "read", "web_read":
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		fields := stringSlice(call.Kwargs["fields"])
+		if len(call.Args) > 1 && len(fields) == 0 {
+			fields = stringSlice(call.Args[1])
+			if spec, ok := call.Args[1].(map[string]interface{}); ok {
+				fields = stringSlice(spec["fields"])
+			}
+		}
+		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, fields)
+	case "create":
+		values, err := mapArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
+	case "write":
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		values, err := mapArgument(call.Args, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := operations.Write(ctx, dbPool, reg, recompute, constraints, call.Model, table, ids, values); err != nil {
+			return nil, err
+		}
+		return true, nil
+	case "unlink":
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := operations.Unlink(ctx, dbPool, reg, recompute, call.Model, table, ids); err != nil {
+			return nil, err
+		}
+		return true, nil
+	case "name_get":
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, []string{"name"})
+		if err != nil {
+			return nil, err
+		}
+		result := make([][]interface{}, 0, len(rows))
+		for _, row := range rows {
+			id, ok := row["id"].(int64)
+			if !ok {
+				if n, okNum := row["id"].(int); okNum {
+					id = int64(n)
+				}
+			}
+			result = append(result, []interface{}{id, fmt.Sprint(row["name"])})
+		}
+		return result, nil
+	case "name_search":
+		name := ""
+		if len(call.Args) > 0 {
+			name, _ = call.Args[0].(string)
+		}
+		domain, err := domainArgument(call.Args, 1)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			domain = append(domain, []interface{}{"name", "ilike", name})
+		}
+		limit := intKeyword(call.Kwargs, "limit")
+		ids, err := operations.Search(ctx, dbPool, call.Model, table, domain, limit, 0, "name ASC")
+		if err != nil {
+			return nil, err
+		}
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, []string{"name"})
+		if err != nil {
+			return nil, err
+		}
+		result := make([][]interface{}, 0, len(rows))
+		for _, row := range rows {
+			id, _ := row["id"].(int64)
+			result = append(result, []interface{}{id, fmt.Sprint(row["name"])})
+		}
+		return result, nil
+	case "fields_get":
+		fields := map[string]interface{}{}
+		modelFields := model.Fields()
+		requested := stringSlice(call.Args)
+		for fieldName, field := range modelFields {
+			if len(requested) > 0 && !containsString(requested, fieldName) {
+				continue
+			}
+			fields[fieldName] = map[string]interface{}{
+				"type": field.Type(), "string": field.Description(),
+				"required": field.Required(), "readonly": field.Readonly(),
+				"store": field.Store(), "relation": field.Relation(), "help": field.Help(),
+			}
+		}
+		return fields, nil
+	case "default_get":
+		requested := stringSlice(call.Args)
+		if len(requested) == 0 {
+			return map[string]interface{}{}, nil
+		}
+		defaults := make(map[string]interface{})
+		for _, fieldName := range requested {
+			var raw *string
+			err := dbPool.QueryRow(ctx, `SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, table, fieldName).Scan(&raw)
+			if err != nil || raw == nil {
+				continue
+			}
+			defaults[fieldName] = normalizeColumnDefault(*raw)
+		}
+		return defaults, nil
+	case "onchange":
+		// Odoo-compatible envelope. A registered model hook may compute
+		// transient values/domains/warnings; absent a hook values are preserved.
+		values := map[string]interface{}{}
+		if len(call.Args) > 1 {
+			parsed, err := mapArgument(call.Args, 1)
+			if err != nil {
+				return nil, err
+			}
+			values = parsed
+		}
+		var changed []string
+		if len(call.Args) > 2 {
+			changed = stringSlice(call.Args[2])
+		}
+		if model.Onchange() != nil {
+			updated, domains, warning, err := model.Onchange()(ctx, values, changed, call.Kwargs)
+			if err != nil {
+				return nil, err
+			}
+			if updated != nil {
+				values = updated
+			}
+			if domains == nil {
+				domains = map[string]interface{}{}
+			}
+			return map[string]interface{}{"value": values, "domain": domains, "warning": warning}, nil
+		}
+		return map[string]interface{}{"value": values, "domain": map[string]interface{}{}, "warning": nil}, nil
+	case "copy":
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil || len(ids) != 1 {
+			if err == nil {
+				err = fmt.Errorf("copy expects exactly one source ID")
+			}
+			return nil, err
+		}
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, nil)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) != 1 {
+			return nil, fmt.Errorf("source record %d not found", ids[0])
+		}
+		values := make(map[string]interface{}, len(rows[0]))
+		for key, value := range rows[0] {
+			switch key {
+			case "id", "created_at", "updated_at", "create_date", "write_date":
+				continue
+			}
+			values[key] = value
+		}
+		if len(call.Args) > 1 {
+			overrides, ok := call.Args[1].(map[string]interface{})
+			if !ok {
+				return nil, fmt.Errorf("copy defaults must be an object")
+			}
+			for key, value := range overrides {
+				values[key] = value
+			}
+		}
+		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
+	case "read_group":
+		domain, err := domainArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		fields := []string{}
+		if len(call.Args) > 1 {
+			fields = stringSlice(call.Args[1])
+		}
+		groupBy := []string{}
+		if len(call.Args) > 2 {
+			groupBy = stringSlice(call.Args[2])
+		}
+		aggregates := make(map[string]string)
+		for _, spec := range fields {
+			parts := strings.SplitN(spec, ":", 2)
+			if len(parts) == 2 {
+				aggregates[parts[0]] = strings.ToUpper(parts[1])
+			}
+		}
+		rows, _, err := operations.ReadGroup(ctx, dbPool, call.Model, table, domain, groupBy, aggregates, stringKeyword(call.Kwargs, "orderby"), intKeyword(call.Kwargs, "limit"), intKeyword(call.Kwargs, "offset"))
+		return rows, err
+	case "check_access_rights":
+		operation := "read"
+		if len(call.Args) > 0 {
+			if value, ok := call.Args[0].(string); ok && value != "" {
+				operation = value
+			}
+		}
+		if security.IsSuperuser(ctx) {
+			return true, nil
+		}
+		service, ok := security.FromContext(ctx)
+		if !ok {
+			return false, nil
+		}
+		userID, _ := security.GetUserID(ctx)
+		perm := security.PermRead
+		switch operation {
+		case "write":
+			perm = security.PermWrite
+		case "create":
+			perm = security.PermCreate
+		case "unlink", "delete":
+			perm = security.PermUnlink
+		case "read":
+		default:
+			return false, fmt.Errorf("unsupported access operation %q", operation)
+		}
+		return service.CheckAccess(ctx, call.Model, perm, userID)
+	case "fields_view_get":
+		viewType := "form"
+		if len(call.Args) > 0 {
+			if value, ok := call.Args[0].(string); ok && value != "" {
+				viewType = value
+			}
+		}
+		var viewID int64
+		var name, arch string
+		err := dbPool.QueryRow(ctx, `SELECT id, name, arch FROM ir_ui_view WHERE model=$1 AND type=$2 AND active=true ORDER BY priority, id LIMIT 1`, call.Model, viewType).Scan(&viewID, &name, &arch)
+		if err != nil {
+			return nil, err
+		}
+		metadata, _ := executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: call.Model, Method: "fields_get", Args: []interface{}{}})
+		return map[string]interface{}{"view_id": viewID, "name": name, "model": call.Model, "type": viewType, "arch": arch, "fields": metadata}, nil
+	case "get_views":
+		views := make([]interface{}, 0)
+		if len(call.Args) > 0 {
+			if value, ok := call.Args[0].([]interface{}); ok {
+				views = value
+			}
+		}
+		result := map[string]interface{}{"fields_views": map[string]interface{}{}, "models": map[string]interface{}{}}
+		fieldsViews := result["fields_views"].(map[string]interface{})
+		for _, item := range views {
+			viewType := "form"
+			if pair, ok := item.([]interface{}); ok && len(pair) > 1 {
+				if value, ok := pair[1].(string); ok && value != "" {
+					viewType = value
+				}
+			} else if value, ok := item.(string); ok && value != "" {
+				viewType = value
+			}
+			view, err := executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: call.Model, Method: "fields_view_get", Args: []interface{}{viewType}})
+			if err != nil {
+				return nil, err
+			}
+			fieldsViews[viewType] = view
+		}
+		metadata, _ := executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: call.Model, Method: "fields_get", Args: []interface{}{}})
+		result["models"].(map[string]interface{})[call.Model] = metadata
+		return result, nil
+	default:
+		ids := []int64{}
+		methodArgs := call.Args
+		if len(call.Args) > 0 {
+			if parsed, err := toIDs(call.Args[0]); err == nil {
+				ids = parsed
+				methodArgs = call.Args[1:]
+			}
+		}
+		return operations.Call(ctx, dbPool, reg, call.Model, call.Method, ids, methodArgs, call.Kwargs)
+	}
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeColumnDefault(raw string) interface{} {
+	value := strings.TrimSpace(raw)
+	value = strings.Trim(value, "()")
+	switch strings.ToLower(value) {
+	case "true", "false":
+		return strings.ToLower(value) == "true"
+	}
+	if n, err := strconv.ParseInt(value, 10, 64); err == nil {
+		return n
+	}
+	return value
+}
+
+func domainArgument(args []interface{}, index int) (dom.Domain, error) {
+	if len(args) <= index || args[index] == nil {
+		return dom.Domain{}, nil
+	}
+	value, ok := args[index].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("domain argument must be an array")
+	}
+	return dom.Domain(value), nil
+}
+
+func idsArgument(args []interface{}, index int) ([]int64, error) {
+	if len(args) <= index {
+		return nil, fmt.Errorf("record IDs argument is required")
+	}
+	return toIDs(args[index])
+}
+
+func toIDs(value interface{}) ([]int64, error) {
+	values, ok := value.([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("record IDs must be an array")
+	}
+	ids := make([]int64, 0, len(values))
+	for _, value := range values {
+		switch id := value.(type) {
+		case float64:
+			ids = append(ids, int64(id))
+		case int64:
+			ids = append(ids, id)
+		case int:
+			ids = append(ids, int64(id))
+		default:
+			return nil, fmt.Errorf("record ID must be numeric, got %T", value)
+		}
+	}
+	return ids, nil
+}
+
+func mapArgument(args []interface{}, index int) (map[string]interface{}, error) {
+	if len(args) <= index {
+		return nil, fmt.Errorf("values argument is required")
+	}
+	value, ok := args[index].(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("values argument must be an object")
+	}
+	return value, nil
+}
+
+func stringSlice(value interface{}) []string {
+	values, ok := value.([]interface{})
+	if !ok {
+		if strings, ok := value.([]string); ok {
+			return strings
+		}
+		return nil
+	}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if text, ok := value.(string); ok {
+			result = append(result, text)
+		}
+	}
+	return result
+}
+
+func intKeyword(kwargs map[string]interface{}, key string) int {
+	if value, ok := kwargs[key].(float64); ok {
+		return int(value)
+	}
+	if value, ok := kwargs[key].(int); ok {
+		return value
+	}
+	return 0
+}
+
+func stringKeyword(kwargs map[string]interface{}, key string) string {
+	value, _ := kwargs[key].(string)
+	return value
+}

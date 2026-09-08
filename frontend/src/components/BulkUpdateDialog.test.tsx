@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import BulkUpdateDialog from './BulkUpdateDialog';
 
 describe('BulkUpdateDialog', () => {
@@ -328,7 +328,15 @@ describe('BulkUpdateDialog', () => {
       expect(confirmButton).toBeDisabled();
     });
 
-    resolveConfirm!();
+    // Resolve the pending update inside act() so the subsequent onClose and
+    // loading-state reset are flushed without leaking act warnings.
+    await act(async () => {
+      resolveConfirm!();
+    });
+
+    await waitFor(() => {
+      expect(mockOnClose).toHaveBeenCalled();
+    });
   });
 });
 

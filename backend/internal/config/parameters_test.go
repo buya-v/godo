@@ -55,11 +55,10 @@ func setupTestDB(t *testing.T) *db.Pool {
 
 	pool, err := db.NewPool(ctx, config)
 	if err != nil {
-		t.Fatalf("Failed to create test database pool: %v", err)
-	}
-
-	if err := pool.HealthCheck(ctx); err != nil {
-		t.Fatalf("Failed to ping test database: %v", err)
+		if os.Getenv("TEST_DB_REQUIRED") == "true" {
+			t.Fatalf("Required test database is unavailable: %v", err)
+		}
+		t.Skipf("Skipping PostgreSQL-backed test: %v (set TEST_DB_REQUIRED=true to require it)", err)
 	}
 
 	// Ensure table exists

@@ -115,7 +115,6 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, domainKey, stateField, titleField, defaultStates, fieldsToFetch]);
 
   useEffect(() => {

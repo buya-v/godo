@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/buya-v/godo/internal/orm/env"
 )
 
 // Context keys for domain function evaluation
@@ -24,6 +26,11 @@ type FunctionContext struct {
 	CompanyID int64
 	Now       time.Time
 	Timezone  *time.Location
+	Lang      string
+	// Context is a snapshot of the ORM environment's arbitrary context keys
+	// (for example active_id, active_ids, active_model). It backs the
+	// `context.<key>` expression and the active_* builtin functions.
+	Context map[string]interface{}
 }
 
 // NewFunctionContext creates a new function context from request context
@@ -31,6 +38,7 @@ func NewFunctionContext(ctx context.Context) *FunctionContext {
 	fc := &FunctionContext{
 		Now:      time.Now(),
 		Timezone: time.Local,
+		Lang:     "en_US",
 	}
 
 	// Get user ID from context (set by auth middleware)
@@ -47,22 +55,72 @@ func NewFunctionContext(ctx context.Context) *FunctionContext {
 		fc.CompanyID = companyID
 	}
 
+	// Prefer the ORM environment's identity, language, and timezone when
+	// present. The middleware seeds the environment as the single source of
+	// truth for the caller's user/company/locale, so domain functions must
+	// resolve those from the environment rather than only from the raw request
+	// context keys (which the middleware does not set). The raw keys remain as
+	// a fallback for callers that construct a FunctionContext without an env.
+	if e, ok := env.FromContext(ctx); ok {
+		fc.UserID = e.UID()
+		fc.CompanyID = e.Company()
+		if lang := e.Lang(); lang != "" {
+			fc.Lang = lang
+		}
+		if tz := e.Tz(); tz != "" {
+			if loc, err := time.LoadLocation(tz); err == nil {
+				fc.Timezone = loc
+			}
+		}
+		fc.Context = e.Context()
+	}
+
 	return fc
+}
+
+// contextValue returns the value stored under an arbitrary context key. The
+// built-in identity keys (uid, company, lang, tz) are resolved separately by
+// evaluateContextExpression, so this only covers user-supplied context entries.
+func (fc *FunctionContext) contextValue(key string) (interface{}, bool) {
+	if fc.Context == nil {
+		return nil, false
+	}
+	val, ok := fc.Context[key]
+	return val, ok
+}
+
+// contextInt64 returns an integer context value, normalising the common JSON
+// number encodings and defaulting to zero when the key is absent or non-numeric.
+func (fc *FunctionContext) contextInt64(key string) int64 {
+	val, ok := fc.contextValue(key)
+	if !ok {
+		return 0
+	}
+	switch n := val.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
 }
 
 // builtinFunctions maps function names to their implementations
 var builtinFunctions = map[string]func(*FunctionContext) interface{}{
 	"today": func(fc *FunctionContext) interface{} {
-		return fc.Now.Format("2006-01-02")
+		return fc.Now.In(fc.Timezone).Format("2006-01-02")
 	},
 	"context_today": func(fc *FunctionContext) interface{} {
-		return fc.Now.Format("2006-01-02")
+		return fc.Now.In(fc.Timezone).Format("2006-01-02")
 	},
 	"now": func(fc *FunctionContext) interface{} {
-		return fc.Now.Format("2006-01-02 15:04:05")
+		return fc.Now.In(fc.Timezone).Format("2006-01-02 15:04:05")
 	},
 	"current_date": func(fc *FunctionContext) interface{} {
-		return fc.Now.Format("2006-01-02")
+		return fc.Now.In(fc.Timezone).Format("2006-01-02")
 	},
 	"uid": func(fc *FunctionContext) interface{} {
 		return fc.UserID
@@ -77,13 +135,35 @@ var builtinFunctions = map[string]func(*FunctionContext) interface{}{
 		return fc.CompanyID
 	},
 	"active_id": func(fc *FunctionContext) interface{} {
-		// Returns 0 if not in context - typically set when editing a record
-		return int64(0)
+		return fc.contextInt64("active_id")
 	},
 	"active_ids": func(fc *FunctionContext) interface{} {
+		if val, ok := fc.contextValue("active_ids"); ok {
+			switch s := val.(type) {
+			case []interface{}:
+				return s
+			case []int64:
+				out := make([]interface{}, len(s))
+				for i, n := range s {
+					out[i] = n
+				}
+				return out
+			case []int:
+				out := make([]interface{}, len(s))
+				for i, n := range s {
+					out[i] = n
+				}
+				return out
+			}
+		}
 		return []interface{}{}
 	},
 	"active_model": func(fc *FunctionContext) interface{} {
+		if val, ok := fc.contextValue("active_model"); ok {
+			if s, ok := val.(string); ok {
+				return s
+			}
+		}
 		return ""
 	},
 }
@@ -175,10 +255,14 @@ func evaluateContextExpression(fc *FunctionContext, prefix, field string) interf
 		case "company_id", "company":
 			return fc.CompanyID
 		case "lang":
-			return "en_US" // Default language
+			return fc.Lang
 		case "tz", "timezone":
 			return fc.Timezone.String()
 		default:
+			// Arbitrary context keys propagate from the ORM environment.
+			if val, ok := fc.contextValue(field); ok {
+				return val
+			}
 			return nil
 		}
 	}
@@ -196,10 +280,11 @@ func evaluateDateExpression(fc *FunctionContext, expr string) interface{} {
 	var remaining string
 
 	if strings.HasPrefix(lower, "today()") {
-		baseTime = time.Date(fc.Now.Year(), fc.Now.Month(), fc.Now.Day(), 0, 0, 0, 0, fc.Timezone)
+		localNow := fc.Now.In(fc.Timezone)
+		baseTime = time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, fc.Timezone)
 		remaining = strings.TrimPrefix(lower, "today()")
 	} else if strings.HasPrefix(lower, "now()") {
-		baseTime = fc.Now
+		baseTime = fc.Now.In(fc.Timezone)
 		remaining = strings.TrimPrefix(lower, "now()")
 	} else {
 		return expr // Not a date expression

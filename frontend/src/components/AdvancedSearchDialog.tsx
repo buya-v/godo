@@ -153,7 +153,6 @@ const AdvancedSearchDialog: React.FC<AdvancedSearchDialogProps> = ({
                   <InputLabel>Field</InputLabel>
                   <Select
                     value={condition.field}
-                    label="Field"
                     onChange={(e) => handleConditionChange(index, 'field', e.target.value)}
                   >
                     {fields.map((field) => (
@@ -242,4 +241,3 @@ const AdvancedSearchDialog: React.FC<AdvancedSearchDialogProps> = ({
 };
 
 export default AdvancedSearchDialog;
-

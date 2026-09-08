@@ -8,18 +8,21 @@
  * For full integration testing, see the e2e tests.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 // Mock API to prevent actual calls
 vi.mock('../services/api', () => ({
   default: {
-    searchRead: vi.fn(() => Promise.resolve({ records: [], count: 0 })),
+    // Keep the implicit mount request pending in static tests; async tests
+    // explicitly resolve it and await the resulting state update.
+    searchRead: vi.fn(() => new Promise(() => {})),
     create: vi.fn(() => Promise.resolve({ id: 1 })),
   },
 }));
 
 import Many2oneSelect from './Many2oneSelect';
+import apiClient from '../services/api';
 
 describe('Many2oneSelect - Static Rendering', () => {
   const renderComponent = (props = {}) => {
@@ -90,5 +93,53 @@ describe('Many2oneSelect - Static Rendering', () => {
     renderComponent({ label: customLabel });
     // May render in multiple places (label and shrunk label), just check one exists
     expect(screen.getAllByTestId('custom-label').length).toBeGreaterThan(0);
+  });
+});
+
+describe('Many2oneSelect - Async option loading', () => {
+  const renderAsync = (props = {}) => render(
+    <MemoryRouter>
+      <Many2oneSelect
+        label="Partner"
+        value={null}
+        onChange={vi.fn()}
+        model="res.partner"
+        enableQuickCreate={false}
+        {...props}
+      />
+    </MemoryRouter>,
+  );
+
+  it('loads and renders options returned by the relation API', async () => {
+    vi.mocked(apiClient.searchRead).mockResolvedValueOnce({
+      records: [{ id: 7, name: 'Acme' }],
+      count: 1,
+    });
+
+    renderAsync();
+
+    await waitFor(() => expect(apiClient.searchRead).toHaveBeenCalledWith('res.partner', expect.objectContaining({
+      fields: ['id', 'name'],
+      limit: 50,
+      order: 'name',
+    })));
+
+    const input = screen.getByRole('combobox');
+    fireEvent.mouseDown(input);
+    await waitFor(() => expect(screen.getByText('Acme')).toBeInTheDocument());
+  });
+
+  it('passes typed search text into the relation domain', async () => {
+    vi.mocked(apiClient.searchRead)
+      .mockResolvedValueOnce({ records: [], count: 0 })
+      .mockResolvedValueOnce({ records: [{ id: 8, name: 'Beta' }], count: 1 });
+
+    renderAsync();
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'bet' } });
+
+    await waitFor(() => expect(apiClient.searchRead).toHaveBeenCalledWith('res.partner', expect.objectContaining({
+      domain: [['name', 'ilike', '%bet%']],
+    })));
   });
 });

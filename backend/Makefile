@@ -1,11 +1,19 @@
 # Makefile for backend development
 
-.PHONY: test test-parallel test-cover test-cover-html test-cover-package test-verbose clean-coverage dev watch install-tools
+.PHONY: test test-unit test-integration test-parallel test-cover test-cover-html test-cover-package test-verbose clean-coverage dev watch install-tools
 
 # Run all tests (with -p 1 to prevent cross-package test interference)
 # Tests share a database and require sequential package execution
 test:
-	go test -p 1 ./...
+	../scripts/test-backend.sh integration
+
+# Run without requiring PostgreSQL; database-backed tests are explicit skips.
+test-unit:
+	../scripts/test-backend.sh unit
+
+# Require PostgreSQL and fail immediately when test infrastructure is absent.
+test-integration:
+	../scripts/test-backend.sh integration
 
 # Run tests in parallel (faster but may have race conditions with database)
 test-parallel:

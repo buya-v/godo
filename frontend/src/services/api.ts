@@ -69,6 +69,12 @@ class ApiClient {
   ): Promise<T> {
     // Auth endpoints are not under the /api/v1 prefix
     const base = isAuthEndpoint ? this.baseURL.replace('/api/v1', '') : this.baseURL;
+    // Model and application routes are mounted under /api/v1. Keep root
+    // probes and JSON-RPC explicit while normalizing legacy relative paths.
+    if (!isAuthEndpoint && endpoint.startsWith('/') && !endpoint.startsWith('/api/') &&
+        !endpoint.startsWith('/health') && !endpoint.startsWith('/ready') && !endpoint.startsWith('/jsonrpc')) {
+      endpoint = `/api/v1${endpoint}`;
+    }
     let url = base ? `${base}${endpoint}` : endpoint;
     
     // Add company_id from URL query parameter if present (for multi-company support)
@@ -105,6 +111,11 @@ class ApiClient {
       const response = await fetch(url, {
         ...options,
         headers,
+        // Never serve API reads from the browser HTTP cache. The backend
+        // returns `Cache-Control: private, max-age=60` plus an ETag, and a
+        // default-cache fetch would otherwise reuse a stale response for up to
+        // a minute, breaking read-after-write flows such as attachment delete.
+        cache: 'no-store',
       });
   
       if (!response.ok) {
@@ -175,7 +186,11 @@ class ApiClient {
         const isNetworkError = errorMessage.includes('fetch') ||
                               errorMessage.includes('network') ||
                               apiError?.name === 'TypeError';
-        if (isNetworkError) {
+        if (isNetworkError && (errorMessage === 'Failed to fetch' ||
+          errorMessage.toLowerCase().includes('networkerror when attempting to fetch'))) {
+          // Browser may briefly reject requests while auth navigation swaps
+          // pages; component-level retry/loading state handles this race.
+        } else if (isNetworkError) {
           console.warn(`[API] Network error for ${url}:`, errorMessage);
         } else {
           // Other unexpected errors
@@ -314,7 +329,12 @@ class ApiClient {
     const formData = new FormData();
     formData.append('file', file);
 
-    const url = this.baseURL ? `${this.baseURL}/${model}/import` : `/${model}/import`;
+    let endpoint = `/${model}/import`;
+    if (!endpoint.startsWith('/api/') && !endpoint.startsWith('/health') &&
+        !endpoint.startsWith('/ready') && !endpoint.startsWith('/jsonrpc')) {
+      endpoint = `/api/v1${endpoint}`;
+    }
+    const url = this.baseURL ? `${this.baseURL}${endpoint}` : endpoint;
     const headers: Record<string, string> = {};
 
     const currentToken = localStorage.getItem('auth_token') || this.token;
@@ -336,6 +356,91 @@ class ApiClient {
     }
 
     return response.json();
+  }
+
+  // List attachments for a record
+  async listAttachments(model: string, id: number): Promise<ListAttachmentsResponse> {
+    return this.request(`/${model}/${id}/attachments`);
+  }
+
+  // Upload an attachment to a record (multipart form)
+  async uploadAttachment(
+    model: string,
+    id: number,
+    file: File,
+    description?: string,
+  ): Promise<UploadAttachmentResponse> {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (description) {
+      formData.append('description', description);
+    }
+
+    let endpoint = `/${model}/${id}/attachments`;
+    if (!endpoint.startsWith('/api/') && !endpoint.startsWith('/health') &&
+        !endpoint.startsWith('/ready') && !endpoint.startsWith('/jsonrpc')) {
+      endpoint = `/api/v1${endpoint}`;
+    }
+    const url = this.baseURL ? `${this.baseURL}${endpoint}` : endpoint;
+    const headers: Record<string, string> = {};
+
+    const currentToken = localStorage.getItem('auth_token') || this.token;
+    if (currentToken) {
+      headers['Authorization'] = `Bearer ${currentToken}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({
+        error: `HTTP ${response.status}: ${response.statusText}`,
+      }));
+      throw new Error(errorData.error || `HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.json();
+  }
+
+  // Download an attachment's binary content
+  async downloadAttachment(id: number): Promise<Blob> {
+    let endpoint = `/attachments/${id}/download`;
+    if (!endpoint.startsWith('/api/') && !endpoint.startsWith('/health') &&
+        !endpoint.startsWith('/ready') && !endpoint.startsWith('/jsonrpc')) {
+      endpoint = `/api/v1${endpoint}`;
+    }
+    const url = this.baseURL ? `${this.baseURL}${endpoint}` : endpoint;
+    const headers: Record<string, string> = {};
+
+    const currentToken = localStorage.getItem('auth_token') || this.token;
+    if (currentToken) {
+      headers['Authorization'] = `Bearer ${currentToken}`;
+    }
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({
+        error: `HTTP ${response.status}: ${response.statusText}`,
+      }));
+      throw new Error(errorData.error || errorData.message || `HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    return response.blob();
+  }
+
+  // Delete an attachment
+  async deleteAttachment(id: number): Promise<void> {
+    await this.request(`/attachments/${id}`, {
+      method: 'DELETE',
+    });
   }
 
   // Get menus
@@ -568,6 +673,7 @@ export interface ViewField {
   label: string;
   type?: string;
   widget?: string;
+  relation?: string;         // target model for many2one/many2many/one2many fields
   optional?: string | null;  // null = always show, "show" = optional default visible, "hide" = optional default hidden
   visible: boolean;
   readonly?: boolean;
@@ -631,6 +737,33 @@ export interface ImportResponse {
   errors?: string[];
   more_errors?: number;
   parse_errors?: string[];
+}
+
+// Attachment types
+export interface AttachmentRecord {
+  id: number;
+  name: string;
+  type: string;
+  file_size?: number;
+  mimetype?: string;
+  public?: boolean;
+  created_at?: string;
+  description?: string;
+}
+
+export interface ListAttachmentsResponse {
+  model: string;
+  res_id: number;
+  count: number;
+  records: AttachmentRecord[];
+}
+
+export interface UploadAttachmentResponse {
+  id: number;
+  name?: string;
+  file_size?: number;
+  mimetype?: string;
+  message?: string;
 }
 
 // Favorites types
@@ -778,4 +911,3 @@ export interface FormatCurrencyResponse {
 
 export const apiClient = new ApiClient();
 export default apiClient;
-

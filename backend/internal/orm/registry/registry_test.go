@@ -306,3 +306,318 @@ func TestGetRegistrySingleton(t *testing.T) {
 		t.Error("GetRegistry should return the same instance")
 	}
 }
+
+func TestRegistryExtend(t *testing.T) {
+	reg := NewRegistry()
+	base := NewModel("x.base", "x_base", "", "", map[string]*Field{
+		"name": NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+	})
+	if err := reg.Register(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Extend("x.base", map[string]*Field{
+		"code": NewField("code", "char", "Code", false, false, true, "", "", "", "", nil),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	model, _ := reg.Get("x.base")
+	if _, ok := model.Fields()["code"]; !ok {
+		t.Fatal("extension field was not registered")
+	}
+	if err := reg.Extend("missing", nil); err == nil {
+		t.Fatal("expected missing model error")
+	}
+}
+
+func TestRegistryExtendRejectsIncompatibleField(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.base", "x_base", "", "", map[string]*Field{
+		"value": NewField("value", "char", "Value", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Extend("x.base", map[string]*Field{
+		"value": NewField("value", "integer", "Value", false, false, true, "", "", "", "", nil),
+	}); err == nil {
+		t.Fatal("expected type conflict when replacing field")
+	}
+}
+
+func TestRegistryInheritCopiesParentFields(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.partner", "x_partner", "", "", map[string]*Field{
+		"name":  NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"email": NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := reg.Inherit("x.user", "x_user", "User", "base", []string{"x.partner"}, map[string]*Field{
+		"login": NewField("login", "char", "Login", true, false, true, "", "", "", "", nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fields := child.Fields()
+	for _, name := range []string{"name", "email", "login"} {
+		if _, ok := fields[name]; !ok {
+			t.Fatalf("expected inherited/own field %q to be present", name)
+		}
+	}
+	if got := child.Table(); got != "x_user" {
+		t.Fatalf("expected table x_user, got %s", got)
+	}
+	if got := child.Description(); got != "User" {
+		t.Fatalf("expected description User, got %s", got)
+	}
+}
+
+func TestRegistryInheritMultipleParents(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.mixin.a", "x_mixin_a", "", "", map[string]*Field{
+		"name": NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(NewModel("x.mixin.b", "x_mixin_b", "", "", map[string]*Field{
+		"active": NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := reg.Inherit("x.composed", "x_composed", "", "", []string{"x.mixin.a", "x.mixin.b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := child.Fields()["name"]; !ok {
+		t.Fatal("expected field from first parent")
+	}
+	if _, ok := child.Fields()["active"]; !ok {
+		t.Fatal("expected field from second parent")
+	}
+}
+
+func TestRegistryInheritMissingParent(t *testing.T) {
+	reg := NewRegistry()
+	if _, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.missing"}, nil); err == nil {
+		t.Fatal("expected missing parent error")
+	}
+}
+
+func TestRegistryInheritRecordsBases(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.mixin.a", "x_mixin_a", "", "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(NewModel("x.mixin.b", "x_mixin_b", "", "", nil)); err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.mixin.a", "x.mixin.b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bases := child.Bases()
+	if len(bases) != 2 || bases[0] != "x.mixin.a" || bases[1] != "x.mixin.b" {
+		t.Fatalf("expected class-inheritance bases to be preserved in order, got %v", bases)
+	}
+
+	// Bases must return a defensive copy so callers cannot mutate model state.
+	bases[0] = "mutated"
+	if got := child.Bases(); got[0] != "x.mixin.a" {
+		t.Fatalf("Bases() must return a defensive copy, got %v", got)
+	}
+}
+
+func TestRegistryInheritEmptyName(t *testing.T) {
+	reg := NewRegistry()
+	if _, err := reg.Inherit("", "x_child", "", "", []string{}, nil); err == nil {
+		t.Fatal("expected empty name error")
+	}
+}
+
+func TestRegistryInheritDuplicateName(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.dup", "x_dup", "", "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Inherit("x.dup", "x_dup2", "", "", []string{}, nil); err == nil {
+		t.Fatal("expected duplicate name error")
+	}
+}
+
+func TestRegistryInheritOverridesParentField(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.partner", "x_partner", "", "", map[string]*Field{
+		"name": NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := reg.Inherit("x.supplier", "x_supplier", "", "", []string{"x.partner"}, map[string]*Field{
+		"name": NewField("name", "char", "Supplier Name", true, false, true, "", "", "", "", nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	field := child.Fields()["name"]
+	if field.Description() != "Supplier Name" {
+		t.Fatalf("expected override description, got %s", field.Description())
+	}
+	if !field.Required() {
+		t.Fatal("expected override to mark field required")
+	}
+
+	// The parent's field definition must be unaffected by the child override.
+	parent, _ := reg.Get("x.partner")
+	parentField := parent.Fields()["name"]
+	if parentField.Description() != "Name" || parentField.Required() {
+		t.Fatal("parent field was mutated by child override")
+	}
+}
+
+func TestRegistryInheritRejectsTypeConflict(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.partner", "x_partner", "", "", map[string]*Field{
+		"value": NewField("value", "char", "Value", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.partner"}, map[string]*Field{
+		"value": NewField("value", "integer", "Value", false, false, true, "", "", "", "", nil),
+	}); err == nil {
+		t.Fatal("expected type conflict when overriding parent field")
+	}
+}
+
+func TestRegistryInheritRejectsRelationConflict(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.partner", "x_partner", "", "", map[string]*Field{
+		"country_id": NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.partner"}, map[string]*Field{
+		"country_id": NewField("country_id", "many2one", "Country", false, false, true, "res.other", "", "", "", nil),
+	}); err == nil {
+		t.Fatal("expected relation conflict when overriding parent field")
+	}
+}
+
+func TestRegistryInheritRejectsIncompatibleParents(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.a", "x_a", "", "", map[string]*Field{
+		"value": NewField("value", "char", "Value", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(NewModel("x.b", "x_b", "", "", map[string]*Field{
+		"value": NewField("value", "integer", "Value", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.a", "x.b"}, nil); err == nil {
+		t.Fatal("expected type conflict between incompatible parents")
+	}
+}
+
+func TestNewAbstractModel(t *testing.T) {
+	fields := map[string]*Field{
+		"name": NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+	}
+	model := NewAbstractModel("x.mixin", "Shared mixin", fields)
+
+	if !model.Abstract() {
+		t.Fatal("expected abstract model to be marked abstract")
+	}
+	if model.Table() != "" {
+		t.Fatalf("expected empty table for abstract model, got %q", model.Table())
+	}
+	if model.Name() != "x.mixin" {
+		t.Fatalf("expected name x.mixin, got %q", model.Name())
+	}
+	if model.Description() != "Shared mixin" {
+		t.Fatalf("expected description Shared mixin, got %q", model.Description())
+	}
+	if _, ok := model.Fields()["name"]; !ok {
+		t.Fatal("expected field name to be present")
+	}
+}
+
+func TestSetAbstract(t *testing.T) {
+	model := NewModel("x.model", "x_model", "Model", "", nil)
+	if model.Abstract() {
+		t.Fatal("expected model to be concrete by default")
+	}
+	result := model.SetAbstract()
+	if !model.Abstract() {
+		t.Fatal("expected SetAbstract to mark model abstract")
+	}
+	if result != model {
+		t.Fatal("SetAbstract should return the model for chaining")
+	}
+}
+
+func TestRegistryListExcludesAbstract(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewModel("x.concrete", "x_concrete", "", "", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Register(NewAbstractModel("x.abstract", "", map[string]*Field{
+		"name": NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	list := reg.List()
+	if len(list) != 1 || list[0] != "x.concrete" {
+		t.Fatalf("expected List to return only concrete models, got %v", list)
+	}
+
+	all := reg.ListAll()
+	if len(all) != 2 {
+		t.Fatalf("expected ListAll to return both models, got %v", all)
+	}
+
+	if reg.Count() != 2 {
+		t.Fatalf("expected Count to report both registered models, got %d", reg.Count())
+	}
+}
+
+func TestRegistryInheritFromAbstractParent(t *testing.T) {
+	reg := NewRegistry()
+	if err := reg.Register(NewAbstractModel("x.mixin", "", map[string]*Field{
+		"name": NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := reg.Inherit("x.partner", "x_partner", "Partner", "base", []string{"x.mixin"}, map[string]*Field{
+		"email": NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if child.Abstract() {
+		t.Fatal("expected inheriting concrete model to remain concrete")
+	}
+	if child.Table() != "x_partner" {
+		t.Fatalf("expected table x_partner, got %q", child.Table())
+	}
+	for _, name := range []string{"name", "email"} {
+		if _, ok := child.Fields()[name]; !ok {
+			t.Fatalf("expected inherited/own field %q to be present", name)
+		}
+	}
+}
+
+func TestRegistryInheritMissingAbstractParent(t *testing.T) {
+	reg := NewRegistry()
+	if _, err := reg.Inherit("x.child", "x_child", "", "", []string{"x.missing.mixin"}, nil); err == nil {
+		t.Fatal("expected error when inheriting from an unregistered abstract parent")
+	}
+}

@@ -21,7 +21,7 @@ type LoginRequest struct {
 type LoginResponse struct {
 	Token   string                 `json:"token"`
 	UserID  int64                  `json:"user_id"`
-	User    map[string]interface{}  `json:"user"`
+	User    map[string]interface{} `json:"user"`
 	Message string                 `json:"message"`
 }
 
@@ -33,18 +33,20 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 	var userID int64
 	var userName, userEmail, userPassword string
 	var userActive bool
-	
+
+	// email is optional in Odoo (related to partner_id.email); a user created
+	// without an email has a NULL row value and must still be able to log in.
 	err := dbPool.QueryRow(ctx, `
-		SELECT id, name, email, password, active 
-		FROM res_users 
+		SELECT id, name, COALESCE(email, ''), password, active
+		FROM res_users
 		WHERE login = $1 AND active = true
 		LIMIT 1
 	`, login).Scan(&userID, &userName, &userEmail, &userPassword, &userActive)
-	
+
 	if err != nil {
 		return nil, fmt.Errorf("invalid login or password")
 	}
-	
+
 	// Build user map for response (exclude password for security)
 	user := map[string]interface{}{
 		"id":     userID,
@@ -53,17 +55,17 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		"login":  login,
 		"active": userActive,
 	}
-	
+
 	// Check if user is active (already checked in query, but double-check)
 	if !userActive {
 		return nil, fmt.Errorf("user account is inactive")
 	}
-	
+
 	// Verify password
 	if userPassword == "" {
 		return nil, fmt.Errorf("invalid password format")
 	}
-	
+
 	// Verify password
 	// Check if password is hashed (starts with $argon2id$)
 	valid := false
@@ -85,20 +87,20 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		// Plain text password but not in development mode - reject
 		valid = false
 	}
-	
+
 	if !valid {
 		return nil, fmt.Errorf("invalid login or password")
 	}
-	
+
 	// userID and email are already set from the query
 	email := userEmail
-	
+
 	// Generate JWT token
 	token, err := GenerateToken(userID, login, email)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate token: %w", err)
 	}
-	
+
 	return &LoginResponse{
 		Token:   token,
 		UserID:  userID,
@@ -106,4 +108,3 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		Message: "Login successful",
 	}, nil
 }
-

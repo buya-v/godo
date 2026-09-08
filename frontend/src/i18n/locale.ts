@@ -1,4 +1,5 @@
 import apiClient, { type LocaleInfo } from '../services/api';
+import { i18n } from './index';
 
 export type { LocaleInfo };
 export type DateFormatStyle = 'short' | 'medium' | 'long' | 'full';
@@ -252,7 +253,6 @@ class LocaleManager {
     }
 
     // Get from i18n manager
-    const { i18n } = await import('./index');
     const lang = i18n.getLanguage();
     return this.getLocale(lang);
   }
@@ -631,4 +631,3 @@ class LocaleManager {
 
 // Export singleton instance
 export const locale = new LocaleManager();
-

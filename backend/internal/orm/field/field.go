@@ -220,6 +220,10 @@ func (f *Field) Validate() error {
 
 // GetSQLType returns the SQL type for the field
 func (f *Field) GetSQLType() string {
+	// Company-dependent fields store a per-company map in a single JSONB column.
+	if f.CompanyDependent {
+		return "JSONB"
+	}
 	switch f.Type {
 	case TypeChar:
 		return "VARCHAR(255)"

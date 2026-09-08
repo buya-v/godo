@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 // routerTestCounter provides unique identifiers for test isolation
 var routerTestCounter int64
+var testModeOnce sync.Once
 
 // uniqueLogin generates a unique login for test isolation
 func uniqueLogin(prefix string) string {
@@ -31,7 +33,7 @@ func uniqueLogin(prefix string) string {
 }
 
 func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
-	os.Setenv("GODO_TEST", "1")
+	testModeOnce.Do(func() { _ = os.Setenv("GODO_TEST", "1") })
 	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 

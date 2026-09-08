@@ -143,6 +143,11 @@ func (h *HealthHandler) HealthSimple(c *gin.Context) {
 		})
 		return
 	}
+	var schemaReady bool
+	if err := h.dbPool.QueryRow(ctx, `SELECT to_regclass('public.ir_model') IS NOT NULL AND to_regclass('public.res_users') IS NOT NULL`).Scan(&schemaReady); err != nil || !schemaReady {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "not_ready", "reason": "application schema not initialized"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":    "ok",

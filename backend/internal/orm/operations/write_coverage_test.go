@@ -335,6 +335,15 @@ func TestValidateWriteReadonlyField(t *testing.T) {
 	}
 }
 
+func TestCoerceInt64AcceptsJSONIntegerStrings(t *testing.T) {
+	if got, ok := coerceInt64("42"); !ok || got != 42 {
+		t.Fatalf("expected integer string to coerce to 42, got %d (ok=%v)", got, ok)
+	}
+	if _, ok := coerceInt64("not-an-integer"); ok {
+		t.Fatal("expected malformed integer string to be rejected")
+	}
+}
+
 // Helper to create a registry with a readonly field
 func newTestRegistryWithReadonly() *registry.Registry {
 	reg := registry.NewRegistry()

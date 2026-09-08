@@ -257,3 +257,46 @@ func TestAuthenticateTokenGeneration(t *testing.T) {
 	}
 }
 
+func TestAuthenticateUserWithoutEmail(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	// REST-created principals have no res_partner and therefore a NULL
+	// res_users.email. Odoo authenticates by login/password only and does not
+	// require an email, so such a user must be able to log in.
+	login := uniqueLoginName("noemail")
+	password := "passw0rd-null-email"
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+	_, err = pool.Exec(ctx, `
+INSERT INTO res_users (name, login, email, password, active)
+VALUES ($1, $2, NULL, $3, $4)
+`, "No-Email User", login, hashedPassword, true)
+	if err != nil {
+		t.Fatalf("Failed to create test user with NULL email: %v", err)
+	}
+
+	resp, err := auth.Authenticate(ctx, pool, login, password)
+	if err != nil {
+		t.Fatalf("Authenticate failed for user with NULL email: %v", err)
+	}
+	if resp.Token == "" {
+		t.Error("Expected non-empty token")
+	}
+	if got, ok := resp.User["email"]; !ok {
+		t.Error("Expected user map to contain an email key")
+	} else if got != "" {
+		t.Errorf("Expected empty-string email for NULL column, got %#v", got)
+	}
+
+	claims, err := auth.ValidateToken(resp.Token)
+	if err != nil {
+		t.Fatalf("Failed to validate generated token: %v", err)
+	}
+	if claims.Email != "" {
+		t.Errorf("Expected empty claims.Email, got %q", claims.Email)
+	}
+}

@@ -1,0 +1,113 @@
+package accounting_test
+
+import (
+	"testing"
+
+	"github.com/buya-v/godo/internal/orm/registry"
+
+	// Import the accounting package to ensure its init() registers models.
+	_ "github.com/buya-v/godo/modules/accounting"
+)
+
+func TestAccountingModelsRegistration(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	cases := []struct {
+		model string
+		table string
+	}{
+		{"account.account.type", "account_account_type"},
+		{"account.account", "account_account"},
+		{"account.journal", "account_journal"},
+		{"account.move", "account_move"},
+		{"account.move.line", "account_move_line"},
+	}
+
+	for _, tc := range cases {
+		model, ok := reg.Get(tc.model)
+		if !ok {
+			t.Errorf("model %q was not found in the registry", tc.model)
+			continue
+		}
+		if model.Table() != tc.table {
+			t.Errorf("model %q has table %q, want %q", tc.model, model.Table(), tc.table)
+		}
+	}
+}
+
+func TestAccountingRequiredFields(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	// account.account requires code and name for the chart-of-accounts create flow.
+	account, ok := reg.Get("account.account")
+	if !ok {
+		t.Fatal("account.account not registered")
+	}
+	for _, field := range []string{"code", "name"} {
+		f, ok := account.Fields()[field]
+		if !ok {
+			t.Errorf("account.account missing field %q", field)
+			continue
+		}
+		if !f.Required() {
+			t.Errorf("account.account field %q should be required", field)
+		}
+		if f.Type() != "char" {
+			t.Errorf("account.account field %q should be char, got %q", field, f.Type())
+		}
+	}
+
+	// account.journal requires name, code, and type.
+	journal, ok := reg.Get("account.journal")
+	if !ok {
+		t.Fatal("account.journal not registered")
+	}
+	for _, field := range []string{"name", "code", "type"} {
+		f, ok := journal.Fields()[field]
+		if !ok {
+			t.Errorf("account.journal missing field %q", field)
+			continue
+		}
+		if !f.Required() {
+			t.Errorf("account.journal field %q should be required", field)
+		}
+	}
+
+	// account.move requires name, date, and journal_id (many2one).
+	move, ok := reg.Get("account.move")
+	if !ok {
+		t.Fatal("account.move not registered")
+	}
+	for _, field := range []string{"name", "date", "journal_id"} {
+		f, ok := move.Fields()[field]
+		if !ok {
+			t.Errorf("account.move missing field %q", field)
+			continue
+		}
+		if !f.Required() {
+			t.Errorf("account.move field %q should be required", field)
+		}
+	}
+	if f, ok := move.Fields()["journal_id"]; ok && f.Type() != "many2one" {
+		t.Errorf("account.move field %q should be many2one, got %q", "journal_id", f.Type())
+	}
+
+	// account.move.line requires move_id and account_id (both many2one).
+	line, ok := reg.Get("account.move.line")
+	if !ok {
+		t.Fatal("account.move.line not registered")
+	}
+	for _, field := range []string{"move_id", "account_id"} {
+		f, ok := line.Fields()[field]
+		if !ok {
+			t.Errorf("account.move.line missing field %q", field)
+			continue
+		}
+		if !f.Required() {
+			t.Errorf("account.move.line field %q should be required", field)
+		}
+		if f.Type() != "many2one" {
+			t.Errorf("account.move.line field %q should be many2one, got %q", field, f.Type())
+		}
+	}
+}

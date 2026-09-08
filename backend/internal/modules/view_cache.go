@@ -26,11 +26,11 @@ type ViewCache struct {
 	cache  map[string]*CachedView
 	mu     sync.RWMutex
 	ttl    time.Duration
-	dbPool *db.Pool
+	dbPool db.Querier
 }
 
 // NewViewCache creates a new view cache with the specified TTL
-func NewViewCache(dbPool *db.Pool, ttl time.Duration) *ViewCache {
+func NewViewCache(dbPool db.Querier, ttl time.Duration) *ViewCache {
 	if ttl <= 0 {
 		ttl = 5 * time.Minute // Default TTL: 5 minutes
 	}

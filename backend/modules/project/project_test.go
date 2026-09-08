@@ -1,0 +1,112 @@
+package project_test
+
+import (
+	"testing"
+
+	"github.com/buya-v/godo/internal/orm/registry"
+
+	// Import the project package to ensure its init() registers models.
+	_ "github.com/buya-v/godo/modules/project"
+)
+
+func TestProjectModelsRegistration(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	cases := []struct {
+		model string
+		table string
+	}{
+		{"project.project", "project_project"},
+		{"project.task.stage", "project_task_stage"},
+		{"project.task", "project_task"},
+	}
+
+	for _, tc := range cases {
+		model, ok := reg.Get(tc.model)
+		if !ok {
+			t.Errorf("model %q was not found in the registry", tc.model)
+			continue
+		}
+		if model.Table() != tc.table {
+			t.Errorf("model %q has table %q, want %q", tc.model, model.Table(), tc.table)
+		}
+	}
+}
+
+func TestProjectRequiredFields(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	// project.project requires a name.
+	project, ok := reg.Get("project.project")
+	if !ok {
+		t.Fatal("project.project not registered")
+	}
+	if f, ok := project.Fields()["name"]; !ok {
+		t.Error("project.project missing field name")
+	} else {
+		if !f.Required() {
+			t.Error("project.project field name should be required")
+		}
+		if f.Type() != "char" {
+			t.Errorf("project.project field name should be char, got %q", f.Type())
+		}
+	}
+
+	// project.task.stage requires a name.
+	stage, ok := reg.Get("project.task.stage")
+	if !ok {
+		t.Fatal("project.task.stage not registered")
+	}
+	if f, ok := stage.Fields()["name"]; !ok {
+		t.Error("project.task.stage missing field name")
+	} else {
+		if !f.Required() {
+			t.Error("project.task.stage field name should be required")
+		}
+		if f.Type() != "char" {
+			t.Errorf("project.task.stage field name should be char, got %q", f.Type())
+		}
+	}
+
+	// project.task requires a name and a project_id (many2one).
+	task, ok := reg.Get("project.task")
+	if !ok {
+		t.Fatal("project.task not registered")
+	}
+	for _, field := range []string{"name", "project_id"} {
+		f, ok := task.Fields()[field]
+		if !ok {
+			t.Errorf("project.task missing field %q", field)
+			continue
+		}
+		if !f.Required() {
+			t.Errorf("project.task field %q should be required", field)
+		}
+	}
+	if f, ok := task.Fields()["project_id"]; ok && f.Type() != "many2one" {
+		t.Errorf("project.task field %q should be many2one, got %q", "project_id", f.Type())
+	}
+}
+
+func TestProjectTaskDependencies(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	task, ok := reg.Get("project.task")
+	if !ok {
+		t.Fatal("project.task not registered")
+	}
+
+	f, ok := task.Fields()["depend_on_ids"]
+	if !ok {
+		t.Fatal("project.task missing field depend_on_ids")
+	}
+	if f.Type() != "many2many" {
+		t.Errorf("project.task field depend_on_ids should be many2many, got %q", f.Type())
+	}
+	if f.Relation() != "project.task" {
+		t.Errorf("project.task field depend_on_ids relation should be project.task, got %q", f.Relation())
+	}
+	if f.Index() != "project_task_dependency_rel" {
+		t.Errorf("project.task field depend_on_ids join table should be project_task_dependency_rel, got %q", f.Index())
+	}
+}

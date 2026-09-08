@@ -19,13 +19,13 @@ import (
 
 // DataLoader handles loading data files (CSV, XML) into the database
 type DataLoader struct {
-	dbPool         *db.Pool
+	dbPool         db.Querier
 	registry       *registry.Registry
 	fieldConverter *FieldConverter
 }
 
 // NewDataLoader creates a new data loader
-func NewDataLoader(dbPool *db.Pool, reg *registry.Registry) *DataLoader {
+func NewDataLoader(dbPool db.Querier, reg *registry.Registry) *DataLoader {
 	return &DataLoader{
 		dbPool:         dbPool,
 		registry:       reg,
@@ -169,16 +169,24 @@ func (dl *DataLoader) loadXML(ctx context.Context, xmlPath string, moduleName st
 		return fmt.Errorf("failed to parse XML: %w", err)
 	}
 
-	// Get records from both direct children and nested <data> elements
-	allRecords := xmlData.Records
-	for _, dataBlock := range xmlData.DataBlocks {
-		allRecords = append(allRecords, dataBlock.Records...)
+	// Records nested under a <data noupdate="1"> block are only created on the
+	// first load; on every subsequent load an existing record with the same
+	// external ID is left untouched. Records nested under <data noupdate="0">
+	// (or directly under <odoo>) are updated in place when their external ID
+	// already exists, matching Odoo's module-data lifecycle semantics.
+	for _, record := range xmlData.Records {
+		if err := dl.insertXMLRecord(ctx, record, moduleName, false); err != nil {
+			return fmt.Errorf("failed to insert XML record (id=%s, model=%s): %w", record.ID, record.Model, err)
+		}
 	}
 
-	// Insert records
-	for _, record := range allRecords {
-		if err := dl.insertXMLRecord(ctx, record, moduleName); err != nil {
-			return fmt.Errorf("failed to insert XML record (id=%s, model=%s): %w", record.ID, record.Model, err)
+	for _, dataBlock := range xmlData.DataBlocks {
+		for _, record := range dataBlock.Records {
+			noupdate := dataBlock.NoUpdate == "1" || strings.EqualFold(strings.TrimSpace(dataBlock.NoUpdate), "true")
+			noupdate = noupdate || record.NoUpdate == "1" || strings.EqualFold(strings.TrimSpace(record.NoUpdate), "true")
+			if err := dl.insertXMLRecord(ctx, record, moduleName, noupdate); err != nil {
+				return fmt.Errorf("failed to insert XML record (id=%s, model=%s): %w", record.ID, record.Model, err)
+			}
 		}
 	}
 
@@ -200,9 +208,10 @@ type XMLDataBlock struct {
 
 // XMLRecord represents a single data record
 type XMLRecord struct {
-	ID     string     `xml:"id,attr"`
-	Model  string     `xml:"model,attr"`
-	Fields []XMLField `xml:"field"`
+	ID       string     `xml:"id,attr"`
+	Model    string     `xml:"model,attr"`
+	NoUpdate string     `xml:"noupdate,attr"`
+	Fields   []XMLField `xml:"field"`
 }
 
 // XMLField represents a field in an XML record
@@ -533,52 +542,97 @@ func (dl *DataLoader) insertCSVRecord(ctx context.Context, modelName string, hea
 }
 
 // insertXMLRecord inserts an XML record into the database
-func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, moduleName string) error {
-	// Get table name from model
-	tableName := strings.ReplaceAll(record.Model, ".", "_")
-
-	// Build field-value map from XMLField slice
-	fields := make(map[string]interface{})
-	for _, field := range record.Fields {
-		var value interface{}
-
-		if field.Ref != "" {
-			// Resolve reference to another record
-			resolvedID, err := dl.resolveXMLRef(ctx, field.Ref, moduleName)
-			if err != nil {
-				return fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
-			}
-			value = resolvedID
-		} else if field.RefModel != "" {
-			// Resolve reference to a model by name (looks up in ir_model)
-			resolvedID, err := dl.resolveModelRef(ctx, field.RefModel)
-			if err != nil {
-				return fmt.Errorf("failed to resolve ref_model %s for field %s: %w", field.RefModel, field.Name, err)
-			}
-			value = resolvedID
-		} else if field.Eval != "" {
-			// Evaluate expression (simplified - handle common cases)
-			value = dl.evaluateExpr(field.Eval)
-		} else if field.Type == "xml" {
-			// For type="xml", use the inner XML content (nested elements)
-			value = strings.TrimSpace(field.InnerXML)
-		} else {
-			// Parse value based on type hints
-			// Use InnerXML if Value is empty (handles mixed content)
-			textValue := strings.TrimSpace(field.Value)
-			if textValue == "" && field.InnerXML != "" {
-				textValue = strings.TrimSpace(field.InnerXML)
-			}
-			value = dl.parseFieldValue(textValue)
-		}
-
-		fields[field.Name] = value
+func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, moduleName string, noupdate bool) error {
+	fields, err := dl.buildRecordFields(ctx, record, moduleName)
+	if err != nil {
+		return err
 	}
 
-	// Extract external ID
-	externalID := record.ID
+	// Split the external ID into (module, name); a bare name belongs to the
+	// module currently being loaded.
+	extModule, extName := moduleName, record.ID
+	if i := strings.IndexByte(record.ID, '.'); i >= 0 {
+		extModule, extName = record.ID[:i], record.ID[i+1:]
+	}
 
-	// Build INSERT query
+	if extName != "" {
+		found, existing, err := dl.lookupExternalID(ctx, extModule, extName)
+		if err != nil {
+			return fmt.Errorf("failed to look up external ID %s.%s: %w", extModule, extName, err)
+		}
+		if found && existing.model == record.Model {
+			if noupdate {
+				// <data noupdate="1">: keep the existing row untouched.
+				return nil
+			}
+			if len(fields) == 0 {
+				return nil // No fields to write on the existing record.
+			}
+			// <data noupdate="0">: reload updates the existing record in place.
+			if err := dl.updateRecord(ctx, record.Model, existing.resID, fields); err != nil {
+				return fmt.Errorf("failed to update existing record: %w", err)
+			}
+			return nil
+		}
+		if found {
+			log.Warn().Str("module", extModule).Str("name", extName).
+				Str("stored_model", existing.model).Str("new_model", record.Model).
+				Msg("External ID already registered under a different model; new record replaces it")
+		}
+	}
+
+	// No matching external ID: create a new row.
+	if len(fields) == 0 {
+		return nil // No fields to insert
+	}
+	recordID, err := dl.insertRecord(ctx, record.Model, fields)
+	if err != nil {
+		return err
+	}
+	if extName != "" {
+		if err := dl.registerExternalID(ctx, extModule, extName, record.Model, recordID); err != nil {
+			return fmt.Errorf("failed to create external ID: %w", err)
+		}
+	}
+	return nil
+}
+
+// existingExternalID captures the target of an ir_model_data lookup.
+type existingExternalID struct {
+	model string
+	resID int
+}
+
+// lookupExternalID returns the record registered for (module, name) in
+// ir_model_data, if any.
+func (dl *DataLoader) lookupExternalID(ctx context.Context, extModule, extName string) (bool, existingExternalID, error) {
+	var existing existingExternalID
+	err := dl.dbPool.QueryRow(ctx, `
+		SELECT model, res_id FROM ir_model_data WHERE module = $1 AND name = $2
+	`, extModule, extName).Scan(&existing.model, &existing.resID)
+	if err == pgx.ErrNoRows {
+		return false, existingExternalID{}, nil
+	}
+	if err != nil {
+		return false, existingExternalID{}, err
+	}
+	return true, existing, nil
+}
+
+// registerExternalID inserts or re-points the (module, name) external ID to the
+// given record.
+func (dl *DataLoader) registerExternalID(ctx context.Context, extModule, extName, modelName string, recordID int) error {
+	_, err := dl.dbPool.Exec(ctx, `
+		INSERT INTO ir_model_data (module, name, model, res_id)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (module, name) DO UPDATE SET res_id = $4
+	`, extModule, extName, modelName, recordID)
+	return err
+}
+
+// insertRecord inserts a new row for the model's table and returns its id.
+func (dl *DataLoader) insertRecord(ctx context.Context, modelName string, fields map[string]interface{}) (int, error) {
+	tableName := strings.ReplaceAll(modelName, ".", "_")
 	fieldNames := make([]string, 0, len(fields))
 	placeholders := make([]string, 0, len(fields))
 	args := make([]interface{}, 0, len(fields))
@@ -591,45 +645,83 @@ func (dl *DataLoader) insertXMLRecord(ctx context.Context, record XMLRecord, mod
 		argIndex++
 	}
 
-	if len(fieldNames) == 0 {
-		return nil // No fields to insert
-	}
-
-	// Insert record
-	var recordID int
 	query := fmt.Sprintf(`
 		INSERT INTO %s (%s)
 		VALUES (%s)
 		RETURNING id
 	`, tableName, strings.Join(fieldNames, ", "), strings.Join(placeholders, ", "))
 
-	err := dl.dbPool.QueryRow(ctx, query, args...).Scan(&recordID)
-	if err != nil {
-		return fmt.Errorf("failed to insert record: %w", err)
+	var recordID int
+	if err := dl.dbPool.QueryRow(ctx, query, args...).Scan(&recordID); err != nil {
+		return 0, fmt.Errorf("failed to insert record into %s: %w", tableName, err)
 	}
+	return recordID, nil
+}
 
-	// Create external ID
-	if externalID != "" {
-		parts := strings.SplitN(externalID, ".", 2)
-		if len(parts) == 2 {
-			_, err = dl.dbPool.Exec(ctx, `
-				INSERT INTO ir_model_data (module, name, model, res_id)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (module, name) DO UPDATE SET res_id = $4
-			`, parts[0], parts[1], record.Model, recordID)
-		} else {
-			_, err = dl.dbPool.Exec(ctx, `
-				INSERT INTO ir_model_data (module, name, model, res_id)
-				VALUES ($1, $2, $3, $4)
-				ON CONFLICT (module, name) DO UPDATE SET res_id = $4
-			`, moduleName, externalID, record.Model, recordID)
-		}
-		if err != nil {
-			return fmt.Errorf("failed to create external ID: %w", err)
-		}
+// updateRecord updates the existing row identified by recordID using only the
+// declared columns.
+func (dl *DataLoader) updateRecord(ctx context.Context, modelName string, recordID int, fields map[string]interface{}) error {
+	tableName := strings.ReplaceAll(modelName, ".", "_")
+	setClauses := make([]string, 0, len(fields))
+	args := make([]interface{}, 0, len(fields)+1)
+	argIndex := 1
+
+	for name, value := range fields {
+		setClauses = append(setClauses, fmt.Sprintf(`"%s" = $%d`, name, argIndex))
+		args = append(args, value)
+		argIndex++
 	}
+	args = append(args, recordID)
 
+	query := fmt.Sprintf(`
+		UPDATE %s SET %s WHERE id = $%d
+	`, tableName, strings.Join(setClauses, ", "), argIndex)
+	if _, err := dl.dbPool.Exec(ctx, query, args...); err != nil {
+		return fmt.Errorf("failed to update record %d in %s: %w", recordID, tableName, err)
+	}
 	return nil
+}
+
+// buildRecordFields converts an XML record's <field> elements into a
+// column -> value map.
+func (dl *DataLoader) buildRecordFields(ctx context.Context, record XMLRecord, moduleName string) (map[string]interface{}, error) {
+	fields := make(map[string]interface{})
+	for _, field := range record.Fields {
+		var value interface{}
+
+		if field.Ref != "" {
+			// Resolve reference to another record
+			resolvedID, err := dl.resolveXMLRef(ctx, field.Ref, moduleName)
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
+			}
+			value = resolvedID
+		} else if field.RefModel != "" {
+			// Resolve reference to a model by name (looks up in ir_model)
+			resolvedID, err := dl.resolveModelRef(ctx, field.RefModel)
+			if err != nil {
+				return nil, fmt.Errorf("failed to resolve ref_model %s for field %s: %w", field.RefModel, field.Name, err)
+			}
+			value = resolvedID
+		} else if field.Eval != "" {
+			// Evaluate expression (simplified - handle common cases)
+			value = dl.evaluateExpr(field.Eval)
+		} else if field.Type == "xml" {
+			// For type="xml", use the inner XML content (nested elements)
+			value = strings.TrimSpace(field.InnerXML)
+		} else {
+			// Parse value based on type hints.
+			// Use InnerXML if Value is empty (handles mixed content).
+			textValue := strings.TrimSpace(field.Value)
+			if textValue == "" && field.InnerXML != "" {
+				textValue = strings.TrimSpace(field.InnerXML)
+			}
+			value = dl.parseFieldValue(textValue)
+		}
+
+		fields[field.Name] = value
+	}
+	return fields, nil
 }
 
 // resolveModelRef resolves a model name to its ID from ir_model table

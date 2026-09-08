@@ -11,12 +11,12 @@ import (
 
 // Translator provides internationalization functionality
 type Translator struct {
-	dbPool *db.Pool
+	dbPool db.Querier
 	cache  map[string]map[string]string // Cache: name -> lang -> value
 }
 
 // NewTranslator creates a new translator
-func NewTranslator(dbPool *db.Pool) *Translator {
+func NewTranslator(dbPool db.Querier) *Translator {
 	return &Translator{
 		dbPool: dbPool,
 		cache:  make(map[string]map[string]string),

@@ -18,7 +18,7 @@ import (
 func (r *Router) ExecuteAction(c *gin.Context) {
 	actionType := c.Param("type") // window, server, url
 	actionIDStr := c.Param("id")
-	
+
 	actionID, err := parseID(actionIDStr)
 	if err != nil {
 		r.respondWithError(c, 400, fmt.Errorf("invalid action ID: %w", err))
@@ -41,6 +41,13 @@ func (r *Router) ExecuteAction(c *gin.Context) {
 
 // executeWindowAction executes a window action (opens a view)
 func (r *Router) executeWindowAction(ctx context.Context, c *gin.Context, actionID int64) {
+	// Window actions are technical metadata; reading one must still respect the
+	// caller's model ACLs rather than bypassing the centralized enforcement
+	// layer (see SEC-001). Without this a user could enumerate action records.
+	if !r.checkPermission(ctx, c, "ir.actions.act_window", security.PermRead) {
+		return
+	}
+
 	// Read the action
 	action, err := operations.ReadOne(ctx, r.dbPool, r.registry, "ir.actions.act_window", "ir_actions_act_window", actionID, nil)
 	if err != nil {
@@ -81,20 +88,27 @@ func (r *Router) executeWindowAction(ctx context.Context, c *gin.Context, action
 
 	// Return action result
 	c.JSON(200, gin.H{
-		"type":       "window",
-		"action_id":  actionID,
-		"res_model":  resModel,
-		"view_mode":  viewMode,
-		"domain":     domain,
-		"context":    contextData,
-		"limit":      limit,
-		"target":     action["target"],
-		"view_id":    action["view_id"],
+		"type":      "window",
+		"action_id": actionID,
+		"res_model": resModel,
+		"view_mode": viewMode,
+		"domain":    domain,
+		"context":   contextData,
+		"limit":     limit,
+		"target":    action["target"],
+		"view_id":   action["view_id"],
 	})
 }
 
 // executeServerAction executes a server action
 func (r *Router) executeServerAction(ctx context.Context, c *gin.Context, actionID int64) {
+	// Server actions can trigger writes to business models. Reading the action
+	// definition must be ACL-gated like any other technical record (see SEC-001);
+	// the executor still enforces target-model ACLs on the mutations it performs.
+	if !r.checkPermission(ctx, c, "ir.actions.server", security.PermRead) {
+		return
+	}
+
 	executor := actions.GetServerActionExecutorOrNil()
 	if executor == nil {
 		// Fall back to basic response
@@ -147,6 +161,12 @@ func (r *Router) executeServerAction(ctx context.Context, c *gin.Context, action
 
 // executeUrlAction executes a URL action (returns URL to open)
 func (r *Router) executeUrlAction(ctx context.Context, c *gin.Context, actionID int64) {
+	// URL action metadata may contain internal endpoints; gate it behind the
+	// caller's read ACL on the technical model (see SEC-001).
+	if !r.checkPermission(ctx, c, "ir.actions.url", security.PermRead) {
+		return
+	}
+
 	// Read the action
 	action, err := operations.ReadOne(ctx, r.dbPool, r.registry, "ir.actions.url", "ir_actions_url", actionID, nil)
 	if err != nil {
@@ -179,4 +199,3 @@ func parseID(idStr string) (int64, error) {
 	_, err := fmt.Sscanf(idStr, "%d", &id)
 	return id, err
 }
-

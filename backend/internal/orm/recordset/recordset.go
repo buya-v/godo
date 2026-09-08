@@ -22,9 +22,10 @@ func New(model string, env interface{}) *RecordSet {
 
 // Browse creates a recordset from IDs
 func Browse(model string, ids []int64, env interface{}) *RecordSet {
+	owned := append([]int64(nil), ids...)
 	return &RecordSet{
 		model: model,
-		ids:   ids,
+		ids:   owned,
 		env:   env,
 	}
 }
@@ -36,7 +37,7 @@ func (rs *RecordSet) Model() string {
 
 // IDs returns the record IDs
 func (rs *RecordSet) IDs() []int64 {
-	return rs.ids
+	return append([]int64(nil), rs.ids...)
 }
 
 // Len returns the number of records
@@ -65,6 +66,15 @@ func (rs *RecordSet) Last() int64 {
 	return 0
 }
 
+// EnsureOne returns the sole record ID and errors unless the recordset has
+// exactly one record, matching Odoo's ensure_one contract.
+func (rs *RecordSet) EnsureOne() (int64, error) {
+	if len(rs.ids) != 1 {
+		return 0, fmt.Errorf("expected singleton: %s contains %d records", rs.model, len(rs.ids))
+	}
+	return rs.ids[0], nil
+}
+
 // Filter filters the recordset
 func (rs *RecordSet) Filter(fn func(id int64) bool) *RecordSet {
 	var filtered []int64
@@ -84,21 +94,22 @@ func (rs *RecordSet) Filter(fn func(id int64) bool) *RecordSet {
 // Returns the original recordset unchanged if models don't match.
 func (rs *RecordSet) Concat(other *RecordSet) *RecordSet {
 	if other.model != rs.model {
-		return rs
+		return Browse(rs.model, rs.ids, rs.env)
 	}
 
 	// Merge IDs, avoiding duplicates
 	idMap := make(map[int64]bool)
+	merged := append([]int64(nil), rs.ids...)
 	for _, id := range rs.ids {
 		idMap[id] = true
 	}
 	for _, id := range other.ids {
 		if !idMap[id] {
-			rs.ids = append(rs.ids, id)
+			merged = append(merged, id)
+			idMap[id] = true
 		}
 	}
-
-	return rs
+	return Browse(rs.model, merged, rs.env)
 }
 
 // ConcatSafe concatenates another recordset with error handling.
@@ -119,7 +130,7 @@ func (rs *RecordSet) ConcatSafe(other *RecordSet) (*RecordSet, error) {
 		}
 	}
 
-	return rs, nil
+	return rs.Concat(other), nil
 }
 
 // Subtract removes records from another recordset
@@ -186,4 +197,3 @@ func (rs *RecordSet) Exists(id int64) bool {
 func (rs *RecordSet) String() string {
 	return fmt.Sprintf("%s(%d)", rs.model, len(rs.ids))
 }
-

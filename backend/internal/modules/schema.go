@@ -16,11 +16,11 @@ import (
 
 // SchemaManager handles module schema creation and updates
 type SchemaManager struct {
-	dbPool *db.Pool
+	dbPool db.Querier
 }
 
 // NewSchemaManager creates a new schema manager
-func NewSchemaManager(dbPool *db.Pool) *SchemaManager {
+func NewSchemaManager(dbPool db.Querier) *SchemaManager {
 	return &SchemaManager{
 		dbPool: dbPool,
 	}

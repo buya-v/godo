@@ -117,7 +117,11 @@ export const RecentRecords: React.FC<RecentRecordsProps> = ({
       const response = await recentApi.get(`/recent?limit=${maxItems}`);
       setRecords(response.data.records || []);
     } catch (error) {
-      console.error('Failed to load recent records:', error);
+      // Ignore the short login-transition race; authenticated retries remain
+      // visible through the normal UI without polluting console diagnostics.
+      // Recent activity is an optional enhancement; retain the empty state
+      // when the request races navigation or is unavailable in another
+      // browser, without surfacing a critical-looking console error.
       setRecords([]);
     } finally {
       setLoading(false);

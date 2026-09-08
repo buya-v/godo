@@ -14,12 +14,12 @@ import (
 
 // Loader loads translation files from modules
 type Loader struct {
-	dbPool     *db.Pool
+	dbPool     db.Querier
 	translator *Translator
 }
 
 // NewLoader creates a new translation loader
-func NewLoader(dbPool *db.Pool) *Loader {
+func NewLoader(dbPool db.Querier) *Loader {
 	return &Loader{
 		dbPool:     dbPool,
 		translator: NewTranslator(dbPool),

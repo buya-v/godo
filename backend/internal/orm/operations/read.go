@@ -8,6 +8,7 @@ import (
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/db/query"
+	"github.com/buya-v/godo/internal/orm/company"
 	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
@@ -35,6 +36,20 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	var modelDefFound bool
 	if reg != nil {
 		modelDef, modelDefFound = reg.Get(model)
+	}
+
+	// Mirror the company scope that Search/Count/Exists already enforce: a direct
+	// read of a known id (REST GET /:model/:id, JSON-RPC read/web_read/name_get)
+	// must not bypass multi-company isolation. Only models that actually register
+	// a company_id field are scoped; global catalogs and metadata models without
+	// a company column are left untouched.
+	var companyScopeID int64
+	if modelDefFound {
+		if _, hasCompanyField := modelDef.Fields()["company_id"]; hasCompanyField {
+			if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
+				companyScopeID = envObj.Company()
+			}
+		}
 	}
 
 	// Determine candidate fields
@@ -68,11 +83,18 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	var computedFields []string
 	var one2manyFields []string
 	var many2manyFields []string
+	// delegatedFields maps a parent model to fields read through _inherits
+	// delegation rather than from the child table.
+	delegatedFields := make(map[string][]string)
 
 	if len(fields) == 0 {
 		if modelDefFound {
 			for fieldName, field := range modelDef.Fields() {
 				if accessibleSet != nil && !accessibleSet[fieldName] {
+					continue
+				}
+				if parent, delegated := modelDef.DelegatedParent(fieldName); delegated {
+					delegatedFields[parent] = append(delegatedFields[parent], fieldName)
 					continue
 				}
 				fieldType := field.Type()
@@ -94,6 +116,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			}
 			if modelDefFound {
 				if field, ok := modelDef.Fields()[f]; ok {
+					if parent, delegated := modelDef.DelegatedParent(f); delegated {
+						delegatedFields[parent] = append(delegatedFields[parent], f)
+						continue
+					}
 					fieldType := field.Type()
 					if fieldType == "one2many" {
 						one2manyFields = append(one2manyFields, f)
@@ -137,14 +163,21 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		builder.Select("*")
 	}
 
-	// Add WHERE clause for IDs
+	// Add WHERE clause for IDs. When a company scope is active, restrict the
+	// fetch to records owned by the current environment company so that a direct
+	// read returns exactly the set a scoped search would surface for these ids.
 	placeholders := make([]string, len(ids))
 	args := make([]interface{}, len(ids))
 	for i, id := range ids {
 		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	builder.Where(fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", ")), args...)
+	idCondition := fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
+	if companyScopeID > 0 {
+		idCondition += fmt.Sprintf(" AND \"company_id\" = $%d", len(args)+1)
+		args = append(args, companyScopeID)
+	}
+	builder.Where(idCondition, args...)
 
 	// Build and execute query
 	sql, queryArgs := builder.BuildSelect()
@@ -232,6 +265,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("error iterating rows: %w", err)
 	}
+
+	// Resolve company-dependent JSONB columns into the current company's scalar
+	// value before relational and computed fields are layered on top.
+	resolveCompanyDependentReads(ctx, modelDef, results)
 
 	// PHASE 2: Batch load relational fields (N+1 optimization)
 	if modelDefFound && len(results) > 0 {
@@ -323,6 +360,13 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 
 		if len(translatableFields) > 0 && lang != "en_US" {
 			_ = translation.TranslateFields(ctx, dbPool, model, results, lang)
+		}
+	}
+
+	// PHASE 4: Fill delegated (_inherits) fields from parent records.
+	if modelDefFound && len(delegatedFields) > 0 {
+		if err := proxyDelegatedReads(ctx, dbPool, reg, modelDef, results, delegatedFields); err != nil {
+			return nil, err
 		}
 	}
 
@@ -788,6 +832,31 @@ func ReadOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model
 // ReadGroup reads and groups records with optional pagination
 // limit and offset are applied at the SQL level for efficient server-side pagination
 func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string, domain interface{}, groupBy []string, aggregates map[string]string, orderBy string, limit int, offset int) ([]map[string]interface{}, int, error) {
+	// Grouped reads must enforce the same record rules and company scope as
+	// search/read; otherwise dashboards can disclose restricted aggregates.
+	if securityService, ok := security.FromContext(ctx); ok && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		if d, ok := domain.(dom.Domain); ok {
+			modified, err := securityService.ApplyRecordRules(ctx, model, d, userID)
+			if err != nil {
+				return nil, 0, fmt.Errorf("failed to apply record rules: %w", err)
+			}
+			domain = modified
+		} else if d, ok := domain.([]interface{}); ok {
+			modified, err := securityService.ApplyRecordRules(ctx, model, dom.Domain(d), userID)
+			if err != nil {
+				return nil, 0, fmt.Errorf("failed to apply record rules: %w", err)
+			}
+			domain = modified
+		}
+	}
+	if envObj, ok := env.FromContext(ctx); ok && envObj.Company() > 0 && !isGlobalModel(model) {
+		if d, ok := domain.(dom.Domain); ok {
+			domain = company.AddCompanyDomain(d, envObj.Company(), "company_id")
+		} else if d, ok := domain.([]interface{}); ok {
+			domain = company.AddCompanyDomain(dom.Domain(d), envObj.Company(), "company_id")
+		}
+	}
 	builder := query.NewBuilder(table)
 
 	// Parse domain if provided

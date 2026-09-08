@@ -11,7 +11,7 @@ func TestProcessLogicalGroupInvalidCondition(t *testing.T) {
 	// Test with invalid condition structure (2 elements instead of 3)
 	domain := Domain{
 		[]interface{}{"|",
-			[]interface{}{"field", "="},          // Missing value - only 2 elements
+			[]interface{}{"field", "="}, // Missing value - only 2 elements
 			[]interface{}{"name", "=", "test"},
 		},
 	}
@@ -155,10 +155,10 @@ func TestEvaluateDomainEmpty(t *testing.T) {
 
 func TestParseStringComplexCases(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    string
-		wantLen  int
-		wantErr  bool
+		name    string
+		input   string
+		wantLen int
+		wantErr bool
 	}{
 		{
 			name:    "empty string",
@@ -235,11 +235,12 @@ func TestParseWithTableAlias(t *testing.T) {
 
 func TestBuildConditionAllOperators(t *testing.T) {
 	tests := []struct {
-		name     string
-		domain   Domain
-		wantErr  bool
+		name    string
+		domain  Domain
+		wantErr bool
 	}{
 		{"equal", Domain{[]interface{}{"x", "=", "y"}}, false},
+		{"unset or equal", Domain{[]interface{}{"x", "=?", "y"}}, false},
 		{"not equal", Domain{[]interface{}{"x", "!=", "y"}}, false},
 		{"greater than", Domain{[]interface{}{"x", ">", 5}}, false},
 		{"greater equal", Domain{[]interface{}{"x", ">=", 5}}, false},
@@ -247,7 +248,10 @@ func TestBuildConditionAllOperators(t *testing.T) {
 		{"less equal", Domain{[]interface{}{"x", "<=", 5}}, false},
 		{"like", Domain{[]interface{}{"x", "like", "%test%"}}, false},
 		{"ilike", Domain{[]interface{}{"x", "ilike", "%test%"}}, false},
-		{"not like", Domain{[]interface{}{"x", "not like", "%test%"}}, true}, // not like is not supported
+		{"not like", Domain{[]interface{}{"x", "not like", "%test%"}}, false},
+		{"not ilike", Domain{[]interface{}{"x", "not ilike", "%test%"}}, false},
+		{"=like", Domain{[]interface{}{"x", "=like", "test%"}}, false},
+		{"=ilike", Domain{[]interface{}{"x", "=ilike", "Test%"}}, false},
 		{"in", Domain{[]interface{}{"x", "in", []interface{}{1, 2, 3}}}, false},
 		{"not in", Domain{[]interface{}{"x", "not in", []interface{}{1, 2}}}, false},
 		{"is null", Domain{[]interface{}{"x", "=", nil}}, false},
@@ -258,7 +262,11 @@ func TestBuildConditionAllOperators(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			sql, args, err := Parse(tt.domain, "")
+			alias := ""
+			if tt.name == "child_of" || tt.name == "parent_of" {
+				alias = "res_partner"
+			}
+			sql, args, err := Parse(tt.domain, alias)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Parse() error = %v, wantErr %v", err, tt.wantErr)
 			}

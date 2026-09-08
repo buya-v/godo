@@ -18,6 +18,7 @@ import (
 type UserInfo struct {
 	CompanyID   int64
 	Lang        string
+	Tz          string
 	IsSuperuser bool
 }
 
@@ -189,7 +190,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 
 	var rulesData []ruleData
 	var modelIDs []int64
-	var ruleIDs []int64 // Collect rule IDs for rule_group_rel lookup
+	var ruleIDs []int64                 // Collect rule IDs for rule_group_rel lookup
 	allGroupIDs := make(map[int64]bool) // Use map to deduplicate
 
 	for rows.Next() {
@@ -605,11 +606,11 @@ func (s *Service) IsUserSuperuser(ctx context.Context, userID int64) (bool, erro
 	return isSuperuser, nil
 }
 
-// GetUserInfo returns cached user info (company, lang, superuser) in a single query.
+// GetUserInfo returns cached user info (company, lang, tz, superuser) in a single query.
 // This consolidates 3 separate DB queries into 1 for better performance.
 func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, error) {
 	if userID <= 0 {
-		return &UserInfo{Lang: "en_US"}, nil
+		return &UserInfo{Lang: "en_US", Tz: "UTC"}, nil
 	}
 
 	// Check cache first
@@ -624,17 +625,18 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 	var info UserInfo
 	var companyID sql.NullInt64
 	var lang sql.NullString
+	var tz sql.NullString
 	var isSuperuser sql.NullBool
 
 	err := s.dbPool.QueryRow(ctx, `
-		SELECT company_id, lang, COALESCE(is_superuser, false)
+		SELECT company_id, lang, tz, COALESCE(is_superuser, false)
 		FROM res_users
 		WHERE id = $1 AND active = true
-	`, userID).Scan(&companyID, &lang, &isSuperuser)
+	`, userID).Scan(&companyID, &lang, &tz, &isSuperuser)
 
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return &UserInfo{Lang: "en_US"}, nil
+			return &UserInfo{Lang: "en_US", Tz: "UTC"}, nil
 		}
 		return nil, fmt.Errorf("failed to get user info: %w", err)
 	}
@@ -647,6 +649,11 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 	} else {
 		info.Lang = "en_US"
 	}
+	if tz.Valid && tz.String != "" {
+		info.Tz = tz.String
+	} else {
+		info.Tz = "UTC"
+	}
 	if isSuperuser.Valid {
 		info.IsSuperuser = isSuperuser.Bool
 	}
@@ -657,6 +664,95 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 	s.userInfoCacheMu.Unlock()
 
 	return &info, nil
+}
+
+// CanAccessCompany reports whether a user may operate in a company context.
+// Superusers bypass the membership relation; regular users must have an
+// explicit membership (the migration seeds each user's default company).
+func (s *Service) CanAccessCompany(ctx context.Context, userID, companyID int64) (bool, error) {
+	if userID <= 0 || companyID <= 0 {
+		return false, nil
+	}
+	info, err := s.GetUserInfo(ctx, userID)
+	if err != nil {
+		return false, err
+	}
+	if info.IsSuperuser {
+		return true, nil
+	}
+	var allowed bool
+	err = s.dbPool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM res_users_company_rel
+			WHERE user_id = $1 AND company_id = $2
+		)
+	`, userID, companyID).Scan(&allowed)
+	if err != nil {
+		return false, fmt.Errorf("failed to check company membership: %w", err)
+	}
+	return allowed, nil
+}
+
+// ListUserCompanies returns the companies explicitly allowed for a user.
+func (s *Service) ListUserCompanies(ctx context.Context, userID int64) ([]int64, error) {
+	rows, err := s.dbPool.Query(ctx, `SELECT company_id FROM res_users_company_rel WHERE user_id = $1 ORDER BY company_id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list company memberships: %w", err)
+	}
+	defer rows.Close()
+	companies := make([]int64, 0)
+	for rows.Next() {
+		var companyID int64
+		if err := rows.Scan(&companyID); err != nil {
+			return nil, fmt.Errorf("failed to scan company membership: %w", err)
+		}
+		companies = append(companies, companyID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate company memberships: %w", err)
+	}
+	return companies, nil
+}
+
+// SetUserCompanies atomically replaces a user's allowed-company set. The
+// default company is kept inside the set; if it is absent, the first supplied
+// company becomes the user's default. An empty set is rejected.
+func (s *Service) SetUserCompanies(ctx context.Context, userID int64, companyIDs []int64) error {
+	if userID <= 0 || len(companyIDs) == 0 {
+		return fmt.Errorf("user and at least one company are required")
+	}
+	tx, err := s.dbPool.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, companyID := range companyIDs {
+		var exists bool
+		if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM res_company WHERE id = $1 AND active = TRUE)", companyID).Scan(&exists); err != nil {
+			return fmt.Errorf("failed to validate company %d: %w", companyID, err)
+		}
+		if !exists {
+			return fmt.Errorf("company %d does not exist or is inactive", companyID)
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM res_users_company_rel WHERE user_id = $1", userID); err != nil {
+		return fmt.Errorf("failed to clear company memberships: %w", err)
+	}
+	for _, companyID := range companyIDs {
+		if _, err := tx.Exec("INSERT INTO res_users_company_rel (user_id, company_id) VALUES ($1, $2) ON CONFLICT DO NOTHING", userID, companyID); err != nil {
+			return fmt.Errorf("failed to add company membership: %w", err)
+		}
+	}
+	if _, err := tx.Exec("UPDATE res_users SET company_id = $1 WHERE id = $2", companyIDs[0], userID); err != nil {
+		return fmt.Errorf("failed to update default company: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.userInfoCacheMu.Lock()
+	delete(s.userInfoCache, userID)
+	s.userInfoCacheMu.Unlock()
+	return nil
 }
 
 // InvalidateUserInfoCache removes a user from the info cache (call after user update)

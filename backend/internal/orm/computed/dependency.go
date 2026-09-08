@@ -2,6 +2,7 @@ package computed
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 )
 
@@ -103,6 +104,85 @@ func (g *DependencyGraph) GetAllDependents(field string) []string {
 
 	traverse(field)
 	return result
+}
+
+// TopologicalOrder returns all field keys in dependency order: every field is
+// emitted after the fields it depends on. Ties are broken lexically so the
+// result is deterministic regardless of Go map iteration order.
+func (g *DependencyGraph) TopologicalOrder() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	// Collect every node referenced by the dependency edges.
+	nodes := make(map[string]bool)
+	for field, deps := range g.dependencies {
+		nodes[field] = true
+		for _, dep := range deps {
+			nodes[dep] = true
+		}
+	}
+
+	keys := make([]string, 0, len(nodes))
+	for node := range nodes {
+		keys = append(keys, node)
+	}
+	sort.Strings(keys)
+
+	// edge dep -> field (dep must be processed before field).
+	inDegree := make(map[string]int, len(keys))
+	edges := make(map[string][]string, len(keys))
+	for field, deps := range g.dependencies {
+		for _, dep := range deps {
+			edges[dep] = append(edges[dep], field)
+			inDegree[field]++
+		}
+	}
+
+	var order []string
+	ready := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if inDegree[key] == 0 {
+			ready = append(ready, key)
+		}
+	}
+	sort.Strings(ready)
+
+	for len(ready) > 0 {
+		node := ready[0]
+		ready = ready[1:]
+		order = append(order, node)
+
+		next := append([]string(nil), edges[node]...)
+		sort.Strings(next)
+		for _, dependent := range next {
+			inDegree[dependent]--
+			if inDegree[dependent] == 0 {
+				ready = append(ready, dependent)
+				sort.Strings(ready)
+			}
+		}
+	}
+
+	// A cycle or unreachable node should not happen after ValidateDependencies,
+	// but append any leftovers defensively so no field is silently dropped.
+	if len(order) != len(keys) {
+		for _, key := range keys {
+			if !containsString(order, key) {
+				order = append(order, key)
+			}
+		}
+	}
+
+	return order
+}
+
+func containsString(list []string, target string) bool {
+	for _, s := range list {
+		if s == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateDependencies validates that there are no circular dependencies

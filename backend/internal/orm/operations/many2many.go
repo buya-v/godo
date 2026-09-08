@@ -81,7 +81,7 @@ func processMany2manyField(
 		return fmt.Errorf("many2many field %s has no relation", fieldName)
 	}
 
-	_, ok := reg.Get(relationModel)
+	relationModelDef, ok := reg.Get(relationModel)
 	if !ok {
 		return fmt.Errorf("relation model %s not found", relationModel)
 	}
@@ -97,23 +97,88 @@ func processMany2manyField(
 
 	// Process commands in order
 	for _, cmd := range commands {
-		switch cmd[0].(int) {
+		opcode, validOpcode := coerceInt64(cmd[0])
+		if !validOpcode {
+			return fmt.Errorf("invalid many2many command opcode")
+		}
+		switch opcode {
+		case 0: // CREATE - create target and link it
+			if len(cmd) < 3 {
+				return fmt.Errorf("create command requires values")
+			}
+			createValues, ok := cmd[2].(map[string]interface{})
+			if !ok {
+				return fmt.Errorf("create command requires values map")
+			}
+			relatedID, err := Create(ctx, dbPool, reg, nil, nil, relationModel, relationModelDef.Table(), createValues)
+			if err != nil {
+				return fmt.Errorf("failed to create related record: %w", err)
+			}
+			if err := addMany2manyRelation(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedID); err != nil {
+				return fmt.Errorf("failed to link created relation: %w", err)
+			}
+
+		case 1: // UPDATE - update target record, keep relation
+			if len(cmd) < 3 {
+				return fmt.Errorf("update command requires id and values")
+			}
+			relatedID, validID := coerceInt64(cmd[1])
+			updateValues, valuesOK := cmd[2].(map[string]interface{})
+			if !validID || relatedID <= 0 || !valuesOK {
+				return fmt.Errorf("update command requires valid id and values map")
+			}
+			if err := WriteOne(ctx, dbPool, reg, nil, nil, relationModel, relationModelDef.Table(), relatedID, updateValues); err != nil {
+				return fmt.Errorf("failed to update related record: %w", err)
+			}
+
+		case 2: // DELETE - delete target record and relation
+			if len(cmd) < 2 {
+				return fmt.Errorf("delete command requires id")
+			}
+			relatedID, validID := coerceInt64(cmd[1])
+			if !validID || relatedID <= 0 {
+				return fmt.Errorf("delete command requires a valid id")
+			}
+			if err := Unlink(ctx, dbPool, reg, nil, relationModel, relationModelDef.Table(), []int64{relatedID}); err != nil {
+				return fmt.Errorf("failed to delete related record: %w", err)
+			}
+
 		case 4: // ADD - add relationship
 			if len(cmd) < 2 {
 				return fmt.Errorf("add command requires id")
 			}
-			relatedID := int64(cmd[1].(int))
+			relatedID, validID := coerceInt64(cmd[1])
+			if !validID || relatedID <= 0 {
+				return fmt.Errorf("add command requires a valid id")
+			}
+			if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, relatedID); err != nil {
+				return fmt.Errorf("failed to add many2many relation: %w", err)
+			}
+			if err := validateRelationCompanyMatch(ctx, dbPool, reg, model, recordID, relationModel, relatedID); err != nil {
+				return fmt.Errorf("failed to add many2many relation: %w", err)
+			}
 			if err := addMany2manyRelation(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedID); err != nil {
 				return fmt.Errorf("failed to add many2many relation: %w", err)
 			}
 
-		case 5: // REMOVE - remove relationship
+		case 3: // UNLINK - remove one relationship, keep target record
 			if len(cmd) < 2 {
-				return fmt.Errorf("remove command requires id")
+				return fmt.Errorf("unlink command requires id")
 			}
-			relatedID := int64(cmd[1].(int))
+			relatedID, validID := coerceInt64(cmd[1])
+			if !validID || relatedID <= 0 {
+				return fmt.Errorf("unlink command requires a valid id")
+			}
 			if err := removeMany2manyRelation(ctx, dbPool, junctionTable, recordID, relatedID); err != nil {
-				return fmt.Errorf("failed to remove many2many relation: %w", err)
+				return fmt.Errorf("failed to unlink many2many relation: %w", err)
+			}
+
+		case 5: // CLEAR - remove all relationships, keep target records
+			if err := validateMany2manyClearCompanyIsolation(ctx, dbPool, reg, model, fieldName, field, relationModel, recordID); err != nil {
+				return err
+			}
+			if err := replaceMany2manyRelations(ctx, dbPool, junctionTable, model, relationModel, recordID, []int64{}); err != nil {
+				return fmt.Errorf("failed to clear many2many relations: %w", err)
 			}
 
 		case 6: // REPLACE - replace all relationships
@@ -136,15 +201,58 @@ func processMany2manyField(
 					relatedIDs = append(relatedIDs, int64(v))
 				}
 			}
+			for _, relatedID := range relatedIDs {
+				if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, relatedID); err != nil {
+					return fmt.Errorf("failed to replace many2many relations: %w", err)
+				}
+				if err := validateRelationCompanyMatch(ctx, dbPool, reg, model, recordID, relationModel, relatedID); err != nil {
+					return fmt.Errorf("failed to replace many2many relations: %w", err)
+				}
+			}
 			if err := replaceMany2manyRelations(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedIDs); err != nil {
 				return fmt.Errorf("failed to replace many2many relations: %w", err)
 			}
 
 		default:
-			return fmt.Errorf("unknown many2many command: %d", cmd[0])
+			return fmt.Errorf("unknown many2many command: %d", opcode)
 		}
 	}
 
+	return nil
+}
+
+// validateMany2manyClearCompanyIsolation enforces the multi-company invariant
+// before a many2many CLEAR (opcode 5) severs every link of a record. A
+// non-superuser may not clear links to company-aware targets outside their
+// explicit membership set, mirroring the many2many add/replace and one2many
+// unlink guards. Models without a company_id field, shared/neutral targets
+// (company_id NULL/0), and superusers are exempt.
+func validateMany2manyClearCompanyIsolation(
+	ctx context.Context,
+	dbPool *db.Pool,
+	reg *registry.Registry,
+	model string,
+	fieldName string,
+	field *registry.Field,
+	relationModel string,
+	recordID int64,
+) error {
+	if reg == nil {
+		return nil
+	}
+	target, ok := reg.Get(relationModel)
+	if !ok || target.Fields()["company_id"] == nil {
+		return nil
+	}
+	currentIDs, err := loadMany2manyField(ctx, dbPool, model, fieldName, field, recordID)
+	if err != nil {
+		return fmt.Errorf("failed to clear many2many relations: %w", err)
+	}
+	for _, relatedID := range currentIDs {
+		if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, relatedID); err != nil {
+			return fmt.Errorf("failed to clear many2many relations: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -161,34 +269,35 @@ func getJunctionTableName(model1, model2, fieldName string) string {
 
 // parseMany2manyCommands parses many2many value into command array
 func parseMany2manyCommands(value interface{}) ([][]interface{}, bool) {
-	// Handle array of arrays
-	if arr, ok := value.([]interface{}); ok {
+	arr, ok := value.([]interface{})
+	if !ok {
+		return nil, false
+	}
+	if len(arr) == 0 {
+		return [][]interface{}{}, true
+	}
+	// Nested arrays are explicit ORM commands.
+	if _, nested := arr[0].([]interface{}); nested {
 		commands := make([][]interface{}, 0, len(arr))
 		for _, item := range arr {
-			if cmd, ok := item.([]interface{}); ok {
-				commands = append(commands, cmd)
-			} else {
+			cmd, ok := item.([]interface{})
+			if !ok || len(cmd) == 0 {
 				return nil, false
 			}
+			commands = append(commands, cmd)
 		}
 		return commands, true
 	}
-	// Handle simple array of IDs: [1, 2, 3] -> [[6, 0, [1, 2, 3]]]
-	if arr, ok := value.([]interface{}); ok {
-		// Check if it's a command array or simple ID array
-		if len(arr) > 0 {
-			// If first element is not an int, treat as simple ID array
-			if _, ok := arr[0].(int); !ok {
-				if _, ok := arr[0].(int64); !ok {
-					if _, ok := arr[0].(float64); !ok {
-						// Simple ID array - convert to replace command
-						return [][]interface{}{{6, 0, arr}}, true
-					}
-				}
-			}
+	// A flat ID array is Odoo's shorthand for replace-all.
+	ids := make([]interface{}, len(arr))
+	for i, raw := range arr {
+		id, valid := coerceInt64(raw)
+		if !valid || id <= 0 {
+			return nil, false
 		}
+		ids[i] = id
 	}
-	return nil, false
+	return [][]interface{}{{6, 0, ids}}, true
 }
 
 // addMany2manyRelation adds a relationship in junction table
@@ -210,7 +319,7 @@ func addMany2manyRelation(
 	if err == nil {
 		return nil
 	}
-	
+
 	// Pattern 2: id1, id2 (generic)
 	insertQuery2 := fmt.Sprintf("INSERT INTO \"%s\" (id1, id2) VALUES ($1, $2) ON CONFLICT DO NOTHING",
 		junctionTable)
@@ -218,7 +327,7 @@ func addMany2manyRelation(
 	if err == nil {
 		return nil
 	}
-	
+
 	// Pattern 3: Try with model-based names (fallback)
 	insertQuery3 := fmt.Sprintf("INSERT INTO \"%s\" (\"%s_id\", \"%s_id\") VALUES ($1, $2) ON CONFLICT DO NOTHING",
 		junctionTable, model1, model2)
@@ -245,14 +354,14 @@ func removeMany2manyRelation(
 	if err == nil {
 		return nil
 	}
-	
+
 	// Pattern 2: second_id, first_id (reverse)
 	deleteQuery2 := fmt.Sprintf("DELETE FROM \"%s\" WHERE \"second_id\" = $1 AND \"first_id\" = $2", junctionTable)
 	_, err = dbPool.Exec(ctx, deleteQuery2, id1, id2)
 	if err == nil {
 		return nil
 	}
-	
+
 	// Pattern 3: Try with generic id1, id2 (fallback)
 	deleteQuery3 := fmt.Sprintf("DELETE FROM \"%s\" WHERE (id1 = $1 AND id2 = $2) OR (id2 = $1 AND id1 = $2)", junctionTable)
 	_, err = dbPool.Exec(ctx, deleteQuery3, id1, id2)
@@ -295,4 +404,3 @@ func replaceMany2manyRelations(
 
 	return nil
 }
-

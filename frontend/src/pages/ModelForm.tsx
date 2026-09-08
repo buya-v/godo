@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Box, CircularProgress, Paper, Typography, Alert } from '@mui/material';
 import apiClient, { FormLayout } from '../services/api';
 import FormView from '../components/FormView';
+import AttachmentPanel from '../components/AttachmentPanel';
 
 interface ModelFormProps {
   modelPath: string;
@@ -132,7 +133,7 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
       case 'selection':
         return 'select';
       default:
-        return 'text';
+        return 'unknown';
     }
   };
 
@@ -277,6 +278,12 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
           layout={formLayout}
         />
       </Paper>
+
+      {recordId !== undefined && (
+        <Paper sx={{ p: 3, mt: 2 }}>
+          <AttachmentPanel model={model} recordId={recordId} />
+        </Paper>
+      )}
     </Box>
   );
 };

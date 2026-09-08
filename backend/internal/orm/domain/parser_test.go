@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -118,13 +119,13 @@ func TestParseDomain(t *testing.T) {
 				t.Errorf("Parse() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
-			
+
 			if !tt.wantErr {
 				// Check that WHERE clause contains expected pattern
 				if tt.expected != "" && where == "" {
 					t.Errorf("Parse() returned empty WHERE clause, expected %s", tt.expected)
 				}
-				
+
 				// Verify argument count matches
 				if tt.expected != "" {
 					expectedArgCount := countPlaceholders(tt.expected)
@@ -149,7 +150,7 @@ func countPlaceholders(sql string) int {
 
 func TestDomainEmpty(t *testing.T) {
 	domain := Domain{}
-	where, args, err := Parse(domain, "")
+	where, args, err := Parse(domain, "res_partner")
 	if err != nil {
 		t.Errorf("Parse() error = %v", err)
 	}
@@ -167,7 +168,7 @@ func TestDomainNested(t *testing.T) {
 		[]interface{}{"&", []interface{}{"name", "=", "test"}, []interface{}{"|", []interface{}{"age", ">", 18}, []interface{}{"active", "=", true}}},
 	}
 
-	where, args, err := Parse(domain, "")
+	where, args, err := Parse(domain, "res_partner")
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -195,7 +196,7 @@ func TestDomainComplexNested(t *testing.T) {
 		},
 	}
 
-	where, args, err := Parse(domain, "")
+	where, args, err := Parse(domain, "res_partner")
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -220,7 +221,7 @@ func TestDomainMultipleOR(t *testing.T) {
 		},
 	}
 
-	where, args, err := Parse(domain, "")
+	where, args, err := Parse(domain, "res_partner")
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -684,7 +685,7 @@ func TestValidate(t *testing.T) {
 // Test child_of operator
 func TestDomainChildOfOperator(t *testing.T) {
 	domain := Domain{[]interface{}{"parent_id", "child_of", 5}}
-	where, args, err := Parse(domain, "")
+	where, args, err := Parse(domain, "res_partner")
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -711,21 +712,19 @@ func TestDomainParentOfOperator(t *testing.T) {
 	}
 }
 
-// Test NOT operator - current implementation treats "!" as a passthrough
-// NOT is validated as a valid operator but may not add SQL
 func TestDomainNOTOperator(t *testing.T) {
-	// In the current implementation, "!" is recognized but may not produce specific SQL output
-	// This test verifies it doesn't cause errors
 	domain := Domain{
 		"!",
 		[]interface{}{"active", "=", false},
 	}
 
-	// Should not error - ! is recognized as valid logical operator
-	_, _, err := Parse(domain, "")
-	// Current implementation may or may not produce SQL for NOT
-	// We just verify no panic occurs
-	_ = err
+	where, args, err := Parse(domain, "res_partner")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !strings.Contains(where, "NOT") || len(args) != 1 {
+		t.Fatalf("expected negated predicate with one argument, got %q %#v", where, args)
+	}
 }
 
 // Test IN with int slice (using []interface{} which is what Parse expects)

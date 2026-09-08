@@ -164,6 +164,9 @@ func TestGetUserInfo_InvalidUserID(t *testing.T) {
 	if info.Lang != "en_US" {
 		t.Errorf("Expected default lang 'en_US', got %q", info.Lang)
 	}
+	if info.Tz != "UTC" {
+		t.Errorf("Expected default tz 'UTC', got %q", info.Tz)
+	}
 	if info.IsSuperuser {
 		t.Error("Expected IsSuperuser to be false for invalid user")
 	}
@@ -254,6 +257,9 @@ func TestGetUserInfo_ValidUser(t *testing.T) {
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='res_users' AND column_name='lang') THEN
 				ALTER TABLE res_users ADD COLUMN lang VARCHAR(10);
 			END IF;
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='res_users' AND column_name='tz') THEN
+				ALTER TABLE res_users ADD COLUMN tz VARCHAR(50);
+			END IF;
 		END $$;
 	`)
 
@@ -266,6 +272,9 @@ func TestGetUserInfo_ValidUser(t *testing.T) {
 	}
 	if info == nil {
 		t.Fatal("Expected non-nil UserInfo")
+	}
+	if info.Tz == "" {
+		t.Error("Expected non-empty tz (defaulted to UTC)")
 	}
 }
 
@@ -282,6 +291,9 @@ func TestGetUserInfo_Caching(t *testing.T) {
 			END IF;
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='res_users' AND column_name='lang') THEN
 				ALTER TABLE res_users ADD COLUMN lang VARCHAR(10);
+			END IF;
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='res_users' AND column_name='tz') THEN
+				ALTER TABLE res_users ADD COLUMN tz VARCHAR(50);
 			END IF;
 		END $$;
 	`)

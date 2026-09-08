@@ -36,11 +36,11 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user groups")
 				}
 
-				// Get cached user info (company, lang, superuser) in single query
+				// Get cached user info (company, lang, tz, superuser) in single query
 				userInfo, err := securityService.GetUserInfo(ctx, userID)
 				if err != nil {
 					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user info")
-					userInfo = &security.UserInfo{Lang: "en_US"}
+					userInfo = &security.UserInfo{Lang: "en_US", Tz: "UTC"}
 				}
 
 				// Set superuser context
@@ -55,6 +55,13 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 				if companyIDStr != "" {
 					if parsedID, err := strconv.ParseInt(companyIDStr, 10, 64); err == nil {
 						companyID = parsedID
+						if !userInfo.IsSuperuser {
+							allowed, membershipErr := securityService.CanAccessCompany(ctx, userID, companyID)
+							if membershipErr != nil || !allowed {
+								log.Warn().Err(membershipErr).Int64("user_id", userID).Int64("requested_company", companyID).Int64("default_company", userInfo.CompanyID).Msg("Rejected unauthorized company context override")
+								companyID = userInfo.CompanyID
+							}
+						}
 					}
 				} else {
 					companyID = userInfo.CompanyID
@@ -66,14 +73,39 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 					lang = userInfo.Lang
 				}
 
-				// Create environment with company and language context
-				envObj := env.New(ctx, dbPool, userID).WithLang(lang)
-				if companyID > 0 {
-					envObj = envObj.WithCompany(companyID)
-					log.Debug().Int64("user_id", userID).Int64("company_id", companyID).Str("lang", lang).Msg("Company and language context set")
-				} else {
-					log.Debug().Int64("user_id", userID).Str("lang", lang).Msg("Language context set")
+				// Get timezone - check query parameter override first
+				tz := c.Query("tz")
+				if tz == "" {
+					tz = userInfo.Tz
 				}
+				if tz == "" {
+					tz = "UTC"
+				}
+
+				// Create environment with company, language, and timezone context
+				envObj := env.New(ctx, dbPool, userID).WithContexts(map[string]interface{}{
+					"uid": userID, "user_id": userID, "lang": lang, "tz": tz,
+				}).WithLang(lang).WithTz(tz)
+				if companyID > 0 {
+					envObj = envObj.WithCompany(companyID).WithContext("company_id", companyID)
+					log.Debug().Int64("user_id", userID).Int64("company_id", companyID).Str("lang", lang).Str("tz", tz).Msg("Company, language, and timezone context set")
+				} else {
+					log.Debug().Int64("user_id", userID).Str("lang", lang).Str("tz", tz).Msg("Language and timezone context set")
+				}
+
+				// Reflect superuser identity in the ORM environment.
+				if userInfo.IsSuperuser {
+					envObj = envObj.Sudo()
+				}
+
+				// Seed the allowed-company set so company-scoped reads can
+				// evaluate access directly from the environment.
+				if companies, err := securityService.ListUserCompanies(ctx, userID); err == nil {
+					envObj = envObj.WithCompanies(companies)
+				} else {
+					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to list user companies")
+				}
+
 				ctx = env.WithEnv(ctx, envObj)
 			} else {
 				// Invalid or missing user ID - set to 0 (no access)

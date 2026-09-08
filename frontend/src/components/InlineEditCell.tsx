@@ -146,8 +146,10 @@ const InlineEditCell: React.FC<InlineEditCellProps> = ({
           />
         );
       case 'selection':
-        const option = options.find(o => o.value === value);
-        return option?.label || value;
+        {
+          const option = options.find(o => o.value === value);
+          return option?.label || value;
+        }
       case 'date':
         return value ? locale.formatDate(value, 'short') : '-';
       case 'datetime':

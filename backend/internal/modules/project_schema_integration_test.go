@@ -1,0 +1,62 @@
+package modules_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/buya-v/godo/internal/modules"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
+
+	// Register real module models so the installer can bootstrap them into
+	// ir_model during Install.
+	_ "github.com/buya-v/godo/modules/base"
+	_ "github.com/buya-v/godo/modules/project"
+)
+
+// TestProjectInstall_CreatesTaskColumns guards the project.task schema against
+// regressions where model-declared scalar fields (date_start, date_end,
+// progress) are missing from the module migration. This was the root cause of
+// the project.task create flow failing at read-back time.
+func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+
+	discoverer := modules.NewDiscoverer(realModulesDir(t))
+	if err := discoverer.Discover(); err != nil {
+		t.Fatalf("discover real modules: %v", err)
+	}
+	loader := modules.NewLoader(discoverer, reg, pool)
+	installer := modules.NewInstaller(discoverer, loader, pool, reg)
+	sm := modules.NewStateManager(pool)
+
+	// Best-effort cleanup so the schema path is deterministic, and restore the
+	// module to an uninstalled state afterwards.
+	_ = installer.Uninstall(ctx, "project")
+	t.Cleanup(func() {
+		_ = installer.Uninstall(ctx, "project")
+	})
+
+	if err := installer.Install(ctx, "project"); err != nil {
+		t.Fatalf("install project: %v", err)
+	}
+	assertInstalled(t, sm, "project")
+
+	for _, col := range []string{"date_start", "date_end", "progress"} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.columns
+				WHERE table_schema = 'public'
+				  AND table_name = 'project_task'
+				  AND column_name = $1
+			)
+		`, col).Scan(&exists); err != nil {
+			t.Fatalf("check column %s: %v", col, err)
+		}
+		if !exists {
+			t.Errorf("project_task column %q was not created by the project module migration", col)
+		}
+	}
+}

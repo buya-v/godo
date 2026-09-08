@@ -29,7 +29,7 @@ import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from 
 export interface Field {
   name: string;
   label: string;
-  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime' | 'tel' | 'url' | 'many2one' | 'float' | 'textarea' | 'one2many' | 'many2many' | 'reference';
+  type: 'text' | 'email' | 'password' | 'number' | 'boolean' | 'select' | 'date' | 'datetime' | 'tel' | 'url' | 'many2one' | 'float' | 'textarea' | 'one2many' | 'many2many' | 'reference' | 'unknown';
   required?: boolean;
   readonly?: boolean;
   computed?: boolean; // Indicates if field is computed
@@ -67,6 +67,47 @@ interface FormViewProps {
 }
 
 const EMPTY_INITIAL_VALUES: Record<string, any> = {};
+
+// Field types backed by non-text database columns. An empty string cannot be
+// coerced to these column types, so we omit them on submit and let the
+// database apply its default (NULL/0/etc.).
+const OMIT_EMPTY_FIELD_TYPES = new Set([
+  'number',
+  'float',
+  'boolean',
+  'select',
+  'date',
+  'datetime',
+  'many2one',
+  'one2many',
+  'many2many',
+  'reference',
+]);
+
+const buildSubmitValues = (
+  values: Record<string, any>,
+  fields: Field[],
+): Record<string, any> => {
+  const typeByField = new Map<string, string>();
+  fields.forEach((field) => typeByField.set(field.name, field.type));
+
+  const result: Record<string, any> = {};
+  for (const [name, value] of Object.entries(values)) {
+    const fieldType = typeByField.get(name) ?? '';
+    // Fields with an unresolved backend type cannot be serialized correctly,
+    // so they are never submitted (the backend omits `type` for fields absent
+    // from both ir_model_fields and the registry, e.g. sale.order's flattened
+    // `order_lines`, `company_id`, `validity_date`).
+    if (fieldType === 'unknown') {
+      continue;
+    }
+    if (value === '' && OMIT_EMPTY_FIELD_TYPES.has(fieldType)) {
+      continue;
+    }
+    result[name] = value;
+  }
+  return result;
+};
 
 const FormView: React.FC<FormViewProps> = ({
   title,
@@ -118,7 +159,7 @@ const FormView: React.FC<FormViewProps> = ({
 
   // Validation patterns
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const phoneRegex = /^[\d\s\-\+\(\)]+$/;
+  const phoneRegex = /^[\d\s+()-]+$/;
   const urlRegex = /^(https?:\/\/)?([\da-z.-]+)\.([a-z.]{2,6})([/\w .-]*)*\/?$/i;
 
   const validate = (): boolean => {
@@ -161,7 +202,7 @@ const FormView: React.FC<FormViewProps> = ({
 
       // Phone format validation (for fields of type tel or named 'phone')
       if ((field.type === 'tel' || field.name === 'phone') && value && typeof value === 'string') {
-        const cleanedPhone = value.replace(/[\s\-\(\)]/g, '');
+        const cleanedPhone = value.replace(/[\s()-]/g, '');
         if (cleanedPhone.length > 0 && !phoneRegex.test(value)) {
           newErrors[field.name] = 'Please enter a valid phone number';
         }
@@ -188,7 +229,7 @@ const FormView: React.FC<FormViewProps> = ({
       return;
     }
     try {
-      await onSubmit(values);
+      await onSubmit(buildSubmitValues(values, fields));
     } catch (error: any) {
       // Handle constraint validation errors from backend
       if (error.response?.data?.error) {
@@ -250,6 +291,12 @@ const FormView: React.FC<FormViewProps> = ({
     );
 
     switch (field.type) {
+      case 'unknown':
+        // Backend did not resolve a type for this field (not in ir_model_fields
+        // nor the registry); skip rendering rather than showing a misleading
+        // empty text input.
+        return null;
+
       case 'boolean':
         return (
           <FormControlLabel
@@ -476,7 +523,7 @@ const FormView: React.FC<FormViewProps> = ({
           fieldType = 'select';
           break;
         default:
-          fieldType = 'text';
+          fieldType = 'unknown';
       }
     }
 
@@ -486,6 +533,7 @@ const FormView: React.FC<FormViewProps> = ({
       type: fieldType,
       required: vf.required,
       readonly: vf.readonly,
+      relation: vf.relation,
     };
   };
 

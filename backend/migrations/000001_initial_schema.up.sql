@@ -149,7 +149,7 @@ CREATE INDEX idx_ir_rule_model ON ir_rule(model_id);
 CREATE INDEX idx_ir_rule_active ON ir_rule(active);
 
 -- Modules Table
-CREATE TABLE ir_module_module (
+CREATE TABLE IF NOT EXISTS ir_module_module (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
     shortdesc VARCHAR(255),
@@ -164,8 +164,8 @@ CREATE TABLE ir_module_module (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_ir_module_module_name ON ir_module_module(name);
-CREATE INDEX idx_ir_module_module_state ON ir_module_module(state);
+CREATE INDEX IF NOT EXISTS idx_ir_module_module_name ON ir_module_module(name);
+CREATE INDEX IF NOT EXISTS idx_ir_module_module_state ON ir_module_module(state);
 
 -- Module Dependencies
 CREATE TABLE ir_module_dependency (
@@ -267,4 +267,3 @@ CREATE INDEX idx_ir_sequence_code ON ir_sequence(code);
 ALTER TABLE res_users 
 ADD CONSTRAINT fk_res_users_company 
 FOREIGN KEY (company_id) REFERENCES res_company(id) ON DELETE SET NULL;
-

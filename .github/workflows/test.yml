@@ -10,6 +10,13 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      TEST_DB_HOST: localhost
+      TEST_DB_PORT: "5432"
+      TEST_DB_USER: postgres
+      TEST_DB_PASSWORD: postgres
+      TEST_DB_NAME: godo_test
+      TEST_DB_REQUIRED: "true"
     
     services:
       postgres:
@@ -40,12 +47,13 @@ jobs:
     - name: Run tests
       working-directory: ./backend
       run: make test
-      env:
-        DATABASE_URL: postgres://postgres:postgres@localhost:5432/godo_test?sslmode=disable
     
     - name: Run tests with coverage
       working-directory: ./backend
       run: make test-cover
+
+    - name: Summarize compatibility ledger
+      run: ./scripts/compatibility-summary.sh
     
     - name: Upload coverage
       uses: codecov/codecov-action@v3
@@ -53,4 +61,3 @@ jobs:
         file: ./backend/coverage.out
         flags: unittests
         name: codecov-umbrella
-

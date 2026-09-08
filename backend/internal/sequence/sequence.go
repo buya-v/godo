@@ -445,14 +445,19 @@ func (s *SequenceService) ListSequences(ctx context.Context) ([]SequenceInfo, er
 
 // Global sequence service instance
 var globalSequenceService *SequenceService
+var globalSequenceMu sync.RWMutex
 
 // InitSequenceService initializes the global sequence service
 func InitSequenceService(dbPool *db.Pool) {
+	globalSequenceMu.Lock()
+	defer globalSequenceMu.Unlock()
 	globalSequenceService = NewSequenceService(dbPool)
 }
 
 // GetSequenceService returns the global sequence service
 func GetSequenceService() *SequenceService {
+	globalSequenceMu.RLock()
+	defer globalSequenceMu.RUnlock()
 	if globalSequenceService == nil {
 		panic("sequence service not initialized, call InitSequenceService() first")
 	}
@@ -461,6 +466,8 @@ func GetSequenceService() *SequenceService {
 
 // GetSequenceServiceOrNil returns the global sequence service or nil if not initialized
 func GetSequenceServiceOrNil() *SequenceService {
+	globalSequenceMu.RLock()
+	defer globalSequenceMu.RUnlock()
 	return globalSequenceService
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/buya-v/godo/internal/orm/env"
 )
 
 func TestNewFunctionContext(t *testing.T) {
@@ -859,3 +861,218 @@ func TestParseWithContext_TypedSlicesIn(t *testing.T) {
 	}
 }
 
+func TestNewFunctionContextReadsEnvironmentLocale(t *testing.T) {
+	e := env.New(context.Background(), nil, 0)
+	e = e.WithLang("fr_FR").WithTz("Europe/Paris")
+	ctx := env.WithEnv(context.Background(), e)
+
+	fc := NewFunctionContext(ctx)
+	if fc.Lang != "fr_FR" {
+		t.Errorf("expected Lang fr_FR, got %q", fc.Lang)
+	}
+	if name := fc.Timezone.String(); name != "Europe/Paris" {
+		t.Errorf("expected Timezone Europe/Paris, got %q", name)
+	}
+}
+
+func TestNewFunctionContextReadsEnvironmentIdentity(t *testing.T) {
+	e := env.New(context.Background(), nil, 0)
+	e = e.WithUser(42).WithCompany(5)
+	ctx := env.WithEnv(context.Background(), e)
+
+	fc := NewFunctionContext(ctx)
+	if fc.UserID != 42 {
+		t.Errorf("expected UserID 42 from env, got %d", fc.UserID)
+	}
+	if fc.CompanyID != 5 {
+		t.Errorf("expected CompanyID 5 from env, got %d", fc.CompanyID)
+	}
+}
+
+func TestEvaluateDomainValue_UidFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithUser(42)
+	ctx := env.WithEnv(context.Background(), e)
+
+	if got := EvaluateDomainValue(ctx, "uid()"); got != int64(42) {
+		t.Errorf("expected uid() 42 from env, got %v (%T)", got, got)
+	}
+	if got := EvaluateDomainValue(ctx, "user"); got != int64(42) {
+		t.Errorf("expected user 42 from env, got %v (%T)", got, got)
+	}
+}
+
+func TestEvaluateDomainValue_CompanyFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	ctx := env.WithEnv(context.Background(), e)
+
+	if got := EvaluateDomainValue(ctx, "company_id()"); got != int64(5) {
+		t.Errorf("expected company_id() 5 from env, got %v (%T)", got, got)
+	}
+	if got := EvaluateDomainValue(ctx, "company"); got != int64(5) {
+		t.Errorf("expected company 5 from env, got %v (%T)", got, got)
+	}
+}
+
+func TestEvaluateDomainValue_ContextUidFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithUser(42)
+	ctx := env.WithEnv(context.Background(), e)
+
+	if got := EvaluateDomainValue(ctx, "context.uid"); got != int64(42) {
+		t.Errorf("expected context.uid 42 from env, got %v (%T)", got, got)
+	}
+}
+
+func TestEvaluateDomainValue_ContextCompanyIDFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	ctx := env.WithEnv(context.Background(), e)
+
+	if got := EvaluateDomainValue(ctx, "context.company_id"); got != int64(5) {
+		t.Errorf("expected context.company_id 5 from env, got %v (%T)", got, got)
+	}
+}
+
+func TestEvaluateDomainValue_UserCompanyIDFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	ctx := env.WithEnv(context.Background(), e)
+
+	if got := EvaluateDomainValue(ctx, "user.company_id"); got != int64(5) {
+		t.Errorf("expected user.company_id 5 from env, got %v (%T)", got, got)
+	}
+}
+
+func TestEvaluateDomainValue_ContextLangFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithLang("fr_FR")
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "context.lang")
+	if result != "fr_FR" {
+		t.Errorf("expected context.lang fr_FR, got %v", result)
+	}
+}
+
+func TestEvaluateDomainValue_ContextTzFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithTz("America/New_York")
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "context.tz")
+	if result != "America/New_York" {
+		t.Errorf("expected context.tz America/New_York, got %v", result)
+	}
+}
+
+func TestEvaluateDomainValue_ArbitraryContextFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithContext("active_id", int64(42))
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "context.active_id")
+	if result != int64(42) {
+		t.Errorf("expected context.active_id 42, got %v (%T)", result, result)
+	}
+}
+
+func TestEvaluateDomainValue_ArbitraryContextMissingFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0)
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "context.not_set")
+	if result != nil {
+		t.Errorf("expected nil for missing context key, got %v", result)
+	}
+}
+
+func TestEvaluateDomain_ArbitraryContextValue(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithContext("active_id", int64(7))
+	ctx := env.WithEnv(context.Background(), e)
+
+	domain := Domain{
+		[]interface{}{"id", "=", "active_id()"},
+	}
+	evaluated := EvaluateDomain(ctx, domain)
+	cond, ok := evaluated[0].([]interface{})
+	if !ok {
+		t.Fatalf("expected condition tuple, got %T", evaluated[0])
+	}
+	if cond[2] != int64(7) {
+		t.Errorf("expected domain value 7, got %v (%T)", cond[2], cond[2])
+	}
+}
+
+func TestBuiltinActiveIDFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithContext("active_id", int64(42))
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "active_id()")
+	if result != int64(42) {
+		t.Errorf("expected active_id() 42, got %v (%T)", result, result)
+	}
+}
+
+func TestBuiltinActiveIDFloatFromEnv(t *testing.T) {
+	// JSON decoders often produce float64 for numeric context values.
+	e := env.New(context.Background(), nil, 0).WithContext("active_id", float64(42))
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "active_id()")
+	if result != int64(42) {
+		t.Errorf("expected active_id() 42, got %v (%T)", result, result)
+	}
+}
+
+func TestBuiltinActiveIDsFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithContext("active_ids", []int64{1, 2, 3})
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "active_ids()")
+	slice, ok := result.([]interface{})
+	if !ok {
+		t.Fatalf("expected []interface{}, got %T", result)
+	}
+	if len(slice) != 3 || slice[0] != int64(1) || slice[2] != int64(3) {
+		t.Errorf("expected [1 2 3], got %v", slice)
+	}
+}
+
+func TestBuiltinActiveModelFromEnv(t *testing.T) {
+	e := env.New(context.Background(), nil, 0).WithContext("active_model", "res.partner")
+	ctx := env.WithEnv(context.Background(), e)
+
+	result := EvaluateDomainValue(ctx, "active_model()")
+	if result != "res.partner" {
+		t.Errorf("expected active_model() res.partner, got %v", result)
+	}
+}
+
+func TestBuiltinTodayUsesTimezone(t *testing.T) {
+	// Kiritimati is UTC+14: midnight UTC on Jan 1 is already Jan 2 local time.
+	loc, err := time.LoadLocation("Pacific/Kiritimati")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	fc := &FunctionContext{
+		Now:      time.Date(2024, 1, 1, 23, 0, 0, 0, time.UTC),
+		Timezone: loc,
+		Lang:     "en_US",
+	}
+	if got := builtinFunctions["today"](fc); got != "2024-01-02" {
+		t.Errorf("expected today() 2024-01-02 in Kiritimati, got %v", got)
+	}
+	if got := builtinFunctions["context_today"](fc); got != "2024-01-02" {
+		t.Errorf("expected context_today() 2024-01-02 in Kiritimati, got %v", got)
+	}
+}
+
+func TestBuiltinTodayTimezoneRolloverBack(t *testing.T) {
+	// America/New_York is UTC-5: 02:00 UTC on Jan 1 is Dec 31 local time.
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatalf("load location: %v", err)
+	}
+	fc := &FunctionContext{
+		Now:      time.Date(2024, 1, 1, 2, 0, 0, 0, time.UTC),
+		Timezone: loc,
+		Lang:     "en_US",
+	}
+	if got := builtinFunctions["today"](fc); got != "2023-12-31" {
+		t.Errorf("expected today() 2023-12-31 in New York, got %v", got)
+	}
+}

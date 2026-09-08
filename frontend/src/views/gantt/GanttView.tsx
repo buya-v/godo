@@ -94,13 +94,15 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
       case 'week':
         return eachWeekOfInterval({ start: startDate, end: endDate });
       case 'month':
-        const months: Date[] = [];
-        let current = startOfMonth(startDate);
-        while (isBefore(current, endDate)) {
-          months.push(current);
-          current = addMonths(current, 1);
+        {
+          const months: Date[] = [];
+          let current = startOfMonth(startDate);
+          while (isBefore(current, endDate)) {
+            months.push(current);
+            current = addMonths(current, 1);
+          }
+          return months;
         }
-        return months;
       default:
         return eachWeekOfInterval({ start: startDate, end: endDate });
     }

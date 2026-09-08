@@ -1,0 +1,41 @@
+package operations
+
+import (
+	"context"
+	"strconv"
+
+	"github.com/buya-v/godo/internal/cache"
+	"github.com/buya-v/godo/internal/orm/env"
+)
+
+// cacheKeyDelimiter is shared with the cache package's delimiter-safe prefix
+// invalidation. Record keys are namespaced as "<model>:record:<id>"; the model
+// name alone namespaces all model-wide entries (list/search results).
+const cacheKeyDelimiter = ":"
+
+func recordCacheKey(model string, id int64) string {
+	return model + cacheKeyDelimiter + "record" + cacheKeyDelimiter + strconv.FormatInt(id, 10)
+}
+
+// invalidateCache evicts the model namespace and the affected record keys after
+// a successful mutation. It is a no-op when the environment carries no cache.
+func invalidateCache(ctx context.Context, model string, ids []int64) {
+	if model == "" {
+		return
+	}
+
+	envObj, ok := env.FromContext(ctx)
+	if !ok || envObj == nil {
+		return
+	}
+
+	cm, ok := envObj.Cache().(*cache.Manager)
+	if !ok || cm == nil {
+		return
+	}
+
+	_ = cm.InvalidatePrefix(ctx, model)
+	for _, id := range ids {
+		_ = cm.InvalidateExact(ctx, recordCacheKey(model, id))
+	}
+}

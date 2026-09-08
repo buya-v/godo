@@ -176,27 +176,36 @@ func (p *TxPool) Close() {
 // Migrations are run once when this is initialized.
 var sharedPool *db.Pool
 var sharedPoolOnce sync.Once
-var sharedPoolMu sync.Mutex
+var sharedPoolErr error
 
 // getSharedPool returns the shared pool, initializing it if needed.
 // The pool has migrations already applied.
 func getSharedPool(t *testing.T) *db.Pool {
 	t.Helper()
 
-	sharedPoolMu.Lock()
-	defer sharedPoolMu.Unlock()
-
 	sharedPoolOnce.Do(func() {
-		pool := testDBWithMaxConns(t, 20)
+		pool, err := newTestDBPool(20)
+		if err != nil {
+			sharedPoolErr = fmt.Errorf("create shared test database pool: %w", err)
+			return
+		}
 		ctx := context.Background()
 
 		// Run migrations once
 		if err := runMigrations(ctx, pool); err != nil {
-			t.Fatalf("Failed to run migrations for shared pool: %v", err)
+			pool.Close()
+			sharedPoolErr = fmt.Errorf("run shared test database migrations: %w", err)
+			return
 		}
 
 		sharedPool = pool
 	})
+	if sharedPoolErr != nil {
+		handleTestDBUnavailable(t, sharedPoolErr)
+	}
+	if sharedPool == nil {
+		t.Fatal("Shared test database initialization completed without a pool")
+	}
 
 	return sharedPool
 }

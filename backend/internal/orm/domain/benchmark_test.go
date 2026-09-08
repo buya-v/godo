@@ -8,7 +8,7 @@ func BenchmarkParseSimpleDomain(b *testing.B) {
 	domain := Domain{
 		[]interface{}{"name", "=", "Test"},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _, err := Parse(domain, "res_partner")
@@ -27,7 +27,7 @@ func BenchmarkParseComplexDomain(b *testing.B) {
 		[]interface{}{"active", "=", true},
 		[]interface{}{"phone", "ilike", "%123%"},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _, err := Parse(domain, "res_partner")
@@ -48,7 +48,7 @@ func BenchmarkParseNestedDomain(b *testing.B) {
 		[]interface{}{"phone", "!=", ""},
 		[]interface{}{"age", ">", 18},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _, err := Parse(domain, "res_partner")
@@ -62,7 +62,7 @@ func BenchmarkParseDomainWithIN(b *testing.B) {
 	domain := Domain{
 		[]interface{}{"id", "in", []interface{}{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _, err := Parse(domain, "res_partner")
@@ -77,11 +77,11 @@ func BenchmarkParseDomainWithLargeIN(b *testing.B) {
 	for i := 0; i < 1000; i++ {
 		ids[i] = i + 1
 	}
-	
+
 	domain := Domain{
 		[]interface{}{"id", "in", ids},
 	}
-	
+
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _, err := Parse(domain, "res_partner")
@@ -90,4 +90,3 @@ func BenchmarkParseDomainWithLargeIN(b *testing.B) {
 		}
 	}
 }
-

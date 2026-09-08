@@ -20,6 +20,7 @@ type ViewField struct {
 	Label    string  `json:"label,omitempty"`
 	Type     string  `json:"type,omitempty"`
 	Widget   string  `json:"widget,omitempty"`
+	Relation string  `json:"relation,omitempty"` // target model for many2one/many2many/one2many fields
 	Optional *string `json:"optional,omitempty"` // nil = always show, "show" = optional default visible, "hide" = optional default hidden
 	Visible  bool    `json:"visible"`            // computed based on optional + user preference
 	Readonly bool    `json:"readonly,omitempty"`
@@ -364,6 +365,7 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 						field.Label = fieldMeta.Label
 					}
 					field.Type = fieldMeta.Type
+					field.Relation = fieldMeta.Relation
 					if !field.Required {
 						field.Required = fieldMeta.Required
 					}
@@ -479,6 +481,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 				field.Label = fieldMeta.Label
 			}
 			field.Type = fieldMeta.Type
+			field.Relation = fieldMeta.Relation
 			if !field.Required {
 				field.Required = fieldMeta.Required
 			}
@@ -623,6 +626,7 @@ type FieldMetadata struct {
 	Label    string
 	Type     string
 	Required bool
+	Relation string
 }
 
 // getFieldMetadata gets field metadata from ir_model_fields or registry
@@ -639,7 +643,7 @@ func getFieldMetadata(ctx context.Context, pool *db.Pool, model, fieldName strin
 		FROM ir_model_fields imf
 		JOIN ir_model im ON imf.model_id = im.id
 		WHERE im.model = $1 AND imf.name = $2
-	`, model, fieldName).Scan(&meta.Name, &meta.Label, &meta.Type, &meta.Required, new(string))
+	`, model, fieldName).Scan(&meta.Name, &meta.Label, &meta.Type, &meta.Required, &meta.Relation)
 
 	if err == nil {
 		return &meta, nil
@@ -656,6 +660,7 @@ func getFieldMetadata(ctx context.Context, pool *db.Pool, model, fieldName strin
 					Label:    field.Description(),
 					Type:     field.Type(),
 					Required: field.Required(),
+					Relation: field.Relation(),
 				}, nil
 			}
 		}

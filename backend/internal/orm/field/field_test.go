@@ -330,6 +330,13 @@ func TestGetSQLType(t *testing.T) {
 	}
 }
 
+func TestGetSQLTypeCompanyDependent(t *testing.T) {
+	f := New("note", TypeChar).SetCompanyDependent()
+	if got := f.GetSQLType(); got != "JSONB" {
+		t.Errorf("GetSQLType() for company-dependent char = %s, expected JSONB", got)
+	}
+}
+
 func TestChainedMethods(t *testing.T) {
 	f := New("price", TypeFloat).
 		WithDescription("Product Price").

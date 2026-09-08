@@ -89,6 +89,39 @@ func (c *RedisCache) Invalidate(ctx context.Context, pattern string) error {
 	return nil
 }
 
+// InvalidateExact deletes a single cache key.
+func (c *RedisCache) InvalidateExact(ctx context.Context, key string) error {
+	return c.client.Del(ctx, key).Err()
+}
+
+// InvalidatePrefix deletes the exact prefix key and every key beginning with
+// prefix+cacheKeyDelimiter. Because the delimiter is a literal colon in the
+// glob, keys sharing the raw prefix but followed by a different character are
+// left intact.
+func (c *RedisCache) InvalidatePrefix(ctx context.Context, prefix string) error {
+	if prefix == "" {
+		return nil
+	}
+
+	pattern := prefix + cacheKeyDelimiter + "*"
+	iter := c.client.Scan(ctx, 0, pattern, 0).Iterator()
+	var keys []string
+	for iter.Next(ctx) {
+		keys = append(keys, iter.Val())
+	}
+	if err := iter.Err(); err != nil {
+		return fmt.Errorf("failed to scan keys: %w", err)
+	}
+
+	// Also evict a key that is exactly the prefix itself.
+	keys = append(keys, prefix)
+
+	if len(keys) > 0 {
+		return c.client.Del(ctx, keys...).Err()
+	}
+	return nil
+}
+
 // Stats returns cache statistics
 func (c *RedisCache) Stats(ctx context.Context) (map[string]interface{}, error) {
 	info, err := c.client.Info(ctx, "stats").Result()

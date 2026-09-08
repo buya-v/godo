@@ -1,3 +1,5 @@
+Capability ID: <!-- required; e.g. ORM-008, SEC-001; see docs/compatibility/MATRIX.md -->
+
 Description of the issue/feature this PR addresses:
 
 Current behavior before PR:

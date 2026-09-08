@@ -24,8 +24,14 @@ func TestNew(t *testing.T) {
 	if env.lang != "en_US" {
 		t.Errorf("expected lang 'en_US', got %s", env.lang)
 	}
+	if env.tz != "UTC" {
+		t.Errorf("expected tz 'UTC', got %s", env.tz)
+	}
 	if env.context == nil {
 		t.Error("expected context map to be initialized")
+	}
+	if got := env.GetContextString(string(KeyTZ)); got != "UTC" {
+		t.Errorf("expected context tz 'UTC', got %s", got)
 	}
 }
 
@@ -47,6 +53,13 @@ func TestEnvironment_Lang(t *testing.T) {
 	env := New(context.Background(), nil, 1)
 	if env.Lang() != "en_US" {
 		t.Errorf("expected Lang 'en_US', got %s", env.Lang())
+	}
+}
+
+func TestEnvironment_Tz(t *testing.T) {
+	env := New(context.Background(), nil, 1)
+	if env.Tz() != "UTC" {
+		t.Errorf("expected Tz 'UTC', got %s", env.Tz())
 	}
 }
 
@@ -77,6 +90,9 @@ func TestEnvironment_WithUser(t *testing.T) {
 	if newEnv.UID() != 99 {
 		t.Errorf("expected new UID 99, got %d", newEnv.UID())
 	}
+	if got := newEnv.GetContextInt(string(KeyUID)); got != 99 {
+		t.Errorf("expected context uid 99, got %d", got)
+	}
 }
 
 func TestEnvironment_WithCompany(t *testing.T) {
@@ -90,6 +106,9 @@ func TestEnvironment_WithCompany(t *testing.T) {
 	// New should have new company
 	if newEnv.Company() != 5 {
 		t.Errorf("expected new Company 5, got %d", newEnv.Company())
+	}
+	if got := newEnv.GetContextInt(string(KeyCompany)); got != 5 {
+		t.Errorf("expected context company 5, got %d", got)
 	}
 }
 
@@ -105,6 +124,26 @@ func TestEnvironment_WithLang(t *testing.T) {
 	if newEnv.Lang() != "fr_FR" {
 		t.Errorf("expected new Lang 'fr_FR', got %s", newEnv.Lang())
 	}
+	if got := newEnv.GetContextString(string(KeyLang)); got != "fr_FR" {
+		t.Errorf("expected context lang fr_FR, got %s", got)
+	}
+}
+
+func TestEnvironment_WithTz(t *testing.T) {
+	env := New(context.Background(), nil, 1)
+	newEnv := env.WithTz("Asia/Tokyo")
+
+	// Original should be unchanged
+	if env.Tz() != "UTC" {
+		t.Error("original environment should be unchanged")
+	}
+	// New should have new tz
+	if newEnv.Tz() != "Asia/Tokyo" {
+		t.Errorf("expected new Tz 'Asia/Tokyo', got %s", newEnv.Tz())
+	}
+	if got := newEnv.GetContextString(string(KeyTZ)); got != "Asia/Tokyo" {
+		t.Errorf("expected context tz Asia/Tokyo, got %s", got)
+	}
 }
 
 func TestEnvironment_Sudo(t *testing.T) {
@@ -118,6 +157,107 @@ func TestEnvironment_Sudo(t *testing.T) {
 	// New should be superuser
 	if !sudoEnv.IsSuperuser() {
 		t.Error("sudo environment should be superuser")
+	}
+	if !sudoEnv.GetContextBool(string(KeySU)) {
+		t.Error("sudo context should expose su=true")
+	}
+	if sudoEnv.UID() != 1 {
+		t.Errorf("sudo without argument should retain uid, got %d", sudoEnv.UID())
+	}
+}
+
+func TestEnvironment_SudoWithUser(t *testing.T) {
+	env := New(context.Background(), nil, 1)
+	sudoEnv := env.Sudo(42)
+
+	if !sudoEnv.IsSuperuser() {
+		t.Error("sudo(user) should be superuser")
+	}
+	if sudoEnv.UID() != 42 {
+		t.Errorf("sudo(user) should switch uid to 42, got %d", sudoEnv.UID())
+	}
+	if got := sudoEnv.GetContextInt(string(KeyUID)); got != 42 {
+		t.Errorf("sudo(user) context uid should be 42, got %d", got)
+	}
+	if got := sudoEnv.GetContextInt(string(KeyUserID)); got != 42 {
+		t.Errorf("sudo(user) context user_id should be 42, got %d", got)
+	}
+	// Original unchanged.
+	if env.IsSuperuser() || env.UID() != 1 {
+		t.Errorf("original environment mutated: su=%v uid=%d", env.IsSuperuser(), env.UID())
+	}
+}
+
+func TestEnvironment_WithUserDropsSuperuser(t *testing.T) {
+	env := New(context.Background(), nil, 1).Sudo()
+	withUser := env.WithUser(7)
+
+	if withUser.IsSuperuser() {
+		t.Error("with_user should drop superuser mode")
+	}
+	if withUser.UID() != 7 {
+		t.Errorf("with_user uid should be 7, got %d", withUser.UID())
+	}
+	if withUser.GetContextBool(string(KeySU)) {
+		t.Error("with_user context su should be false")
+	}
+	if got := withUser.GetContextInt(string(KeyUserID)); got != 7 {
+		t.Errorf("with_user context user_id should be 7, got %d", got)
+	}
+}
+
+func TestEnvironment_CompaniesDefaultEmpty(t *testing.T) {
+	env := New(context.Background(), nil, 1)
+	if companies := env.Companies(); len(companies) != 0 {
+		t.Fatalf("expected no allowed companies by default, got %v", companies)
+	}
+	if env.HasCompany(0) || env.HasCompany(1) {
+		t.Error("empty allowed-company set should not match any company")
+	}
+}
+
+func TestEnvironment_WithCompaniesDefensiveCopy(t *testing.T) {
+	env := New(context.Background(), nil, 1)
+	input := []int64{3, 5}
+	withCompanies := env.WithCompanies(input)
+
+	input[0] = 99
+
+	got := withCompanies.Companies()
+	if len(got) != 2 || got[0] != 3 || got[1] != 5 {
+		t.Fatalf("allowed companies should be an isolated copy, got %v", got)
+	}
+	// Mutating the returned slice must not mutate the environment either.
+	got[0] = 100
+	if again := withCompanies.Companies(); again[0] != 3 {
+		t.Fatalf("Companies() must return a defensive copy, got %v", again)
+	}
+	if !withCompanies.HasCompany(3) || !withCompanies.HasCompany(5) {
+		t.Error("HasCompany should report allowed companies")
+	}
+	if withCompanies.HasCompany(99) {
+		t.Error("HasCompany should not report non-allowed companies")
+	}
+	// Original unchanged.
+	if len(env.Companies()) != 0 {
+		t.Error("original environment should have no allowed companies")
+	}
+}
+
+func TestEnvironment_ChainingPreservesCompanies(t *testing.T) {
+	env := New(context.Background(), nil, 1).
+		WithCompanies([]int64{2, 4}).
+		WithCompany(2).
+		Sudo(2)
+
+	if !env.HasCompany(2) || !env.HasCompany(4) {
+		t.Error("chained env should retain allowed companies")
+	}
+	if env.Company() != 2 {
+		t.Errorf("chained env company should be 2, got %d", env.Company())
+	}
+	if !env.IsSuperuser() {
+		t.Error("chained env should be superuser")
 	}
 }
 
@@ -138,6 +278,19 @@ func TestEnvironment_WithContext(t *testing.T) {
 	}
 	if val != "value1" {
 		t.Errorf("expected 'value1', got %v", val)
+	}
+}
+
+func TestEnvironment_ContextReturnsDefensiveCopy(t *testing.T) {
+	env := New(context.Background(), nil, 7).WithContext("feature", "enabled")
+	snapshot := env.Context()
+	snapshot["feature"] = "changed"
+	snapshot["new_key"] = true
+	if got := env.GetContextString("feature"); got != "enabled" {
+		t.Fatalf("context snapshot mutated environment: %s", got)
+	}
+	if _, ok := env.GetContext("new_key"); ok {
+		t.Fatal("context snapshot added key to environment")
 	}
 }
 
@@ -318,11 +471,17 @@ func TestContextKey_Constants(t *testing.T) {
 	if KeyUID != "uid" {
 		t.Errorf("expected KeyUID = 'uid', got %s", KeyUID)
 	}
+	if KeyUserID != "user_id" {
+		t.Errorf("expected KeyUserID = 'user_id', got %s", KeyUserID)
+	}
 	if KeyCompany != "company" {
 		t.Errorf("expected KeyCompany = 'company', got %s", KeyCompany)
 	}
 	if KeyLang != "lang" {
 		t.Errorf("expected KeyLang = 'lang', got %s", KeyLang)
+	}
+	if KeyTZ != "tz" {
+		t.Errorf("expected KeyTZ = 'tz', got %s", KeyTZ)
 	}
 	if KeySU != "su" {
 		t.Errorf("expected KeySU = 'su', got %s", KeySU)
@@ -334,6 +493,7 @@ func TestEnvironment_Chaining(t *testing.T) {
 		WithUser(2).
 		WithCompany(3).
 		WithLang("de_DE").
+		WithTz("Europe/Paris").
 		WithContext("key", "value").
 		Sudo()
 
@@ -345,6 +505,9 @@ func TestEnvironment_Chaining(t *testing.T) {
 	}
 	if env.Lang() != "de_DE" {
 		t.Errorf("expected Lang 'de_DE', got %s", env.Lang())
+	}
+	if env.Tz() != "Europe/Paris" {
+		t.Errorf("expected Tz 'Europe/Paris', got %s", env.Tz())
 	}
 	if !env.IsSuperuser() {
 		t.Error("expected superuser mode")

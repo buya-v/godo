@@ -16,13 +16,13 @@ import (
 
 // ViewLoader handles loading XML view definitions
 type ViewLoader struct {
-	dbPool         *db.Pool
+	dbPool         db.Querier
 	viewCache      *ViewCache
 	enhancedParser *EnhancedViewParser
 }
 
 // NewViewLoader creates a new view loader
-func NewViewLoader(dbPool *db.Pool) *ViewLoader {
+func NewViewLoader(dbPool db.Querier) *ViewLoader {
 	return &ViewLoader{
 		dbPool:         dbPool,
 		viewCache:      NewViewCache(dbPool, 5*time.Minute),

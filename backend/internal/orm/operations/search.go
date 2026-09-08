@@ -12,6 +12,17 @@ import (
 	"github.com/buya-v/godo/internal/security"
 )
 
+// These models are shared across companies and do not carry a company_id
+// column in the current schema.
+func isGlobalModel(model string) bool {
+	switch model {
+	case "res.company", "product.product", "product.category", "product.uom":
+		return true
+	default:
+		return false
+	}
+}
+
 // Search searches for records matching a domain
 func Search(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain, limit int, offset int, orderBy string) ([]int64, error) {
 	// Apply record rules to domain
@@ -31,7 +42,7 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// Apply company filtering if company is set in environment
 	// Check if model is company-aware (has company_id field)
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && envObj.Company() > 0 {
+	if hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
 		// Add company filter to domain
 		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
 	}
@@ -40,7 +51,9 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContext(ctx, domain, "")
+		// Qualify fields with the model table so hierarchical operators such as
+		// child_of can generate a valid self-reference query.
+		where, args, err := dom.ParseWithContext(ctx, domain, table)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -96,11 +109,25 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 // Count counts records matching a domain
 func Count(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (int, error) {
+	// Counts must observe the same record rules and company scope as search;
+	// otherwise count/search pagination can leak restricted rows.
+	securityService, hasSecurity := security.FromContext(ctx)
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		userID, _ := security.GetUserID(ctx)
+		modifiedDomain, err := securityService.ApplyRecordRules(ctx, model, domain, userID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to apply record rules: %w", err)
+		}
+		domain = modifiedDomain
+	}
+	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
+		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
+	}
 	builder := query.NewBuilder(table)
 
 	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContext(ctx, domain, "")
+		where, args, err := dom.ParseWithContext(ctx, domain, table)
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -141,7 +168,7 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	// Apply company filtering if company is set in environment
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && envObj.Company() > 0 {
+	if hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
 		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
 	}
 
@@ -149,7 +176,7 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContext(ctx, domain, "")
+		where, args, err := dom.ParseWithContext(ctx, domain, table)
 		if err != nil {
 			return false, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -160,7 +187,7 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	// Build EXISTS query by building SELECT 1 query and wrapping in EXISTS
 	innerSQL, args := builder.Select("1").BuildSelect()
-	
+
 	// Wrap in EXISTS: SELECT EXISTS(innerSQL)
 	sql := fmt.Sprintf("SELECT EXISTS(%s)", innerSQL)
 

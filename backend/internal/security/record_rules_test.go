@@ -14,6 +14,24 @@ import (
 // recordRulesTestCounter provides unique identifiers for test isolation
 var recordRulesTestCounter int64
 
+func TestApplyRecordRulesProducesParserCompatibleComposition(t *testing.T) {
+	rc := NewRuleChecker()
+	rc.AddRule(&RecordRule{
+		Model:  "res.partner",
+		Domain: dom.Domain{[]interface{}{"name", "=", "Scoped"}},
+		Active: true,
+		Global: true,
+	})
+
+	modified, err := rc.ApplyRules(context.Background(), "res.partner", dom.Domain{[]interface{}{"name", "=", "Scoped"}}, 2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := dom.Parse(modified, "res_partner"); err != nil {
+		t.Fatalf("composed record-rule domain must parse: %v", err)
+	}
+}
+
 // uniqueRecordRulesModelName generates a unique model name for test isolation
 func uniqueRecordRulesModelName(prefix string) string {
 	return fmt.Sprintf("%s.%d.%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&recordRulesTestCounter, 1))
@@ -549,4 +567,3 @@ func TestLoadRecordRules(t *testing.T) {
 
 	// Load should succeed without error
 }
-

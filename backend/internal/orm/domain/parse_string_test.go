@@ -185,7 +185,7 @@ func TestParseString_ValueTypes(t *testing.T) {
 }
 
 func TestParseString_Operators(t *testing.T) {
-	operators := []string{"=", "!=", "<", ">", "<=", ">=", "like", "ilike", "in", "not in"}
+	operators := []string{"=", "=?", "!=", "<", ">", "<=", ">=", "like", "ilike", "not like", "not ilike", "=like", "=ilike", "in", "not in"}
 
 	for _, op := range operators {
 		t.Run(op, func(t *testing.T) {

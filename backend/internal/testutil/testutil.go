@@ -12,17 +12,32 @@ import (
 	"github.com/buya-v/godo/internal/orm/registry"
 )
 
-
 // TestDB creates a test database connection
 func TestDB(t *testing.T) *db.Pool {
 	t.Helper()
-	return testDBWithMaxConns(t, 10)
+	pool, err := newTestDBPool(10)
+	if err != nil {
+		handleTestDBUnavailable(t, fmt.Errorf("create test database pool: %w", err))
+	}
+	return pool
 }
 
-// testDBWithMaxConns creates a test database connection with specified max connections
-func testDBWithMaxConns(t *testing.T, maxConns int) *db.Pool {
+// handleTestDBUnavailable either fails or explicitly skips the current test.
+// CI sets TEST_DB_REQUIRED=true so missing infrastructure is a hard failure;
+// local unit-only runs remain usable and clearly report database-backed skips.
+func handleTestDBUnavailable(t *testing.T, err error) {
 	t.Helper()
+	if os.Getenv("TEST_DB_REQUIRED") == "true" {
+		t.Fatalf("Required test database is unavailable: %v", err)
+	}
+	t.Skipf("Skipping PostgreSQL-backed test: %v (set TEST_DB_REQUIRED=true to require it)", err)
+}
 
+// newTestDBPool creates a test database connection with the specified maximum
+// number of connections. It returns an error instead of calling testing.T
+// methods so it is safe to use from sync.Once initialization shared by
+// parallel tests.
+func newTestDBPool(maxConns int) (*db.Pool, error) {
 	ctx := context.Background()
 
 	// Get test database config from environment or use defaults
@@ -65,15 +80,16 @@ func testDBWithMaxConns(t *testing.T, maxConns int) *db.Pool {
 
 	pool, err := db.NewPool(ctx, config)
 	if err != nil {
-		t.Fatalf("Failed to create test database pool: %v", err)
+		return nil, err
 	}
 
 	// Test connection
 	if err := pool.HealthCheck(ctx); err != nil {
-		t.Fatalf("Failed to ping test database: %v", err)
+		pool.Close()
+		return nil, err
 	}
 
-	return pool
+	return pool, nil
 }
 
 // SharedTestDB returns a shared database pool with migrations already applied.
@@ -139,6 +155,7 @@ func TruncateAllTables(ctx context.Context, pool *db.Pool) error {
 		"ir_ui_view",
 		"ir_ui_menu",
 		"ir_actions_act_window",
+		"ir_actions_server",
 		"res_groups_users_rel",
 		"res_groups",
 		"res_users",
@@ -280,6 +297,12 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		PRIMARY KEY (uid, gid),
 		FOREIGN KEY (uid) REFERENCES res_users(id) ON DELETE CASCADE,
 		FOREIGN KEY (gid) REFERENCES res_groups(id) ON DELETE CASCADE
+	);
+
+	CREATE TABLE IF NOT EXISTS res_users_company_rel (
+		user_id INTEGER NOT NULL REFERENCES res_users(id) ON DELETE CASCADE,
+		company_id INTEGER NOT NULL REFERENCES res_company(id) ON DELETE CASCADE,
+		PRIMARY KEY (user_id, company_id)
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_model (
@@ -542,6 +565,31 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_model ON ir_actions_act_window(res_model);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_active ON ir_actions_act_window(active);
+
+	-- Server Actions Table (ir.actions.server).
+	-- Mirrors production migrations 000011_add_actions_system and
+	-- 000028_add_ir_actions_server_exec_fields so DB-backed server-action
+	-- (ACT-003) tests exercise the real executor read path (INTEGER
+	-- crud_model_id, TEXT value/child_ids).
+	CREATE TABLE IF NOT EXISTS ir_actions_server (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model_id INTEGER,
+		model_name VARCHAR(255),
+		state VARCHAR(50) DEFAULT 'code',
+		code TEXT,
+		condition TEXT,
+		sequence INTEGER DEFAULT 10,
+		active BOOLEAN DEFAULT TRUE,
+		crud_model_id INTEGER,
+		value TEXT,
+		child_ids TEXT,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_model ON ir_actions_server(model_name);
+	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_active ON ir_actions_server(active);
+	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_crud_model ON ir_actions_server(crud_model_id);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)

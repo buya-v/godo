@@ -30,6 +30,17 @@ func TestBrowse(t *testing.T) {
 	}
 }
 
+func TestRecordSet_DoesNotExposeMutableIDs(t *testing.T) {
+	input := []int64{1, 2}
+	rs := Browse("res.partner", input, nil)
+	input[0] = 99
+	ids := rs.IDs()
+	ids[1] = 88
+	if got := rs.IDs(); got[0] != 1 || got[1] != 2 {
+		t.Fatalf("recordset IDs were aliased or exposed: %v", got)
+	}
+}
+
 func TestRecordSet_Model(t *testing.T) {
 	rs := New("res.users", nil)
 	if rs.Model() != "res.users" {
@@ -98,6 +109,17 @@ func TestRecordSet_Last(t *testing.T) {
 	}
 }
 
+func TestRecordSet_EnsureOne(t *testing.T) {
+	if id, err := Browse("res.partner", []int64{42}, nil).EnsureOne(); err != nil || id != 42 {
+		t.Fatalf("expected singleton 42, got id=%d err=%v", id, err)
+	}
+	for _, rs := range []*RecordSet{New("res.partner", nil), Browse("res.partner", []int64{1, 2}, nil)} {
+		if _, err := rs.EnsureOne(); err == nil {
+			t.Fatalf("expected singleton error for %v", rs.IDs())
+		}
+	}
+}
+
 func TestRecordSet_Filter(t *testing.T) {
 	rs := Browse("res.partner", []int64{1, 2, 3, 4, 5, 6}, nil)
 
@@ -144,6 +166,9 @@ func TestRecordSet_Concat(t *testing.T) {
 	// Should have 5 unique IDs (1, 2, 3, 4, 5)
 	if result.Len() != 5 {
 		t.Errorf("expected 5 ids after concat, got %d", result.Len())
+	}
+	if rs1.Len() != 3 {
+		t.Errorf("concat mutated original recordset, got %d ids", rs1.Len())
 	}
 }
 

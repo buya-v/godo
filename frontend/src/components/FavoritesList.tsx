@@ -68,7 +68,7 @@ export const FavoritesList: React.FC<FavoritesListProps> = ({
       const response = await apiClient.getFavorites({ limit: maxItems });
       setFavorites(response.favorites || []);
     } catch (error) {
-      console.error('Failed to load favorites:', error);
+      // Favorites are optional; keep the empty state quiet when unavailable.
       setFavorites([]);
     } finally {
       setLoading(false);

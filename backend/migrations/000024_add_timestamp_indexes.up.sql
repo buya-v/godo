@@ -74,7 +74,9 @@ END $$;
 DO $$
 BEGIN
     IF EXISTS (SELECT FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'ir_translation') THEN
-        CREATE INDEX IF NOT EXISTS idx_ir_translation_lang_model ON ir_translation(lang, model);
+        IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'ir_translation' AND column_name = 'model') THEN
+            CREATE INDEX IF NOT EXISTS idx_ir_translation_lang_model ON ir_translation(lang, model);
+        END IF;
         CREATE INDEX IF NOT EXISTS idx_ir_translation_updated_at ON ir_translation(updated_at DESC);
     END IF;
 END $$;

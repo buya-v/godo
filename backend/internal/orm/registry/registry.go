@@ -1,9 +1,15 @@
 package registry
 
 import (
+	"context"
 	"fmt"
+	"sort"
 	"sync"
 )
+
+// OnchangeHandler computes transient field updates for an Odoo-style onchange
+// call. Handlers receive current values, changed fields, and request context.
+type OnchangeHandler func(context.Context, map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, map[string]interface{}, interface{}, error)
 
 // Registry holds all registered models
 type Registry struct {
@@ -19,6 +25,20 @@ type Model struct {
 	description string
 	state       string
 	transient   bool // Transient models are temporary (wizards, etc.)
+	abstract    bool // Abstract models share fields only and have no table.
+	onchange    OnchangeHandler
+
+	// inherits records Odoo delegation inheritance (`_inherits`): each entry
+	// maps a parent model to the many2one delegate field that links a child
+	// record to its parent record.
+	inherits map[string]string
+	// delegated maps a field name to the parent model whose record stores the
+	// field's value when delegation inheritance is used.
+	delegated map[string]string
+	// bases records Odoo class-inheritance parents (`_inherit` with a distinct
+	// `_name`). It is used to reconstruct the model graph and to reject
+	// inheritance cycles.
+	bases []string
 }
 
 // Field represents a field definition
@@ -35,6 +55,7 @@ type Field struct {
 	compute     string
 	depends     []string
 	translate   bool
+	companyDependent bool
 }
 
 // NewModel creates a new Model instance.
@@ -69,16 +90,67 @@ func NewField(name, typ, description string, required, readonly, store bool, rel
 }
 
 // Getter methods for Model
-func (m *Model) Name() string { return m.name }
-func (m *Model) Table() string { return m.table }
+func (m *Model) Name() string              { return m.name }
+func (m *Model) Table() string             { return m.table }
 func (m *Model) Fields() map[string]*Field { return m.fields }
-func (m *Model) Description() string { return m.description }
-func (m *Model) State() string { return m.state }
-func (m *Model) Transient() bool { return m.transient }
+func (m *Model) Description() string       { return m.description }
+func (m *Model) State() string             { return m.state }
+func (m *Model) Transient() bool           { return m.transient }
+func (m *Model) Abstract() bool            { return m.abstract }
+
+// Inherits returns a copy of the delegation-inheritance map (parent model ->
+// delegate field). It is empty for models that do not use `_inherits`.
+func (m *Model) Inherits() map[string]string {
+	result := make(map[string]string, len(m.inherits))
+	for parent, delegate := range m.inherits {
+		result[parent] = delegate
+	}
+	return result
+}
+
+// DelegatedFields returns a copy of the delegated-field map (field name ->
+// parent model). It is empty for models that do not use `_inherits`.
+func (m *Model) DelegatedFields() map[string]string {
+	result := make(map[string]string, len(m.delegated))
+	for field, parent := range m.delegated {
+		result[field] = parent
+	}
+	return result
+}
+
+// DelegatedParent reports the parent model that stores a delegated field. The
+// boolean result is false when the field is local to this model.
+func (m *Model) DelegatedParent(fieldName string) (string, bool) {
+	parent, ok := m.delegated[fieldName]
+	return parent, ok
+}
+
+// Bases returns a copy of the class-inheritance parent models (`_inherit` with
+// a distinct `_name`). It is empty for models that do not use class inheritance.
+func (m *Model) Bases() []string {
+	result := make([]string, len(m.bases))
+	copy(result, m.bases)
+	return result
+}
+
+// SetOnchange registers the model's transient onchange hook.
+func (m *Model) SetOnchange(handler OnchangeHandler) *Model {
+	m.onchange = handler
+	return m
+}
+
+// Onchange returns the configured transient onchange hook, if any.
+func (m *Model) Onchange() OnchangeHandler { return m.onchange }
 
 // SetTransient marks the model as transient (temporary, for wizards)
 func (m *Model) SetTransient() *Model {
 	m.transient = true
+	return m
+}
+
+// SetAbstract marks the model as abstract (field-sharing only, no table).
+func (m *Model) SetAbstract() *Model {
+	m.abstract = true
 	return m
 }
 
@@ -94,23 +166,46 @@ func NewTransientModel(name, table, description string, fields map[string]*Field
 	}
 }
 
+// NewAbstractModel creates an abstract model that shares fields with inheriting
+// models but has no database table and is never persisted directly. It is the
+// registry equivalent of an Odoo abstract model/mixin (`_name` unset,
+// `_abstract = True`, `_auto = False`).
+func NewAbstractModel(name, description string, fields map[string]*Field) *Model {
+	return &Model{
+		name:        name,
+		fields:      fields,
+		description: description,
+		abstract:    true,
+	}
+}
+
 // Getter methods for Field
-func (f *Field) Name() string { return f.name }
-func (f *Field) Type() string { return f.typ }
+func (f *Field) Name() string        { return f.name }
+func (f *Field) Type() string        { return f.typ }
 func (f *Field) Description() string { return f.description }
-func (f *Field) Required() bool { return f.required }
-func (f *Field) Readonly() bool { return f.readonly }
-func (f *Field) Store() bool { return f.store }
-func (f *Field) Relation() string { return f.relation }
-func (f *Field) Index() string { return f.index }
-func (f *Field) Help() string { return f.help }
-func (f *Field) Compute() string { return f.compute }
-func (f *Field) Depends() []string { return f.depends }
-func (f *Field) Translate() bool { return f.translate }
+func (f *Field) Required() bool      { return f.required }
+func (f *Field) Readonly() bool      { return f.readonly }
+func (f *Field) Store() bool         { return f.store }
+func (f *Field) Relation() string    { return f.relation }
+func (f *Field) Index() string       { return f.index }
+func (f *Field) Help() string        { return f.help }
+func (f *Field) Compute() string     { return f.compute }
+func (f *Field) Depends() []string   { return f.depends }
+func (f *Field) Translate() bool     { return f.translate }
 
 // SetTranslate sets the field as translatable
 func (f *Field) SetTranslate(translate bool) *Field {
 	f.translate = translate
+	return f
+}
+
+// CompanyDependent reports whether the field stores a per-company value in a
+// JSONB map keyed by company ID (Odoo's `company_dependent=True`).
+func (f *Field) CompanyDependent() bool { return f.companyDependent }
+
+// SetCompanyDependent marks the field as company-dependent.
+func (f *Field) SetCompanyDependent() *Field {
+	f.companyDependent = true
 	return f
 }
 
@@ -152,6 +247,203 @@ func (r *Registry) Register(model *Model) error {
 	return nil
 }
 
+// Extend adds or replaces fields on an existing model, providing the
+// registry-side equivalent of Odoo's _inherit extension.
+func (r *Registry) Extend(name string, fields map[string]*Field) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	model, ok := r.models[name]
+	if !ok {
+		return fmt.Errorf("model %s not found", name)
+	}
+	if model.fields == nil {
+		model.fields = make(map[string]*Field)
+	}
+	for fieldName, field := range fields {
+		if field == nil {
+			return fmt.Errorf("field %s cannot be nil", fieldName)
+		}
+		if existing, exists := model.fields[fieldName]; exists {
+			// Odoo extensions may refine metadata, but changing the storage
+			// type or relation would invalidate existing data and joins.
+			if existing.typ != field.typ {
+				return fmt.Errorf("field %s type conflict: existing %s, extension %s", fieldName, existing.typ, field.typ)
+			}
+			if existing.relation != field.relation {
+				return fmt.Errorf("field %s relation conflict: existing %s, extension %s", fieldName, existing.relation, field.relation)
+			}
+		}
+		model.fields[fieldName] = field
+	}
+	return nil
+}
+
+// Inherit creates and registers a new model that inherits (copies) every field
+// from the listed parent models, then merges the supplied fields. It is the
+// registry-side equivalent of Odoo's class inheritance: `_inherit = [...]` with
+// a distinct `_name`. Parent models must already be registered. A supplied field
+// that also exists on a parent overrides it; an override that changes a parent
+// field's storage type or relation is rejected, mirroring Extend. Inherited
+// field definitions are shared with parents, matching Odoo's shared registry.
+func (r *Registry) Inherit(name, table, description, state string, parents []string, fields map[string]*Field) (*Model, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if name == "" {
+		return nil, fmt.Errorf("model name cannot be empty")
+	}
+	if _, exists := r.models[name]; exists {
+		return nil, fmt.Errorf("model %s already registered", name)
+	}
+
+	inherited := make(map[string]*Field)
+	for _, parent := range parents {
+		parentModel, ok := r.models[parent]
+		if !ok {
+			return nil, fmt.Errorf("parent model %s not found", parent)
+		}
+		for fieldName, field := range parentModel.fields {
+			existing, exists := inherited[fieldName]
+			if !exists {
+				inherited[fieldName] = field
+				continue
+			}
+			if existing.typ != field.typ {
+				return nil, fmt.Errorf("field %s type conflict between parents: %s vs %s", fieldName, existing.typ, field.typ)
+			}
+			if existing.relation != field.relation {
+				return nil, fmt.Errorf("field %s relation conflict between parents: %s vs %s", fieldName, existing.relation, field.relation)
+			}
+		}
+	}
+
+	for fieldName, field := range fields {
+		if field == nil {
+			return nil, fmt.Errorf("field %s cannot be nil", fieldName)
+		}
+		if existing, exists := inherited[fieldName]; exists {
+			if existing.typ != field.typ {
+				return nil, fmt.Errorf("field %s type conflict: inherited %s, override %s", fieldName, existing.typ, field.typ)
+			}
+			if existing.relation != field.relation {
+				return nil, fmt.Errorf("field %s relation conflict: inherited %s, override %s", fieldName, existing.relation, field.relation)
+			}
+		}
+		inherited[fieldName] = field
+	}
+
+	model := &Model{
+		name:        name,
+		table:       table,
+		fields:      inherited,
+		description: description,
+		state:       state,
+		bases:       append([]string(nil), parents...),
+	}
+	r.models[name] = model
+	return model, nil
+}
+
+// Delegates implements Odoo delegation inheritance (`_inherits`). Each entry in
+// parents maps a parent model to the many2one delegate field that links a child
+// record to its parent record (for example, res.users delegates to res.partner
+// through partner_id). Parent fields are copied onto the child as delegated
+// fields whose storage lives on the parent record; the model keeps metadata so
+// read/write paths can proxy the field to the parent. The delegate field is
+// auto-created when not supplied and must be a many2one pointing at its parent.
+func (r *Registry) Delegates(name, table, description, state string, parents map[string]string, fields map[string]*Field) (*Model, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if name == "" {
+		return nil, fmt.Errorf("model name cannot be empty")
+	}
+	if _, exists := r.models[name]; exists {
+		return nil, fmt.Errorf("model %s already registered", name)
+	}
+	if len(parents) == 0 {
+		return nil, fmt.Errorf("model %s must declare at least one delegated parent", name)
+	}
+
+	local := make(map[string]*Field, len(fields))
+	for fieldName, field := range fields {
+		if field == nil {
+			return nil, fmt.Errorf("field %s cannot be nil", fieldName)
+		}
+		local[fieldName] = field
+	}
+
+	inherits := make(map[string]string, len(parents))
+	delegated := make(map[string]string)
+	merged := make(map[string]*Field)
+
+	for parent, delegateField := range parents {
+		if delegateField == "" {
+			return nil, fmt.Errorf("delegate field for parent %s cannot be empty", parent)
+		}
+		parentModel, ok := r.models[parent]
+		if !ok {
+			return nil, fmt.Errorf("parent model %s not found", parent)
+		}
+
+		if supplied, exists := local[delegateField]; exists {
+			if supplied.typ != "many2one" {
+				return nil, fmt.Errorf("delegate field %s must be many2one, got %s", delegateField, supplied.typ)
+			}
+			if supplied.relation != parent {
+				return nil, fmt.Errorf("delegate field %s must point at %s, got %s", delegateField, parent, supplied.relation)
+			}
+		} else {
+			local[delegateField] = NewField(delegateField, "many2one", parent, true, false, true, parent, "", "", "", nil)
+		}
+		inherits[parent] = delegateField
+
+		for fieldName, field := range parentModel.fields {
+			if fieldName == delegateField {
+				return nil, fmt.Errorf("delegate field %s collides with a field on parent %s", delegateField, parent)
+			}
+			if existing, exists := merged[fieldName]; exists {
+				if existing.typ != field.typ {
+					return nil, fmt.Errorf("field %s type conflict between parents: %s vs %s", fieldName, existing.typ, field.typ)
+				}
+				if existing.relation != field.relation {
+					return nil, fmt.Errorf("field %s relation conflict between parents: %s vs %s", fieldName, existing.relation, field.relation)
+				}
+				continue
+			}
+			merged[fieldName] = field
+			delegated[fieldName] = parent
+		}
+	}
+
+	for fieldName, field := range local {
+		if existing, exists := merged[fieldName]; exists {
+			if existing.typ != field.typ {
+				return nil, fmt.Errorf("field %s type conflict: delegated %s, local %s", fieldName, existing.typ, field.typ)
+			}
+			if existing.relation != field.relation {
+				return nil, fmt.Errorf("field %s relation conflict: delegated %s, local %s", fieldName, existing.relation, field.relation)
+			}
+			// A local definition overrides the delegated one, so the field is
+			// no longer proxied to a parent.
+			delete(delegated, fieldName)
+		}
+		merged[fieldName] = field
+	}
+
+	model := &Model{
+		name:        name,
+		table:       table,
+		fields:      merged,
+		description: description,
+		state:       state,
+		inherits:    inherits,
+		delegated:   delegated,
+	}
+	r.models[name] = model
+	return model, nil
+}
+
 // Get retrieves a model by name
 func (r *Registry) Get(name string) (*Model, bool) {
 	r.mu.RLock()
@@ -179,8 +471,26 @@ func (r *Registry) Exists(name string) bool {
 	return exists
 }
 
-// List returns all registered model names
+// List returns the names of registered concrete (non-abstract) models. Abstract
+// models exist only to share fields with inheriting models and must not be
+// persisted or bootstrapped, mirroring Odoo's `_auto = False` models.
 func (r *Registry) List() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	names := make([]string, 0, len(r.models))
+	for name, model := range r.models {
+		if model.abstract {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// ListAll returns the names of every registered model, including abstract ones.
+func (r *Registry) ListAll() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -188,6 +498,7 @@ func (r *Registry) List() []string {
 	for name := range r.models {
 		names = append(names, name)
 	}
+	sort.Strings(names)
 	return names
 }
 
@@ -206,4 +517,3 @@ func (r *Registry) Clear() {
 
 	r.models = make(map[string]*Model)
 }
-

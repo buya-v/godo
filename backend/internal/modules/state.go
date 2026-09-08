@@ -8,11 +8,11 @@ import (
 
 // StateManager handles module state management in the database
 type StateManager struct {
-	dbPool *db.Pool
+	dbPool db.Querier
 }
 
 // NewStateManager creates a new state manager
-func NewStateManager(dbPool *db.Pool) *StateManager {
+func NewStateManager(dbPool db.Querier) *StateManager {
 	return &StateManager{
 		dbPool: dbPool,
 	}

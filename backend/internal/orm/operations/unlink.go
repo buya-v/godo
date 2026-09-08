@@ -20,11 +20,6 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return nil
 	}
 
-	// Check bulk operation limit
-	if err := CheckBulkLimit(len(ids)); err != nil {
-		return err
-	}
-
 	// Check unlink permission
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {
@@ -35,6 +30,47 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 		if !hasAccess {
 			return fmt.Errorf("access denied: no unlink permission on model %s", model)
+		}
+	}
+
+	// A non-superuser may not unlink a company-scoped record that belongs to a
+	// company outside their explicit membership set, even when the model-level
+	// unlink permission is granted.
+	if err := validateTargetRecordsCompanyMembership(ctx, dbPool, reg, model, ids); err != nil {
+		return err
+	}
+
+	return unlinkRecords(ctx, dbPool, reg, recomputeMgr, model, table, ids)
+}
+
+// unlinkRecords deletes records without re-checking unlink permissions. It is
+// the shared core used by Unlink and by the `_inherits` delegation cascade,
+// where deleting a child record also deletes its linked parent record as an
+// authorized side effect of the child unlink.
+func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, model string, table string, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	// Check bulk operation limit
+	if err := CheckBulkLimit(len(ids)); err != nil {
+		return err
+	}
+
+	// Resolve delegated (`_inherits`) parent IDs before the child rows are
+	// removed, so the parent records can be cascaded after the child delete.
+	delegatedParentIDs := make(map[string][]int64) // parent model -> parent IDs
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for parentModel, delegateField := range modelDef.Inherits() {
+				parentIDs, err := getParentIDs(ctx, dbPool, table, delegateField, ids)
+				if err != nil {
+					return fmt.Errorf("failed to resolve delegated parent ids for %s: %w", parentModel, err)
+				}
+				if len(parentIDs) > 0 {
+					delegatedParentIDs[parentModel] = parentIDs
+				}
+			}
 		}
 	}
 
@@ -104,6 +140,19 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 					log.Warn().Err(err).Str("parent_model", parentModel.Name()).Msg("Failed to recompute parent fields after unlink")
 				}
 			}
+		}
+	}
+
+	invalidateCache(ctx, model, ids)
+
+	// Cascade deletion to delegated parents now that the child rows are gone.
+	for parentModel, parentIDs := range delegatedParentIDs {
+		parentTable, err := delegatedParentTable(reg, parentModel)
+		if err != nil {
+			return fmt.Errorf("failed to resolve delegated parent table for %s: %w", parentModel, err)
+		}
+		if err := unlinkRecords(ctx, dbPool, reg, recomputeMgr, parentModel, parentTable, parentIDs); err != nil {
+			return fmt.Errorf("failed to unlink delegated parent %s: %w", parentModel, err)
 		}
 	}
 

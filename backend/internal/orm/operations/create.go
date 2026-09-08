@@ -63,6 +63,38 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Odoo company-aware records may only be created in a company available in
+	// the caller's explicit membership set. This mirrors the Write guard so
+	// REST, JSON-RPC, imports, and custom methods share the same invariant.
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		if rawCompany, ok := values["company_id"]; ok && rawCompany != nil {
+			companyID, ok := coerceInt64(rawCompany)
+			if !ok || companyID <= 0 {
+				return 0, fmt.Errorf("invalid company_id value")
+			}
+			userID, _ := security.GetUserID(ctx)
+			allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+			if err != nil {
+				return 0, fmt.Errorf("failed to check company access: %w", err)
+			}
+			if !allowed {
+				return 0, fmt.Errorf("access denied: company %d is not allowed for user", companyID)
+			}
+		}
+	}
+
+	// Route delegated (_inherits) field values to the parent record: create or
+	// update the parent and link it through the delegate many2one field.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok && len(modelDef.Inherits()) > 0 {
+			delegatedValues, localValues := splitDelegatedValues(modelDef, values)
+			if err := createDelegatedParents(ctx, dbPool, reg, recomputeMgr, constraintValidator, modelDef, delegatedValues, localValues); err != nil {
+				return 0, err
+			}
+			values = localValues
+		}
+	}
+
 	// Add timestamps
 	now := time.Now()
 	values["created_at"] = now
@@ -79,6 +111,14 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 					}
 				}
 			}
+		}
+	}
+
+	// Enforce the same company-consistency invariant as Write: a company-aware
+	// many2one target must belong to the same company as the new record.
+	if hasSecurity && !security.IsSuperuser(ctx) && reg != nil {
+		if err := validateRelationalCompanyConsistency(ctx, dbPool, reg, model, values); err != nil {
+			return 0, err
 		}
 	}
 
@@ -105,6 +145,25 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2many" {
 					many2manyValues[fieldName] = value
 					delete(values, fieldName) // Remove from regular values
+				}
+			}
+		}
+	}
+
+	// Convert company-dependent scalar values into their per-company JSONB map.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			companyID := int64(0)
+			if envObj, hasEnv := env.FromContext(ctx); hasEnv {
+				companyID = envObj.Company()
+			}
+			for fieldName, value := range values {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.CompanyDependent() {
+					patch, err := encodeCompanyDependentPatch(companyID, value)
+					if err != nil {
+						return 0, fmt.Errorf("company-dependent field %s: %w", fieldName, err)
+					}
+					values[fieldName] = patch
 				}
 			}
 		}
@@ -192,6 +251,8 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	invalidateCache(ctx, model, []int64{id})
+
 	return id, nil
 }
 
@@ -245,7 +306,12 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 
 	// Check if all records have the same fields (optimized path)
 	if allSameFields(records) {
-		return createBatchOptimized(ctx, dbPool, table, records)
+		ids, err := createBatchOptimized(ctx, dbPool, table, records)
+		if err != nil {
+			return nil, err
+		}
+		invalidateCache(ctx, model, ids)
+		return ids, nil
 	}
 
 	// Fallback: create records one by one if fields differ
@@ -257,6 +323,8 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 		}
 		ids = append(ids, id)
 	}
+
+	invalidateCache(ctx, model, ids)
 
 	return ids, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
@@ -18,6 +19,16 @@ type Installer struct {
 	hookManager   *HookManager
 	stateManager  *StateManager
 	registry      *registry.Registry
+
+	// opMu serializes lifecycle operations so their temporary transaction
+	// bindings (loader/schemaManager/stateManager/txQuerier) cannot be
+	// observed or mutated concurrently.
+	opMu sync.Mutex
+	// txQuerier is non-nil only while a lifecycle operation runs. Sub-steps
+	// that perform direct database work (view inheritance, model bootstrap,
+	// module-data removal) use it so their statements join the operation's
+	// single transaction.
+	txQuerier db.Querier
 }
 
 // NewInstaller creates a new module installer
@@ -33,34 +44,109 @@ func NewInstaller(discoverer *Discoverer, loader *Loader, dbPool *db.Pool, reg *
 	}
 }
 
-// Install installs a module and its dependencies
-func (i *Installer) Install(ctx context.Context, moduleName string) error {
-	// Resolve dependencies
-	dependencies, err := i.discoverer.ResolveDependencies(moduleName)
+// q returns the database handle used by a running lifecycle operation. While
+// an operation is in flight every statement must join its transaction so that
+// the whole install/upgrade/uninstall is atomic; outside an operation the
+// statements run directly on the pool.
+func (i *Installer) q() db.Querier {
+	if i.txQuerier != nil {
+		return i.txQuerier
+	}
+	return i.dbPool
+}
+
+// runInTransaction executes op inside a single database transaction and
+// commits it only when op succeeds. Any error - or a crash mid-operation
+// (modelled as a panic, which is recovered and converted into an error) -
+// rolls the whole operation back, leaving the database exactly as it was
+// before the call so a retry can converge on a clean state.
+func (i *Installer) runInTransaction(ctx context.Context, op func() error) (err error) {
+	i.opMu.Lock()
+	defer i.opMu.Unlock()
+
+	tx, err := i.dbPool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to resolve dependencies: %w", err)
+		return fmt.Errorf("failed to begin module operation transaction: %w", err)
 	}
 
-	// Install dependencies first
-	for _, dep := range dependencies {
-		if dep == moduleName {
-			continue // Skip the module itself
+	// Bind every database-backed sub-component to the operation transaction.
+	prevLoader, prevSchema, prevState := i.loader, i.schemaManager, i.stateManager
+	i.loader = NewLoader(i.discoverer, i.registry, tx)
+	i.schemaManager = NewSchemaManager(tx)
+	i.stateManager = NewStateManager(tx)
+	i.txQuerier = tx
+
+	committed := false
+	// Convert a mid-operation crash (panic) into an error so that the deferred
+	// rollback below runs and no partial state survives. Without the outer
+	// transaction this would leave a half-installed module behind after a
+	// process crash; with it, the crash has no durable effect.
+	defer func() {
+		if r := recover(); r != nil {
+			committed = false
+			err = fmt.Errorf("module operation crashed mid-flight (rolled back): %v", r)
+		}
+	}()
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+		i.txQuerier = nil
+		i.loader, i.schemaManager, i.stateManager = prevLoader, prevSchema, prevState
+	}()
+
+	if opErr := op(); opErr != nil {
+		return opErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit module operation: %w", err)
+	}
+	committed = true
+	return nil
+}
+
+// rebuildRegistry deterministically reconstructs the model registry from its
+// current snapshot. It is a no-op when no registry is configured, which keeps
+// the installer usable by tests that do not load models.
+func (i *Installer) rebuildRegistry() error {
+	if i.registry == nil {
+		return nil
+	}
+	return i.registry.Rebuild(i.registry.Snapshot())
+}
+
+// Install installs a module and its dependencies atomically: the module and
+// every dependency it installs share one database transaction that is only
+// committed when the whole operation succeeds.
+func (i *Installer) Install(ctx context.Context, moduleName string) error {
+	return i.runInTransaction(ctx, func() error {
+		// Resolve dependencies
+		dependencies, err := i.discoverer.ResolveDependencies(moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to resolve dependencies: %w", err)
 		}
 
-		// Check state from database
-		state, err := i.stateManager.GetState(ctx, dep)
-		if err != nil {
-			return fmt.Errorf("failed to get dependency state: %w", err)
-		}
-		if state != StateInstalled {
-			if err := i.installModule(ctx, dep); err != nil {
-				return fmt.Errorf("failed to install dependency %s: %w", dep, err)
+		// Install dependencies first
+		for _, dep := range dependencies {
+			if dep == moduleName {
+				continue // Skip the module itself
+			}
+
+			// Check state from database
+			state, err := i.stateManager.GetState(ctx, dep)
+			if err != nil {
+				return fmt.Errorf("failed to get dependency state: %w", err)
+			}
+			if state != StateInstalled {
+				if err := i.installModule(ctx, dep); err != nil {
+					return fmt.Errorf("failed to install dependency %s: %w", dep, err)
+				}
 			}
 		}
-	}
 
-	// Install the module itself
-	return i.installModule(ctx, moduleName)
+		// Install the module itself
+		return i.installModule(ctx, moduleName)
+	})
 }
 
 func (i *Installer) installModule(ctx context.Context, moduleName string) error {
@@ -100,7 +186,7 @@ func (i *Installer) installModule(ctx context.Context, moduleName string) error 
 	}
 
 	// Resolve view inheritance (compile-time merging)
-	inheritanceMgr := NewViewInheritanceManager(i.dbPool)
+	inheritanceMgr := NewViewInheritanceManager(i.q())
 	if err := inheritanceMgr.ResolveInheritance(ctx); err != nil {
 		return fmt.Errorf("failed to resolve view inheritance: %w", err)
 	}
@@ -108,6 +194,12 @@ func (i *Installer) installModule(ctx context.Context, moduleName string) error 
 	// Run post-install hooks
 	if err := i.postInstall(ctx, module); err != nil {
 		return fmt.Errorf("post-install failed: %w", err)
+	}
+
+	// Rebuild the registry deterministically so the newly installed module is
+	// reflected in a validated, sorted model graph.
+	if err := i.rebuildRegistry(); err != nil {
+		return fmt.Errorf("failed to rebuild registry: %w", err)
 	}
 
 	// Update module state in database
@@ -132,67 +224,76 @@ func (i *Installer) postInstall(ctx context.Context, module *Module) error {
 	return i.hookManager.RunPostInstall(ctx, module)
 }
 
-// Upgrade upgrades a module to a new version
-// It runs any new migrations and updates module assets
+// Upgrade upgrades a module to a new version atomically.
+// It runs any new migrations and updates module assets inside a single
+// transaction; a failed migration, asset load, or hook rolls everything back
+// so the module keeps its previous version and schema.
 func (i *Installer) Upgrade(ctx context.Context, moduleName string) error {
-	module, err := i.discoverer.GetModule(moduleName)
-	if err != nil {
-		return fmt.Errorf("module not found: %w", err)
-	}
+	return i.runInTransaction(ctx, func() error {
+		module, err := i.discoverer.GetModule(moduleName)
+		if err != nil {
+			return fmt.Errorf("module not found: %w", err)
+		}
 
-	// Check if module is installed
-	state, err := i.stateManager.GetState(ctx, moduleName)
-	if err != nil {
-		return fmt.Errorf("failed to get module state: %w", err)
-	}
-	if state != StateInstalled && state != StateToUpgrade {
-		return fmt.Errorf("module %s is not installed (state: %s)", moduleName, state)
-	}
+		// Check if module is installed
+		state, err := i.stateManager.GetState(ctx, moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to get module state: %w", err)
+		}
+		if state != StateInstalled && state != StateToUpgrade {
+			return fmt.Errorf("module %s is not installed (state: %s)", moduleName, state)
+		}
 
-	// Get installed version
-	installedVersion, err := i.stateManager.GetInstalledVersion(ctx, moduleName)
-	if err != nil {
-		return fmt.Errorf("failed to get installed version: %w", err)
-	}
+		// Get installed version
+		installedVersion, err := i.stateManager.GetInstalledVersion(ctx, moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to get installed version: %w", err)
+		}
 
-	manifestVersion := module.Manifest.Version
-	if installedVersion == manifestVersion {
-		return nil // Already up to date
-	}
+		manifestVersion := module.Manifest.Version
+		if installedVersion == manifestVersion {
+			return nil // Already up to date
+		}
 
-	// Run pre-upgrade hooks
-	if err := i.hookManager.RunPreUpgrade(ctx, module, installedVersion); err != nil {
-		return fmt.Errorf("pre-upgrade hook failed: %w", err)
-	}
+		// Run pre-upgrade hooks
+		if err := i.hookManager.RunPreUpgrade(ctx, module, installedVersion); err != nil {
+			return fmt.Errorf("pre-upgrade hook failed: %w", err)
+		}
 
-	// Apply any new migrations (schema.CreateSchema only applies unapplied migrations)
-	if err := i.schemaManager.CreateSchema(ctx, module); err != nil {
-		return fmt.Errorf("failed to apply migrations: %w", err)
-	}
+		// Apply any new migrations (schema.CreateSchema only applies unapplied migrations)
+		if err := i.schemaManager.CreateSchema(ctx, module); err != nil {
+			return fmt.Errorf("failed to apply migrations: %w", err)
+		}
 
-	// Reload module assets (views, data files)
-	// This will update existing views and add new ones
-	if err := i.loader.LoadModuleAssets(ctx, moduleName); err != nil {
-		return fmt.Errorf("failed to reload module assets: %w", err)
-	}
+		// Reload module assets (views, data files)
+		// This will update existing views and add new ones
+		if err := i.loader.LoadModuleAssets(ctx, moduleName); err != nil {
+			return fmt.Errorf("failed to reload module assets: %w", err)
+		}
 
-	// Resolve view inheritance again
-	inheritanceMgr := NewViewInheritanceManager(i.dbPool)
-	if err := inheritanceMgr.ResolveInheritance(ctx); err != nil {
-		return fmt.Errorf("failed to resolve view inheritance: %w", err)
-	}
+		// Resolve view inheritance again
+		inheritanceMgr := NewViewInheritanceManager(i.q())
+		if err := inheritanceMgr.ResolveInheritance(ctx); err != nil {
+			return fmt.Errorf("failed to resolve view inheritance: %w", err)
+		}
 
-	// Run post-upgrade hooks
-	if err := i.hookManager.RunPostUpgrade(ctx, module, installedVersion); err != nil {
-		return fmt.Errorf("post-upgrade hook failed: %w", err)
-	}
+		// Run post-upgrade hooks
+		if err := i.hookManager.RunPostUpgrade(ctx, module, installedVersion); err != nil {
+			return fmt.Errorf("post-upgrade hook failed: %w", err)
+		}
 
-	// Update module state with new version
-	if err := i.stateManager.SetState(ctx, moduleName, StateInstalled, manifestVersion); err != nil {
-		return fmt.Errorf("failed to update module state: %w", err)
-	}
+		// Rebuild the registry deterministically after the upgrade.
+		if err := i.rebuildRegistry(); err != nil {
+			return fmt.Errorf("failed to rebuild registry: %w", err)
+		}
 
-	return nil
+		// Update module state with new version
+		if err := i.stateManager.SetState(ctx, moduleName, StateInstalled, manifestVersion); err != nil {
+			return fmt.Errorf("failed to update module state: %w", err)
+		}
+
+		return nil
+	})
 }
 
 // CheckForUpgrades checks all installed modules for available upgrades
@@ -257,54 +358,64 @@ func (i *Installer) UpgradeAll(ctx context.Context) ([]string, error) {
 	return upgraded, nil
 }
 
-// Uninstall uninstalls a module
+// Uninstall uninstalls a module atomically: data removal, schema drops, and
+// the state transition share one transaction. A failure at any step rolls
+// everything back so the module remains fully installed and can be uninstalled
+// again after the failure is fixed.
 func (i *Installer) Uninstall(ctx context.Context, moduleName string) error {
-	module, err := i.discoverer.GetModule(moduleName)
-	if err != nil {
-		return err
-	}
+	return i.runInTransaction(ctx, func() error {
+		module, err := i.discoverer.GetModule(moduleName)
+		if err != nil {
+			return err
+		}
 
-	// Check state from database
-	state, err := i.stateManager.GetState(ctx, moduleName)
-	if err != nil {
-		return fmt.Errorf("failed to get module state: %w", err)
-	}
-	if state != StateInstalled {
-		return nil // Not installed
-	}
+		// Check state from database
+		state, err := i.stateManager.GetState(ctx, moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to get module state: %w", err)
+		}
+		if state != StateInstalled {
+			return nil // Not installed
+		}
 
-	// Check for dependent modules (from database)
-	dependents, err := i.findDependents(ctx, moduleName)
-	if err != nil {
-		return fmt.Errorf("failed to find dependents: %w", err)
-	}
-	if len(dependents) > 0 {
-		return fmt.Errorf("cannot uninstall module %s: it is required by %v", moduleName, dependents)
-	}
+		// Check for dependent modules (from database)
+		dependents, err := i.findDependents(ctx, moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to find dependents: %w", err)
+		}
+		if len(dependents) > 0 {
+			return fmt.Errorf("cannot uninstall module %s: it is required by %v", moduleName, dependents)
+		}
 
-	// Run pre-uninstall hooks
-	if err := i.hookManager.RunPreUninstall(ctx, module); err != nil {
-		return fmt.Errorf("pre-uninstall failed: %w", err)
-	}
+		// Run pre-uninstall hooks
+		if err := i.hookManager.RunPreUninstall(ctx, module); err != nil {
+			return fmt.Errorf("pre-uninstall failed: %w", err)
+		}
 
-	// Remove module data (menus, actions, access rights, etc.) before dropping schema
-	if err := i.removeModuleData(ctx, moduleName); err != nil {
-		return fmt.Errorf("failed to remove module data: %w", err)
-	}
+		// Remove module data (menus, actions, access rights, etc.) before dropping schema
+		if err := i.removeModuleData(ctx, moduleName); err != nil {
+			return fmt.Errorf("failed to remove module data: %w", err)
+		}
 
-	// Remove schema (drop tables created by the module)
-	if err := i.dropSchema(ctx, module); err != nil {
-		return fmt.Errorf("failed to drop schema: %w", err)
-	}
+		// Remove schema (drop tables created by the module)
+		if err := i.dropSchema(ctx, module); err != nil {
+			return fmt.Errorf("failed to drop schema: %w", err)
+		}
 
-	// Update module state in database
-	if err := i.stateManager.SetState(ctx, moduleName, StateUninstalled, module.Manifest.Version); err != nil {
-		return fmt.Errorf("failed to set module state: %w", err)
-	}
+		// Rebuild the registry deterministically after the uninstall.
+		if err := i.rebuildRegistry(); err != nil {
+			return fmt.Errorf("failed to rebuild registry: %w", err)
+		}
 
-	module.State = "uninstalled"
+		// Update module state in database
+		if err := i.stateManager.SetState(ctx, moduleName, StateUninstalled, module.Manifest.Version); err != nil {
+			return fmt.Errorf("failed to set module state: %w", err)
+		}
 
-	return nil
+		module.State = "uninstalled"
+
+		return nil
+	})
 }
 
 // removeModuleData removes all data associated with a module from system tables.
@@ -313,8 +424,10 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 	// Models are named like "product.product", "product.category", etc.
 	modulePrefix := moduleName + ".%"
 
-	// Start a transaction for atomic data cleanup
-	tx, err := i.dbPool.Begin(ctx)
+	// Start a transaction for atomic data cleanup. When invoked from
+	// Uninstall this joins the operation's transaction as a savepoint, keeping
+	// the whole uninstall atomic.
+	tx, err := i.q().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
@@ -441,6 +554,19 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		}
 	}
 
+	// 10. Remove the module's external-ID registry entries. Every XML/CSV data
+	// record, model bootstrap, and system-table row created by the module is
+	// tracked in ir_model_data; Odoo drops all ir.model.data records owned by a
+	// module on uninstall. Leaving them behind would orphan external IDs across
+	// reinstall/upgrade cycles (the loader would then treat a stale ID as an
+	// already-loaded record of the old row).
+	_, err = tx.Exec(ctx, `
+		DELETE FROM ir_model_data WHERE module = $1
+	`, moduleName)
+	if err != nil {
+		return fmt.Errorf("failed to remove external IDs: %w", err)
+	}
+
 	// Commit transaction
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("failed to commit data removal: %w", err)
@@ -493,7 +619,7 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 
 	// Get all registered models
 	allModels := i.registry.List()
-	
+
 	// Filter models that belong to this module
 	// Models are typically named like "module.model" (e.g., "product.product")
 	moduleModels := []string{}
@@ -515,7 +641,7 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 		// Insert model into ir_model table if it doesn't exist
 		// Use ON CONFLICT to avoid duplicate key errors and get the ID
 		var modelID int
-		err := i.dbPool.QueryRow(ctx, `
+		err := i.q().QueryRow(ctx, `
 			INSERT INTO ir_model (model, name, state, created_at, updated_at)
 			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
 			ON CONFLICT (model) DO UPDATE SET updated_at = NOW()
@@ -529,7 +655,7 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 		// Create external ID for the model (e.g., "model_crm_lead" for "crm.lead")
 		// The external ID format follows Odoo convention: model_<model_name_with_underscores>
 		externalID := "model_" + strings.ReplaceAll(modelName, ".", "_")
-		_, err = i.dbPool.Exec(ctx, `
+		_, err = i.q().Exec(ctx, `
 			INSERT INTO ir_model_data (module, name, model, res_id, created_at)
 			VALUES ($1, $2, 'ir.model', $3, NOW())
 			ON CONFLICT (module, name) DO UPDATE SET res_id = $3

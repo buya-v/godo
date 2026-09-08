@@ -44,6 +44,28 @@ type ActionContext struct {
 	CompanyID   int64
 }
 
+// coerceInt64 converts the numeric types returned by pgx (int32/int64) and by
+// JSON decoding (float64) into an int64. Column reads of INTEGER columns yield
+// int32; keeping the executor resilient avoids coupling execution semantics to
+// the driver's scan representation.
+func coerceInt64(v interface{}) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int32:
+		return int64(n)
+	case int16:
+		return int64(n)
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	case float32:
+		return int64(n)
+	}
+	return 0
+}
+
 // NewServerActionExecutor creates a new executor
 func NewServerActionExecutor(dbPool *db.Pool, reg *registry.Registry) *ServerActionExecutor {
 	return &ServerActionExecutor{
@@ -132,8 +154,8 @@ func (e *ServerActionExecutor) executeCodeAction(ctx context.Context, action map
 // executeObjectCreate creates a new record
 func (e *ServerActionExecutor) executeObjectCreate(ctx context.Context, action map[string]interface{}, activeCtx *ActionContext) (interface{}, error) {
 	// Get target model
-	crudModelID, ok := action["crud_model_id"].(int64)
-	if !ok {
+	crudModelID := coerceInt64(action["crud_model_id"])
+	if crudModelID <= 0 {
 		return nil, fmt.Errorf("no crud_model_id defined")
 	}
 
@@ -186,7 +208,7 @@ func (e *ServerActionExecutor) executeObjectWrite(ctx context.Context, action ma
 
 	// Get target model (defaults to active model)
 	modelName := activeCtx.ActiveModel
-	if crudModelID, ok := action["crud_model_id"].(int64); ok && crudModelID > 0 {
+	if crudModelID := coerceInt64(action["crud_model_id"]); crudModelID > 0 {
 		modelRecord, err := operations.ReadOne(ctx, e.dbPool, e.registry, "ir.model", "ir_model", crudModelID, []string{"model"})
 		if err != nil {
 			return nil, fmt.Errorf("failed to get model: %w", err)

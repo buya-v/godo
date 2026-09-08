@@ -3,6 +3,7 @@ package computed
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
@@ -227,46 +228,193 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 	return nil
 }
 
-// ProcessPending processes all pending recomputations
+// ProcessPending processes all pending recomputations in deterministic
+// dependency order so a dependent field is always recomputed after the fields
+// it depends on. The model/table arguments remain accepted for backwards
+// compatibility; the per-model table is derived from the pending key's model.
 func (rm *RecomputeManager) ProcessPending(ctx context.Context, model, table string, maxIterations int) error {
 	for iteration := 0; iteration < maxIterations; iteration++ {
 		if len(rm.pending) == 0 {
 			break
 		}
 
-		// Copy pending to process
-		toProcess := make(map[string][]int64)
-		for key, idSet := range rm.pending {
-			ids := make([]int64, 0, len(idSet))
-			for id := range idSet {
-				ids = append(ids, id)
-			}
-			toProcess[key] = ids
+		// Snapshot the pending work (keys in dependency order, IDs captured
+		// before clearing). Recompute does not mutate pending, so a single
+		// snapshot is sufficient per iteration.
+		keys := rm.orderedPendingKeys()
+		toProcess := make(map[string][]int64, len(keys))
+		for _, key := range keys {
+			toProcess[key] = rm.snapshotIDs(key)
 		}
 
-		// Clear pending before processing
+		// Clear pending before processing so newly marked work (if any) is
+		// handled by a subsequent iteration.
 		rm.ClearAllPending()
 
-		// Process each pending field
-		for key, recordIDs := range toProcess {
-			// Parse model.field from key (e.g., "test.product3.total" -> model="test.product3", field="total")
-			lastDot := strings.LastIndex(key, ".")
-			if lastDot == -1 {
-				continue
-			}
-			fieldModel := key[:lastDot]
-			fieldName := key[lastDot+1:]
-			if fieldModel == "" || fieldName == "" {
+		// Process each pending field in topological order.
+		for _, key := range keys {
+			fieldModel, fieldName, ok := splitModelField(key)
+			if !ok {
 				continue
 			}
 
-			// Recompute field
-			if err := rm.Recompute(ctx, fieldModel, table, fieldName, recordIDs); err != nil {
+			// Derive the per-model table name. For the primary model the
+			// caller-supplied table takes precedence (preserving historical
+			// behavior); cross-model keys use their own model-derived table.
+			tableName := tableForModel(fieldModel)
+			if fieldModel == model && table != "" {
+				tableName = table
+			}
+
+			recordIDs := toProcess[key]
+
+			if err := rm.Recompute(ctx, fieldModel, tableName, fieldName, recordIDs); err != nil {
 				return fmt.Errorf("failed to process pending recomputation for %s: %w", key, err)
 			}
 		}
 	}
 
 	return nil
+}
+
+// orderedPendingKeys returns the pending keys sorted into dependency order.
+// Within the same model, a field that depends on another is emitted after its
+// dependency; ties are broken lexically for determinism.
+func (rm *RecomputeManager) orderedPendingKeys() []string {
+	keys := make([]string, 0, len(rm.pending))
+	for key := range rm.pending {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	keySet := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		keySet[key] = true
+	}
+
+	// Build edges dep -> dependent, restricted to pending keys.
+	edges := make(map[string][]string, len(keys))
+	inDegree := make(map[string]int, len(keys))
+	for _, key := range keys {
+		model, field, ok := splitModelField(key)
+		if !ok {
+			continue
+		}
+		for _, dep := range rm.depsOf(model, field) {
+			if keySet[dep] && dep != key {
+				edges[dep] = append(edges[dep], key)
+				inDegree[key]++
+			}
+		}
+	}
+
+	// Kahn's algorithm with lexical tie-break.
+	ready := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if inDegree[key] == 0 {
+			ready = append(ready, key)
+		}
+	}
+	sort.Strings(ready)
+
+	order := make([]string, 0, len(keys))
+	for len(ready) > 0 {
+		node := ready[0]
+		ready = ready[1:]
+		order = append(order, node)
+
+		next := append([]string(nil), edges[node]...)
+		sort.Strings(next)
+		for _, dependent := range next {
+			inDegree[dependent]--
+			if inDegree[dependent] == 0 {
+				ready = append(ready, dependent)
+				sort.Strings(ready)
+			}
+		}
+	}
+
+	// Defensively append any keys not reachable due to a cycle so they are not
+	// silently dropped.
+	if len(order) != len(keys) {
+		for _, key := range keys {
+			if !containsString(order, key) {
+				order = append(order, key)
+			}
+		}
+	}
+
+	return order
+}
+
+// depsOf returns the normalized dependency keys (model.field form) for a field
+// within a model. It checks both the fully-qualified and short dependency names
+// registered in the graph.
+func (rm *RecomputeManager) depsOf(model, field string) []string {
+	full := model + "." + field
+	short := field
+
+	seen := make(map[string]bool)
+	var deps []string
+	for _, dep := range rm.graph.GetDependencies(full) {
+		dep = normalizeDependency(model, dep)
+		if dep != "" && !seen[dep] {
+			seen[dep] = true
+			deps = append(deps, dep)
+		}
+	}
+	for _, dep := range rm.graph.GetDependencies(short) {
+		dep = normalizeDependency(model, dep)
+		if dep != "" && !seen[dep] {
+			seen[dep] = true
+			deps = append(deps, dep)
+		}
+	}
+	return deps
+}
+
+// snapshotIDs returns the record IDs pending for the given key, in sorted
+// order, without disturbing the pending map.
+func (rm *RecomputeManager) snapshotIDs(key string) []int64 {
+	idSet := rm.pending[key]
+	ids := make([]int64, 0, len(idSet))
+	for id := range idSet {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// splitModelField splits a pending key into its model and field components.
+// The last dot separates the field from the (possibly dotted) model name.
+func splitModelField(key string) (string, string, bool) {
+	lastDot := strings.LastIndex(key, ".")
+	if lastDot == -1 {
+		return "", "", false
+	}
+	model := key[:lastDot]
+	field := key[lastDot+1:]
+	if model == "" || field == "" {
+		return "", "", false
+	}
+	return model, field, true
+}
+
+// normalizeDependency converts a dependency name into the model.field form
+// used by pending keys. A dependency without a dot is treated as belonging to
+// the same model as the dependent.
+func normalizeDependency(model, dep string) string {
+	if dep == "" {
+		return ""
+	}
+	if strings.Contains(dep, ".") {
+		return dep
+	}
+	return model + "." + dep
+}
+
+// tableForModel derives the database table name from a dotted model name.
+func tableForModel(model string) string {
+	return strings.ReplaceAll(model, ".", "_")
 }
 

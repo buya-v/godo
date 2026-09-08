@@ -12,18 +12,23 @@ type Domain []interface{}
 type Operator string
 
 const (
-	OpEqual          Operator = "="
-	OpNotEqual       Operator = "!="
-	OpGreater        Operator = ">"
-	OpLess           Operator = "<"
-	OpGreaterEqual   Operator = ">="
-	OpLessEqual      Operator = "<="
-	OpLike           Operator = "like"
-	OpILike          Operator = "ilike"
-	OpIn             Operator = "in"
-	OpNotIn          Operator = "not in"
-	OpChildOf        Operator = "child_of"
-	OpParentOf       Operator = "parent_of"
+	OpEqual        Operator = "="
+	OpUnsetEqual   Operator = "=?"
+	OpNotEqual     Operator = "!="
+	OpGreater      Operator = ">"
+	OpLess         Operator = "<"
+	OpGreaterEqual Operator = ">="
+	OpLessEqual    Operator = "<="
+	OpLike         Operator = "like"
+	OpILike        Operator = "ilike"
+	OpNotLike      Operator = "not like"
+	OpNotILike     Operator = "not ilike"
+	OpEqualLike    Operator = "=like"
+	OpEqualILike   Operator = "=ilike"
+	OpIn           Operator = "in"
+	OpNotIn        Operator = "not in"
+	OpChildOf      Operator = "child_of"
+	OpParentOf     Operator = "parent_of"
 )
 
 // LogicalOp represents a logical operator
@@ -72,6 +77,25 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 
 	// Handle OR operator at the beginning (e.g., ["|", cond1, cond2, cond3])
 	if len(domain) > 0 {
+		// Prefix NOT is unary in Odoo domains. Compile its operand first and
+		// negate the resulting predicate instead of silently ignoring it.
+		if op, ok := domain[0].(string); ok && op == "!" {
+			if len(domain) < 2 {
+				return nil, nil, argIndex, fmt.Errorf("logical NOT requires an operand")
+			}
+			operand, ok := domain[1].([]interface{})
+			if !ok {
+				return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
+			}
+			parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex)
+			if err != nil {
+				return nil, nil, argIndex, err
+			}
+			if len(parts) == 0 {
+				return nil, nil, next, nil
+			}
+			return []string{"(NOT (" + strings.Join(parts, " ") + "))"}, args, next, nil
+		}
 		// Check if first element is an OR/AND group: [["|", cond1, cond2]] or ["|", cond1, cond2]
 		if firstSlice, ok := domain[0].([]interface{}); ok && len(firstSlice) > 0 {
 			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&") {
@@ -103,7 +127,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 						if err != nil {
 							return nil, nil, 0, err
 						}
-						
+
 						if len(sqlParts) > 0 {
 							op := "AND"
 							if v == "|" {
@@ -111,7 +135,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 							}
 							sqlParts = append(sqlParts, op)
 						}
-						
+
 						sqlParts = append(sqlParts, "(")
 						sqlParts = append(sqlParts, nextParts...)
 						sqlParts = append(sqlParts, ")")
@@ -161,6 +185,23 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, logicalOp string) ([]string, []interface{}, int, error) {
 	if len(group) < 2 {
 		return nil, nil, argIndex, nil
+	}
+	if logicalOp == "!" {
+		if len(group) != 2 {
+			return nil, nil, argIndex, fmt.Errorf("logical NOT requires exactly one operand")
+		}
+		operand, ok := group[1].([]interface{})
+		if !ok {
+			return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
+		}
+		parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex)
+		if err != nil {
+			return nil, nil, argIndex, err
+		}
+		if len(parts) == 0 {
+			return nil, nil, next, nil
+		}
+		return []string{"(NOT (" + strings.Join(parts, " ") + "))"}, args, next, nil
 	}
 
 	var conditions []string
@@ -245,6 +286,16 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 			args = append(args, cond.Value)
 		}
 
+	case OpUnsetEqual:
+		// Odoo's =? is a conditional equality: falsey values impose no
+		// restriction, while non-falsey values behave like '='.
+		if isFalseyDomainValue(cond.Value) {
+			sql = "TRUE"
+		} else {
+			sql = fmt.Sprintf("%s = $%d", field, argIndex+1)
+			args = append(args, cond.Value)
+		}
+
 	case OpNotEqual:
 		if cond.Value == nil {
 			sql = fmt.Sprintf("%s IS NOT NULL", field)
@@ -278,6 +329,10 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		}
 		args = append(args, valueStr)
 
+	case OpEqualLike:
+		sql = fmt.Sprintf("%s LIKE $%d", field, argIndex+1)
+		args = append(args, cond.Value)
+
 	case OpILike:
 		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
 		// Wrap value with % for pattern matching if it doesn't already have wildcards
@@ -286,6 +341,18 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 			valueStr = "%" + valueStr + "%"
 		}
 		args = append(args, valueStr)
+
+	case OpEqualILike:
+		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
+		args = append(args, cond.Value)
+
+	case OpNotLike:
+		sql = fmt.Sprintf("%s NOT LIKE $%d", field, argIndex+1)
+		args = append(args, cond.Value)
+
+	case OpNotILike:
+		sql = fmt.Sprintf("%s NOT ILIKE $%d", field, argIndex+1)
+		args = append(args, cond.Value)
 
 	case OpIn:
 		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {
@@ -312,15 +379,20 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		}
 
 	case OpChildOf:
-		// Recursive query for hierarchical data
-		sql = fmt.Sprintf("%s IN (SELECT id FROM %s WHERE id = $%d OR parent_id = $%d)", 
-			field, getTableName(field), argIndex+1, argIndex+1)
+		// Odoo's child_of includes all descendants, not only direct children.
+		table := getTableName(field)
+		if table == "" {
+			return "", nil, fmt.Errorf("child_of requires a qualified model table")
+		}
+		sql = fmt.Sprintf("%s IN (WITH RECURSIVE descendants AS (SELECT id FROM %s WHERE id = $%d UNION ALL SELECT child.id FROM %s child JOIN descendants parent ON child.parent_id = parent.id) SELECT id FROM descendants)", field, table, argIndex+1, table)
 		args = append(args, cond.Value)
 
 	case OpParentOf:
-		// Recursive query for hierarchical data
-		sql = fmt.Sprintf("$%d IN (SELECT id FROM %s WHERE id = %s OR parent_id = %s)",
-			argIndex+1, getTableName(field), field, field)
+		table := getTableName(field)
+		if table == "" {
+			return "", nil, fmt.Errorf("parent_of requires a qualified model table")
+		}
+		sql = fmt.Sprintf("%s IN (WITH RECURSIVE ancestors AS (SELECT id, parent_id FROM %s WHERE id = $%d UNION ALL SELECT parent.id, parent.parent_id FROM %s parent JOIN ancestors child ON child.parent_id = parent.id) SELECT id FROM ancestors)", field, table, argIndex+1, table)
 		args = append(args, cond.Value)
 
 	default:
@@ -328,6 +400,25 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 	}
 
 	return sql, args, nil
+}
+
+func isFalseyDomainValue(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	switch v := value.(type) {
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	case int:
+		return v == 0
+	case int64:
+		return v == 0
+	case float64:
+		return v == 0
+	}
+	return false
 }
 
 func getTableName(field string) string {
@@ -432,5 +523,3 @@ func toInterfaceSlice(val interface{}) ([]interface{}, bool) {
 		return nil, false
 	}
 }
-
-

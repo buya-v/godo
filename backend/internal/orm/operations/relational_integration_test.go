@@ -405,12 +405,12 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("remove command missing id", func(t *testing.T) {
-		// Remove command with no ID
+	t.Run("unlink command missing id", func(t *testing.T) {
+		// Unlink command with no ID
 		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1,
-			[]interface{}{[]interface{}{5}})
+			[]interface{}{[]interface{}{3}})
 		if err == nil {
-			t.Error("Expected error for remove command missing id")
+			t.Error("Expected error for unlink command missing id")
 		}
 	})
 
@@ -478,10 +478,10 @@ func TestOne2manyIntegration(t *testing.T) {
 	}
 
 	lineFields := map[string]*registry.Field{
-		"id":             registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"order_line_id":  registry.NewField("order_line_id", "many2one", "Order", false, false, false, "test.order", "", "", "", nil),
-		"product_name":   registry.NewField("product_name", "char", "Product", false, false, false, "", "", "", "", nil),
-		"quantity":       registry.NewField("quantity", "integer", "Quantity", false, false, false, "", "", "", "", nil),
+		"id":            registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"order_line_id": registry.NewField("order_line_id", "many2one", "Order", false, false, false, "test.order", "", "", "", nil),
+		"product_name":  registry.NewField("product_name", "char", "Product", false, false, false, "", "", "", "", nil),
+		"quantity":      registry.NewField("quantity", "integer", "Quantity", false, false, false, "", "", "", "", nil),
 	}
 	if err := reg.Register(registry.NewModel("test.order.line", "test_order_line", "Test Order Line", "", lineFields)); err != nil {
 		t.Fatalf("Failed to register test.order.line: %v", err)
@@ -564,7 +564,7 @@ func TestLoadOne2manyFieldErrors(t *testing.T) {
 	reg.Clear()
 	orderFields := map[string]*registry.Field{
 		"id":       registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"bad_ids":  registry.NewField("bad_ids", "one2many", "Bad", false, false, false, "", "", "", "", nil),     // No relation
+		"bad_ids":  registry.NewField("bad_ids", "one2many", "Bad", false, false, false, "", "", "", "", nil),             // No relation
 		"fake_ids": registry.NewField("fake_ids", "one2many", "Fake", false, false, false, "fake.model", "", "", "", nil), // Non-existent model
 	}
 	reg.Register(registry.NewModel("test.order", "test_order", "Test Order", "", orderFields))

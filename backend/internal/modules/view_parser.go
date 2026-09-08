@@ -17,11 +17,11 @@ import (
 
 // EnhancedViewParser provides advanced XML view parsing capabilities
 type EnhancedViewParser struct {
-	dbPool *db.Pool
+	dbPool db.Querier
 }
 
 // NewEnhancedViewParser creates a new enhanced view parser
-func NewEnhancedViewParser(dbPool *db.Pool) *EnhancedViewParser {
+func NewEnhancedViewParser(dbPool db.Querier) *EnhancedViewParser {
 	return &EnhancedViewParser{
 		dbPool: dbPool,
 	}

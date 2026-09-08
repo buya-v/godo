@@ -12,7 +12,9 @@ type Environment struct {
 	uid       int64       // User ID
 	su        bool        // Superuser mode
 	company   int64       // Company ID
-	lang      string       // Language code
+	companies []int64     // Allowed company IDs
+	lang      string      // Language code
+	tz        string      // Timezone code
 	context   map[string]interface{}
 	registry  interface{} // Model registry
 	cache     interface{} // Cache
@@ -24,8 +26,10 @@ type ContextKey string
 
 const (
 	KeyUID     ContextKey = "uid"
+	KeyUserID  ContextKey = "user_id"
 	KeyCompany ContextKey = "company"
 	KeyLang    ContextKey = "lang"
+	KeyTZ      ContextKey = "tz"
 	KeySU      ContextKey = "su"
 )
 
@@ -36,13 +40,22 @@ var (
 // New creates a new environment
 func New(ctx context.Context, db interface{}, uid int64) *Environment {
 	return &Environment{
-		ctx:     ctx,
-		db:      db,
-		uid:     uid,
-		su:      false,
-		company: 0,
-		lang:    "en_US",
-		context: make(map[string]interface{}),
+		ctx:       ctx,
+		db:        db,
+		uid:       uid,
+		su:        false,
+		company:   0,
+		companies: []int64{},
+		lang:      "en_US",
+		tz:        "UTC",
+		context: map[string]interface{}{
+			string(KeyUID):     uid,
+			string(KeyUserID):  uid,
+			string(KeyCompany): int64(0),
+			string(KeyLang):    "en_US",
+			string(KeyTZ):      "UTC",
+			string(KeySU):      false,
+		},
 	}
 }
 
@@ -62,10 +75,16 @@ func (e *Environment) WithContexts(ctx map[string]interface{}) *Environment {
 	return newEnv
 }
 
-// WithUser returns a new environment with a different user
+// WithUser returns a new environment with a different user. Mirroring Odoo's
+// `with_user`, the derived environment drops superuser mode: the new identity
+// is evaluated with normal access checks unless Sudo is applied again.
 func (e *Environment) WithUser(uid int64) *Environment {
 	newEnv := e.clone()
 	newEnv.uid = uid
+	newEnv.su = false
+	newEnv.context[string(KeyUID)] = uid
+	newEnv.context[string(KeyUserID)] = uid
+	newEnv.context[string(KeySU)] = false
 	return newEnv
 }
 
@@ -73,6 +92,7 @@ func (e *Environment) WithUser(uid int64) *Environment {
 func (e *Environment) WithCompany(companyID int64) *Environment {
 	newEnv := e.clone()
 	newEnv.company = companyID
+	newEnv.context[string(KeyCompany)] = companyID
 	return newEnv
 }
 
@@ -80,13 +100,42 @@ func (e *Environment) WithCompany(companyID int64) *Environment {
 func (e *Environment) WithLang(lang string) *Environment {
 	newEnv := e.clone()
 	newEnv.lang = lang
+	newEnv.context[string(KeyLang)] = lang
 	return newEnv
 }
 
-// Sudo returns a new environment in superuser mode
-func (e *Environment) Sudo() *Environment {
+// WithTz returns a new environment with a specific timezone.
+func (e *Environment) WithTz(tz string) *Environment {
+	newEnv := e.clone()
+	newEnv.tz = tz
+	newEnv.context[string(KeyTZ)] = tz
+	return newEnv
+}
+
+// Sudo returns a new environment in superuser mode. With no arguments it keeps
+// the current user identity (godo's per-user superuser flag); with one argument
+// it switches to that user in superuser mode, matching Odoo's `env.sudo(user)`.
+// Any extra arguments are ignored for forward compatibility.
+func (e *Environment) Sudo(uid ...int64) *Environment {
 	newEnv := e.clone()
 	newEnv.su = true
+	newEnv.context[string(KeySU)] = true
+	if len(uid) > 0 {
+		newEnv.uid = uid[0]
+		newEnv.context[string(KeyUID)] = uid[0]
+		newEnv.context[string(KeyUserID)] = uid[0]
+	}
+	return newEnv
+}
+
+// WithCompanies returns a new environment whose allowed-company set is the
+// supplied list. The input slice is copied so later mutation of the caller's
+// slice cannot alter the environment.
+func (e *Environment) WithCompanies(companyIDs []int64) *Environment {
+	newEnv := e.clone()
+	cp := make([]int64, len(companyIDs))
+	copy(cp, companyIDs)
+	newEnv.companies = cp
 	return newEnv
 }
 
@@ -137,6 +186,18 @@ func (e *Environment) GetContextBool(key string) bool {
 	return false
 }
 
+// Context returns a defensive copy of the effective ORM context. Callers may
+// add or remove entries without mutating this environment or its parents.
+func (e *Environment) Context() map[string]interface{} {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	result := make(map[string]interface{}, len(e.context))
+	for key, value := range e.context {
+		result[key] = value
+	}
+	return result
+}
+
 // UID returns the user ID
 func (e *Environment) UID() int64 {
 	return e.uid
@@ -147,9 +208,35 @@ func (e *Environment) Company() int64 {
 	return e.company
 }
 
+// Companies returns a defensive copy of the allowed-company IDs.
+func (e *Environment) Companies() []int64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	cp := make([]int64, len(e.companies))
+	copy(cp, e.companies)
+	return cp
+}
+
+// HasCompany reports whether the given company is in the allowed set.
+func (e *Environment) HasCompany(companyID int64) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, id := range e.companies {
+		if id == companyID {
+			return true
+		}
+	}
+	return false
+}
+
 // Lang returns the language code
 func (e *Environment) Lang() string {
 	return e.lang
+}
+
+// Tz returns the timezone code
+func (e *Environment) Tz() string {
+	return e.tz
 }
 
 // IsSuperuser returns whether the environment is in superuser mode
@@ -200,16 +287,21 @@ func (e *Environment) clone() *Environment {
 		newContext[k] = v
 	}
 
+	companies := make([]int64, len(e.companies))
+	copy(companies, e.companies)
+
 	return &Environment{
-		ctx:      e.ctx,
-		db:       e.db,
-		uid:      e.uid,
-		su:       e.su,
-		company:  e.company,
-		lang:     e.lang,
-		context:  newContext,
-		registry: e.registry,
-		cache:    e.cache,
+		ctx:       e.ctx,
+		db:        e.db,
+		uid:       e.uid,
+		su:        e.su,
+		company:   e.company,
+		companies: companies,
+		lang:      e.lang,
+		tz:        e.tz,
+		context:   newContext,
+		registry:  e.registry,
+		cache:     e.cache,
 	}
 }
 
@@ -223,4 +315,3 @@ func FromContext(ctx context.Context) (*Environment, bool) {
 func WithEnv(ctx context.Context, env *Environment) context.Context {
 	return context.WithValue(ctx, envContextKey, env)
 }
-

@@ -2,7 +2,13 @@ package rest
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestFormatFieldLabel(t *testing.T) {
@@ -335,5 +341,99 @@ func TestFieldMetadata_EmptyRequired(t *testing.T) {
 
 	if meta.Required {
 		t.Error("expected required to be false")
+	}
+}
+
+// registerRelationTestModel registers a uniquely named model in the global
+// registry so that view parsing can resolve relation metadata through the
+// registry fallback without depending on the shared bootstrap models.
+func registerRelationTestModel(t *testing.T) string {
+	t.Helper()
+
+	modelName := fmt.Sprintf("test.view.relation.%d", time.Now().UnixNano())
+	fields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", nil),
+		"tag_ids":    registry.NewField("tag_ids", "many2many", "Tags", false, false, true, "test.tag", "", "", "", nil),
+		"line_ids":   registry.NewField("line_ids", "one2many", "Lines", false, false, true, "test.line", "", "", "", nil),
+	}
+
+	err := registry.GetRegistry().Register(registry.NewModel(modelName, "test_view_relation", "Test View Relation", "", fields))
+	if err != nil && !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("register relation test model %s: %v", modelName, err)
+	}
+
+	return modelName
+}
+
+func TestParseViewFields_RelationFromRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	modelName := registerRelationTestModel(t)
+
+	arch := `<list>
+		<field name="name"/>
+		<field name="partner_id"/>
+		<field name="tag_ids"/>
+		<field name="line_ids"/>
+	</list>`
+
+	fields, err := parseViewFields(ctx, pool, modelName, arch, "list")
+	if err != nil {
+		t.Fatalf("parseViewFields: %v", err)
+	}
+
+	got := make(map[string]string, len(fields))
+	for _, f := range fields {
+		got[f.Name] = f.Relation
+	}
+
+	if got["name"] != "" {
+		t.Errorf("name relation = %q, want empty", got["name"])
+	}
+	if got["partner_id"] != "res.partner" {
+		t.Errorf("partner_id relation = %q, want res.partner", got["partner_id"])
+	}
+	if got["tag_ids"] != "test.tag" {
+		t.Errorf("tag_ids relation = %q, want test.tag", got["tag_ids"])
+	}
+	if got["line_ids"] != "test.line" {
+		t.Errorf("line_ids relation = %q, want test.line", got["line_ids"])
+	}
+}
+
+func TestParseFormLayout_RelationFromRegistry(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	modelName := registerRelationTestModel(t)
+
+	arch := `<form>
+		<group>
+			<field name="name"/>
+			<field name="partner_id"/>
+		</group>
+	</form>`
+
+	layout, err := parseFormLayout(ctx, pool, modelName, arch)
+	if err != nil {
+		t.Fatalf("parseFormLayout: %v", err)
+	}
+	if layout == nil {
+		t.Fatal("parseFormLayout returned nil layout")
+	}
+
+	got := make(map[string]string)
+	for _, group := range layout.Sheet {
+		for _, f := range group.Fields {
+			got[f.Name] = f.Relation
+		}
+	}
+
+	if got["name"] != "" {
+		t.Errorf("name relation = %q, want empty", got["name"])
+	}
+	if got["partner_id"] != "res.partner" {
+		t.Errorf("partner_id relation = %q, want res.partner", got["partner_id"])
 	}
 }

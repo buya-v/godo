@@ -3,11 +3,13 @@ package rest
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 )
 
 // SavedFilter represents a user's saved search filter
@@ -198,7 +200,9 @@ func (r *Router) UpdateFilter(c *gin.Context) {
 		SELECT user_id, model_id FROM ir_filters WHERE id = $1
 	`, id).Scan(&filterUserID, &modelID)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		// pgx returns pgx.ErrNoRows (not database/sql.ErrNoRows) for an
+		// empty result. Treat either form as an empty default filter.
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Filter not found"})
 			return
 		}

@@ -9,7 +9,7 @@ const getProxyTarget = () => {
   // Check if we're in Docker (backend service name will resolve)
   // For Docker: use http://backend:8080
   // For local: use http://localhost:8081
-  return process.env.VITE_PROXY_TARGET || 'http://backend:8080'
+  return process.env.VITE_PROXY_TARGET || 'http://localhost:8081'
 }
 
 // https://vitejs.dev/config/
@@ -97,4 +97,3 @@ export default defineConfig(({ mode }) => ({
     drop: mode === 'production' ? ['console', 'debugger'] : [],
   },
 }))
-

@@ -1,9 +1,16 @@
 package cache
 
 import (
+	"strings"
 	"sync"
 	"time"
 )
+
+// cacheKeyDelimiter separates a cache namespace from the remainder of a key.
+// InvalidatePrefix only removes keys that are exactly the prefix or that start
+// with prefix+cacheKeyDelimiter, so a prefix such as "res.partner" does not
+// also evict "res.partner2".
+const cacheKeyDelimiter = ":"
 
 // MemoryCache is an in-memory cache implementation
 type MemoryCache struct {
@@ -85,6 +92,32 @@ func (c *MemoryCache) Invalidate(pattern string) {
 	// Simple prefix matching
 	for key := range c.data {
 		if len(key) >= len(pattern) && key[:len(pattern)] == pattern {
+			delete(c.data, key)
+		}
+	}
+}
+
+// InvalidateExact deletes a single cache key, if present.
+func (c *MemoryCache) InvalidateExact(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.data, key)
+}
+
+// InvalidatePrefix deletes every key that is exactly prefix or that begins with
+// prefix+cacheKeyDelimiter. Keys sharing the raw prefix but followed by a
+// different character are left intact.
+func (c *MemoryCache) InvalidatePrefix(prefix string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if prefix == "" {
+		return
+	}
+
+	boundary := prefix + cacheKeyDelimiter
+	for key := range c.data {
+		if key == prefix || strings.HasPrefix(key, boundary) {
 			delete(c.data, key)
 		}
 	}

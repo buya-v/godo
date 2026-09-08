@@ -49,7 +49,7 @@ async function searchRecords(token: string, model: string, domain: unknown[]): P
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`,
     },
-    body: JSON.stringify({ domain, fields: ['id', 'name'] }),
+    body: JSON.stringify({ domain, fields: ['id', 'name', 'email'] }),
   });
 
   if (!response.ok) {
@@ -65,10 +65,7 @@ async function seedPartners(token: string): Promise<void> {
 
   // Check if partners already exist
   const existing = await searchRecords(token, 'res.partner', []);
-  if (existing.length >= 5) {
-    console.log(`Partners already exist (${existing.length} found), skipping seeding`);
-    return;
-  }
+  const existingEmails = new Set(existing.map((record: any) => record.email).filter(Boolean));
 
   const partners = [
     { name: 'Acme Corporation', email: 'contact@acme.com', phone: '+1-555-0100', is_company: true },
@@ -82,6 +79,9 @@ async function seedPartners(token: string): Promise<void> {
   ];
 
   for (const partner of partners) {
+    if (existingEmails.has(partner.email)) {
+      continue;
+    }
     const id = await createRecord(token, 'res.partner', partner);
     if (id) {
       console.log(`  Created partner: ${partner.name} (ID: ${id})`);
@@ -94,10 +94,7 @@ async function seedCompanies(token: string): Promise<void> {
 
   // Check if companies already exist
   const existing = await searchRecords(token, 'res.company', []);
-  if (existing.length >= 2) {
-    console.log(`Companies already exist (${existing.length} found), skipping seeding`);
-    return;
-  }
+  const existingEmails = new Set(existing.map((record: any) => record.email).filter(Boolean));
 
   const companies = [
     { name: 'Main Company', email: 'main@company.com', phone: '+1-555-1000' },
@@ -106,6 +103,9 @@ async function seedCompanies(token: string): Promise<void> {
   ];
 
   for (const company of companies) {
+    if (existingEmails.has(company.email)) {
+      continue;
+    }
     const id = await createRecord(token, 'res.company', company);
     if (id) {
       console.log(`  Created company: ${company.name} (ID: ${id})`);
@@ -118,10 +118,7 @@ async function seedGroups(token: string): Promise<void> {
 
   // Check if groups already exist
   const existing = await searchRecords(token, 'res.groups', []);
-  if (existing.length >= 3) {
-    console.log(`Groups already exist (${existing.length} found), skipping seeding`);
-    return;
-  }
+  const existingNames = new Set(existing.map((record: any) => record.name).filter(Boolean));
 
   const groups = [
     { name: 'Administrators', category_id: null },
@@ -130,6 +127,9 @@ async function seedGroups(token: string): Promise<void> {
   ];
 
   for (const group of groups) {
+    if (existingNames.has(group.name)) {
+      continue;
+    }
     const id = await createRecord(token, 'res.groups', group);
     if (id) {
       console.log(`  Created group: ${group.name} (ID: ${id})`);

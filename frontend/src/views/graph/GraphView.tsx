@@ -103,7 +103,6 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, domainKey, xField, yField, _groupBy]);
 
   useEffect(() => {

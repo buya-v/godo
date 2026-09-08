@@ -84,13 +84,13 @@ func (r *Router) SetupRoutes() {
 	// These create their own /api/v1 sub-paths that need priority
 	r.SetupI18nRoutes()
 	r.SetupI18nFormatRoutes()
-	r.SetupViewRoutes()             // /views/:model/:viewType/*
-	r.SetupFilterRoutes()           // /filters/*
-	r.SetupSearchRoutes()           // /search/* (includes global search)
-	r.SetupRecentRoutes()           // /recent/*
-	r.SetupModelInfoRoutes()        // /model_info/:model
-	r.SetupFavoritesRoutes()        // /favorites/*
-	r.SetupWorkflowRoutes()         // /workflow/:model/*
+	r.SetupViewRoutes()      // /views/:model/:viewType/*
+	r.SetupFilterRoutes()    // /filters/*
+	r.SetupSearchRoutes()    // /search/* (includes global search)
+	r.SetupRecentRoutes()    // /recent/*
+	r.SetupModelInfoRoutes() // /model_info/:model
+	r.SetupFavoritesRoutes() // /favorites/*
+	r.SetupWorkflowRoutes()  // /workflow/:model/*
 	// Note: config_parameter, sequence, cron, and report routes
 	// are now registered directly in the api group below to ensure proper
 	// precedence over parameterized /:model routes.
@@ -104,6 +104,11 @@ func (r *Router) SetupRoutes() {
 		// Specific routes must come BEFORE parameterized routes to avoid conflicts
 		// Menus API
 		api.GET("/menus", r.GetMenus)
+
+		// Multi-company membership administration. Kept on a dedicated static
+		// prefix so it cannot shadow generic /:model/:id routes.
+		api.GET("/user-memberships/user/:id", r.ListUserCompaniesAPI)
+		api.PUT("/user-memberships/user/:id", r.SetUserCompaniesAPI)
 
 		// Actions API
 		api.GET("/actions/:type/:id", r.ExecuteAction)
@@ -1124,7 +1129,7 @@ func (r *Router) CallMethod(c *gin.Context) {
 func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model string, permission security.Permission) bool {
 	securityService, hasSecurity := security.FromContext(ctx)
 	if !hasSecurity {
-		// If in development/test mode and security service is missing, 
+		// If in development/test mode and security service is missing,
 		// we can auto-initialize it or allow bypass.
 		// For tests that don't set up the full security context, we allow bypass.
 		isTest := flag.Lookup("test.v") != nil
@@ -1238,6 +1243,13 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 // It translates internal errors to user-friendly messages with proper status codes.
 func (r *Router) respondWithError(c *gin.Context, httpStatus int, err error) {
 	apiErr := TranslateError(err)
+	if apiErr == nil {
+		// Some callers legitimately pass nil when only the HTTP status is
+		// meaningful (for example an authorization denial). Translating nil
+		// yields nil, so fall back to a status-appropriate response instead
+		// of dereferencing a nil *APIError.
+		apiErr = apiErrorForStatus(httpStatus)
+	}
 	// Use provided status if it makes sense, otherwise use translated status
 	if httpStatus != 500 || apiErr.HTTPStatus == 500 {
 		apiErr.HTTPStatus = httpStatus
@@ -1258,9 +1270,30 @@ func (r *Router) respondWithError(c *gin.Context, httpStatus int, err error) {
 	c.JSON(apiErr.HTTPStatus, response)
 }
 
+// apiErrorForStatus returns a generic APIError matching the given HTTP status,
+// used when an error could not be translated into a specific APIError.
+func apiErrorForStatus(httpStatus int) *APIError {
+	switch httpStatus {
+	case http.StatusBadRequest:
+		return &APIError{Code: ErrCodeValidation, Message: "The request was invalid", HTTPStatus: http.StatusBadRequest}
+	case http.StatusUnauthorized:
+		return &APIError{Code: ErrCodeAuthRequired, Message: "Authentication required", HTTPStatus: http.StatusUnauthorized}
+	case http.StatusForbidden:
+		return &APIError{Code: ErrCodeAccessDenied, Message: "You don't have permission to perform this action", HTTPStatus: http.StatusForbidden}
+	case http.StatusNotFound:
+		return &APIError{Code: ErrCodeNotFound, Message: "The requested record was not found", HTTPStatus: http.StatusNotFound}
+	default:
+		return &APIError{Code: ErrCodeInternalError, Message: "An unexpected error occurred", HTTPStatus: http.StatusInternalServerError}
+	}
+}
+
 // respondWithConstraintError sends a JSON error response for constraint validation failures.
 func (r *Router) respondWithConstraintError(c *gin.Context, err error) {
 	apiErr := TranslateError(err)
+	if apiErr == nil {
+		apiErr = apiErrorForStatus(http.StatusBadRequest)
+		apiErr.Message = "A constraint validation failed"
+	}
 	response := gin.H{
 		"error":            apiErr.Message,
 		"code":             apiErr.Code,

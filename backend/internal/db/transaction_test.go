@@ -2,8 +2,14 @@ package db_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -290,6 +296,29 @@ func TestSavepointRollback(t *testing.T) {
 	}
 }
 
+func TestNestedSavepointsUseDistinctNames(t *testing.T) {
+	t.Parallel()
+	tx, err := testutil.SharedTestDB(t).BeginTx(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	outer, err := tx.Savepoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := tx.Savepoint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inner.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := outer.Release(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestPoolStats tests pool statistics
 func TestPoolStats(t *testing.T) {
 	t.Parallel()
@@ -492,5 +521,172 @@ func TestNestedSavepoints(t *testing.T) {
 	}
 	if count3 != 0 {
 		t.Errorf("Expected third record to not exist, got count %d", count3)
+	}
+}
+
+// TestNestedTransactionBegin verifies that a transaction can start a nested
+// transaction (implemented as a savepoint) that rolls back independently.
+func TestNestedTransactionBegin(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	login1 := uniqueLogin("nested_begin1")
+	login2 := uniqueLogin("nested_begin2")
+
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Nested Begin User 1", login1, login1+"@test.com", true); err != nil {
+		t.Fatalf("Failed to insert first record: %v", err)
+	}
+
+	nested, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatalf("Failed to begin nested transaction: %v", err)
+	}
+
+	if _, err := nested.Exec(ctx, `
+		INSERT INTO res_users (name, login, email, active)
+		VALUES ($1, $2, $3, $4)
+	`, "Nested Begin User 2", login2, login2+"@test.com", true); err != nil {
+		t.Fatalf("Failed to insert nested record: %v", err)
+	}
+
+	// Roll back the nested transaction only.
+	if err := nested.Rollback(ctx); err != nil {
+		t.Fatalf("Failed to rollback nested transaction: %v", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Failed to commit: %v", err)
+	}
+
+	var count1, count2 int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login1).Scan(&count1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login2).Scan(&count2); err != nil {
+		t.Fatal(err)
+	}
+	if count1 != 1 {
+		t.Errorf("Expected outer record to exist, got %d", count1)
+	}
+	if count2 != 0 {
+		t.Errorf("Expected nested record to be rolled back, got %d", count2)
+	}
+}
+
+func TestIsRetryable(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"serialization failure", &pgconn.PgError{Code: "40001"}, true},
+		{"deadlock", &pgconn.PgError{Code: "40P01"}, true},
+		{"unique violation", &pgconn.PgError{Code: "23505"}, false},
+		{"nil", nil, false},
+		{"plain error", fmt.Errorf("boom"), false},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			if got := db.IsRetryable(tc.err); got != tc.want {
+				t.Errorf("IsRetryable(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRunInTransactionRetriesTransientError verifies that a serialization
+// failure is retried and eventually commits once the callback succeeds.
+func TestRunInTransactionRetriesTransientError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	login := uniqueLogin("retry_transient")
+
+	attempts := 0
+	err := pool.RunInTransactionWithConfig(ctx, db.RetryConfig{MaxRetries: 3, Backoff: time.Millisecond}, func(tx *db.Transaction) error {
+		attempts++
+		if attempts < 3 {
+			return &pgconn.PgError{Code: "40001", Message: "serialization failure"}
+		}
+		_, err := tx.Exec(`
+			INSERT INTO res_users (name, login, email, active)
+			VALUES ($1, $2, $3, $4)
+		`, "Retry User", login, login+"@test.com", true)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("RunInTransactionWithConfig returned error: %v", err)
+	}
+	if attempts != 3 {
+		t.Errorf("Expected 3 attempts, got %d", attempts)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Errorf("Expected committed row, got count %d", count)
+	}
+}
+
+// TestRunInTransactionReturnsNonRetryableError verifies non-transient errors
+// are not retried.
+func TestRunInTransactionReturnsNonRetryableError(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	attempts := 0
+	err := pool.RunInTransactionWithConfig(ctx, db.RetryConfig{MaxRetries: 3, Backoff: time.Millisecond}, func(tx *db.Transaction) error {
+		attempts++
+		return fmt.Errorf("boom")
+	})
+	if err == nil {
+		t.Fatal("Expected error, got nil")
+	}
+	if attempts != 1 {
+		t.Errorf("Expected 1 attempt, got %d", attempts)
+	}
+}
+
+// TestRunInTransactionSerializable verifies RunInTransaction honors a custom
+// isolation level and commits normally.
+func TestRunInTransactionSerializable(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	login := uniqueLogin("retry_serializable")
+	err := pool.RunInTransactionWithConfig(ctx, db.RetryConfig{MaxRetries: 0, Isolation: pgx.Serializable}, func(tx *db.Transaction) error {
+		_, err := tx.Exec(`
+			INSERT INTO res_users (name, login, email, active)
+			VALUES ($1, $2, $3, $4)
+		`, "Serializable User", login, login+"@test.com", true)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("RunInTransactionWithConfig returned error: %v", err)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Errorf("Expected committed row, got count %d", count)
 	}
 }

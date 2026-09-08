@@ -98,11 +98,9 @@ const UserForm: React.FC = () => {
       }
 
       // Add groups_ids - format as PostgreSQL array string: {1,2,3}
-      if (selectedGroups.length > 0) {
-        values.groups_ids = `{${selectedGroups.join(',')}}`;
-      } else {
-        values.groups_ids = null;
-      }
+      // Group memberships are persisted through their relation endpoint;
+      // never send the UI-only `groups_ids` helper to the users table.
+      delete values.groups_ids;
 
       if (isEdit && id) {
         await apiClient.update('res.users', parseInt(id, 10), values);
@@ -244,4 +242,3 @@ const UserForm: React.FC = () => {
 };
 
 export default UserForm;
-

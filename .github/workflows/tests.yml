@@ -10,6 +10,13 @@ jobs:
   backend-tests:
     name: Backend Tests
     runs-on: ubuntu-latest
+    env:
+      TEST_DB_HOST: localhost
+      TEST_DB_PORT: "5432"
+      TEST_DB_USER: postgres
+      TEST_DB_PASSWORD: postgres
+      TEST_DB_NAME: godo_test
+      TEST_DB_REQUIRED: "true"
     
     services:
       postgres:
@@ -40,17 +47,18 @@ jobs:
           go mod download
       
       - name: Run tests
-        env:
-          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/godo_test?sslmode=disable
         run: |
           cd backend
-          go test ./... -v -coverprofile=coverage.out
+          go test -p 1 -parallel 1 ./... -v -coverprofile=coverage.out
       
       - name: Upload coverage
         uses: codecov/codecov-action@v3
         with:
           file: ./backend/coverage.out
           flags: backend
+
+      - name: Summarize compatibility ledger
+        run: ./scripts/compatibility-summary.sh
 
   frontend-tests:
     name: Frontend Tests
@@ -73,9 +81,13 @@ jobs:
         run: |
           cd frontend
           npm test -- --run
+
+      - name: Build production bundle
+        run: |
+          cd frontend
+          npm run build
       
       - name: Generate coverage
         run: |
           cd frontend
           npm run test:coverage
-

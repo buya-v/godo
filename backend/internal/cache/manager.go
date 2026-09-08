@@ -95,6 +95,38 @@ func (m *Manager) Invalidate(ctx context.Context, pattern string) error {
 	return nil
 }
 
+// InvalidateExact deletes a single key from all cache layers.
+func (m *Manager) InvalidateExact(ctx context.Context, key string) error {
+	if m.memory != nil {
+		m.memory.InvalidateExact(key)
+	}
+
+	if m.redis != nil {
+		if err := m.redis.InvalidateExact(ctx, key); err != nil {
+			return fmt.Errorf("redis invalidate exact error: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// InvalidatePrefix deletes a namespace prefix from all cache layers. The
+// prefix is matched delimiter-safely: only the exact prefix key and keys
+// beginning with prefix+cacheKeyDelimiter are removed.
+func (m *Manager) InvalidatePrefix(ctx context.Context, prefix string) error {
+	if m.memory != nil {
+		m.memory.InvalidatePrefix(prefix)
+	}
+
+	if m.redis != nil {
+		if err := m.redis.InvalidatePrefix(ctx, prefix); err != nil {
+			return fmt.Errorf("redis invalidate prefix error: %w", err)
+		}
+	}
+
+	return nil
+}
+
 // Clear clears all cache layers
 func (m *Manager) Clear(ctx context.Context) error {
 	if m.memory != nil {

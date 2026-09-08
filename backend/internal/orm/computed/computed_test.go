@@ -593,3 +593,215 @@ func TestRecomputeManagerMultipleModels(t *testing.T) {
 		t.Error("Expected res.users.display_name NOT to be marked")
 	}
 }
+
+// newLocalGraph returns a fresh, non-global dependency graph for tests that
+// must not race with the global graph.
+func newLocalGraph() *DependencyGraph {
+	return &DependencyGraph{
+		dependencies:      make(map[string][]string),
+		dependents:        make(map[string][]string),
+		relatedDependents: make(map[string][]RelatedDependency),
+	}
+}
+
+func newLocalRegistry() *MethodRegistry {
+	return &MethodRegistry{methods: make(map[string]ComputeFunc)}
+}
+
+func indexOfString(list []string, target string) int {
+	for i, s := range list {
+		if s == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestDependencyGraphTopologicalOrder(t *testing.T) {
+	g := newLocalGraph()
+	g.AddDependency("total", []string{"price", "quantity"})
+	g.AddDependency("discount", []string{"total"})
+
+	order := g.TopologicalOrder()
+
+	idx := make(map[string]int, len(order))
+	for i, key := range order {
+		idx[key] = i
+	}
+
+	if idx["total"] < idx["price"] {
+		t.Errorf("total must come after price, got order %v", order)
+	}
+	if idx["total"] < idx["quantity"] {
+		t.Errorf("total must come after quantity, got order %v", order)
+	}
+	if idx["discount"] < idx["total"] {
+		t.Errorf("discount must come after total, got order %v", order)
+	}
+}
+
+func TestDependencyGraphTopologicalOrderDeterministic(t *testing.T) {
+	g := newLocalGraph()
+	g.AddDependency("total", []string{"price", "quantity"})
+	g.AddDependency("discount", []string{"total"})
+	g.AddDependency("final", []string{"discount"})
+
+	first := g.TopologicalOrder()
+	for i := 0; i < 25; i++ {
+		got := g.TopologicalOrder()
+		if len(got) != len(first) {
+			t.Fatalf("unstable length: first=%v got=%v", first, got)
+		}
+		for j := range first {
+			if got[j] != first[j] {
+				t.Fatalf("non-deterministic order: first=%v got=%v", first, got)
+			}
+		}
+	}
+}
+
+func TestSplitModelField(t *testing.T) {
+	cases := []struct {
+		key         string
+		model, field string
+		ok          bool
+	}{
+		{"test.model.total", "test.model", "total", true},
+		{"res.partner.display_name", "res.partner", "display_name", true},
+		{"no_dot", "", "", false},
+		{".field", "", "", false},
+		{"model.", "", "", false},
+	}
+	for _, tc := range cases {
+		model, field, ok := splitModelField(tc.key)
+		if model != tc.model || field != tc.field || ok != tc.ok {
+			t.Errorf("splitModelField(%q) = (%q, %q, %v), want (%q, %q, %v)",
+				tc.key, model, field, ok, tc.model, tc.field, tc.ok)
+		}
+	}
+}
+
+func TestNormalizeDependency(t *testing.T) {
+	cases := []struct {
+		model, dep, want string
+	}{
+		{"test.model", "price", "test.model.price"},
+		{"test.model", "other.field", "other.field"},
+		{"test.model", "", ""},
+	}
+	for _, tc := range cases {
+		if got := normalizeDependency(tc.model, tc.dep); got != tc.want {
+			t.Errorf("normalizeDependency(%q, %q) = %q, want %q", tc.model, tc.dep, got, tc.want)
+		}
+	}
+}
+
+func TestOrderedPendingKeys(t *testing.T) {
+	g := newLocalGraph()
+	g.AddDependency("total", []string{"price", "quantity"})
+	g.AddDependency("discount", []string{"total"})
+
+	rm := &RecomputeManager{
+		graph:   g,
+		methods: newLocalRegistry(),
+		pending: map[string]map[int64]bool{
+			"test.model.discount": {1: true},
+			"test.model.total":    {1: true},
+			"test.model.price":    {1: true},
+		},
+	}
+
+	keys := rm.orderedPendingKeys()
+
+	if idx := indexOfString(keys, "test.model.price"); idx == -1 {
+		t.Fatalf("missing price key: %v", keys)
+	}
+	if idx := indexOfString(keys, "test.model.total"); idx == -1 {
+		t.Fatalf("missing total key: %v", keys)
+	}
+	if idx := indexOfString(keys, "test.model.discount"); idx == -1 {
+		t.Fatalf("missing discount key: %v", keys)
+	}
+
+	idxPrice := indexOfString(keys, "test.model.price")
+	idxTotal := indexOfString(keys, "test.model.total")
+	idxDiscount := indexOfString(keys, "test.model.discount")
+
+	if idxTotal < idxPrice {
+		t.Errorf("total must come after price, got %v", keys)
+	}
+	if idxDiscount < idxTotal {
+		t.Errorf("discount must come after total, got %v", keys)
+	}
+}
+
+// TestRecomputeManagerProcessPendingDependencyOrder verifies that dependent
+// computed fields are recomputed after the fields they depend on. If ordering
+// were reversed, discount would read a stale (NULL) total and compute 0.
+func TestRecomputeManagerProcessPendingDependencyOrder(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	_, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS test_product_order (
+			id SERIAL PRIMARY KEY,
+			name VARCHAR(255),
+			price DECIMAL(10, 2),
+			quantity INTEGER,
+			total DECIMAL(10, 2),
+			discount DECIMAL(10, 2)
+		)
+	`)
+	if err != nil {
+		t.Fatalf("Failed to create test table: %v", err)
+	}
+
+	var recordID int64
+	err = pool.QueryRow(ctx, `
+		INSERT INTO test_product_order (name, price, quantity)
+		VALUES ($1, $2, $3)
+		RETURNING id
+	`, "Product", 10.0, 2).Scan(&recordID)
+	if err != nil {
+		t.Fatalf("Failed to insert test record: %v", err)
+	}
+
+	graph := newLocalGraph()
+	graph.AddDependency("total", []string{"price", "quantity"})
+	graph.AddDependency("discount", []string{"total"})
+
+	registry := newLocalRegistry()
+	registry.Register("test.product_order", "total", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		return toFloat64(record["price"]) * toFloat64(record["quantity"]), nil
+	})
+	registry.Register("test.product_order", "discount", func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		return toFloat64(record["total"]) * 0.1, nil
+	})
+
+	rm := &RecomputeManager{
+		graph:   graph,
+		methods: registry,
+		dbPool:  pool,
+		pending: make(map[string]map[int64]bool),
+	}
+
+	// Mark both fields pending; ordering must still recompute total first.
+	rm.MarkForRecompute("test.product_order", "total", []int64{recordID})
+	rm.MarkForRecompute("test.product_order", "discount", []int64{recordID})
+
+	if err := rm.ProcessPending(ctx, "test.product_order", "test_product_order", 10); err != nil {
+		t.Fatalf("ProcessPending failed: %v", err)
+	}
+
+	var total, discount float64
+	if err := pool.QueryRow(ctx, `SELECT total, discount FROM test_product_order WHERE id = $1`, recordID).Scan(&total, &discount); err != nil {
+		t.Fatalf("Failed to read computed values: %v", err)
+	}
+
+	if total != 20.0 {
+		t.Errorf("Expected total 20.0, got %f", total)
+	}
+	if discount != 2.0 {
+		t.Errorf("Expected discount 2.0 (total recomputed first), got %f", discount)
+	}
+}

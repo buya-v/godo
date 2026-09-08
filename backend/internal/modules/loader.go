@@ -22,7 +22,7 @@ type Loader struct {
 }
 
 // NewLoader creates a new module loader.
-func NewLoader(discoverer *Discoverer, registry *registry.Registry, dbPool *db.Pool) *Loader {
+func NewLoader(discoverer *Discoverer, registry *registry.Registry, dbPool db.Querier) *Loader {
 	return &Loader{
 		discoverer:        discoverer,
 		registry:          registry,

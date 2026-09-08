@@ -37,7 +37,11 @@ const filtersApi = {
         ...(token && { 'Authorization': `Bearer ${token}` }),
       },
     });
-    if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+    if (!response.ok) {
+      const error = new Error(`HTTP error: ${response.status}`) as Error & { response?: { status: number } };
+      error.response = { status: response.status };
+      throw error;
+    }
     return { data: await response.json() };
   },
   async post(url: string, data: unknown) {
@@ -118,31 +122,23 @@ export const SavedFilters: React.FC<SavedFiltersProps> = ({
 
   useEffect(() => {
     loadFilters();
-    loadDefaultFilter();
   }, [modelId]);
 
   const loadFilters = async () => {
     try {
       const response = await filtersApi.get(`/filters?model_id=${encodeURIComponent(modelId)}`);
-      setFilters(response.data.filters || []);
-    } catch (error) {
-      console.error('Failed to load filters:', error);
-    }
-  };
-
-  const loadDefaultFilter = async () => {
-    try {
-      const response = await filtersApi.get(`/filters/default?model_id=${encodeURIComponent(modelId)}`);
-      if (response.data.filter) {
-        setSelectedFilter(response.data.filter);
-        // Apply default filter on load
-        const filter = response.data.filter;
-        if (filter.domain) {
-          onApplyFilter(filter.domain, filter.sort);
-        }
+      const available = response.data.filters || [];
+      setFilters(available);
+      // The list response already carries the default marker. Prefer it as
+      // a fallback so older backends that do not expose /filters/default do
+      // not create a noisy 404 request.
+      const defaultFilter = available.find((filter: SavedFilter) => filter.is_default);
+      if (defaultFilter) {
+        setSelectedFilter(defaultFilter);
+        if (defaultFilter.domain) onApplyFilter(defaultFilter.domain, defaultFilter.sort);
       }
     } catch (error) {
-      console.error('Failed to load default filter:', error);
+      console.error('Failed to load filters:', error);
     }
   };
 

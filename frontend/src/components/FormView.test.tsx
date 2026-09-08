@@ -12,6 +12,14 @@ vi.mock('../services/api', () => ({
   },
 }));
 
+// Expose the target model prop so we can assert relation propagation without
+// exercising Many2oneSelect's asynchronous API calls.
+vi.mock('./Many2oneSelect', () => ({
+  default: ({ model, label }: { model: string; label: string }) => (
+    <div data-testid="many2one-select" data-model={model} aria-label={label} />
+  ),
+}));
+
 import FormView from './FormView';
 
 describe('FormView', () => {
@@ -72,6 +80,56 @@ describe('FormView', () => {
         name: 'Test User',
         email: 'test@example.com',
       });
+    });
+  });
+
+  it('should omit empty non-text fields on submit', async () => {
+    render(
+      <FormView
+        {...defaultProps}
+        fields={[
+          { name: 'name', label: 'Name', type: 'text' as const, required: true },
+          { name: 'probability', label: 'Probability', type: 'float' as const },
+          { name: 'stage_id', label: 'Stage', type: 'many2one' as const },
+        ]}
+      />,
+    );
+
+    const nameField = screen.getByLabelText('Name');
+    const submitButton = screen.getByRole('button', { name: /save/i });
+
+    fireEvent.change(nameField, { target: { value: 'Test Lead' } });
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(mockOnSubmit).toHaveBeenCalledWith({ name: 'Test Lead' });
+    });
+  });
+
+  it('should skip unresolved (unknown) fields from rendering and submission', async () => {
+    render(
+      <FormView
+        {...defaultProps}
+        fields={[
+          { name: 'name', label: 'Name', type: 'text' as const, required: true },
+          { name: 'order_lines', label: 'Order Lines', type: 'unknown' as const },
+          { name: 'company_id', label: 'Company', type: 'unknown' as const },
+        ]}
+      />,
+    );
+
+    // Unknown-type fields are not rendered, even if a value were supplied.
+    expect(screen.queryByLabelText('Order Lines')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Company')).not.toBeInTheDocument();
+
+    const nameField = screen.getByLabelText('Name');
+    const submitButton = screen.getByRole('button', { name: /save/i });
+
+    fireEvent.change(nameField, { target: { value: 'Test Order' } });
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      expect(mockOnSubmit).toHaveBeenCalledWith({ name: 'Test Order' });
     });
   });
 
@@ -170,5 +228,32 @@ describe('FormView', () => {
     await waitFor(() => {
       expect(screen.getByText('Test Form')).toHaveClass('sticky-header');
     });
+  });
+
+  it('should propagate relation to many2one widget in view layout', () => {
+    render(
+      <FormView
+        {...defaultProps}
+        layout={{
+          sheet: [
+            {
+              label: 'Main',
+              fields: [
+                {
+                  name: 'partner_id',
+                  label: 'Partner',
+                  type: 'many2one',
+                  relation: 'res.partner',
+                  visible: true,
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+
+    const widget = screen.getByTestId('many2one-select');
+    expect(widget.getAttribute('data-model')).toBe('res.partner');
   });
 });

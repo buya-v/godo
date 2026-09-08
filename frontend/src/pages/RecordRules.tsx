@@ -232,7 +232,7 @@ const RecordRules: React.FC = () => {
       }
 
       // Validate domain JSON
-      let domainValue = formData.domain;
+      const domainValue = formData.domain;
       try {
         JSON.parse(domainValue);
       } catch (e) {

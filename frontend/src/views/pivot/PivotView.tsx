@@ -55,7 +55,6 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     } finally {
       setLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, domainKey])
 
   useEffect(() => {
@@ -95,7 +94,6 @@ const PivotView: React.FC<PivotViewProps> = ({ model, domain = [] }) => {
     } finally {
       setLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowFields, colFields, measures, model, domainKey])
 
   useEffect(() => {

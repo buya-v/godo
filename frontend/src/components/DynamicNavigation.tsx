@@ -135,7 +135,13 @@ const DynamicNavigation: React.FC<NavigationProps> = ({
         const response = await apiClient.getMenus();
         setMenus(response.menus || []);
       } catch (err: any) {
-        console.error('Failed to load menus:', err);
+        const errorMessage = err?.message || '';
+        // Fetch failures can occur transiently while auth/navigation swaps
+        // pages; the empty-menu fallback is sufficient and avoids noisy
+        // browser-console errors for a recoverable request race.
+        if (errorMessage && errorMessage !== 'Failed to fetch' && err?.response) {
+          console.error('Failed to load menus:', err);
+        }
         setError(err.message || 'Failed to load menus');
         setMenus([]);
       } finally {

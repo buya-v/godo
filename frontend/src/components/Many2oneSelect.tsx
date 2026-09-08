@@ -36,12 +36,16 @@ interface Option {
   name: string;
 }
 
+// Keep the default domain referentially stable; an inline `[]` default causes
+// the option-loading callback/effect to fire on every parent render.
+const EMPTY_DOMAIN: any[] = [];
+
 const Many2oneSelect: React.FC<Many2oneSelectProps> = ({
   label,
   value,
   onChange,
   model,
-  domain = [],
+  domain = EMPTY_DOMAIN,
   required = false,
   disabled = false,
   error = false,
@@ -178,34 +182,43 @@ const Many2oneSelect: React.FC<Many2oneSelectProps> = ({
       <Box sx={{ display: 'flex', pt: 0.5 }}>
         {enableQuickCreate && (
           <Tooltip title="Create new">
-            <IconButton
-              size="small"
-              onClick={() => setQuickCreateOpen(true)}
-              disabled={disabled}
-            >
-              <Add fontSize="small" />
-            </IconButton>
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Create new"
+                onClick={() => setQuickCreateOpen(true)}
+                disabled={disabled}
+              >
+                <Add fontSize="small" />
+              </IconButton>
+            </span>
           </Tooltip>
         )}
         {enableOpenRecord && value && (
           <Tooltip title="Open record">
-            <IconButton
-              size="small"
-              onClick={handleOpenRecord}
-              disabled={disabled}
-            >
-              <OpenInNew fontSize="small" />
-            </IconButton>
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Open record"
+                onClick={handleOpenRecord}
+                disabled={disabled}
+              >
+                <OpenInNew fontSize="small" />
+              </IconButton>
+            </span>
           </Tooltip>
         )}
         <Tooltip title="Refresh options">
-          <IconButton
-            size="small"
-            onClick={() => loadOptions()}
-            disabled={disabled || loading}
-          >
-            <Refresh fontSize="small" />
-          </IconButton>
+          <span>
+            <IconButton
+              size="small"
+              aria-label="Refresh options"
+              onClick={() => loadOptions()}
+              disabled={disabled || loading}
+            >
+              <Refresh fontSize="small" />
+            </IconButton>
+          </span>
         </Tooltip>
       </Box>
 

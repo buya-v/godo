@@ -5,22 +5,39 @@ import { Page } from '@playwright/test';
  * Handles login and waits for navigation to complete
  */
 export async function login(page: Page, username = 'admin', password = 'admin'): Promise<void> {
-  await page.goto('/login');
-  await page.waitForLoadState('networkidle');
+  // The login form submits through a controlled React form, so under heavy
+  // parallel load the submit click can occasionally be swallowed before its
+  // handlers are attached, leaving the page on /login. Start the URL wait
+  // before the click (so a fast navigation is never missed) and retry the
+  // form a couple of times to absorb that transient race.
+  const attempts = 3;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      await page.goto('/login');
+      await page.waitForLoadState('networkidle');
 
-  // Fill login form - use name selectors which are more reliable
-  await page.fill('input[name="login"]', username);
-  await page.fill('input[name="password"]', password);
+      // Fill login form - use name selectors which are more reliable
+      await page.fill('input[name="login"]', username);
+      await page.fill('input[name="password"]', password);
 
-  // Click submit
-  await page.click('button[type="submit"]');
+      // Wait for the authenticated route.  Different suites intentionally
+      // land on different modules, so keying this to a short allow-list is
+      // brittle; the invariant is simply that the login route has been
+      // replaced.
+      await Promise.all([
+        page.waitForURL(url => !url.pathname.endsWith('/login'), { timeout: 15000 }),
+        page.click('button[type="submit"]'),
+      ]);
 
-  // Wait for redirect after login
-  // The app may redirect to /, /home, or directly to a page like /partners
-  await page.waitForURL(/\/$|\/home|\/partners|\/companies/, { timeout: 15000 });
-
-  // Wait for the page to stabilize
-  await page.waitForLoadState('networkidle');
+      // Wait for the page to stabilize
+      await page.waitForLoadState('networkidle');
+      return;
+    } catch (error) {
+      if (attempt === attempts - 1) {
+        throw error;
+      }
+    }
+  }
 }
 
 /**

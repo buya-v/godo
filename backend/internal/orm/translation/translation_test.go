@@ -3,21 +3,27 @@ package translation
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/i18n"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
+func uniqueTranslationID() int {
+	return int(time.Now().UnixNano() % 2000000000)
+}
+
 func TestTranslateFields(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dbPool := testutil.SharedTestDB(t)
+	resID := uniqueTranslationID()
 
 	// Create a translator and set up a translation
 	translator := i18n.NewTranslator(dbPool)
 	key := i18n.TranslationKey{
 		Name:  "res.partner,name",
-		ResID: func() *int { id := 1; return &id }(),
+		ResID: &resID,
 	}
 
 	// Set French translation
@@ -28,7 +34,7 @@ func TestTranslateFields(t *testing.T) {
 	// Create test records
 	records := []map[string]interface{}{
 		{
-			"id":   int64(1),
+			"id":   int64(resID),
 			"name": "Partner",
 		},
 	}
@@ -48,10 +54,11 @@ func TestTranslateFields_DefaultLanguage(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dbPool := testutil.SharedTestDB(t)
+	resID := uniqueTranslationID()
 
 	records := []map[string]interface{}{
 		{
-			"id":   int64(1),
+			"id":   int64(resID),
 			"name": "Partner",
 		},
 	}
@@ -72,13 +79,14 @@ func TestSaveTranslations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dbPool := testutil.SharedTestDB(t)
+	resID := uniqueTranslationID()
 
 	values := map[string]interface{}{
 		"name": "Partner",
 	}
 
 	// Save French translation
-	if err := SaveTranslations(ctx, dbPool, "res.partner", 1, values, "fr_FR"); err != nil {
+	if err := SaveTranslations(ctx, dbPool, "res.partner", int64(resID), values, "fr_FR"); err != nil {
 		t.Fatalf("Failed to save translations: %v", err)
 	}
 
@@ -86,7 +94,7 @@ func TestSaveTranslations(t *testing.T) {
 	translator := i18n.NewTranslator(dbPool)
 	key := i18n.TranslationKey{
 		Name:  "res.partner,name",
-		ResID: func() *int { id := 1; return &id }(),
+		ResID: &resID,
 	}
 
 	translated, err := translator.GetTranslation(ctx, key, "fr_FR", "Partner")
@@ -130,4 +138,3 @@ func TestSaveTranslations_DefaultLanguage(t *testing.T) {
 		t.Errorf("Expected 'Partner' (fallback), got '%s'", translated)
 	}
 }
-

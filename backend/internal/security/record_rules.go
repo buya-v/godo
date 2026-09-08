@@ -8,13 +8,13 @@ import (
 
 // RecordRule represents a record rule definition
 type RecordRule struct {
-	ID       int64
-	Name     string
-	Model    string
-	Domain   domain.Domain
-	Groups   []string
-	Active   bool
-	Global   bool
+	ID     int64
+	Name   string
+	Model  string
+	Domain domain.Domain
+	Groups []string
+	Active bool
+	Global bool
 }
 
 // RuleChecker checks record rules
@@ -85,11 +85,11 @@ func (rc *RuleChecker) GetRules(model string, userID int64, groups []string) []*
 // ApplyRules applies record rules to a domain
 func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain domain.Domain, userID int64, groups []string) (domain.Domain, error) {
 	rules := rc.GetRules(model, userID, groups)
-	
+
 	if len(rules) == 0 {
 		return baseDomain, nil
 	}
-	
+
 	// Combine all rule domains with OR, then AND with base domain
 	var ruleDomains []interface{}
 	for _, rule := range rules {
@@ -97,11 +97,11 @@ func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain 
 			ruleDomains = append(ruleDomains, rule.Domain)
 		}
 	}
-	
+
 	if len(ruleDomains) == 0 {
 		return baseDomain, nil
 	}
-	
+
 	// Combine rule domains with OR
 	combinedRuleDomain := domain.Domain{}
 	for i, rd := range ruleDomains {
@@ -112,16 +112,31 @@ func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain 
 			combinedRuleDomain = append(combinedRuleDomain, ruleDomain...)
 		}
 	}
-	
+
 	// AND with base domain
 	if len(baseDomain) > 0 {
-		finalDomain := domain.Domain{}
-		finalDomain = append(finalDomain, baseDomain...)
-		finalDomain = append(finalDomain, "&")
-		finalDomain = append(finalDomain, combinedRuleDomain...)
-		return finalDomain, nil
+		// Domains use prefix logical operators.  Building an infix expression
+		// (base, "&", rule) produces malformed SQL when the parser encounters
+		// the operator after the base condition.  Normalize each side into a
+		// nested group, then combine them with a prefix AND.
+		baseOperand := domainOperand(baseDomain)
+		ruleOperand := domainOperand(combinedRuleDomain)
+		return domain.Domain{"&", baseOperand, ruleOperand}, nil
 	}
-	
+
 	return combinedRuleDomain, nil
 }
 
+// domainOperand converts a sequence of implicitly-ANDed conditions into a
+// parser-compatible operand. A single condition is kept unchanged; multiple
+// conditions become an explicit nested AND group.
+func domainOperand(d domain.Domain) []interface{} {
+	if len(d) == 1 {
+		if cond, ok := d[0].([]interface{}); ok {
+			return cond
+		}
+	}
+	operand := []interface{}{"&"}
+	operand = append(operand, d...)
+	return operand
+}

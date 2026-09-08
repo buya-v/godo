@@ -13,19 +13,19 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 
+	"github.com/buya-v/godo/internal/actions"
 	"github.com/buya-v/godo/internal/api/jsonrpc"
 	"github.com/buya-v/godo/internal/api/middleware"
 	"github.com/buya-v/godo/internal/api/rest"
+	"github.com/buya-v/godo/internal/attachment"
 	"github.com/buya-v/godo/internal/auth"
 	"github.com/buya-v/godo/internal/config"
+	"github.com/buya-v/godo/internal/cron"
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/logger"
 	"github.com/buya-v/godo/internal/models"
 	"github.com/buya-v/godo/internal/modules" // Import the modules package
 	"github.com/buya-v/godo/internal/orm/registry"
-	"github.com/buya-v/godo/internal/actions"
-	"github.com/buya-v/godo/internal/attachment"
-	"github.com/buya-v/godo/internal/cron"
 	"github.com/buya-v/godo/internal/report"
 	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/sequence"
@@ -80,6 +80,18 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to initialize database")
 	}
 	defer dbPool.Close()
+
+	// Migrations must complete before module discovery/bootstrap and before
+	// readiness is exposed. Failing fast prevents a live server with an empty
+	// or partially initialized application schema.
+	migrationsPath := "./migrations"
+	if _, statErr := os.Stat(migrationsPath); os.IsNotExist(statErr) {
+		migrationsPath = "./backend/migrations"
+	}
+	if err := db.RunMigrations(ctx, dbPool, migrationsPath); err != nil {
+		log.Fatal().Err(err).Str("path", migrationsPath).Msg("Failed to run database migrations")
+	}
+	log.Info().Str("path", migrationsPath).Msg("Database migrations applied")
 
 	// Initialize model registry
 	// Models are now loaded automatically via module init() functions
@@ -313,9 +325,9 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	// Health check endpoints
 	healthHandler := rest.NewHealthHandler(dbPool)
-	router.GET("/health", healthHandler.HealthSimple)        // Simple health (for load balancers)
-	router.GET("/health/detailed", healthHandler.Health)     // Detailed health with metrics
-	router.GET("/ready", healthHandler.Ready)                // Readiness probe
+	router.GET("/health", healthHandler.HealthSimple)    // Simple health (for load balancers)
+	router.GET("/health/detailed", healthHandler.Health) // Detailed health with metrics
+	router.GET("/ready", healthHandler.Ready)            // Readiness probe
 
 	// Initialize audit logger
 	auditLogger := security.NewAuditLogger(dbPool, true) // Enable audit logging
@@ -390,8 +402,12 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	// JSON-RPC endpoint (register before REST to avoid conflicts)
 	jsonrpcServer := jsonrpc.NewServer()
-	router.POST("/jsonrpc", jsonrpcServer.HandleRequest)
-	router.POST("/jsonrpc/batch", jsonrpcServer.HandleBatch)
+	jsonrpc.RegisterModelService(jsonrpcServer, dbPool, reg)
+	// Odoo model calls always require an authenticated request identity. Keep
+	// the development-wide optional auth policy for read-only REST endpoints,
+	// but do not allow anonymous writes (or model introspection) over JSON-RPC.
+	router.POST("/jsonrpc", middleware.AuthMiddleware(), jsonrpcServer.HandleRequest)
+	router.POST("/jsonrpc/batch", middleware.AuthMiddleware(), jsonrpcServer.HandleBatch)
 
 	// REST API routes (register last, after base endpoints)
 	restRouter := rest.NewRouter(router, dbPool, reg)

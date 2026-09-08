@@ -8,11 +8,11 @@ import (
 
 func TestGetJunctionTableName(t *testing.T) {
 	tests := []struct {
-		name       string
-		model1     string
-		model2     string
-		fieldName  string
-		expected   string
+		name      string
+		model1    string
+		model2    string
+		fieldName string
+		expected  string
 	}{
 		{
 			name:      "basic models",
@@ -57,10 +57,10 @@ func TestGetJunctionTableName(t *testing.T) {
 
 func TestParseMany2manyCommands(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    interface{}
-		wantOk   bool
-		wantLen  int
+		name    string
+		input   interface{}
+		wantOk  bool
+		wantLen int
 	}{
 		{
 			name: "replace all command",
@@ -199,10 +199,10 @@ func TestHandleMany2manyFieldsNilRegistry(t *testing.T) {
 
 func TestParseMany2manyCommandsTypes(t *testing.T) {
 	tests := []struct {
-		name     string
-		input    interface{}
-		wantOk   bool
-		wantLen  int
+		name    string
+		input   interface{}
+		wantOk  bool
+		wantLen int
 	}{
 		{
 			name: "replace with float64 IDs",
@@ -411,9 +411,9 @@ func TestProcessMany2manyFieldNoRelation(t *testing.T) {
 
 	// Create a field with no relation set
 	fields := map[string]*registry.Field{
-		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":     registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"tag_ids":  registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil), // No relation
+		"id":      registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":    registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"tag_ids": registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil), // No relation
 	}
 	model := registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
 	reg.Register(model)
@@ -460,4 +460,24 @@ func TestReplaceMany2manyRelationsNilPool(t *testing.T) {
 	}()
 
 	_ = replaceMany2manyRelations(nil, nil, "test_table", "model1", "model2", 1, []int64{1, 2, 3})
+}
+
+func TestParseMany2manyCommandsFlatIDs(t *testing.T) {
+	commands, ok := parseMany2manyCommands([]interface{}{float64(1), float64(2)})
+	if !ok || len(commands) != 1 || commands[0][0] != 6 {
+		t.Fatalf("expected flat IDs to normalize to replace command, got %#v (ok=%v)", commands, ok)
+	}
+	if ids, ok := commands[0][2].([]interface{}); !ok || len(ids) != 2 || ids[0] != int64(1) {
+		t.Fatalf("expected normalized int64 IDs, got %#v", commands[0][2])
+	}
+}
+
+func TestParseMany2manyCommandsEmptyAndInvalid(t *testing.T) {
+	commands, ok := parseMany2manyCommands([]interface{}{})
+	if !ok || len(commands) != 0 {
+		t.Fatalf("expected empty IDs to normalize to no-op, got %#v (ok=%v)", commands, ok)
+	}
+	if _, ok := parseMany2manyCommands([]interface{}{float64(0)}); ok {
+		t.Fatal("expected zero relation ID to be rejected")
+	}
 }

@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,51 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 		if !hasAccess {
 			return fmt.Errorf("access denied: no write permission on model %s", model)
+		}
+	}
+	if hasSecurity && !security.IsSuperuser(ctx) && reg != nil {
+		if err := validateRelationalCompanyConsistency(ctx, dbPool, reg, model, values); err != nil {
+			return err
+		}
+	}
+
+	// Odoo company-aware records may only be assigned to a company available
+	// in the caller's explicit membership set. Enforce this at the ORM write
+	// boundary so REST, JSON-RPC, imports, and custom methods share the rule.
+	if hasSecurity && !security.IsSuperuser(ctx) {
+		if rawCompany, ok := values["company_id"]; ok && rawCompany != nil {
+			companyID, ok := coerceInt64(rawCompany)
+			if !ok || companyID <= 0 {
+				return fmt.Errorf("invalid company_id value")
+			}
+			userID, _ := security.GetUserID(ctx)
+			allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+			if err != nil {
+				return fmt.Errorf("failed to check company access: %w", err)
+			}
+			if !allowed {
+				return fmt.Errorf("access denied: company %d is not allowed for user", companyID)
+			}
+		}
+	}
+
+	// A caller who already knows a record id must not mutate a company-scoped
+	// record that currently belongs to a company outside their membership set,
+	// even when company_id itself is left untouched. Shared records (NULL/0
+	// company) and models without a company_id field stay editable.
+	if err := validateTargetRecordsCompanyMembership(ctx, dbPool, reg, model, ids); err != nil {
+		return err
+	}
+
+	// When the write keeps a record in its current company (company_id absent), a
+	// company-aware many2one value must still point at a target that belongs to a
+	// company in the caller's membership set and matches the updated record's
+	// current company. Without this, a caller who already knows an out-of-scope id
+	// could link an own-company record to another company's partner while leaving
+	// the record itself in place.
+	if hasSecurity && !security.IsSuperuser(ctx) && reg != nil {
+		if err := validateMany2oneWriteCompanyIsolation(ctx, dbPool, reg, model, ids, values); err != nil {
+			return err
 		}
 	}
 
@@ -119,6 +165,14 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// Route delegated (_inherits) field writes to the parent record.
+	var delegatedValues map[string]map[string]interface{}
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok && len(modelDef.Inherits()) > 0 {
+			delegatedValues, filteredValues = splitDelegatedValues(modelDef, filteredValues)
+		}
+	}
+
 	// Separate translatable fields from regular fields
 	translatableValues := make(map[string]interface{})
 	regularValues := make(map[string]interface{})
@@ -179,6 +233,21 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
 			if err != nil {
 				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process many2many fields during write")
+			}
+		}
+	}
+
+	// Handle company-dependent fields: stored as a JSONB map keyed by company,
+	// so the current company's scalar must be merged rather than overwriting the
+	// whole column.
+	companyDependentValues := make(map[string]interface{})
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			for fieldName, value := range regularValues {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.CompanyDependent() {
+					companyDependentValues[fieldName] = value
+					delete(regularValues, fieldName)
+				}
 			}
 		}
 	}
@@ -254,6 +323,22 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return fmt.Errorf("failed to update records: %w", err)
 	}
 
+	// Merge company-dependent scalar values into their per-company JSONB columns.
+	if len(companyDependentValues) > 0 {
+		if err := writeCompanyDependentFields(ctx, dbPool, table, ids, companyDependentValues); err != nil {
+			return err
+		}
+	}
+
+	// Apply delegated (_inherits) field writes to the linked parent records.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok && len(delegatedValues) > 0 {
+			if err := proxyDelegatedWrites(ctx, dbPool, reg, recomputeMgr, constraintValidator, modelDef, table, ids, delegatedValues); err != nil {
+				return err
+			}
+		}
+	}
+
 	// Save translations for translatable fields
 	if len(translatableValues) > 0 && lang != "en_US" {
 		for _, id := range ids {
@@ -319,6 +404,135 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	invalidateCache(ctx, model, ids)
+
+	return nil
+}
+
+func coerceInt64(value interface{}) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int8:
+		return int64(v), true
+	case int16:
+		return int64(v), true
+	case int32:
+		return int64(v), true
+	case int64:
+		return v, true
+	case uint:
+		return int64(v), uint64(v) <= uint64(^uint64(0)>>1)
+	case uint8:
+		return int64(v), true
+	case uint16:
+		return int64(v), true
+	case uint32:
+		return int64(v), true
+	case uint64:
+		return int64(v), v <= uint64(^uint64(0)>>1)
+	case float64:
+		return int64(v), v == float64(int64(v))
+	case string:
+		parsed, err := strconv.ParseInt(v, 10, 64)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
+}
+
+// validateRelationalCompanyConsistency enforces the common Odoo invariant
+// that a company-aware many2one target belongs to the same explicitly selected
+// company as the source write. Models without company_id remain shared.
+func validateRelationalCompanyConsistency(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, values map[string]interface{}) error {
+	source, ok := reg.Get(model)
+	if !ok || source.Fields()["company_id"] == nil {
+		return nil
+	}
+	rawCompany, ok := values["company_id"]
+	if !ok || rawCompany == nil {
+		return nil
+	}
+	companyID, ok := coerceInt64(rawCompany)
+	if !ok || companyID <= 0 {
+		return nil
+	}
+	for name, rawID := range values {
+		field, exists := source.Fields()[name]
+		if !exists || field.Type() != "many2one" || field.Relation() == "" || rawID == nil {
+			continue
+		}
+		target, exists := reg.Get(field.Relation())
+		if !exists || target.Fields()["company_id"] == nil {
+			continue
+		}
+		targetID, valid := coerceInt64(rawID)
+		if !valid || targetID <= 0 {
+			continue
+		}
+		var targetCompany *int64
+		table := strings.ReplaceAll(field.Relation(), ".", "_")
+		if err := dbPool.QueryRow(ctx, fmt.Sprintf(`SELECT company_id FROM "%s" WHERE id = $1`, table), targetID).Scan(&targetCompany); err != nil {
+			return fmt.Errorf("failed to validate company for %s: %w", name, err)
+		}
+		if targetCompany != nil && *targetCompany != companyID {
+			return fmt.Errorf("company mismatch: %s belongs to company %d, expected %d", name, *targetCompany, companyID)
+		}
+	}
+	return nil
+}
+
+// validateMany2oneWriteCompanyIsolation enforces the multi-company invariant for
+// direct many2one column writes that keep a record in its current company (the
+// write does not set company_id). A non-superuser may only point a company-aware
+// many2one field at a target whose company is in their explicit membership set
+// and matches the current company of every updated record. This closes the gap
+// where a caller who already knows an out-of-scope target id could repoint an
+// own-company record at another company's record without triggering the
+// validateRelationalCompanyConsistency check (which only runs when company_id is
+// part of the write). It mirrors the many2many/one2many relation-link guards;
+// shared targets (company_id NULL/0), models without a company_id field, and
+// superusers are exempt.
+func validateMany2oneWriteCompanyIsolation(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, ids []int64, values map[string]interface{}) error {
+	if len(ids) == 0 || dbPool == nil || reg == nil || security.IsSuperuser(ctx) {
+		return nil
+	}
+	if _, hasSecurity := security.FromContext(ctx); !hasSecurity {
+		return nil
+	}
+	// When the write also moves the record to a new company, the target is already
+	// validated against that new company by validateRelationalCompanyConsistency.
+	if rawCompany, ok := values["company_id"]; ok && rawCompany != nil {
+		return nil
+	}
+	source, ok := reg.Get(model)
+	if !ok {
+		return nil
+	}
+	for name, rawID := range values {
+		field, exists := source.Fields()[name]
+		if !exists || field.Type() != "many2one" || field.Relation() == "" || rawID == nil {
+			continue
+		}
+		target, exists := reg.Get(field.Relation())
+		if !exists || target.Fields()["company_id"] == nil {
+			continue
+		}
+		targetID, valid := coerceInt64(rawID)
+		if !valid || targetID <= 0 {
+			continue
+		}
+		// Reject targets outside the caller's membership set first, matching the
+		// error a caller would get from the relation-link guards.
+		if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, field.Relation(), targetID); err != nil {
+			return fmt.Errorf("write of many2one field %s: %w", name, err)
+		}
+		for _, id := range ids {
+			if err := validateRelationCompanyMatch(ctx, dbPool, reg, model, id, field.Relation(), targetID); err != nil {
+				return fmt.Errorf("write of many2one field %s: %w", name, err)
+			}
+		}
+	}
 	return nil
 }
 

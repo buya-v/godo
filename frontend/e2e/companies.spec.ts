@@ -2,6 +2,10 @@ import { test, expect } from '@playwright/test';
 import { login } from './helpers/auth';
 
 test.describe('Companies Management', () => {
+  // The create/edit/delete tests mutate the same companies table, so run
+  // them serially to avoid parallel workers racing on shared rows.
+  test.describe.configure({ mode: 'serial' });
+
   test.beforeEach(async ({ page }) => {
     // Login first using helper
     await login(page);
@@ -29,14 +33,16 @@ test.describe('Companies Management', () => {
     // Wait for form to appear - check URL for new company form
     await page.waitForURL(/\/companies\/new/, { timeout: 5000 });
 
-    // Wait for form field - use first() to avoid strict mode issues
-    const nameField = page.getByLabel(/name/i).first();
+    // Wait for form field. Use the input's name attribute rather than a
+    // page-wide "name" label match, which also resolves to the company
+    // switcher combobox rendered in the list page's app bar.
+    const nameField = page.locator('input[name="name"]');
     await expect(nameField).toBeVisible({ timeout: 5000 });
 
     // Fill in company details
     await nameField.fill('Test Company E2E');
 
-    const emailField = page.getByLabel(/email/i);
+    const emailField = page.locator('input[name="email"]');
     if (await emailField.isVisible().catch(() => false)) {
       await emailField.fill('company.e2e@example.com');
     }
@@ -91,7 +97,7 @@ test.describe('Companies Management', () => {
       await page.waitForURL(/\/companies\/\d+\/edit/, { timeout: 5000 }).catch(() => {});
 
       // Wait for form field
-      const nameField = page.getByLabel(/name/i).first();
+      const nameField = page.locator('form').getByLabel(/name/i).first();
       await expect(nameField).toBeVisible({ timeout: 5000 });
 
       // Update name
@@ -101,9 +107,12 @@ test.describe('Companies Management', () => {
       // Save
       await page.getByRole('button', { name: /save|update/i }).first().click();
 
-      // Should show success or redirect
-      const success = await page.getByText(/success|updated|saved/i).isVisible({ timeout: 5000 }).catch(() => false);
-      const redirected = await page.waitForURL(/\/companies$/, { timeout: 5000 }).then(() => true).catch(() => false);
+      // The form navigates immediately after a successful update; check the
+      // destination first, then fall back to a visible success message for
+      // implementations that keep the user on the form.
+      const redirected = /\/companies$/.test(new URL(page.url()).pathname) ||
+        await page.waitForURL(/\/companies$/, { timeout: 5000 }).then(() => true).catch(() => false);
+      const success = await page.getByText(/success|updated|saved/i).isVisible({ timeout: 1000 }).catch(() => false);
       expect(success || redirected).toBe(true);
     } else {
       // No edit button visible, skip test
@@ -160,4 +169,3 @@ test.describe('Companies Management', () => {
     }
   });
 });
-
