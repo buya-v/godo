@@ -35,9 +35,36 @@ looks like 72 product failures but is only a misdirected test run.
   `go build -o /tmp/godo-server-tr ./cmd/server` and restart that process;
   `docker compose restart backend` would run an old image.
 - Frontend dev server on `:4000`; dev database `godo-postgres` on `:5434`.
-- `reference/odoo-18.commit` pins the differential reference, but
-  `ODOO_REFERENCE_DIR` is unset, so **no capability is differentially verified**.
-  Every "verified" claim in the ledger is local-only.
+- The Odoo differential reference checkout lives at `./odoo` (gitignored, never
+  committed -- see `reference/README.md`). It is a shallow clone of
+  `github.com/odoo/odoo` now detached at the pinned commit
+  `4cadc97d771824843449550b31250220b856218d`, so this passes:
+
+  ```sh
+  ODOO_REFERENCE_DIR=/Users/buv/godo/odoo ./scripts/verify-odoo-reference.sh
+  ```
+
+  Export `ODOO_REFERENCE_DIR=/Users/buv/godo/odoo` for any differential run. If
+  the pin ever moves, re-fetch with
+  `git -C odoo fetch --depth=1 origin <commit> && git -C odoo checkout --detach FETCH_HEAD`
+  (the clone is shallow, so an arbitrary commit will not already be present).
+- **Source pin alone is not enough to mark a row Differentially verified.**
+  `internal/compatdiff/adapters.go` drives Odoo over JSON-RPC (`OdooAdapter`,
+  `Authenticate`/`ExecuteKW`), so a differential run also needs a *running*
+  Odoo 18 server at that commit plus a seeded database. No such server is wired
+  up yet; the `odoo-asla-web-1` and `odoobench-runner-1` containers belong to
+  other projects and are not the pinned build. Until that exists, **no capability
+  is differentially verified** and every "verified" claim is local-only.
+- The `admin` account had drifted to `is_superuser = false` with no group
+  memberships, which made `global-setup.ts` seeding and `partners.spec.ts`
+  creates fail with a correct-but-confusing 403 `ACCESS_DENIED`. Restored to the
+  state migration `000002_add_is_superuser.up.sql` intends
+  (`UPDATE res_users SET is_superuser = TRUE WHERE login = 'admin'`). If those
+  403s reappear, check this flag first.
+- The dev database carries heavy test debris: ~260 `res_users` rows, mostly
+  `test_user_e2e_*` / `testuser_*` leaks, and `res_groups` 1 and 7 have been
+  renamed "Updated Group Name" by a test that mutated shared fixtures. Specs
+  must seed their own uniquely-named data and must not assume group names.
 
 ## Priority implementation queue
 

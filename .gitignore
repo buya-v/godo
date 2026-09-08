@@ -79,3 +79,6 @@ test-results/
 
 # OpenHands compatibility task lock
 .compat-task.lock/
+
+# Odoo differential reference checkout (never committed; see reference/README.md)
+odoo/
