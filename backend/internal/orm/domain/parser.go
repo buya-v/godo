@@ -98,7 +98,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 		}
 		// Check if first element is an OR/AND group: [["|", cond1, cond2]] or ["|", cond1, cond2]
 		if firstSlice, ok := domain[0].([]interface{}); ok && len(firstSlice) > 0 {
-			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&") {
+			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&" || op == "!") {
 				// This is a grouped condition like ["|", cond1, cond2]
 				return processLogicalGroup(firstSlice, tableAlias, currentArgIndex, op)
 			}
@@ -214,7 +214,7 @@ func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, l
 		if cond, ok := item.([]interface{}); ok {
 			// Check if this is a nested logical group
 			if len(cond) > 0 {
-				if nestedOp, isString := cond[0].(string); isString && (nestedOp == "|" || nestedOp == "&") {
+				if nestedOp, isString := cond[0].(string); isString && (nestedOp == "|" || nestedOp == "&" || nestedOp == "!") {
 					// Recursively process nested group
 					nestedParts, nestedArgs, newIndex, err := processLogicalGroup(cond, tableAlias, currentArgIndex, nestedOp)
 					if err != nil {
