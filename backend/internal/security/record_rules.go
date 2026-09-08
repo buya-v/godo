@@ -82,7 +82,18 @@ func (rc *RuleChecker) GetRules(model string, userID int64, groups []string) []*
 	return applicableRules
 }
 
-// ApplyRules applies record rules to a domain
+// ApplyRules applies record rules to a domain.
+//
+// Record rules follow Odoo semantics: rules bound to a user's groups are ORed
+// together (a user in several groups sees the union of every group's records),
+// while group-less global rules are ANDed with that union. The caller's base
+// domain is ANDed in front of everything.
+//
+// The parser inspects logical-group operands with .([]interface{}) type
+// assertions, so every operand is normalized through domain.Operand: the named
+// domain.Domain type would be skipped silently, and operator strings embedded
+// in leaf position ("|" between two flattened leaves) are discarded too,
+// turning an intended union into an AND or malformed SQL.
 func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain domain.Domain, userID int64, groups []string) (domain.Domain, error) {
 	rules := rc.GetRules(model, userID, groups)
 
@@ -90,53 +101,64 @@ func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain 
 		return baseDomain, nil
 	}
 
-	// Combine all rule domains with OR, then AND with base domain
-	var ruleDomains []interface{}
+	var globalRules, groupRules []*RecordRule
 	for _, rule := range rules {
-		if len(rule.Domain) > 0 {
-			ruleDomains = append(ruleDomains, rule.Domain)
+		if len(rule.Domain) == 0 {
+			continue
+		}
+		if rule.Global {
+			globalRules = append(globalRules, rule)
+		} else {
+			groupRules = append(groupRules, rule)
 		}
 	}
 
-	if len(ruleDomains) == 0 {
+	if len(globalRules) == 0 && len(groupRules) == 0 {
 		return baseDomain, nil
 	}
 
-	// Combine rule domains with OR
-	combinedRuleDomain := domain.Domain{}
-	for i, rd := range ruleDomains {
-		if i > 0 {
-			combinedRuleDomain = append(combinedRuleDomain, "|")
+	// A lone rule applied to an empty base domain is returned unchanged so its
+	// original shape (and therefore its SQL) survives untouched.
+	if len(baseDomain) == 0 && len(globalRules)+len(groupRules) == 1 {
+		var single domain.Domain
+		if len(globalRules) == 1 {
+			single = globalRules[0].Domain
+		} else {
+			single = groupRules[0].Domain
 		}
-		if ruleDomain, ok := rd.(domain.Domain); ok {
-			combinedRuleDomain = append(combinedRuleDomain, ruleDomain...)
-		}
+		out := make(domain.Domain, len(single))
+		copy(out, single)
+		return out, nil
 	}
 
-	// AND with base domain
+	// AND operands: base domain, each global rule, then the group-rule union.
+	operands := make([]interface{}, 0, 1+len(globalRules)+1)
 	if len(baseDomain) > 0 {
-		// Domains use prefix logical operators.  Building an infix expression
-		// (base, "&", rule) produces malformed SQL when the parser encounters
-		// the operator after the base condition.  Normalize each side into a
-		// nested group, then combine them with a prefix AND.
-		baseOperand := domainOperand(baseDomain)
-		ruleOperand := domainOperand(combinedRuleDomain)
-		return domain.Domain{"&", baseOperand, ruleOperand}, nil
+		operands = append(operands, domain.Operand(baseDomain))
 	}
-
-	return combinedRuleDomain, nil
-}
-
-// domainOperand converts a sequence of implicitly-ANDed conditions into a
-// parser-compatible operand. A single condition is kept unchanged; multiple
-// conditions become an explicit nested AND group.
-func domainOperand(d domain.Domain) []interface{} {
-	if len(d) == 1 {
-		if cond, ok := d[0].([]interface{}); ok {
-			return cond
+	for _, rule := range globalRules {
+		operands = append(operands, domain.Operand(rule.Domain))
+	}
+	switch len(groupRules) {
+	case 0:
+	case 1:
+		operands = append(operands, domain.Operand(groupRules[0].Domain))
+	default:
+		// Union the group rules in a proper n-ary prefix OR group whose
+		// operands are all plain []interface{}.
+		union := make([]interface{}, 0, len(groupRules)+1)
+		union = append(union, "|")
+		for _, rule := range groupRules {
+			union = append(union, domain.Operand(rule.Domain))
 		}
+		operands = append(operands, union)
 	}
-	operand := []interface{}{"&"}
-	operand = append(operand, d...)
-	return operand
+
+	if len(operands) == 1 {
+		return domain.Domain{operands[0]}, nil
+	}
+	result := make(domain.Domain, 0, len(operands)+1)
+	result = append(result, "&")
+	result = append(result, operands...)
+	return result, nil
 }

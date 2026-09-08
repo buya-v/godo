@@ -70,6 +70,48 @@ func Parse(domain Domain, tableAlias string) (string, []interface{}, error) {
 	return strings.Join(sqlParts, " "), args, nil
 }
 
+// Operand normalizes a domain into a single parser-compatible operand whose
+// dynamic type is always []interface{}.
+//
+// The parser inspects logical-group operands with .([]interface{}) type
+// assertions, which silently fail for the named Domain type and for plain
+// operator strings, so callers that embed one domain expression inside another
+// must route it through Operand to keep it from being skipped. A domain reaches
+// this helper in one of three shapes:
+//   - prefix form, e.g. ["&", opA, opB] or ["|", leafA, leafB], which is
+//     already a complete expression and is passed through as a nested group;
+//   - a single leaf or group wrapped in a one-element list, which is unwrapped;
+//   - several leaves implicitly ANDed, which become an explicit "&" group.
+func Operand(d Domain) []interface{} {
+	if len(d) == 0 {
+		return []interface{}{}
+	}
+	if op, ok := d[0].(string); ok && (op == "&" || op == "|" || op == "!") {
+		// Already a complete prefix expression.
+		return []interface{}(d)
+	}
+
+	if len(d) == 1 {
+		switch v := d[0].(type) {
+		case Domain:
+			return []interface{}(v)
+		case []interface{}:
+			return v
+		}
+	}
+
+	operand := make([]interface{}, 0, len(d)+1)
+	operand = append(operand, "&")
+	for _, item := range d {
+		if nested, ok := item.(Domain); ok {
+			operand = append(operand, []interface{}(nested))
+			continue
+		}
+		operand = append(operand, item)
+	}
+	return operand
+}
+
 func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []interface{}, int, error) {
 	var sqlParts []string
 	var args []interface{}
