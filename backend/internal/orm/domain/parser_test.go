@@ -713,6 +713,29 @@ func TestDomainParentOfOperator(t *testing.T) {
 }
 
 func TestDomainNOTOperator(t *testing.T) {
+	// A bound value keeps this test covering argument propagation through the
+	// negation. `= false` no longer binds an argument, because Odoo's falsy
+	// comparison compiles to an inline predicate; that case is covered by
+	// TestDomainNOTOverFalsyComparison below.
+	domain := Domain{
+		"!",
+		[]interface{}{"name", "=", "Acme"},
+	}
+
+	where, args, err := Parse(domain, "res_partner")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if !strings.Contains(where, "NOT") || len(args) != 1 {
+		t.Fatalf("expected negated predicate with one argument, got %q %#v", where, args)
+	}
+}
+
+// Odoo spells "this field is empty" as `field = False` for every column type,
+// so the comparison compiles to an inline falsy predicate rather than a bound
+// parameter -- binding the boolean made the driver reject a text column with
+// "unable to encode false into text format".
+func TestDomainNOTOverFalsyComparison(t *testing.T) {
 	domain := Domain{
 		"!",
 		[]interface{}{"active", "=", false},
@@ -722,8 +745,51 @@ func TestDomainNOTOperator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
-	if !strings.Contains(where, "NOT") || len(args) != 1 {
-		t.Fatalf("expected negated predicate with one argument, got %q %#v", where, args)
+	if !strings.Contains(where, "NOT") {
+		t.Fatalf("expected a negated predicate, got %q", where)
+	}
+	if len(args) != 0 {
+		t.Fatalf("falsy comparison must not bind a parameter, got %#v", args)
+	}
+	for _, want := range []string{"IS NULL", "::text = ''", "::text = 'false'"} {
+		if !strings.Contains(where, want) {
+			t.Errorf("expected %s in falsy predicate, got %q", want, where)
+		}
+	}
+}
+
+func TestDomainFalsyEqualityAcrossColumnTypes(t *testing.T) {
+	// A text column: binding false here is what produced the 500.
+	where, args, err := Parse(Domain{[]interface{}{"city", "=", false}}, "res_partner")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(args) != 0 {
+		t.Errorf("expected no bound parameter for a falsy comparison, got %#v", args)
+	}
+	if !strings.Contains(where, "res_partner.city IS NULL") {
+		t.Errorf("expected an IS NULL branch, got %q", where)
+	}
+
+	// The mirror case must negate the same predicate, not compare to true.
+	notWhere, notArgs, err := Parse(Domain{[]interface{}{"city", "!=", false}}, "res_partner")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(notArgs) != 0 {
+		t.Errorf("expected no bound parameter, got %#v", notArgs)
+	}
+	if !strings.Contains(notWhere, "NOT (") || !strings.Contains(notWhere, "IS NULL") {
+		t.Errorf("expected a negated falsy predicate, got %q", notWhere)
+	}
+
+	// A non-falsy value must still bind normally.
+	plainWhere, plainArgs, err := Parse(Domain{[]interface{}{"city", "=", "Berlin"}}, "res_partner")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if len(plainArgs) != 1 || !strings.Contains(plainWhere, "$1") {
+		t.Errorf("expected a bound parameter for a normal value, got %q %#v", plainWhere, plainArgs)
 	}
 }
 

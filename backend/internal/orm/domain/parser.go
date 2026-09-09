@@ -308,6 +308,21 @@ func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, l
 	return []string{result}, allArgs, currentArgIndex, nil
 }
 
+// isFalseLiteral reports whether a domain value is the boolean false that Odoo
+// uses to mean "empty", as opposed to a zero-valued string or number.
+func isFalseLiteral(value interface{}) bool {
+	boolean, isBool := value.(bool)
+	return isBool && !boolean
+}
+
+// falsyPredicate renders Odoo's notion of an empty field without binding a
+// typed parameter: NULL, the empty string, or boolean false. Comparing the
+// column's text rendering keeps one expression correct across boolean, text and
+// numeric columns.
+func falsyPredicate(field string) string {
+	return fmt.Sprintf("(%s IS NULL OR %s::text = '' OR %s::text = 'false')", field, field, field)
+}
+
 func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}, error) {
 	field := cond.Field
 	if tableAlias != "" {
@@ -323,6 +338,13 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 	case OpEqual:
 		if cond.Value == nil {
 			sql = fmt.Sprintf("%s IS NULL", field)
+		} else if isFalseLiteral(cond.Value) {
+			// Odoo spells "this field is empty" as `field = False`, for every
+			// column type. Binding the boolean directly works for a boolean
+			// column but makes the driver fail on a text one ("unable to encode
+			// false into text format"), so the comparison is made on the text
+			// rendering, which is well defined for both.
+			sql = falsyPredicate(field)
 		} else {
 			sql = fmt.Sprintf("%s = $%d", field, argIndex+1)
 			args = append(args, cond.Value)
@@ -341,6 +363,9 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 	case OpNotEqual:
 		if cond.Value == nil {
 			sql = fmt.Sprintf("%s IS NOT NULL", field)
+		} else if isFalseLiteral(cond.Value) {
+			// The mirror of the `= False` case: everything that is not empty.
+			sql = fmt.Sprintf("NOT (%s)", falsyPredicate(field))
 		} else {
 			sql = fmt.Sprintf("%s != $%d", field, argIndex+1)
 			args = append(args, cond.Value)

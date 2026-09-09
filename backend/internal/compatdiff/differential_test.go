@@ -62,6 +62,9 @@ var seedSet = []seedPartner{
 	{Name: "ZQ7Diff-Gamma-GmbH", Email: "gamma.gmbh@zq7.example.test", Phone: "+1-555-0103", City: "ZQ7City-Alpha", Company: false},
 	{Name: "ZQ7Diff-Delta-Co", Email: "delta.co@zq7.example.test", Phone: "+1-555-0104", City: "ZQ7City-Delta", Company: false},
 	{Name: "ZQ7Diff-Epsilon-LLC", Email: "epsilon.llc@zq7.example.test", Phone: "+1-555-0105", City: "ZQ7City-Epsilon", Company: false},
+	// No city: Odoo spells "this field is empty" as `field = False`, so the
+	// falsy scenarios below need a seeded row that actually is empty.
+	{Name: "ZQ7Diff-Zeta-NoCity", Email: "zeta.nocity@zq7.example.test", Phone: "+1-555-0106", City: "", Company: false},
 }
 
 // diffScenario is one differential search/domain scenario.
@@ -98,6 +101,11 @@ func searchScenarios() []diffScenario {
 		{name: "order-asc-population", domain: []interface{}{[]interface{}{"name", "ilike", seedPrefix + "-"}}, order: "name asc", limit: 200, ordered: true},
 		{name: "order-limit-offset", domain: []interface{}{[]interface{}{"name", "ilike", seedPrefix + "-"}}, order: "name desc", limit: 2, offset: 1, ordered: true},
 		{name: "invalid-field-error", domain: []interface{}{[]interface{}{"definitely_not_a_field", "=", "probe"}}, order: "name asc", limit: 500, expectInvalidField: true},
+		// Null/false semantics: Odoo's `field = False` means the field is empty,
+		// for every column type. godo previously bound the boolean straight into
+		// a text comparison and the driver rejected it with a 500.
+		{name: "falsy-equals-empty", domain: []interface{}{"&", []interface{}{"name", "ilike", seedPrefix + "-"}, []interface{}{"city", "=", false}}, order: "name asc", limit: 500},
+		{name: "falsy-not-equals-empty", domain: []interface{}{"&", []interface{}{"name", "ilike", seedPrefix + "-"}, []interface{}{"city", "!=", false}}, order: "name asc", limit: 500},
 	}
 }
 
