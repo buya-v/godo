@@ -48,13 +48,34 @@ looks like 72 product failures but is only a misdirected test run.
   the pin ever moves, re-fetch with
   `git -C odoo fetch --depth=1 origin <commit> && git -C odoo checkout --detach FETCH_HEAD`
   (the clone is shallow, so an arbitrary commit will not already be present).
-- **Source pin alone is not enough to mark a row Differentially verified.**
-  `internal/compatdiff/adapters.go` drives Odoo over JSON-RPC (`OdooAdapter`,
-  `Authenticate`/`ExecuteKW`), so a differential run also needs a *running*
-  Odoo 18 server at that commit plus a seeded database. No such server is wired
-  up yet; the `odoo-asla-web-1` and `odoobench-runner-1` containers belong to
-  other projects and are not the pinned build. Until that exists, **no capability
-  is differentially verified** and every "verified" claim is local-only.
+- **The pinned reference server now exists.** `docker-compose.odoo-ref.yml` plus
+  `scripts/odoo-reference.sh` run Odoo from the pinned checkout:
+
+  ```sh
+  ./scripts/odoo-reference.sh up      # start, init godo_ref on first run, verify
+  ./scripts/odoo-reference.sh verify  # re-check before trusting any differential run
+  ./scripts/odoo-reference.sh down
+  ```
+
+  It serves JSON-RPC on `http://localhost:8070`, database `godo_ref`,
+  `admin`/`admin` (uid 2) -- exactly what `internal/compatdiff`'s `OdooAdapter`
+  needs (`Authenticate` then `ExecuteKW`). Both calls are confirmed working.
+  Port 8070 avoids the unrelated `odoo-asla` stack on 8069, and its database is
+  separate from `godo-postgres` so a reference run cannot touch dev data.
+- **Two traps this setup exists to avoid.** The `odoo:18` image supplies only the
+  Python dependencies; the Odoo that runs is the mounted pin. Left alone the
+  image would contaminate the run two ways: its `/etc/odoo/odoo.conf` injects its
+  own addons path (hence `-c /dev/null`), and because `odoo.addons` is a
+  namespace package Python merges BOTH `odoo/addons` directories on `sys.path`
+  even with an explicit `--addons-path`, so the image's bundled Odoo is moved
+  aside at startup. `scripts/odoo-reference.sh verify` fails loudly if either
+  protection is missing, if the checkout drifts off the pin, or if JSON-RPC auth
+  is rejected. The `odoo-asla-web-1` and `odoobench-runner-1` containers are
+  nightly `18.0-20260723` builds, over a month behind the pin -- never certify
+  against them.
+- Rows still say local-only until a capability's fixture is actually executed
+  against this server; standing it up removes the blocker but proves nothing on
+  its own.
 - The `admin` account had drifted to `is_superuser = false` with no group
   memberships, which made `global-setup.ts` seeding and `partners.spec.ts`
   creates fail with a correct-but-confusing 403 `ACCESS_DENIED`. Restored to the

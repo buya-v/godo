@@ -1,0 +1,82 @@
+# Pinned Odoo 18 reference stack for differential compatibility testing.
+#
+# internal/compatdiff drives Odoo over JSON-RPC (OdooAdapter -> POST /jsonrpc),
+# so a differential run needs a *running* Odoo at the commit recorded in
+# reference/odoo-18.commit -- the source pin alone is not sufficient.
+#
+# The odoo:18 image supplies the Python dependency set, but the Odoo code that
+# actually runs is the pinned checkout mounted read-only at /mnt/odoo. Using the
+# image's own bundled Odoo would silently certify against a nightly build rather
+# than the pin, which scripts/verify-odoo-reference.sh exists to prevent.
+#
+# Separate database from godo-postgres so a reference run can never touch godo
+# development data. Port 8070 avoids the odoo-asla dev stack on 8069.
+#
+# Usage:
+#   ./scripts/odoo-reference.sh up
+#   ODOO_REFERENCE_DIR=$PWD/odoo ./scripts/verify-odoo-reference.sh
+
+name: godo-odoo-ref
+
+services:
+  odoo-ref-db:
+    image: postgres:16
+    container_name: godo-odoo-ref-db
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+      POSTGRES_DB: postgres
+    volumes:
+      - odoo_ref_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odoo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  odoo-ref:
+    image: odoo:18
+    container_name: godo-odoo-ref
+    depends_on:
+      odoo-ref-db:
+        condition: service_healthy
+    ports:
+      - "8070:8069"
+    environment:
+      PGHOST: odoo-ref-db
+      PGUSER: odoo
+      PGPASSWORD: odoo
+    volumes:
+      - ./odoo:/mnt/odoo:ro
+      - odoo_ref_filestore:/var/lib/odoo
+    user: root
+    entrypoint: ["/bin/bash", "-lc"]
+    # -c /dev/null is load-bearing: without it Odoo reads the image's
+    # /etc/odoo/odoo.conf, which injects the image's own bundled nightly addons
+    # (/usr/lib/python3/dist-packages/odoo/addons) into the addons path. A
+    # differential run would then certify against a mix of the pin and a nightly.
+    # The image's bundled Odoo is moved aside before launch. odoo.addons is a
+    # namespace package, so while it stays importable Python merges BOTH
+    # odoo/addons directories on sys.path and the nightly's modules leak into
+    # the addons path even with an explicit --addons-path. Only the Python
+    # dependencies (werkzeug, lxml, psycopg2, ...) are needed from the image;
+    # the odoo package itself is exactly what the pin replaces.
+    command: >
+      "mv -n /usr/lib/python3/dist-packages/odoo /usr/lib/python3/dist-packages/_odoo_image_disabled 2>/dev/null || true;
+       python3 /mnt/odoo/odoo-bin
+        -c /dev/null
+        --addons-path=/mnt/odoo/addons,/mnt/odoo/odoo/addons
+        --db_host=odoo-ref-db --db_user=odoo --db_password=odoo
+        --data-dir=/var/lib/odoo
+        --http-port=8069 --http-interface=0.0.0.0"
+    healthcheck:
+      # common.version answers regardless of database state; the database
+      # selector 404s once a database exists and dbfilter resolves to one.
+      test: ["CMD-SHELL", "curl -sf -X POST http://localhost:8069/jsonrpc -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"method\":\"call\",\"id\":0,\"params\":{\"service\":\"common\",\"method\":\"version\",\"args\":[]}}' | grep -q result || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  odoo_ref_db:
+  odoo_ref_filestore:
