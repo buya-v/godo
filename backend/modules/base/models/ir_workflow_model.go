@@ -46,7 +46,7 @@ func init() {
 		"from_state_id": registry.NewField("from_state_id", "many2one", "From State", true, false, true, "ir.workflow.state", "", "", "", []string{}),
 		"to_state_id":   registry.NewField("to_state_id", "many2one", "To State", true, false, true, "ir.workflow.state", "", "", "", []string{}),
 		"condition":     registry.NewField("condition", "text", "Condition", false, false, true, "", "", "Domain condition as JSON", "", []string{}),
-		"action_type":   registry.NewField("action_type", "selection", "Action Type", false, false, true, "", "", "", "", []string{}),
+		"action_type":   registry.NewField("action_type", "selection", "Action Type", false, false, true, "", "", "", "", []string{}).SetSelection("update_fields", "Update Fields", "call_method", "Call Method", "send_email", "Send Email"),
 		"action_data":   registry.NewField("action_data", "text", "Action Data", false, false, true, "", "", "JSON with action parameters", "", []string{}),
 		"group_ids":     registry.NewField("group_ids", "many2many", "Allowed Groups", false, false, true, "res.groups", "ir_workflow_transition_group_rel", "transition_id", "group_id", []string{}),
 		"sequence":      registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),

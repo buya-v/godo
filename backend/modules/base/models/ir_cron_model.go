@@ -11,7 +11,7 @@ func init() {
 		"code":            registry.NewField("code", "char", "Method/Action", false, false, false, "", "", "", "", nil),
 		"cron_expression": registry.NewField("cron_expression", "char", "Cron Expression", false, false, false, "", "", "", "", nil),
 		"interval_number": registry.NewField("interval_number", "integer", "Interval Number", false, false, false, "", "", "", "", nil),
-		"interval_type":   registry.NewField("interval_type", "selection", "Interval Type", false, false, false, "", "", "", "", nil),
+		"interval_type":   registry.NewField("interval_type", "selection", "Interval Type", false, false, false, "", "", "", "", nil).SetSelection("minutes", "Minutes", "hours", "Hours", "days", "Days", "weeks", "Weeks", "months", "Months"),
 		"numbercall":      registry.NewField("numbercall", "integer", "Number of Calls", false, false, false, "", "", "", "", nil),
 		"doall":           registry.NewField("doall", "boolean", "Execute Missed", false, false, false, "", "", "", "", nil),
 		"nextcall":        registry.NewField("nextcall", "datetime", "Next Execution", false, false, false, "", "", "", "", nil),
