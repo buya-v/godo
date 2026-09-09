@@ -18,6 +18,11 @@ import (
 	"github.com/buya-v/godo/internal/security"
 )
 
+// inlineIDListLimit is the point past which Read binds its id list as a single
+// array parameter rather than one placeholder per id, mirroring the same
+// threshold in the domain parser.
+const inlineIDListLimit = 100
+
 // Read reads records by IDs
 func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, table string, ids []int64, fields []string) ([]map[string]interface{}, error) {
 	if len(ids) == 0 {
@@ -167,13 +172,29 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	// Add WHERE clause for IDs. When a company scope is active, restrict the
 	// fetch to records owned by the current environment company so that a direct
 	// read returns exactly the set a scoped search would surface for these ids.
-	placeholders := make([]string, len(ids))
-	args := make([]interface{}, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = id
+	// A long id list is bound as a single array parameter. Binding one
+	// placeholder per id hits the driver's 65535-parameter ceiling, and this is
+	// reachable in normal use: a JSON-RPC search_read without a `limit` kwarg
+	// runs an unbounded Search and hands every matching id straight to Read, so
+	// the failure would appear only once a table outgrew the ceiling.
+	var (
+		args        []interface{}
+		idCondition string
+	)
+	if len(ids) > inlineIDListLimit {
+		idList := make([]int64, len(ids))
+		copy(idList, ids)
+		args = append(args, idList)
+		idCondition = "id = ANY($1)"
+	} else {
+		placeholders := make([]string, len(ids))
+		args = make([]interface{}, len(ids))
+		for i, id := range ids {
+			placeholders[i] = fmt.Sprintf("$%d", i+1)
+			args[i] = id
+		}
+		idCondition = fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
 	}
-	idCondition := fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
 	if companyScopeID > 0 {
 		idCondition += fmt.Sprintf(" AND \"company_id\" = $%d", len(args)+1)
 		args = append(args, companyScopeID)
