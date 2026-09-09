@@ -81,9 +81,7 @@ type diffScenario struct {
 // reason is recorded so the suite stays green while remaining honest about what
 // it does not yet cover. If godo later matches the reference, Compare() returns
 // nil and the scenario passes without reaching the skip.
-var knownDivergences = map[string]string{
-	"inactive-hidden-by-default": "godo does not implement Odoo's default active_test filter: a search on res.partner without an explicit active term returns records with active=false in godo, while the pinned Odoo reference hides them. Godo only filters active rows when the caller's domain mentions the active field.",
-}
+var knownDivergences = map[string]string{}
 
 func searchScenarios() []diffScenario {
 	return []diffScenario{

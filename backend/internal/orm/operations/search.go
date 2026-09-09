@@ -27,6 +27,9 @@ func isGlobalModel(model string) bool {
 
 // Search searches for records matching a domain
 func Search(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain, limit int, offset int, orderBy string) ([]int64, error) {
+	// Odoo hides archived records from searches unless the caller asks for them.
+	domain = applyActiveTest(ctx, model, domain)
+
 	// Apply record rules to domain
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity {
@@ -114,8 +117,11 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 // Count counts records matching a domain
 func Count(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (int, error) {
-	// Counts must observe the same record rules and company scope as search;
-	// otherwise count/search pagination can leak restricted rows.
+	// Counts must observe the same record rules, company scope and archive filter
+	// as search; otherwise count/search pagination can leak restricted rows or
+	// report a total that includes rows the matching search hides.
+	domain = applyActiveTest(ctx, model, domain)
+
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {
 		userID, _ := security.GetUserID(ctx)
@@ -157,6 +163,9 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 // Exists checks if any records match a domain
 // Uses SELECT EXISTS for optimal performance
 func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (bool, error) {
+	// Odoo hides archived records from searches unless the caller asks for them.
+	domain = applyActiveTest(ctx, model, domain)
+
 	// Apply record rules to domain
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity {
