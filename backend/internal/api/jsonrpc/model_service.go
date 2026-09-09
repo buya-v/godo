@@ -34,6 +34,24 @@ type modelCallParams struct {
 // RegisterModelService registers the Odoo-shaped "call" method on a JSON-RPC
 // server. Authentication remains JWT-based and is supplied through the HTTP
 // request context by godo middleware.
+// rowID extracts a record id from a read row. The driver's Go type follows the
+// column type -- an INTEGER primary key arrives as int32, a BIGINT one as
+// int64 -- so asserting a single type silently yielded 0 and made name_get and
+// name_search return unusable references.
+func rowID(row map[string]interface{}) int64 {
+	switch value := row["id"].(type) {
+	case int64:
+		return value
+	case int32:
+		return int64(value)
+	case int:
+		return int64(value)
+	case float64:
+		return int64(value)
+	}
+	return 0
+}
+
 func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
 	recompute := computed.NewRecomputeManager(dbPool)
 	constraints := constraint.NewValidator(dbPool)
@@ -191,13 +209,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		result := make([][]interface{}, 0, len(rows))
 		for _, row := range rows {
-			id, ok := row["id"].(int64)
-			if !ok {
-				if n, okNum := row["id"].(int); okNum {
-					id = int64(n)
-				}
-			}
-			result = append(result, []interface{}{id, fmt.Sprint(row["name"])})
+			result = append(result, []interface{}{rowID(row), fmt.Sprint(row["name"])})
 		}
 		return result, nil
 	case "name_search":
@@ -223,8 +235,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		result := make([][]interface{}, 0, len(rows))
 		for _, row := range rows {
-			id, _ := row["id"].(int64)
-			result = append(result, []interface{}{id, fmt.Sprint(row["name"])})
+			result = append(result, []interface{}{rowID(row), fmt.Sprint(row["name"])})
 		}
 		return result, nil
 	case "fields_get":
