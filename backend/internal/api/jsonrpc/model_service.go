@@ -156,7 +156,15 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
-		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, stringSlice(call.Kwargs["fields"]))
+		// Odoo calls search_read(domain, fields) with the field list as the
+		// second positional argument, and optionally as a `fields` kwarg.
+		// Reading only the kwarg meant the reference's own call shape returned
+		// every column instead of the requested ones.
+		searchFields := stringSlice(call.Kwargs["fields"])
+		if len(searchFields) == 0 {
+			searchFields = stringSliceArgument(call.Args, 1)
+		}
+		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, searchFields)
 	case "read", "web_read":
 		ids, err := idsArgument(call.Args, 0)
 		if err != nil {

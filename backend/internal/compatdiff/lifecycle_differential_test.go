@@ -185,6 +185,31 @@ func TestDifferentialLifecycle(t *testing.T) {
 			readShape(godoResult, sourceName), readShape(odooResult, sourceName))
 	})
 
+	t.Run("search_read honors a positional field list", func(t *testing.T) {
+		// Odoo calls search_read(domain, fields) with the field list as the
+		// SECOND POSITIONAL argument. godo read it only from the `fields`
+		// kwarg, so the reference's own call shape came back with every column.
+		// ir.actions.act_window is used deliberately: it is the action contract
+		// the web client loads, so an over-wide payload here reaches every
+		// navigation.
+		fields := []interface{}{"id", "name", "res_model", "view_mode", "target"}
+		domain := []interface{}{}
+
+		godoResult, err := h.godoRPC(t, "ir.actions.act_window", "search_read",
+			[]interface{}{domain, fields}, map[string]interface{}{"limit": 1})
+		if err != nil {
+			t.Fatalf("godo search_read: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, "ir.actions.act_window", "search_read",
+			[]interface{}{domain, fields}, map[string]interface{}{"limit": 1}, &odooResult); err != nil {
+			t.Fatalf("odoo search_read: %v", err)
+		}
+
+		compareLifecycle(t, "search_read-positional-fields",
+			resultKeys(godoResult), resultKeys(odooResult))
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable
@@ -229,6 +254,16 @@ func firstID(value interface{}) int64 {
 // readShape reduces a read result to what is comparable across two systems
 // whose id sequences are unrelated: which keys came back, and whether the
 // display name is right.
+// resultKeys reduces a search_read result to the set of keys returned for its
+// first row -- the property that must match when a field list is supplied.
+func resultKeys(result interface{}) []interface{} {
+	rows, ok := result.([]interface{})
+	if !ok || len(rows) == 0 {
+		return nil
+	}
+	return sortedKeys(rows[0])
+}
+
 func readShape(result interface{}, expectedName string) map[string]interface{} {
 	rows, ok := result.([]interface{})
 	if !ok || len(rows) != 1 {
