@@ -28,6 +28,10 @@ func isGlobalModel(model string) bool {
 // Search searches for records matching a domain
 func Search(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain, limit int, offset int, orderBy string) ([]int64, error) {
 	// Odoo hides archived records from searches unless the caller asks for them.
+	// A domain may filter on a non-stored computed field (display_name is the one
+	// the web client's quick search uses); rewrite it to the stored column it
+	// derives from before anything tries to compile it as SQL.
+	domain = rewriteComputedSearchFields(model, domain)
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
@@ -120,6 +124,10 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 	// Counts must observe the same record rules, company scope and archive filter
 	// as search; otherwise count/search pagination can leak restricted rows or
 	// report a total that includes rows the matching search hides.
+	// A domain may filter on a non-stored computed field (display_name is the one
+	// the web client's quick search uses); rewrite it to the stored column it
+	// derives from before anything tries to compile it as SQL.
+	domain = rewriteComputedSearchFields(model, domain)
 	domain = applyActiveTest(ctx, model, domain)
 
 	securityService, hasSecurity := security.FromContext(ctx)
@@ -164,6 +172,10 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 // Uses SELECT EXISTS for optimal performance
 func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, domain dom.Domain) (bool, error) {
 	// Odoo hides archived records from searches unless the caller asks for them.
+	// A domain may filter on a non-stored computed field (display_name is the one
+	// the web client's quick search uses); rewrite it to the stored column it
+	// derives from before anything tries to compile it as SQL.
+	domain = rewriteComputedSearchFields(model, domain)
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
