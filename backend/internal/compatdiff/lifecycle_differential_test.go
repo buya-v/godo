@@ -242,6 +242,53 @@ func TestDifferentialLifecycle(t *testing.T) {
 		compareLifecycle(t, "child_of-descendants", hierarchyNames(godoRows), hierarchyNames(odooRows))
 	})
 
+	t.Run("relational traversal matches the related record", func(t *testing.T) {
+		// Odoo's dotted paths ("the related record matches") reached SQL as a
+		// column reference in godo and failed with INTERNAL_ERROR where the
+		// reference returns the matching record. Resolution now happens through
+		// Search on the target model, so the sub-lookup still observes record
+		// rules, company scope and the archive filter.
+		parentName := seedPrefix + "-Trav-Parent"
+		childName := seedPrefix + "-Trav-Child"
+
+		godoParent := h.godoCreate(t, map[string]interface{}{"name": parentName, "is_company": true})
+		odooParent := h.odooCreate(t, map[string]interface{}{"name": parentName, "is_company": true})
+		godoChild := h.godoCreate(t, map[string]interface{}{"name": childName, "parent_id": godoParent})
+		odooChild := h.odooCreate(t, map[string]interface{}{"name": childName, "parent_id": odooParent})
+		h.godoIDs = append(h.godoIDs, godoParent, godoChild)
+		h.odooIDs = append(h.odooIDs, odooParent, odooChild)
+
+		domain := []interface{}{[]interface{}{"parent_id.name", "=", parentName}}
+
+		godoRows, err := h.godoRPC(t, partnerModel, "search_read",
+			[]interface{}{domain, []interface{}{"name"}}, map[string]interface{}{"limit": 50})
+		if err != nil {
+			t.Fatalf("godo traversal: %v", err)
+		}
+		var odooRows interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "search_read",
+			[]interface{}{domain, []interface{}{"name"}}, map[string]interface{}{"limit": 50}, &odooRows); err != nil {
+			t.Fatalf("odoo traversal: %v", err)
+		}
+
+		compareLifecycle(t, "relational-traversal", hierarchyNames(godoRows), hierarchyNames(odooRows))
+
+		// A path that matches nothing must resolve to an empty set on both
+		// sides, not to an error and not to everything.
+		missDomain := []interface{}{[]interface{}{"parent_id.name", "=", seedPrefix + "-Trav-Absent"}}
+		godoMiss, err := h.godoRPC(t, partnerModel, "search_read",
+			[]interface{}{missDomain, []interface{}{"name"}}, map[string]interface{}{"limit": 50})
+		if err != nil {
+			t.Fatalf("godo traversal miss: %v", err)
+		}
+		var odooMiss interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "search_read",
+			[]interface{}{missDomain, []interface{}{"name"}}, map[string]interface{}{"limit": 50}, &odooMiss); err != nil {
+			t.Fatalf("odoo traversal miss: %v", err)
+		}
+		compareLifecycle(t, "relational-traversal-no-match", hierarchyNames(godoMiss), hierarchyNames(odooMiss))
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable

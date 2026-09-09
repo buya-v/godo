@@ -32,6 +32,14 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// the web client's quick search uses); rewrite it to the stored column it
 	// derives from before anything tries to compile it as SQL.
 	domain = rewriteComputedSearchFields(model, domain)
+
+	// Resolve relational traversal (dotted paths) into a membership test on the
+	// relation column, since the parser has no join facility.
+	resolvedDomain, traversalErr := resolveTraversalDomain(ctx, dbPool, model, domain)
+	if traversalErr != nil {
+		return nil, traversalErr
+	}
+	domain = resolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
@@ -128,6 +136,14 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 	// the web client's quick search uses); rewrite it to the stored column it
 	// derives from before anything tries to compile it as SQL.
 	domain = rewriteComputedSearchFields(model, domain)
+
+	// Resolve relational traversal (dotted paths) into a membership test on the
+	// relation column, since the parser has no join facility.
+	resolvedDomain, traversalErr := resolveTraversalDomain(ctx, dbPool, model, domain)
+	if traversalErr != nil {
+		return 0, traversalErr
+	}
+	domain = resolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	securityService, hasSecurity := security.FromContext(ctx)
@@ -176,6 +192,14 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// the web client's quick search uses); rewrite it to the stored column it
 	// derives from before anything tries to compile it as SQL.
 	domain = rewriteComputedSearchFields(model, domain)
+
+	// Resolve relational traversal (dotted paths) into a membership test on the
+	// relation column, since the parser has no join facility.
+	resolvedDomain, traversalErr := resolveTraversalDomain(ctx, dbPool, model, domain)
+	if traversalErr != nil {
+		return false, traversalErr
+	}
+	domain = resolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
