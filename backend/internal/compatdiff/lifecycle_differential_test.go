@@ -210,6 +210,38 @@ func TestDifferentialLifecycle(t *testing.T) {
 			resultKeys(godoResult), resultKeys(odooResult))
 	})
 
+	t.Run("child_of resolves the whole descendant chain", func(t *testing.T) {
+		// The parser implemented Odoo's child_of/parent_of with recursive CTEs
+		// over a parent_id column, but res_partner had no such column, so
+		// ["id", "child_of", N] failed with `column child.parent_id does not
+		// exist` while the reference returned the record. Migration 000029 adds
+		// it; this pins the behaviour against the reference.
+		parentName := seedPrefix + "-Hier-Parent"
+		childName := seedPrefix + "-Hier-Child"
+
+		godoParent := h.godoCreate(t, map[string]interface{}{"name": parentName, "is_company": true})
+		odooParent := h.odooCreate(t, map[string]interface{}{"name": parentName, "is_company": true})
+		godoChild := h.godoCreate(t, map[string]interface{}{"name": childName, "parent_id": godoParent})
+		odooChild := h.odooCreate(t, map[string]interface{}{"name": childName, "parent_id": odooParent})
+		h.godoIDs = append(h.godoIDs, godoParent, godoChild)
+		h.odooIDs = append(h.odooIDs, odooParent, odooChild)
+
+		godoRows, err := h.godoRPC(t, partnerModel, "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"id", "child_of", godoParent}},
+				[]interface{}{"name"}}, map[string]interface{}{"limit": 50})
+		if err != nil {
+			t.Fatalf("godo child_of: %v", err)
+		}
+		var odooRows interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"id", "child_of", odooParent}},
+				[]interface{}{"name"}}, map[string]interface{}{"limit": 50}, &odooRows); err != nil {
+			t.Fatalf("odoo child_of: %v", err)
+		}
+
+		compareLifecycle(t, "child_of-descendants", hierarchyNames(godoRows), hierarchyNames(odooRows))
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable
@@ -256,6 +288,27 @@ func firstID(value interface{}) int64 {
 // display name is right.
 // resultKeys reduces a search_read result to the set of keys returned for its
 // first row -- the property that must match when a field list is supplied.
+// hierarchyNames reduces a search_read result to its sorted names, the property
+// that is comparable across two systems with unrelated id sequences.
+func hierarchyNames(result interface{}) []interface{} {
+	rows, ok := result.([]interface{})
+	if !ok {
+		return nil
+	}
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if mapping, ok := row.(map[string]interface{}); ok {
+			names = append(names, fmt.Sprint(mapping["name"]))
+		}
+	}
+	sort.Strings(names)
+	out := make([]interface{}, len(names))
+	for i, name := range names {
+		out[i] = name
+	}
+	return out
+}
+
 func resultKeys(result interface{}) []interface{} {
 	rows, ok := result.([]interface{})
 	if !ok || len(rows) == 0 {
