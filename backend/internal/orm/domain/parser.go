@@ -323,6 +323,30 @@ func falsyPredicate(field string) string {
 	return fmt.Sprintf("(%s IS NULL OR %s::text = '' OR %s::text = 'false')", field, field, field)
 }
 
+// inlineInListLimit is the point past which an integer IN list is passed as a
+// single array parameter rather than one placeholder per element. Small lists
+// keep the inline form so existing behaviour and query plans are unchanged.
+const inlineInListLimit = 100
+
+// toInt64Slice reports whether every value is an integer, returning them as the
+// slice a driver encodes into a PostgreSQL int array.
+func toInt64Slice(values []interface{}) ([]int64, bool) {
+	out := make([]int64, 0, len(values))
+	for _, value := range values {
+		switch typed := value.(type) {
+		case int64:
+			out = append(out, typed)
+		case int32:
+			out = append(out, int64(typed))
+		case int:
+			out = append(out, int64(typed))
+		default:
+			return nil, false
+		}
+	}
+	return out, true
+}
+
 func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}, error) {
 	field := cond.Field
 	if tableAlias != "" {
@@ -423,6 +447,16 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 
 	case OpIn:
 		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {
+			// A long id list -- which relational traversal produces, since it
+			// resolves the related records first -- would bind one parameter
+			// per element and hit the driver's 65535-parameter ceiling. An
+			// integer list is passed as a single array parameter instead;
+			// `= ANY($1)` is equivalent to `IN (...)` in PostgreSQL.
+			if integers, allInts := toInt64Slice(values); allInts && len(values) > inlineInListLimit {
+				sql = fmt.Sprintf("%s = ANY($%d)", field, argIndex+1)
+				args = append(args, integers)
+				break
+			}
 			placeholders := make([]string, len(values))
 			for i, val := range values {
 				placeholders[i] = fmt.Sprintf("$%d", argIndex+i+1)
