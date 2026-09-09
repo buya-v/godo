@@ -469,6 +469,12 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 
 	case OpNotIn:
 		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {
+			// Same parameter-ceiling reasoning as OpIn above.
+			if integers, allInts := toInt64Slice(values); allInts && len(values) > inlineInListLimit {
+				sql = fmt.Sprintf("NOT (%s = ANY($%d))", field, argIndex+1)
+				args = append(args, integers)
+				break
+			}
 			placeholders := make([]string, len(values))
 			for i, val := range values {
 				placeholders[i] = fmt.Sprintf("$%d", argIndex+i+1)

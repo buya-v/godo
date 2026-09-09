@@ -684,6 +684,16 @@ func buildInClause(ids []int64, startIdx int) (string, []interface{}) {
 	if len(ids) == 0 {
 		return "", nil
 	}
+	// Relational loading runs one of these per x2many field over the ids being
+	// read, so the list is as large as the read itself. Past the inline limit
+	// the ids go in as a single array parameter; every caller embeds the result
+	// as `IN (%s)`, and `IN (SELECT unnest($1::bigint[]))` keeps that shape
+	// valid without changing them.
+	if len(ids) > inlineIDListLimit {
+		idList := make([]int64, len(ids))
+		copy(idList, ids)
+		return fmt.Sprintf("SELECT unnest($%d::bigint[])", startIdx), []interface{}{idList}
+	}
 	placeholders := make([]string, len(ids))
 	args := make([]interface{}, len(ids))
 	for i, id := range ids {
