@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
@@ -381,7 +382,74 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 	}
 
+	// PHASE 6: Restore the caller's id order. The rows are fetched with
+	// `id IN (...)`, which carries no ordering, so PostgreSQL returns them in
+	// whatever order it finds them -- in practice id order. Search resolves and
+	// orders the ids, then hands them here, so without this step a search_read
+	// silently discards the requested ordering and answers in insertion order.
+	sortRecordsByIDOrder(results, ids)
+
 	return results, nil
+}
+
+// sortRecordsByIDOrder reorders records in place to match the sequence of ids
+// the caller asked for. Records whose id is missing or unrecognized keep their
+// relative position at the end, so a partial read degrades rather than drops
+// rows.
+func sortRecordsByIDOrder(records []map[string]interface{}, ids []int64) {
+	if len(records) < 2 || len(ids) == 0 {
+		return
+	}
+
+	position := make(map[int64]int, len(ids))
+	for index, id := range ids {
+		if _, seen := position[id]; !seen {
+			position[id] = index
+		}
+	}
+
+	// The rank travels with its record. Keying it by slice index would break as
+	// soon as the sort swaps two elements, because the index no longer refers to
+	// the record whose rank was recorded.
+	type ranked struct {
+		rank   int
+		record map[string]interface{}
+	}
+
+	ordered := make([]ranked, len(records))
+	for index, record := range records {
+		entry := ranked{rank: len(ids) + index, record: record}
+		if id, ok := recordID(record); ok {
+			if p, known := position[id]; known {
+				entry.rank = p
+			}
+		}
+		ordered[index] = entry
+	}
+
+	sort.SliceStable(ordered, func(left, right int) bool {
+		return ordered[left].rank < ordered[right].rank
+	})
+
+	for index, entry := range ordered {
+		records[index] = entry.record
+	}
+}
+
+// recordID extracts a record's id across the integer types a database driver
+// may produce for it.
+func recordID(record map[string]interface{}) (int64, bool) {
+	switch value := record["id"].(type) {
+	case int64:
+		return value, true
+	case int32:
+		return int64(value), true
+	case int:
+		return int64(value), true
+	case float64:
+		return int64(value), true
+	}
+	return 0, false
 }
 
 // loadOne2manyField loads related records for a one2many field
@@ -921,7 +989,10 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 	if orderBy != "" {
 		parts := splitOrderBy(orderBy)
 		for _, part := range parts {
-			field, direction := parseOrderPart(part)
+			field, direction, err := parseOrderPart(part)
+			if err != nil {
+				return nil, 0, err
+			}
 			builder.OrderBy(field, direction)
 		}
 	}

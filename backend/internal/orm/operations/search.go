@@ -3,6 +3,8 @@ package operations
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"strings"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/db/query"
@@ -67,7 +69,10 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		// Parse orderBy: "field ASC" or "field DESC"
 		parts := splitOrderBy(orderBy)
 		for _, part := range parts {
-			field, direction := parseOrderPart(part)
+			field, direction, err := parseOrderPart(part)
+			if err != nil {
+				return nil, err
+			}
 			builder.OrderBy(field, direction)
 		}
 	}
@@ -223,25 +228,48 @@ func splitOrderBy(orderBy string) []string {
 	return parts
 }
 
-func parseOrderPart(part string) (string, string) {
+// orderFieldPattern admits only a bare column identifier. The order string
+// arrives straight from the caller (the REST `order` field, the JSON-RPC
+// `order` kwarg) and its field name is interpolated into the ORDER BY clause,
+// so anything outside this pattern is rejected instead of reaching SQL.
+var orderFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// parseOrderPart splits one comma-separated order term into a validated column
+// and a direction.
+//
+// The direction is matched case-insensitively: Odoo's own convention is
+// lowercase ("name desc"), and silently falling back to ASC on an unrecognized
+// direction returned ascending results for a descending request. An
+// unrecognized direction is now an error rather than a silent reversal.
+func parseOrderPart(part string) (string, string, error) {
 	part = trimSpace(part)
 	words := splitWords(part)
 
 	if len(words) == 0 {
-		return "", "ASC"
+		return "", "", fmt.Errorf("invalid order term: empty")
 	}
 
 	field := words[0]
-	direction := "ASC"
+	if !orderFieldPattern.MatchString(field) {
+		return "", "", fmt.Errorf("invalid order field %q", field)
+	}
 
+	direction := "ASC"
 	if len(words) > 1 {
-		dir := words[len(words)-1]
-		if dir == "ASC" || dir == "DESC" {
-			direction = dir
+		if len(words) > 2 {
+			return "", "", fmt.Errorf("invalid order term %q", part)
+		}
+		switch strings.ToUpper(words[1]) {
+		case "ASC":
+			direction = "ASC"
+		case "DESC":
+			direction = "DESC"
+		default:
+			return "", "", fmt.Errorf("invalid order direction %q", words[1])
 		}
 	}
 
-	return field, direction
+	return field, direction, nil
 }
 
 func trimSpace(s string) string {

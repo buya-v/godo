@@ -82,8 +82,6 @@ type diffScenario struct {
 // it does not yet cover. If godo later matches the reference, Compare() returns
 // nil and the scenario passes without reaching the skip.
 var knownDivergences = map[string]string{
-	"order-asc-population":       "godo search_read ignores the requested result ordering: operations.Search orders the matched ids, but operations.Read re-reads them in id order, so records come back by id (insertion) order rather than the requested name order. The pinned Odoo reference returns them sorted by name asc.",
-	"order-limit-offset":         "godo search_read does not honor the requested order for the limit/offset window: DESC is not recognized (operations.Search only accepts the literal uppercase directions \"ASC\"/\"DESC\"), the window is selected as if ordered ASC, and the returned records are then re-ordered by id by operations.Read. The pinned reference returns the desc window (Epsilon, Delta for offset=1, limit=2), godo returns (Beta, Delta).",
 	"inactive-hidden-by-default": "godo does not implement Odoo's default active_test filter: a search on res.partner without an explicit active term returns records with active=false in godo, while the pinned Odoo reference hides them. Godo only filters active rows when the caller's domain mentions the active field.",
 }
 

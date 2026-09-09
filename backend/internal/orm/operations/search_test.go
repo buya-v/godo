@@ -410,20 +410,36 @@ func TestParseOrderPart(t *testing.T) {
 		input         string
 		wantField     string
 		wantDirection string
+		wantErr       bool
 	}{
-		{"field with ASC", "name ASC", "name", "ASC"},
-		{"field with DESC", "name DESC", "name", "DESC"},
-		{"field only", "name", "name", "ASC"},
-		{"field with spaces", "  name  ASC  ", "name", "ASC"},
-		{"field with tabs", "\tname\tDESC\t", "name", "DESC"},
-		{"empty string", "", "", "ASC"},
-		{"multiple words", "name test ASC", "name", "ASC"},
-		{"lowercase direction", "name asc", "name", "ASC"}, // Note: function expects uppercase
+		{"field with ASC", "name ASC", "name", "ASC", false},
+		{"field with DESC", "name DESC", "name", "DESC", false},
+		{"field only", "name", "name", "ASC", false},
+		{"field with spaces", "  name  ASC  ", "name", "ASC", false},
+		{"field with tabs", "\tname\tDESC\t", "name", "DESC", false},
+		// Odoo's own convention is lowercase; treating it as unrecognized and
+		// falling back to ASC silently reversed descending requests.
+		{"lowercase direction", "name asc", "name", "ASC", false},
+		{"lowercase desc", "name desc", "name", "DESC", false},
+		// The field name is interpolated into ORDER BY, so anything that is not
+		// a bare identifier is rejected rather than passed through to SQL.
+		{"empty string", "", "", "", true},
+		{"multiple words", "name test ASC", "", "", true},
+		{"injected terminator", "name)) --", "", "", true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			field, direction := parseOrderPart(tt.input)
+			field, direction, err := parseOrderPart(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseOrderPart(%q) = (%q, %q), want an error", tt.input, field, direction)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseOrderPart(%q) returned error: %v", tt.input, err)
+			}
 			if field != tt.wantField {
 				t.Errorf("parseOrderPart(%q) field = %q, want %q", tt.input, field, tt.wantField)
 			}
