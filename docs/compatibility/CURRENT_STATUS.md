@@ -115,6 +115,71 @@ looks like 72 product failures but is only a misdirected test run.
   renamed "Updated Group Name" by a test that mutated shared fixtures. Specs
   must seed their own uniquely-named data and must not assume group names.
 
+## Where this stands (2026-09-09)
+
+The queue as originally written is finished. Every item is either completed or
+assessed with its blocker named. What remains does NOT split by capability -- it
+splits by whether a human decision is required.
+
+### Blocked on a decision (nothing can proceed without it)
+
+1. **REF-001 -- which Odoo version is the target?** godo is a coherent
+   implementation of an OLDER Odoo generation (~15/16) being measured against
+   the 18.0 pin. Twelve renames were measured across ~20 models and the full
+   JSON-RPC surface: five `project.task` fields, `res.users.groups_ids`,
+   `stock.move.quantity_done`, `stock.location.parent_id`,
+   `res.company.registration_number`/`tax_id`, `ir.rule.domain`/`groups_ids`,
+   `ir.ui.menu.action_id`/`action_type`, plus the removed `name_get` and
+   `fields_view_get` methods and the system-wide `created_at`/`updated_at`
+   audit-column convention.
+
+   None are defects in godo's own terms; its code is internally consistent.
+   Renaming piecemeal would leave the codebase half migrated between two
+   generations, and several would break godo's own readers and writers
+   (renaming `groups_ids` breaks the REST write path today).
+
+   This gates the project's first *Differentially verified* row: ORM-003 now has
+   all five acceptance areas covered against the pinned reference and is held at
+   *Locally verified* only for this reason.
+
+2. **TECH-004 -- how should PDF reports resolve?** The engine has no renderer and
+   serves HTML labelled `application/pdf`. Nine `ir_actions_report` rows are
+   `report_type = 'pdf'` and `reports_test.go` asserts that content type, so all
+   three resolutions (fail explicitly / serve HTML honestly / add a renderer)
+   change existing behaviour.
+
+### Not blocked, but feature work rather than compatibility fixes
+
+- `stock.picking` -- absent; APP-STOCK-001's whole acceptance is built on it
+- `res.currency` -- absent; APP-ACC-001 and APP-SALE-001 depend on it
+- Workflow effects (TECH-005) -- `send_email` is blocked on an absent mail
+  subsystem; `update_fields` needs the ORM threaded through `NewEngine`
+- MAIL-001/002, BUS-001 -- not started
+- The five `APP-*` lifecycle scenarios -- need model surface, not specs
+
+### Known flaky, do not misread as regression
+
+Three `Product*` tests in `internal/api/rest` fail intermittently under the full
+`-p 1` run and pass in isolation (roughly 3 occurrences in ~15 full runs). They
+reference nothing that recent changes touched. This could not be reproduced
+across four isolated runs plus two full runs when investigated directly, so it
+is recorded rather than fixed -- but it repeatedly cost time distinguishing
+"my change broke this" from "it is flaky". If it recurs with capturable error
+text, that is the moment to act.
+
+## Method note
+
+Nineteen defects were found and fixed in this session. Not one was findable by
+reading godo's code or running its own tests -- every one surfaced from executing
+the same call against both systems and comparing. Several had survived a fully
+green suite for the same structural reason: the tests asserted on domain/AST
+*shape* rather than on generated SQL or observed behaviour. Two were latent
+production failures rather than compatibility gaps (driver parameter ceilings),
+invisible at this database's 131-partner scale.
+
+The standing rule that follows: assert on generated SQL or observed behaviour,
+never on an intermediate representation.
+
 ## Priority implementation queue
 
 1. `SEC-004` — the domain-merge prerequisite is now fixed and covered by
