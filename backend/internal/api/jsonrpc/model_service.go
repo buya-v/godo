@@ -241,7 +241,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 	case "fields_get":
 		fields := map[string]interface{}{}
 		modelFields := model.Fields()
-		requested := stringSlice(call.Args)
+		requested := stringSliceArgument(call.Args, 0)
 		for fieldName, field := range modelFields {
 			if len(requested) > 0 && !containsString(requested, fieldName) {
 				continue
@@ -254,7 +254,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		return fields, nil
 	case "default_get":
-		requested := stringSlice(call.Args)
+		requested := stringSliceArgument(call.Args, 0)
 		if len(requested) == 0 {
 			return map[string]interface{}{}, nil
 		}
@@ -505,6 +505,19 @@ func mapArgument(args []interface{}, index int) (map[string]interface{}, error) 
 		return nil, fmt.Errorf("values argument must be an object")
 	}
 	return value, nil
+}
+
+// stringSliceArgument reads a positional argument that Odoo passes as a list of
+// field names, e.g. execute_kw(..., "default_get", [["name", "active"]]).
+// Passing call.Args straight to stringSlice looked at the outer args list,
+// whose single element is the field list rather than a string, so it always
+// came back empty: default_get then returned {} and fields_get, reading empty
+// as "no filter", returned every field instead of the requested ones.
+func stringSliceArgument(args []interface{}, index int) []string {
+	if len(args) <= index {
+		return nil
+	}
+	return stringSlice(args[index])
 }
 
 func stringSlice(value interface{}) []string {
