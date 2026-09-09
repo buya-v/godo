@@ -254,11 +254,21 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			if len(requested) > 0 && !containsString(requested, fieldName) {
 				continue
 			}
-			fields[fieldName] = map[string]interface{}{
+			entry := map[string]interface{}{
 				"type": field.Type(), "string": field.Description(),
 				"required": field.Required(), "readonly": field.Readonly(),
 				"store": field.Store(), "relation": field.Relation(), "help": field.Help(),
 			}
+			// Odoo returns a selection field's legal values as [value, label]
+			// pairs so a client can render a dropdown and validate input.
+			if options := field.Selection(); len(options) > 0 {
+				pairs := make([]interface{}, 0, len(options))
+				for _, option := range options {
+					pairs = append(pairs, []interface{}{option.Value, option.Label})
+				}
+				entry["selection"] = pairs
+			}
+			fields[fieldName] = entry
 		}
 		return fields, nil
 	case "default_get":

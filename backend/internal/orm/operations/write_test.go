@@ -1288,5 +1288,3 @@ func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
 		t.Fatalf("Expected Write to succeed when passing system fields alongside permitted fields, got: %v", err)
 	}
 }
-
-

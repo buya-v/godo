@@ -257,4 +257,3 @@ func TestExistsWithSuperuser(t *testing.T) {
 		t.Error("Exists should return true for existing user")
 	}
 }
-

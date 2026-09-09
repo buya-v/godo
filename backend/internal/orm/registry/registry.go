@@ -43,19 +43,28 @@ type Model struct {
 
 // Field represents a field definition
 type Field struct {
-	name        string
-	typ         string
-	description string
-	required    bool
-	readonly    bool
-	store       bool
-	relation    string
-	index       string
-	help        string
-	compute     string
-	depends     []string
-	translate   bool
+	name             string
+	typ              string
+	description      string
+	required         bool
+	readonly         bool
+	store            bool
+	relation         string
+	index            string
+	help             string
+	compute          string
+	depends          []string
+	translate        bool
 	companyDependent bool
+	selection        []SelectionOption
+}
+
+// SelectionOption is one legal value of a selection field, paired with the
+// label a client shows for it. Odoo returns these from fields_get as
+// [value, label] pairs so a client can render a dropdown and validate input.
+type SelectionOption struct {
+	Value string
+	Label string
 }
 
 // NewModel creates a new Model instance.
@@ -202,6 +211,41 @@ func (f *Field) SetTranslate(translate bool) *Field {
 // CompanyDependent reports whether the field stores a per-company value in a
 // JSONB map keyed by company ID (Odoo's `company_dependent=True`).
 func (f *Field) CompanyDependent() bool { return f.companyDependent }
+
+// Selection returns the legal values of a selection field, or nil when none
+// have been declared. A selection field with no declared options is not
+// validated -- that is how every selection field behaved before options were
+// modelled, so undeclared fields keep their previous behaviour.
+func (f *Field) Selection() []SelectionOption { return f.selection }
+
+// SetSelection declares the legal values of a selection field. Pairs are
+// given as value, label, value, label, ...
+func (f *Field) SetSelection(pairs ...string) *Field {
+	if len(pairs)%2 != 0 {
+		return f
+	}
+	options := make([]SelectionOption, 0, len(pairs)/2)
+	for i := 0; i < len(pairs); i += 2 {
+		options = append(options, SelectionOption{Value: pairs[i], Label: pairs[i+1]})
+	}
+	f.selection = options
+	return f
+}
+
+// IsValidSelectionValue reports whether a value is legal for this field. A
+// field with no declared options accepts anything, and an empty value is always
+// allowed so a record can leave the field unset.
+func (f *Field) IsValidSelectionValue(value string) bool {
+	if len(f.selection) == 0 || value == "" {
+		return true
+	}
+	for _, option := range f.selection {
+		if option.Value == value {
+			return true
+		}
+	}
+	return false
+}
 
 // SetCompanyDependent marks the field as company-dependent.
 func (f *Field) SetCompanyDependent() *Field {

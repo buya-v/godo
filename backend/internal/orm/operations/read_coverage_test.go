@@ -642,8 +642,8 @@ func TestBatchLoadMany2manyFieldsNoRelation(t *testing.T) {
 	// Create a registry with many2many field pointing to non-existent model
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":       registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"tag_ids":  registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil), // Empty relation
+		"id":      registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"tag_ids": registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil), // Empty relation
 	}
 	model := registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
 	reg.Register(model)
@@ -908,4 +908,3 @@ func TestReadModelNotInRegistry(t *testing.T) {
 		t.Errorf("Expected 1 record, got %d", len(records))
 	}
 }
-

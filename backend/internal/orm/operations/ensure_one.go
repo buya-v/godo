@@ -57,4 +57,3 @@ func EnsureOneRead(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 
 	return record, nil
 }
-

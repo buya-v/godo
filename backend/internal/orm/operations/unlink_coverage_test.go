@@ -550,9 +550,9 @@ func TestUnlinkGetParentIDsError(t *testing.T) {
 	// Create registry with many2one field pointing to non-existent column
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":               registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":             registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"nonexistent_id":   registry.NewField("nonexistent_id", "many2one", "Nonexistent", false, false, false, "some.model", "", "", "", nil),
+		"id":             registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":           registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"nonexistent_id": registry.NewField("nonexistent_id", "many2one", "Nonexistent", false, false, false, "some.model", "", "", "", nil),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)

@@ -283,11 +283,11 @@ func TestInferInverseFieldNameEdgeCases(t *testing.T) {
 		input    string
 		expected string
 	}{
-		{"a_ids", "a_id"},       // Shortest valid _ids suffix
-		{"ab_ids", "ab_id"},     // 2 char prefix
-		{"abc_ids", "abc_id"},   // 3 char prefix
-		{"_ids", "_ids_id"},     // Edge case: just _ids
-		{"line_item_ids", "line_item_id"}, // Multiple underscores
+		{"a_ids", "a_id"},                             // Shortest valid _ids suffix
+		{"ab_ids", "ab_id"},                           // 2 char prefix
+		{"abc_ids", "abc_id"},                         // 3 char prefix
+		{"_ids", "_ids_id"},                           // Edge case: just _ids
+		{"line_item_ids", "line_item_id"},             // Multiple underscores
 		{"order_line_item_ids", "order_line_item_id"}, // Long name
 	}
 

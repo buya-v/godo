@@ -19,6 +19,15 @@ import (
 
 // Create creates a new record
 func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, constraintValidator *constraint.Validator, model string, table string, values map[string]interface{}) (int64, error) {
+	// Reject values outside a selection field's declared options, as Odoo does.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			if err := validateSelectionValues(modelDef, model, values); err != nil {
+				return 0, err
+			}
+		}
+	}
+
 	// Check create permission
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {

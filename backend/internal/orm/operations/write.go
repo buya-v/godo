@@ -30,6 +30,15 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return err
 	}
 
+	// Reject values outside a selection field's declared options, as Odoo does.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			if err := validateSelectionValues(modelDef, model, values); err != nil {
+				return err
+			}
+		}
+	}
+
 	// Check write permission
 	securityService, hasSecurity := security.FromContext(ctx)
 	if hasSecurity && !security.IsSuperuser(ctx) {

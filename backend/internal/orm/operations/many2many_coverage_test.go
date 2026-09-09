@@ -27,8 +27,8 @@ func TestParseMany2manyCommandsValidCommands(t *testing.T) {
 	t.Parallel()
 	// Test valid commands
 	value := []interface{}{
-		[]interface{}{4, 1},                                  // LINK
-		[]interface{}{3, 2},                                  // UNLINK
+		[]interface{}{4, 1}, // LINK
+		[]interface{}{3, 2}, // UNLINK
 		[]interface{}{6, 0, []interface{}{int64(1), int64(2)}}, // REPLACE
 	}
 

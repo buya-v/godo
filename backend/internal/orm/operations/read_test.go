@@ -1434,5 +1434,3 @@ func TestReadFieldFiltering_RestrictedComputedAndRelationalFields(t *testing.T) 
 		t.Error("Expected computed method NOT to be executed for unauthorized field")
 	}
 }
-
-
