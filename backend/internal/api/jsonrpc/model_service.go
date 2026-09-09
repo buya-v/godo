@@ -298,13 +298,14 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		return map[string]interface{}{"value": values, "domain": map[string]interface{}{}, "warning": nil}, nil
 	case "copy":
-		ids, err := idsArgument(call.Args, 0)
-		if err != nil || len(ids) != 1 {
-			if err == nil {
-				err = fmt.Errorf("copy expects exactly one source ID")
-			}
+		// Odoo's contract is copy(id) with a bare integer, e.g.
+		// execute_kw(..., "copy", [42]). A single-element list is accepted too
+		// so existing callers keep working.
+		sourceID, err := singleIDArgument(call.Args, 0)
+		if err != nil {
 			return nil, err
 		}
+		ids := []int64{sourceID}
 		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, nil)
 		if err != nil {
 			return nil, err
@@ -312,14 +313,11 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if len(rows) != 1 {
 			return nil, fmt.Errorf("source record %d not found", ids[0])
 		}
-		values := make(map[string]interface{}, len(rows[0]))
-		for key, value := range rows[0] {
-			switch key {
-			case "id", "created_at", "updated_at", "create_date", "write_date":
-				continue
-			}
-			values[key] = value
-		}
+		// Only real stored columns can be written back. Reading with no field
+		// list returns computed and relational fields too, and feeding those
+		// into the insert failed with `column "display_name" does not exist`,
+		// which made copy unusable on any model carrying a computed field.
+		values := copyableValues(model, rows[0])
 		if len(call.Args) > 1 {
 			overrides, ok := call.Args[1].(map[string]interface{})
 			if !ok {
@@ -513,6 +511,58 @@ func mapArgument(args []interface{}, index int) (map[string]interface{}, error) 
 // whose single element is the field list rather than a string, so it always
 // came back empty: default_get then returned {} and fields_get, reading empty
 // as "no filter", returned every field instead of the requested ones.
+// singleIDArgument reads the source id for copy. Odoo passes a bare integer;
+// a single-element list is accepted as well.
+func singleIDArgument(args []interface{}, index int) (int64, error) {
+	if len(args) <= index {
+		return 0, fmt.Errorf("copy expects exactly one source ID")
+	}
+	switch value := args[index].(type) {
+	case float64:
+		return int64(value), nil
+	case int64:
+		return value, nil
+	case int:
+		return int64(value), nil
+	}
+	ids, err := idsArgument(args, index)
+	if err != nil {
+		return 0, err
+	}
+	if len(ids) != 1 {
+		return 0, fmt.Errorf("copy expects exactly one source ID")
+	}
+	return ids[0], nil
+}
+
+// copyableValues keeps only the fields that can be written back to the table:
+// stored, non-relational columns, minus the identity and audit columns. A read
+// with no field list also yields computed values (display_name) and x2many
+// collections, none of which are columns on the record's own table.
+func copyableValues(model *registry.Model, row map[string]interface{}) map[string]interface{} {
+	values := make(map[string]interface{}, len(row))
+	for key, value := range row {
+		switch key {
+		case "id", "created_at", "updated_at", "create_date", "write_date":
+			continue
+		}
+		if model != nil {
+			field, known := model.Fields()[key]
+			if !known {
+				continue
+			}
+			if fieldType := field.Type(); fieldType == "one2many" || fieldType == "many2many" {
+				continue
+			}
+			if field.Compute() != "" && !field.Store() {
+				continue
+			}
+		}
+		values[key] = value
+	}
+	return values
+}
+
 func stringSliceArgument(args []interface{}, index int) []string {
 	if len(args) <= index {
 		return nil
