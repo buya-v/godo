@@ -73,6 +73,34 @@ looks like 72 product failures but is only a misdirected test run.
   is rejected. The `odoo-asla-web-1` and `odoobench-runner-1` containers are
   nightly `18.0-20260723` builds, over a month behind the pin -- never certify
   against them.
+- **Two reference databases, deliberately separate.** `godo_ref` has ONLY `base`
+  installed and is what every existing differential suite targets
+  (`ODOO_REFERENCE_DB` default). `godo_ref_apps` additionally has `crm`,
+  `sale_management`, `stock` and `account`, for the `APP-*` capabilities whose
+  models do not exist in a base-only Odoo.
+
+  They must stay separate. Installing `account` into the shared database made a
+  field mandatory on `res.partner`, so `create` began failing with "a mandatory
+  field is not set" and every existing differential scenario broke at seeding.
+  Point `APP-*` work at `godo_ref_apps` via `ODOO_REFERENCE_DB`; leave
+  `godo_ref` base-only.
+
+  To rebuild the apps reference from scratch:
+
+  ```sh
+  docker exec godo-odoo-ref bash -lc "python3 /mnt/odoo/odoo-bin -c /dev/null \
+    --addons-path=/mnt/odoo/addons,/mnt/odoo/odoo/addons \
+    --db_host=odoo-ref-db --db_user=odoo --db_password=odoo --data-dir=/var/lib/odoo \
+    -d godo_ref_apps -i crm,sale_management,stock,account --stop-after-init --without-demo=all"
+  ```
+
+  Note that partner creation in `godo_ref_apps` needs a chart of accounts
+  configured first, which is why the base-only database is kept for ORM work.
+- Modules are installed on demand by their own E2E specs, not preinstalled. As
+  of this writing `crm` is installed in the dev database and `project` is not;
+  `frontend/e2e/crm.spec.ts` installs `crm` in `beforeAll` and its created lead
+  does persist to `crm_lead`. A module appearing uninstalled is therefore not
+  evidence that its spec is vacuous.
 - Rows still say local-only until a capability's fixture is actually executed
   against this server; standing it up removes the blocker but proves nothing on
   its own.
