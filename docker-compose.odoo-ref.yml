@@ -46,6 +46,12 @@ services:
       PGHOST: odoo-ref-db
       PGUSER: odoo
       PGPASSWORD: odoo
+      # The image exports ODOO_RC=/etc/odoo/odoo.conf, and Odoo honours it over
+      # the -c flag below. Left set, the image config's addons_path wins and
+      # /mnt/odoo/addons -- where crm, sale, stock and account live -- never
+      # reaches the server, so those models resolve as "Object ... doesn't
+      # exist" even when installed in the database.
+      ODOO_RC: /dev/null
     volumes:
       - ./odoo:/mnt/odoo:ro
       - odoo_ref_filestore:/var/lib/odoo
