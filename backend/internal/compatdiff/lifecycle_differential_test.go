@@ -1,0 +1,262 @@
+package compatdiff
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"testing"
+	"time"
+)
+
+// The ORM-007 lifecycle surface (default_get, fields_get, name_get, copy) is
+// reached over JSON-RPC on both sides, so these scenarios drive godo through
+// its /jsonrpc endpoint rather than the REST adapter the domain scenarios use.
+//
+// Every fix these cover was a live defect found by running the reference's own
+// calls against godo: default_get answered {}, fields_get ignored its filter,
+// name_get returned id 0 for every row, and copy failed in both call shapes.
+// Comparing here keeps them fixed.
+
+func (h *diffHarness) godoRPC(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+	t.Helper()
+	if kwargs == nil {
+		kwargs = map[string]interface{}{}
+	}
+	payload := map[string]interface{}{
+		"jsonrpc": "2.0",
+		"method":  "call",
+		"id":      1,
+		"params": map[string]interface{}{
+			"service": "object",
+			"method":  "execute_kw",
+			"args":    []interface{}{"godo", 2, "admin", model, method, args, kwargs},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(h.ctx, http.MethodPost, h.godo.BaseURL+"/jsonrpc", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+h.godo.Token)
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	var envelope struct {
+		Result interface{} `json:"result"`
+		Error  interface{} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, fmt.Errorf("decode godo rpc response: %w (%s)", err, string(raw))
+	}
+	if envelope.Error != nil {
+		return nil, fmt.Errorf("godo rpc error: %v", envelope.Error)
+	}
+	return envelope.Result, nil
+}
+
+func sortedKeys(value interface{}) []interface{} {
+	mapping, ok := value.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	keys := make([]string, 0, len(mapping))
+	for key := range mapping {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]interface{}, len(keys))
+	for i, key := range keys {
+		out[i] = key
+	}
+	return out
+}
+
+func TestDifferentialLifecycle(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_DB", "godo_ref")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	version, err := pinnedReferenceVersion(refURL)
+	if err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping lifecycle differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	t.Logf("pinned Odoo reference reachable at %s (server_version=%q)", refURL, version)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+
+	// One shared record per side, named uniquely so it cannot collide with the
+	// domain suite's population or with a previous interrupted run.
+	sourceName := seedPrefix + "-Lifecycle-Source"
+	values := map[string]interface{}{
+		"name": sourceName, "email": "lifecycle@zq7.example.test",
+		"phone": "+1-555-0199", "city": "ZQ7City-Lifecycle", "is_company": true,
+	}
+	godoID := h.godoCreate(t, values)
+	odooID := h.odooCreate(t, values)
+	h.godoIDs = append(h.godoIDs, godoID)
+	h.odooIDs = append(h.odooIDs, odooID)
+	t.Cleanup(h.cleanup)
+
+	t.Run("default_get returns the model's defaults", func(t *testing.T) {
+		fields := []interface{}{"name", "active", "is_company"}
+
+		godoResult, err := h.godoRPC(t, partnerModel, "default_get", []interface{}{fields}, nil)
+		if err != nil {
+			t.Fatalf("godo default_get: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "default_get", []interface{}{fields}, nil, &odooResult); err != nil {
+			t.Fatalf("odoo default_get: %v", err)
+		}
+
+		compareLifecycle(t, "default_get", godoResult, odooResult)
+	})
+
+	t.Run("fields_get honors its field filter", func(t *testing.T) {
+		fields := []interface{}{"name", "active"}
+
+		godoResult, err := h.godoRPC(t, partnerModel, "fields_get", []interface{}{fields}, nil)
+		if err != nil {
+			t.Fatalf("godo fields_get: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "fields_get", []interface{}{fields},
+			map[string]interface{}{"attributes": []interface{}{"type"}}, &odooResult); err != nil {
+			t.Fatalf("odoo fields_get: %v", err)
+		}
+
+		// The attribute payloads differ by design; what must match is WHICH
+		// fields come back. Returning every field -- the original bug -- shows
+		// up here immediately.
+		compareLifecycle(t, "fields_get-keys", sortedKeys(godoResult), sortedKeys(odooResult))
+	})
+
+	t.Run("read projects to the requested fields", func(t *testing.T) {
+		// Odoo 18 REMOVED name_get -- the pinned reference answers
+		// "The method 'res.partner.name_get' does not exist", and `def name_get`
+		// is absent from its models.py. The replacement is read(ids,
+		// ["display_name"]). godo still exposes name_get, so that method is
+		// godo-only surface with no reference to compare against; what IS
+		// comparable is the Odoo 18 way of asking the same question.
+		//
+		// This also pins the field projection: godo returned all 15 columns for
+		// a one-field read, where the reference returns exactly the requested
+		// field plus id.
+		godoResult, err := h.godoRPC(t, partnerModel, "read",
+			[]interface{}{[]interface{}{godoID}, []interface{}{"display_name"}}, nil)
+		if err != nil {
+			t.Fatalf("godo read: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "read",
+			[]interface{}{[]interface{}{odooID}, []interface{}{"display_name"}}, nil, &odooResult); err != nil {
+			t.Fatalf("odoo read: %v", err)
+		}
+
+		compareLifecycle(t, "read-field-projection",
+			readShape(godoResult, sourceName), readShape(odooResult, sourceName))
+	})
+
+	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
+		// Odoo's contract is copy(id) with a bare integer. godo rejected that
+		// outright, then failed at insert when given a list. The comparable
+		// property is that both sides accept the call and produce a usable new
+		// record carrying the source's scalar values.
+		godoCopy, err := h.godoRPC(t, partnerModel, "copy", []interface{}{godoID}, nil)
+		if err != nil {
+			t.Fatalf("godo copy: %v", err)
+		}
+		var odooCopy interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "copy", []interface{}{odooID}, nil, &odooCopy); err != nil {
+			t.Fatalf("odoo copy: %v", err)
+		}
+
+		godoCopyID := firstID(godoCopy)
+		odooCopyID := firstID(odooCopy)
+		if godoCopyID == 0 || godoCopyID == godoID {
+			t.Fatalf("godo copy returned an unusable id: %v", godoCopy)
+		}
+		h.godoIDs = append(h.godoIDs, godoCopyID)
+		h.odooIDs = append(h.odooIDs, odooCopyID)
+
+		compareLifecycle(t, "copy-produces-distinct-record",
+			map[string]interface{}{"created": godoCopyID != 0, "distinct_from_source": godoCopyID != godoID},
+			map[string]interface{}{"created": odooCopyID != 0, "distinct_from_source": odooCopyID != odooID})
+	})
+}
+
+// firstID accepts either a bare id or a recordset-shaped list. The reference
+// returns [217] where godo returns 481; that shape difference is recorded on the
+// ORM-007 ledger row rather than imitated, so the comparison works on the id.
+func firstID(value interface{}) int64 {
+	if list, ok := value.([]interface{}); ok {
+		if len(list) == 0 {
+			return 0
+		}
+		return asInt64(list[0])
+	}
+	return asInt64(value)
+}
+
+// readShape reduces a read result to what is comparable across two systems
+// whose id sequences are unrelated: which keys came back, and whether the
+// display name is right.
+func readShape(result interface{}, expectedName string) map[string]interface{} {
+	rows, ok := result.([]interface{})
+	if !ok || len(rows) != 1 {
+		return map[string]interface{}{"rows": result}
+	}
+	row, ok := rows[0].(map[string]interface{})
+	if !ok {
+		return map[string]interface{}{"row": rows[0]}
+	}
+	keys := make([]string, 0, len(row))
+	for key := range row {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return map[string]interface{}{
+		"keys":            keys,
+		"display_name_ok": fmt.Sprint(row["display_name"]) == expectedName,
+	}
+}
+
+func compareLifecycle(t *testing.T, scenario string, godoValue, odooValue interface{}) {
+	t.Helper()
+	reference := Observation{Scenario: scenario, Capability: "ORM-007", Operation: "execute_kw", Result: odooValue}
+	candidate := Observation{Scenario: scenario, Capability: "ORM-007", Operation: "execute_kw", Result: godoValue}
+
+	if err := Compare(reference, candidate, Options{IgnoreErrorMessage: true}); err != nil {
+		t.Errorf("%s diverges from the pinned reference:\n%v", scenario, err)
+		return
+	}
+	t.Logf("equivalent: godo matches the pinned Odoo reference for %q", scenario)
+}

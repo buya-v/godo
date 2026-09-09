@@ -382,7 +382,17 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 	}
 
-	// PHASE 6: Restore the caller's id order. The rows are fetched with
+	// PHASE 6: Project down to the requested fields. Rows are fetched with
+	// SELECT * so a custom model definition cannot break on a missing column,
+	// but the caller asked for a specific field list and Odoo answers with
+	// exactly that list plus id. Without this step every read -- REST
+	// search_read, REST GET /:model/:id and JSON-RPC read alike -- returned the
+	// whole record regardless of what was requested.
+	if len(fields) > 0 {
+		projectToRequestedFields(results, fields)
+	}
+
+	// PHASE 7: Restore the caller's id order. The rows are fetched with
 	// `id IN (...)`, which carries no ordering, so PostgreSQL returns them in
 	// whatever order it finds them -- in practice id order. Search resolves and
 	// orders the ids, then hands them here, so without this step a search_read
@@ -390,6 +400,26 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	sortRecordsByIDOrder(results, ids)
 
 	return results, nil
+}
+
+// projectToRequestedFields keeps only the fields the caller asked for, plus id,
+// which Odoo always returns. Fields that were requested but never materialized
+// (an unknown name, or one removed by field-level access filtering) are simply
+// absent rather than present-and-empty, matching the reference.
+func projectToRequestedFields(records []map[string]interface{}, fields []string) {
+	keep := make(map[string]bool, len(fields)+1)
+	keep["id"] = true
+	for _, field := range fields {
+		keep[field] = true
+	}
+
+	for _, record := range records {
+		for key := range record {
+			if !keep[key] {
+				delete(record, key)
+			}
+		}
+	}
 }
 
 // sortRecordsByIDOrder reorders records in place to match the sequence of ids
