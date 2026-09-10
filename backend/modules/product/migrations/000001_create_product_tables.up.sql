@@ -8,7 +8,9 @@ CREATE TABLE IF NOT EXISTS product_category (
     active BOOLEAN DEFAULT TRUE,
     description TEXT,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_category_parent ON product_category(parent_id);
@@ -19,7 +21,9 @@ CREATE TABLE IF NOT EXISTS product_uom_categ (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_uom_categ_name ON product_uom_categ(name);
@@ -34,7 +38,9 @@ CREATE TABLE IF NOT EXISTS product_uom (
     rounding NUMERIC(10, 6) DEFAULT 0.01,
     active BOOLEAN DEFAULT TRUE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_uom_category ON product_uom(category_id);
@@ -56,7 +62,9 @@ CREATE TABLE IF NOT EXISTS product_product (
     default_code VARCHAR(255),
     uom_id INTEGER REFERENCES product_uom(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_product_category ON product_product(categ_id);

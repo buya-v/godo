@@ -13,7 +13,9 @@ CREATE TABLE IF NOT EXISTS project_project (
     color INTEGER DEFAULT 0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_project_partner ON project_project(partner_id);
@@ -29,7 +31,9 @@ CREATE TABLE IF NOT EXISTS project_task_stage (
     fold BOOLEAN DEFAULT FALSE,
     project_id INTEGER REFERENCES project_project(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_task_stage_project ON project_task_stage(project_id);
@@ -56,7 +60,9 @@ CREATE TABLE IF NOT EXISTS project_task (
     color INTEGER DEFAULT 0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_task_project ON project_task(project_id);

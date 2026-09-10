@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS account_account_type (
     type VARCHAR(50) NOT NULL,
     include_initial_balance BOOLEAN DEFAULT FALSE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_account_type_type ON account_account_type(type);
@@ -24,6 +26,8 @@ CREATE TABLE IF NOT EXISTS account_account (
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
     UNIQUE(code, company_id)
 );
 
@@ -43,6 +47,8 @@ CREATE TABLE IF NOT EXISTS account_journal (
     active BOOLEAN DEFAULT TRUE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
     UNIQUE(code, company_id)
 );
 
@@ -62,7 +68,9 @@ CREATE TABLE IF NOT EXISTS account_move (
     amount_total NUMERIC(15, 2) DEFAULT 0.0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_move_date ON account_move(date);
@@ -86,7 +94,9 @@ CREATE TABLE IF NOT EXISTS account_move_line (
     date DATE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_move_line_move ON account_move_line(move_id);

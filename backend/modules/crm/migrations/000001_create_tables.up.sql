@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS crm_tag (
     name VARCHAR(255) NOT NULL,
     color INTEGER DEFAULT 0,
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_tag_name ON crm_tag(name);
@@ -32,7 +34,9 @@ CREATE TABLE IF NOT EXISTS crm_lost_reason (
     name VARCHAR(255) NOT NULL,
     active BOOLEAN DEFAULT true,
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_lost_reason_name ON crm_lost_reason(name);
@@ -55,7 +59,9 @@ CREATE TABLE IF NOT EXISTS crm_team (
     alias_email VARCHAR(255),
     invoiced_target DECIMAL(15, 2) DEFAULT 0,
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_team_name ON crm_team(name);
@@ -85,7 +91,9 @@ CREATE TABLE IF NOT EXISTS crm_stage (
     requirements TEXT,
     team_id INTEGER REFERENCES crm_team(id),
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_stage_name ON crm_stage(name);
@@ -111,7 +119,9 @@ CREATE TABLE IF NOT EXISTS crm_activity_type (
     decoration_type VARCHAR(50), -- warning, danger, success
     category VARCHAR(50), -- default, email, meeting, call, upload
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_activity_type_name ON crm_activity_type(name);
@@ -160,7 +170,9 @@ CREATE TABLE IF NOT EXISTS crm_lead (
     day_close DECIMAL(10, 2),
     lost_reason_id INTEGER REFERENCES crm_lost_reason(id),
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_lead_name ON crm_lead(name);
@@ -201,7 +213,9 @@ CREATE TABLE IF NOT EXISTS crm_activity (
     date_done TIMESTAMP WITH TIME ZONE,
     feedback TEXT,
     create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_activity_lead_id ON crm_activity(lead_id);

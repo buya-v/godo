@@ -10,7 +10,9 @@ CREATE TABLE IF NOT EXISTS stock_location (
     active BOOLEAN DEFAULT TRUE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_location_parent ON stock_location(location_id);
@@ -27,7 +29,9 @@ CREATE TABLE IF NOT EXISTS stock_warehouse (
     partner_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,
     active BOOLEAN DEFAULT TRUE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_warehouse_company ON stock_warehouse(company_id);
@@ -47,7 +51,9 @@ CREATE TABLE IF NOT EXISTS stock_move (
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     reference VARCHAR(255),
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_move_product ON stock_move(product_id);
@@ -67,6 +73,8 @@ CREATE TABLE IF NOT EXISTS stock_quant (
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
     UNIQUE(product_id, location_id)
 );
 

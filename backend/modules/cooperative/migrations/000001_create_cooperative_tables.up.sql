@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS coop_cooperative (
     parent_cooperative_id INTEGER REFERENCES coop_cooperative(id) ON DELETE SET NULL,
     manager_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_cooperative_type ON coop_cooperative(type);
@@ -52,6 +54,8 @@ CREATE TABLE IF NOT EXISTS coop_member (
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
     -- Constraint: Individual members must have partner_id, cooperative members must have member_cooperative_id
     CONSTRAINT check_member_reference CHECK (
         (member_type = 'individual' AND partner_id IS NOT NULL) OR
@@ -84,7 +88,9 @@ CREATE TABLE IF NOT EXISTS coop_position (
     max_terms INTEGER DEFAULT 0,
     active BOOLEAN DEFAULT TRUE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_position_cooperative ON coop_position(cooperative_id);
@@ -110,7 +116,9 @@ CREATE TABLE IF NOT EXISTS coop_meeting (
     agenda TEXT,
     minutes TEXT,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_meeting_cooperative ON coop_meeting(cooperative_id);
@@ -145,7 +153,9 @@ CREATE TABLE IF NOT EXISTS coop_resolution (
     votes_abstain INTEGER DEFAULT 0,
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'proposed', 'passed', 'rejected')),
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_resolution_meeting ON coop_resolution(meeting_id);
@@ -169,7 +179,9 @@ CREATE TABLE IF NOT EXISTS coop_election (
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'nominations', 'voting', 'completed', 'cancelled')),
     winner_id INTEGER REFERENCES coop_member(id) ON DELETE SET NULL,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_election_cooperative ON coop_election(cooperative_id);
@@ -204,7 +216,9 @@ CREATE TABLE IF NOT EXISTS coop_document (
     date DATE,
     active BOOLEAN DEFAULT TRUE,
     create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+    write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX idx_coop_document_cooperative ON coop_document(cooperative_id);
