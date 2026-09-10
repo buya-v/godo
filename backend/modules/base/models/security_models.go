@@ -57,15 +57,15 @@ func init() {
 
 	// Register ir.rule model
 	irRuleFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"model_id":   registry.NewField("model_id", "many2one", "Model", true, false, false, "ir.model", "", "", "", nil),
-		"domain":     registry.NewField("domain", "text", "Domain", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "text", "Groups", false, false, false, "", "", "", "", nil),
-		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"global":     registry.NewField("global", "boolean", "Global", false, false, false, "", "", "", "", nil),
-		"created_at": registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"model_id":     registry.NewField("model_id", "many2one", "Model", true, false, false, "ir.model", "", "", "", nil),
+		"domain_force": registry.NewField("domain_force", "text", "Domain", false, false, false, "", "", "", "", nil),
+		"groups":       registry.NewField("groups", "text", "Groups", false, false, false, "", "", "", "", nil),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"global":       registry.NewField("global", "boolean", "Global", false, false, false, "", "", "", "", nil),
+		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.rule", "ir_rule", "Record Rules", "", irRuleFields),

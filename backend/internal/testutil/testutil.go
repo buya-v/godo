@@ -336,12 +336,10 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		model_id INTEGER NOT NULL,
-		domain TEXT,
 		domain_force TEXT,
-		groups_ids INTEGER[],
+		groups INTEGER[],
 		active BOOLEAN DEFAULT true,
 		global BOOLEAN DEFAULT false,
-		global_rule BOOLEAN DEFAULT false,
 		created_at TIMESTAMP DEFAULT NOW(),
 		updated_at TIMESTAMP DEFAULT NOW(),
 		FOREIGN KEY (model_id) REFERENCES ir_model(id) ON DELETE CASCADE

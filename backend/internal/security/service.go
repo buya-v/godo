@@ -165,8 +165,8 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			id,
 			name,
 			model_id,
-			domain,
-			groups_ids,
+			domain_force,
+			groups,
 			active,
 			global
 		FROM ir_rule
@@ -217,7 +217,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		modelIDs = append(modelIDs, rd.modelID)
 		ruleIDs = append(ruleIDs, rd.rule.ID)
 
-		// Parse group IDs from PostgreSQL array string (legacy groups_ids column)
+		// Parse group IDs from the PostgreSQL array column (ir_rule.groups)
 		if groupsIDsStr.Valid && groupsIDsStr.String != "" {
 			idsStr := groupsIDsStr.String
 			if len(idsStr) > 2 && idsStr[0] == '{' && idsStr[len(idsStr)-1] == '}' {

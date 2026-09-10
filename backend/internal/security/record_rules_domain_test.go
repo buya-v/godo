@@ -66,7 +66,7 @@ func TestRecordRulesComplexDomain(t *testing.T) {
 	ruleName := "Complex Domain Rule " + modelName
 	complexDomain := `[["active", "=", true], ["state", "in", ["draft", "confirmed"]]]`
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, ruleName, modelID, complexDomain, true, false)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestRecordRulesDomainWithBaseDomain(t *testing.T) {
 	ruleName := "Base Domain Rule " + modelName
 	ruleDomain := `[["active", "=", true]]`
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, ruleName, modelID, ruleDomain, true, false)
 	if err != nil {
@@ -256,7 +256,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 	rule1Domain := `[["active", "=", true]]`
 	var rule1ID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
 	`, "Rule Group 1 "+modelName, modelID, rule1Domain, true, false).Scan(&rule1ID)
@@ -268,7 +268,7 @@ func TestRecordRulesMultipleGroups(t *testing.T) {
 	rule2Domain := `[["state", "=", "draft"]]`
 	var rule2ID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id
 	`, "Rule Group 2 "+modelName, modelID, rule2Domain, true, false).Scan(&rule2ID)
@@ -368,7 +368,7 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 			ruleName := "Rule " + tc.name + " " + modelName
 			var ruleID int64
 			err := pool.QueryRow(ctx, `
-				INSERT INTO ir_rule (name, model_id, domain, active, global)
+				INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 				VALUES ($1, $2, $3, $4, $5)
 				RETURNING id
 			`, ruleName, modelID, tc.domain, true, false).Scan(&ruleID)

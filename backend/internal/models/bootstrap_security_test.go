@@ -399,7 +399,7 @@ func TestModelsReadyForRecordRules(t *testing.T) {
 	// Test creating record rule (this verifies model is ready)
 	_, err = dbPool.Exec(ctx, `
 		INSERT INTO ir_rule (
-			name, model_id, domain, groups_ids, active, global
+			name, model_id, domain_force, groups, active, global
 		) VALUES ($1, $2, $3, $4, true, false)
 	`, "Test Rule", modelID, "[('active', '=', True)]", []int64{})
 	if err != nil {
@@ -514,7 +514,7 @@ func TestCompleteBootstrapFlow(t *testing.T) {
 		// Verify we can create record rules
 		_, err = dbPool.Exec(ctx, `
 			INSERT INTO ir_rule (
-				name, model_id, domain, groups_ids, active, global
+				name, model_id, domain_force, groups, active, global
 			) VALUES ($1, $2, '[]', $3, true, false)
 			ON CONFLICT DO NOTHING
 		`, "Test Rule for "+m.name, modelID, []int64{})

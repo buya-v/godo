@@ -82,7 +82,7 @@ func TestApplyRecordRules(t *testing.T) {
 	// Create record rule
 	ruleName := "Test Rule " + modelName
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, ruleName, modelID, `[["active", "=", true]]`, true, false)
 	if err != nil {
@@ -147,7 +147,7 @@ func TestApplyRecordRulesGlobal(t *testing.T) {
 
 	// Create global record rule (applies to all users)
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, "Global Rule "+modelName, modelID, `[["active", "=", true]]`, true, true)
 	if err != nil {
@@ -219,7 +219,7 @@ func TestApplyRecordRulesMultipleRules(t *testing.T) {
 	rule1Name := "Rule 1 " + modelName
 	rule2Name := "Rule 2 " + modelName
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES
 			($1, $2, $3, $4, $5),
 			($6, $2, $7, $8, $9)
@@ -313,7 +313,7 @@ func TestApplyRecordRulesInactive(t *testing.T) {
 	// Create inactive record rule
 	ruleName := "Inactive Rule " + modelName
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, ruleName, modelID, `[["active", "=", true]]`, false, false)
 	if err != nil {
@@ -378,7 +378,7 @@ func TestApplyRecordRulesSuperuser(t *testing.T) {
 
 	// Create record rule
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, "Test Rule "+modelName, modelID, `[["active", "=", true]]`, true, false)
 	if err != nil {
@@ -490,7 +490,7 @@ func TestApplyRecordRulesWithBaseDomain(t *testing.T) {
 	// Create record rule
 	ruleName := "Test Rule " + modelName
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, ruleName, modelID, `[["active", "=", true]]`, true, false)
 	if err != nil {
@@ -552,7 +552,7 @@ func TestLoadRecordRules(t *testing.T) {
 
 	// Create global record rule
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_rule (name, model_id, domain, active, global)
+		INSERT INTO ir_rule (name, model_id, domain_force, active, global)
 		VALUES ($1, $2, $3, $4, $5)
 	`, "Global Rule "+modelName, modelID, `[["active", "=", true]]`, true, true)
 	if err != nil {
