@@ -211,6 +211,72 @@ holds only what tests insert; it also carries whatever previous runs leaked. A
 missing `ir_model` row there means nothing.
 
 
+## Open findings from running the E2E suite
+
+The E2E suite had never been run during this work. Running it found four
+things that no static check could reach, because each is a case where the
+field names are all correct and the behaviour is still wrong.
+
+**FIXED -- record rules had no effect until restart.** LoadRecordRules ran once
+at boot and nothing re-read it, so a rule created through the Record Rules page
+did nothing while the UI reported success, and a deleted rule went on being
+enforced. Writes through the ORM now reload the cache (d09b7c7). Rows written
+by RAW SQL still do not invalidate it, which is why permissions.spec.ts, which
+seeds through psql, still fails. Closing that needs a TTL or a notification
+channel.
+
+**FIXED -- fresh module installs produced tables that could not be written.**
+Migration 000035 added create_uid/write_uid to tables that existed then, and
+the models registered the fields, but the seven module migrations that CREATE
+module tables were never updated. Every fresh install of crm, sales, project,
+inventory, accounting or product produced a module where creating any record
+failed (ab9b078).
+
+**FIXED -- seeded view definitions still named renamed fields.** Renaming a
+field means updating the model, the module data XML, and the ir_ui_view rows
+already seeded in existing databases. The third was missed, so the
+sale.order.line list silently lost its Quantity column. Migration 000038, each
+statement scoped by model: `quantity` is a real un-renamed field on stock.quant
+and a blanket substitution would have broken working views.
+
+**OPEN -- a one2many's child columns never reach the client.** The form view
+for sale.order returns `order_line` with no nested field list, though the arch
+declares six columns for it. `ViewField` in internal/api/rest/views.go has no
+place to carry them. The frontend asks for `field.fields`, gets nothing, and
+derives columns from whatever keys the child records happen to have -- which is
+why renaming a field changed a user-visible column header from "Quantity" to
+"Product Uom Qty". Two tests assert the correct behaviour and fail:
+view-arch.spec.ts:189 and relational-widgets.spec.ts:269. They are LEFT FAILING
+on purpose. Editing them to expect the derived header would record the gap as
+intended behaviour. Closing it means extending ViewField with nested fields,
+parsing the nested arch, and plumbing it through -- VIEW-001 and WEB-002.
+
+## OPEN: fields_get reports store=False for nearly every field
+
+`store` is the 6th argument to registry.NewField and is wrong across most model
+declarations:
+
+    stock.move       11 of 11 fields report store=True   (correct)
+    sale.order        9 of 10
+    res.partner       1 of 18   -- `name` reports store=False
+    crm.tag           0 of  7
+    ir.rule           0 of 11
+    product.product   0 of 20
+
+res.partner.name is stored in a column and reports store=False; display_name is
+genuinely not stored and reports the same, so the flag carries no information.
+An Odoo-compatible client uses store to decide what it can write.
+
+This also blocks a check worth having. A model/column contract check -- every
+stored field must have a column -- would have caught the module-migration bug
+immediately. One was written, and it reported zero problems while create_uid
+was genuinely missing from crm_tag, because it trusted `store` to decide what
+to check. It was discarded rather than committed: a check that cannot fail is
+worse than no check, since the next person reads the green and stops looking.
+Fixing `store` first would make that check possible, but it means auditing the
+argument at over a thousand call sites and changes what fields_get reports to
+every client.
+
 ## Check the instrument, especially when the answer is convenient
 
 Four separate tools in this repo reported results that were better than the
