@@ -30,7 +30,6 @@ interface Group {
   id: number;
   name: string;
   comment?: string;
-  category_id?: number;
   active?: boolean;
 }
 
@@ -98,7 +97,11 @@ const Groups: React.FC = () => {
 
       const response = await apiClient.searchRead<Group>('res.groups', {
         domain,
-        fields: ['id', 'name', 'comment', 'category_id'],
+        // category_id is deliberately absent: the reference models it as a
+        // many2one to ir.module.category, which godo has no model or table for,
+        // and the column is NULL on every group. Requesting it only produced a
+        // silently dropped field and a permanently empty column.
+        fields: ['id', 'name', 'comment'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       });
@@ -173,7 +176,6 @@ const Groups: React.FC = () => {
     { id: 'id', label: 'ID', minWidth: 80 },
     { id: 'name', label: 'Name', minWidth: 200 },
     { id: 'comment', label: 'Comment', minWidth: 300 },
-    { id: 'category_id', label: 'Category', minWidth: 150 },
   ];
 
   // Filter columns based on visibility from view definition

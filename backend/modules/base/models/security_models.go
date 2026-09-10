@@ -5,8 +5,13 @@ import "github.com/buya-v/godo/internal/orm/registry"
 func init() {
 	// Register res.groups model
 	resGroupsFields := map[string]*registry.Field{
-		"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":        registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		// The column has existed since the initial schema and the Groups admin
+		// page requests and renders it, but the field was never registered, so
+		// the value was dropped from every response and the column showed empty.
+		// Text, matching the reference.
+		"comment":     registry.NewField("comment", "text", "Comment", false, false, false, "", "", "", "", nil),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),

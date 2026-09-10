@@ -15,7 +15,6 @@ interface Group {
   id: number;
   name: string;
   comment?: string;
-  category_id?: number;
 }
 
 const GroupForm: React.FC = () => {
@@ -29,7 +28,6 @@ const GroupForm: React.FC = () => {
   const [formData, setFormData] = useState({
     name: '',
     comment: '',
-    category_id: '',
   });
 
   useEffect(() => {
@@ -48,7 +46,6 @@ const GroupForm: React.FC = () => {
       setFormData({
         name: data.name || '',
         comment: data.comment || '',
-        category_id: data.category_id?.toString() || '',
       });
     } catch (err: any) {
       setError(err.message || 'Failed to load group');
@@ -69,8 +66,11 @@ const GroupForm: React.FC = () => {
 
       const data: any = {
         name: formData.name.trim(),
+        // category_id is not sent: godo has no ir.module.category model for it
+        // to reference, res.groups does not register the field, and this form
+        // never rendered an input for it -- so it could only ever transmit null
+        // into a field the write path silently discards.
         comment: formData.comment.trim() || null,
-        category_id: formData.category_id ? parseInt(formData.category_id) : null,
       };
 
       if (isEdit && id) {

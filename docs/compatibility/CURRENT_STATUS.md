@@ -211,6 +211,47 @@ holds only what tests insert; it also carries whatever previous runs leaked. A
 missing `ir_model` row there means nothing.
 
 
+## Check the instrument, especially when the answer is convenient
+
+Four separate tools in this repo reported results that were better than the
+truth. None reported results that were worse. That asymmetry is not luck:
+a measurement bug that makes things look broken gets investigated within
+minutes, so the ones that survive are the flattering ones.
+
+| tool | what it hid |
+|---|---|
+| the suite summary, counting raw `"Action"` events | a package timeout that lost 168 tests, reported as `0 fail` |
+| `field-coverage.sh`, asking `fields_get` | five models with no table scoring as fully migrated |
+| the suite, on go's default per-package timeout | a suite that could never pass, failing as an apparent hang |
+| the suite, with go's test cache enabled | greens for packages that never ran against the changed schema |
+
+The last is the least obvious and the worst. Go's test cache keys on source
+files, environment variables and files read. It cannot see a database. These
+tests depend on one, so after a migration every package whose source did not
+change serves a cached pass -- one run here reported 16 packages passing from
+cache in 32 seconds, seconds after a schema change. With `-count=1` the same
+16 packages took 4m22s to execute. That ratio is the measure of what was not
+being tested.
+
+All four are fixed. The habit that catches the next one: when a result is
+surprisingly good, surprisingly fast, or arrives exactly when it is wanted,
+verify the instrument before believing the number. A green that took a
+suspiciously short time is a claim about the tool, not about the code.
+
+Three related habits earned the same way:
+
+- A tool reporting zero findings means zero findings **of the kind it can
+  see**. A sweep of `searchRead` calls found one broken field and was reported
+  as "zero mismatches"; sweeping writes immediately found two more, one of
+  them a leftover from fixing the first.
+- Timing measurements are worthless without checking machine load. `uptime`
+  showed a load average of 47 while three hypotheses were built and discarded
+  against code that was never the problem.
+- Measure product state against the dev database, not the test one. The test
+  harness builds its schema inline, never runs `BootstrapModels`, and carries
+  whatever previous runs leaked. Three conclusions drawn from it here were
+  wrong about the product.
+
 ## Rules worth keeping
 
 - Never run two test suites against the shared test database at once; the

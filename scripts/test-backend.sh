@@ -38,7 +38,13 @@ cd "$repo_dir/backend"
 # A genuine hang still fails the run, just later. The next slowest package is
 # internal/api/rest at 78s, so this ceiling only exists for the one package that
 # needs it.
-go test -p 1 -parallel 1 -timeout 1800s -json ./... > "$result_dir/$mode.json"
+# -count=1 disables go's test cache. That cache keys on source files, env vars
+# and files read -- it cannot see the DATABASE. These tests depend on one, so
+# after a migration changes the schema go will happily serve cached passes for
+# every package whose source did not change, and the suite reports green having
+# executed no queries at all. A run here was observed serving 16 of 16 packages
+# from cache seconds after a schema change.
+go test -p 1 -parallel 1 -count=1 -timeout 1800s -json ./... > "$result_dir/$mode.json"
 status=$?
 set -e
 
