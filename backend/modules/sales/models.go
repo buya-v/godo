@@ -31,12 +31,13 @@ func init() {
 	// Sale Order Line model
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	lineFields := map[string]*registry.Field{
-		"order_id":       registry.NewField("order_id", "many2one", "Order", true, false, true, "sale.order", "", "", "", []string{}),
-		"product_id":     registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
-		"name":           registry.NewField("name", "char", "Description", true, false, true, "", "", "", "", []string{}),
-		"quantity":       registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
-		"price_unit":     registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
-		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit"}),
+		"order_id":   registry.NewField("order_id", "many2one", "Order", true, false, true, "sale.order", "", "", "", []string{}),
+		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
+		"name":       registry.NewField("name", "char", "Description", true, false, true, "", "", "", "", []string{}),
+		// The reference calls the ordered quantity product_uom_qty.
+		"product_uom_qty": registry.NewField("product_uom_qty", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+		"price_unit":      registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
+		"price_subtotal":  registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit"}),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)

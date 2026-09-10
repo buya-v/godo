@@ -38,7 +38,7 @@ func createTables(t *testing.T, pool *db.Pool) {
 			order_id INTEGER REFERENCES sale_order(id),
 			product_id INTEGER,
 			name VARCHAR(255),
-			quantity FLOAT,
+			product_uom_qty FLOAT,
 			price_unit FLOAT,
 			price_subtotal FLOAT,
 			company_id INTEGER,
@@ -77,12 +77,12 @@ func TestSalesOrderLineComputation(t *testing.T) {
 	}
 
 	// Create Sale Order Line
-	// quantity=2, price_unit=10 -> price_subtotal should be 20
+	// product_uom_qty=2, price_unit=10 -> price_subtotal should be 20
 	lineVals := map[string]interface{}{
-		"order_id":   orderID,
-		"name":       "Test Product",
-		"quantity":   2.0,
-		"price_unit": 10.0,
+		"order_id":        orderID,
+		"name":            "Test Product",
+		"product_uom_qty": 2.0,
+		"price_unit":      10.0,
 	}
 
 	lineID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line", lineVals)

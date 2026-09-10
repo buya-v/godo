@@ -18,7 +18,7 @@ func init() {
 
 func computeOrderLineSubtotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 	var qty float64
-	if v, ok := record["quantity"]; ok && v != nil {
+	if v, ok := record["product_uom_qty"]; ok && v != nil {
 		switch val := v.(type) {
 		case float64:
 			qty = val

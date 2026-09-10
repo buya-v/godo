@@ -193,13 +193,13 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		field, fieldOk := saleLineModel.Fields()["price_subtotal"]
 		if fieldOk && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				quantity, _ := getFloat64(record["quantity"])
+				quantity, _ := getFloat64(record["product_uom_qty"])
 				priceUnit, _ := getFloat64(record["price_unit"])
 				return quantity * priceUnit, nil
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {
-				depends = []string{"quantity", "price_unit"}
+				depends = []string{"product_uom_qty", "price_unit"}
 			}
 			err := computed.RegisterComputedField(saleLineModel, "price_subtotal", "_compute_amount", depends, computeFunc)
 			if err != nil {

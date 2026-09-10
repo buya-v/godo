@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS stock_location (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     complete_name VARCHAR(512),
-    parent_id INTEGER REFERENCES stock_location(id) ON DELETE SET NULL,
+    location_id INTEGER REFERENCES stock_location(id) ON DELETE SET NULL,
     usage VARCHAR(50) DEFAULT 'internal',
     active BOOLEAN DEFAULT TRUE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS stock_location (
     write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_stock_location_parent ON stock_location(parent_id);
+CREATE INDEX IF NOT EXISTS idx_stock_location_parent ON stock_location(location_id);
 CREATE INDEX IF NOT EXISTS idx_stock_location_usage ON stock_location(usage);
 CREATE INDEX IF NOT EXISTS idx_stock_location_company ON stock_location(company_id);
 CREATE INDEX IF NOT EXISTS idx_stock_location_active ON stock_location(active);
@@ -81,22 +81,22 @@ INSERT INTO stock_location (name, complete_name, usage, active) VALUES
     ('Virtual Locations', 'Virtual Locations', 'view', TRUE)
 ON CONFLICT DO NOTHING;
 
-INSERT INTO stock_location (name, complete_name, parent_id, usage, active)
+INSERT INTO stock_location (name, complete_name, location_id, usage, active)
 SELECT 'Stock', 'Physical Locations/Stock', id, 'internal', TRUE
 FROM stock_location WHERE name = 'Physical Locations'
 ON CONFLICT DO NOTHING;
 
-INSERT INTO stock_location (name, complete_name, parent_id, usage, active)
+INSERT INTO stock_location (name, complete_name, location_id, usage, active)
 SELECT 'Customers', 'Partner Locations/Customers', id, 'customer', TRUE
 FROM stock_location WHERE name = 'Partner Locations'
 ON CONFLICT DO NOTHING;
 
-INSERT INTO stock_location (name, complete_name, parent_id, usage, active)
+INSERT INTO stock_location (name, complete_name, location_id, usage, active)
 SELECT 'Vendors', 'Partner Locations/Vendors', id, 'supplier', TRUE
 FROM stock_location WHERE name = 'Partner Locations'
 ON CONFLICT DO NOTHING;
 
-INSERT INTO stock_location (name, complete_name, parent_id, usage, active)
+INSERT INTO stock_location (name, complete_name, location_id, usage, active)
 SELECT 'Inventory Adjustment', 'Virtual Locations/Inventory Adjustment', id, 'inventory', TRUE
 FROM stock_location WHERE name = 'Virtual Locations'
 ON CONFLICT DO NOTHING;

@@ -4,10 +4,15 @@ import "github.com/buya-v/godo/internal/orm/registry"
 
 func init() {
 	productCategoryFields := map[string]*registry.Field{
-		"id":            registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":          registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil).SetTranslate(true),
-		"parent_id":     registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
-		"child_ids":     registry.NewField("child_ids", "one2many", "Child Categories", false, false, false, "product.category,parent_id", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil).SetTranslate(true),
+		"parent_id": registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
+		// The reference names this child_id -- singular, despite being a
+		// one2many. Its relation used to be the string "product.category,parent_id",
+		// packing the inverse into the relation because there was nowhere else to
+		// put it; no model resolves under that name, so the field silently read
+		// as absent. The inverse is now declared properly.
+		"child_id":      registry.NewField("child_id", "one2many", "Child Categories", false, false, false, "product.category", "", "", "", nil).SetRelationField("parent_id"),
 		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, false, "", "", "_compute_complete_name", "name,parent_id", []string{"name", "parent_id"}),
 		"active":        registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"description":   registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil).SetTranslate(true),

@@ -54,6 +54,22 @@ d=json.load(sys.stdin)
 print(" ".join(sorted(d["result"].keys())) if not d.get("error") else "__ERR__")' 2>/dev/null || echo "__ERR__"
 }
 
+# fields_get answers from the registry, so a model whose table was never
+# created still reports a full field list and scores as fully migrated. This
+# probes whether the model can actually be read, so the summary does not count
+# a model nothing can select from.
+godo_readable() {
+  curl -s -m 15 -X POST "$godo_url/api/v1/$1/search_read" \
+    -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+    -d '{"domain":[],"fields":["id"],"limit":1}' \
+    | python3 -c 'import sys,json
+try:
+    d=json.load(sys.stdin)
+except Exception:
+    print("no"); raise SystemExit
+print("no" if d.get("error") else "yes")' 2>/dev/null || echo "no"
+}
+
 odoo_fields() {
   curl -s -m 25 -X POST "$ref_url/jsonrpc" -H 'Content-Type: application/json' \
     -d "{\"jsonrpc\":\"2.0\",\"method\":\"call\",\"id\":2,\"params\":{\"service\":\"object\",\"method\":\"execute_kw\",\"args\":[\"$ref_db\",2,\"admin\",\"$1\",\"fields_get\",[[]],{\"attributes\":[\"type\"]}]}}" \
@@ -65,7 +81,7 @@ print(" ".join(sorted(d["result"].keys())) if not d.get("error") else "__ERR__")
 printf "%-34s %6s %6s %7s  %s\n" "MODEL" "GODO" "ODOO" "SHARED" "GODO-ONLY"
 printf '%.0s-' {1..110}; echo
 
-absent=0; compared=0
+absent=0; compared=0; unreadable=0
 for model in "${models[@]}"; do
   g="$(godo_fields "$model")"
   o="$(odoo_fields "$model")"
@@ -73,6 +89,12 @@ for model in "${models[@]}"; do
   if [[ "$g" == "__ERR__" ]]; then continue; fi
   if [[ "$o" == "__ERR__" ]]; then
     printf "%-34s %6s %6s %7s  %s\n" "$model" "$(wc -w <<<"$g")" "-" "-" "not in the reference (godo-only model)"
+    continue
+  fi
+
+  if [[ "$(godo_readable "$model")" == "no" ]]; then
+    unreadable=$((unreadable + 1))
+    printf "%-34s %6s %6s %7s  %s\n" "$model" "$(wc -w <<<"$g")" "$(wc -w <<<"$o")" "-" "NOT READABLE (registered, but nothing can select from it)"
     continue
   fi
 
@@ -89,5 +111,9 @@ done
 
 echo
 echo "compared $compared model(s) against $ref_db at $ref_url"
+if [[ $unreadable -gt 0 ]]; then
+  echo "$unreadable model(s) are registered but NOT READABLE and were left out of the"
+  echo "      comparison: they have no table, or their module is not installed."
+fi
 echo "note: godo follows the reference's audit-column names (create_date,"
 echo "      write_date, create_uid, write_uid), so none are excluded here."

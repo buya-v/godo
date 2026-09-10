@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS sale_order_line (
     product_id INTEGER REFERENCES product_product(id) ON DELETE SET NULL,
     name TEXT NOT NULL,
     sequence INTEGER DEFAULT 10,
-    quantity NUMERIC(15, 4) DEFAULT 1.0,
+    product_uom_qty NUMERIC(15, 4) DEFAULT 1.0,
     price_unit NUMERIC(15, 2) DEFAULT 0.0,
     discount NUMERIC(5, 2) DEFAULT 0.0,
     price_subtotal NUMERIC(15, 2) DEFAULT 0.0,

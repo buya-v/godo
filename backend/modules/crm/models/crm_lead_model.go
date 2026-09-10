@@ -38,12 +38,16 @@ func init() {
 		"date_open":        registry.NewField("date_open", "datetime", "Assigned Date", false, true, false, "", "", "", "", nil),
 		"day_open":         registry.NewField("day_open", "float", "Days to Assign", false, true, false, "", "", "_compute_day_open", "date_open,create_date", []string{"date_open", "create_date"}),
 		"day_close":        registry.NewField("day_close", "float", "Days to Close", false, true, false, "", "", "_compute_day_close", "date_closed,create_date", []string{"date_closed", "create_date"}),
-		"lost_reason":      registry.NewField("lost_reason", "many2one", "Lost Reason", false, false, false, "crm.lost.reason", "", "", "", nil),
-		"activity_ids":     registry.NewField("activity_ids", "one2many", "Activities", false, false, false, "crm.activity,lead_id", "", "", "", nil),
-		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
-		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		// The reference names this lost_reason_id. No migration is needed: a
+		// many2one is stored in <field>_id, so the column has been lost_reason_id
+		// all along and only the field name was out of step -- the frontend's
+		// ModelForm already maps lost_reason_id to crm.lost.reason.
+		"lost_reason_id": registry.NewField("lost_reason_id", "many2one", "Lost Reason", false, false, false, "crm.lost.reason", "", "", "", nil),
+		"activity_ids":   registry.NewField("activity_ids", "one2many", "Activities", false, false, false, "crm.activity,lead_id", "", "", "", nil),
+		"create_date":    registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":     registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":     registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":      registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.lead", "crm_lead", "Leads/Opportunities", "", crmLeadFields),
