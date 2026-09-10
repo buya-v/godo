@@ -75,11 +75,24 @@ func (al *AuditLogger) storeInDatabase(ctx context.Context, event AuditEvent) {
 		return
 	}
 
-	// Insert audit event
+	// Insert audit event.
+	//
+	// created_at, NOT create_date. security_audit_log is deliberately excluded
+	// from the Odoo audit-column convention (see migration 000034): it is
+	// godo-only security infrastructure written through this struct rather than
+	// the ORM, so Odoo naming buys it nothing, and migration 000004 already
+	// indexes created_at.
+	//
+	// The sweep that renamed created_at -> create_date across the codebase
+	// caught this statement even though the table was excluded from the schema
+	// change, so every audit write failed with SQLSTATE 42703 for a while. The
+	// failure is caught and logged as a warning below rather than returned, so
+	// nothing surfaced it. Do not "fix" this back to create_date without also
+	// renaming the column and its index.
 	_, err = al.dbPool.Exec(ctx, `
 		INSERT INTO security_audit_log (
 			user_id, action, model, record_id, permission, result,
-			ip_address, user_agent, details, create_date
+			ip_address, user_agent, details, created_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`, event.UserID, event.Action, event.Model, event.RecordID, event.Permission,
 		event.Result, event.IPAddress, event.UserAgent, event.Details, time.Now())
