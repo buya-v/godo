@@ -160,24 +160,13 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		// second positional argument, and optionally as a `fields` kwarg.
 		// Reading only the kwarg meant the reference's own call shape returned
 		// every column instead of the requested ones.
-		searchFields := stringSlice(call.Kwargs["fields"])
-		if len(searchFields) == 0 {
-			searchFields = stringSliceArgument(call.Args, 1)
-		}
-		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, searchFields)
+		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
 	case "read", "web_read":
 		ids, err := idsArgument(call.Args, 0)
 		if err != nil {
 			return nil, err
 		}
-		fields := stringSlice(call.Kwargs["fields"])
-		if len(call.Args) > 1 && len(fields) == 0 {
-			fields = stringSlice(call.Args[1])
-			if spec, ok := call.Args[1].(map[string]interface{}); ok {
-				fields = stringSlice(spec["fields"])
-			}
-		}
-		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, fields)
+		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
 	case "create":
 		values, err := mapArgument(call.Args, 0)
 		if err != nil {
@@ -249,7 +238,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 	case "fields_get":
 		fields := map[string]interface{}{}
 		modelFields := model.Fields()
-		requested := stringSliceArgument(call.Args, 0)
+		requested := requestedFields(call, 0)
 		for fieldName, field := range modelFields {
 			if len(requested) > 0 && !containsString(requested, fieldName) {
 				continue
@@ -272,7 +261,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		return fields, nil
 	case "default_get":
-		requested := stringSliceArgument(call.Args, 0)
+		requested := requestedFields(call, 0)
 		if len(requested) == 0 {
 			return map[string]interface{}{}, nil
 		}
@@ -579,6 +568,33 @@ func copyableValues(model *registry.Model, row map[string]interface{}) map[strin
 		values[key] = value
 	}
 	return values
+}
+
+// requestedFields resolves the caller's field list for one execute_kw call.
+//
+// Odoo supplies it in three shapes and every handler here used to pick its own
+// subset, which produced four separate defects that looked unrelated:
+// default_get answered {}, fields_get returned the whole model, read returned
+// every column, and search_read ignored a positional list. The shapes are:
+//
+//	kwargs {"fields": [...]}                     search_read, read
+//	positional list at `index`                   default_get/fields_get (0),
+//	                                             read/search_read (1)
+//	positional spec {"fields": [...]} at `index` web_read
+//
+// Resolving them in one place means a new handler cannot invent a fifth
+// variant: it passes the index its method uses and gets the same answer.
+func requestedFields(call modelCall, index int) []string {
+	if fields := stringSlice(call.Kwargs["fields"]); len(fields) > 0 {
+		return fields
+	}
+	if len(call.Args) <= index {
+		return nil
+	}
+	if spec, ok := call.Args[index].(map[string]interface{}); ok {
+		return stringSlice(spec["fields"])
+	}
+	return stringSlice(call.Args[index])
 }
 
 func stringSliceArgument(args []interface{}, index int) []string {
