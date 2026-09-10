@@ -189,12 +189,12 @@ func TestLoadMany2manyField(t *testing.T) {
 	reg := registry.GetRegistry()
 
 	// Create junction table (drop first to ensure clean state)
-	_, err := pool.Exec(ctx, `DROP TABLE IF EXISTS "res_users_res_groups_groups_ids_rel"`)
+	_, err := pool.Exec(ctx, `DROP TABLE IF EXISTS "res_users_res_groups_groups_id_rel"`)
 	if err != nil {
 		t.Fatalf("Failed to drop junction table: %v", err)
 	}
 	_, err = pool.Exec(ctx, `
-		CREATE TABLE "res_users_res_groups_groups_ids_rel" (
+		CREATE TABLE "res_users_res_groups_groups_id_rel" (
 			first_id INTEGER NOT NULL,
 			second_id INTEGER NOT NULL,
 			PRIMARY KEY (first_id, second_id)
@@ -205,16 +205,16 @@ func TestLoadMany2manyField(t *testing.T) {
 	}
 
 	// Insert test relations
-	_, err = pool.Exec(ctx, `INSERT INTO "res_users_res_groups_groups_ids_rel" (first_id, second_id) VALUES (1, 100), (1, 101), (1, 102)`)
+	_, err = pool.Exec(ctx, `INSERT INTO "res_users_res_groups_groups_id_rel" (first_id, second_id) VALUES (1, 100), (1, 101), (1, 102)`)
 	if err != nil {
 		t.Fatalf("Failed to insert test data: %v", err)
 	}
 
 	// Create field definition (name, typ, description, required, readonly, store, relation, index, help, compute, depends)
-	field := registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
+	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
 
 	// Test loadMany2manyField
-	relatedIDs, err := loadMany2manyField(ctx, pool, "res.users", "groups_ids", field, 1)
+	relatedIDs, err := loadMany2manyField(ctx, pool, "res.users", "groups_id", field, 1)
 	if err != nil {
 		t.Errorf("loadMany2manyField failed: %v", err)
 	}
@@ -232,7 +232,7 @@ func TestLoadMany2manyField(t *testing.T) {
 	}
 
 	// Test with non-existent record
-	relatedIDs, err = loadMany2manyField(ctx, pool, "res.users", "groups_ids", field, 9999)
+	relatedIDs, err = loadMany2manyField(ctx, pool, "res.users", "groups_id", field, 9999)
 	if err != nil {
 		t.Errorf("loadMany2manyField for non-existent should not error: %v", err)
 	}
@@ -251,8 +251,8 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 
 	// Create junction table
 	_, err := pool.Exec(ctx, `
-		DROP TABLE IF EXISTS "res_users_res_groups_groups_ids_rel";
-		CREATE TABLE "res_users_res_groups_groups_ids_rel" (
+		DROP TABLE IF EXISTS "res_users_res_groups_groups_id_rel";
+		CREATE TABLE "res_users_res_groups_groups_id_rel" (
 			first_id INTEGER NOT NULL,
 			second_id INTEGER NOT NULL,
 			PRIMARY KEY (first_id, second_id)
@@ -266,9 +266,9 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	if err := reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields)); err != nil {
 		t.Fatalf("Failed to register res.users: %v", err)
@@ -285,8 +285,8 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	// Test with replace command [[6, 0, [1, 2, 3]]]
 	t.Run("replace command", func(t *testing.T) {
 		values := map[string]interface{}{
-			"name":       "Test User",
-			"groups_ids": []interface{}{[]interface{}{6, 0, []interface{}{1, 2, 3}}},
+			"name":      "Test User",
+			"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{1, 2, 3}}},
 		}
 
 		result, err := HandleMany2manyFields(ctx, pool, reg, "res.users", 1, values)
@@ -294,9 +294,9 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 			t.Errorf("HandleMany2manyFields failed: %v", err)
 		}
 
-		// groups_ids should be removed from result
-		if _, ok := result["groups_ids"]; ok {
-			t.Error("groups_ids should be removed from result")
+		// groups_id should be removed from result
+		if _, ok := result["groups_id"]; ok {
+			t.Error("groups_id should be removed from result")
 		}
 
 		// name should remain
@@ -306,7 +306,7 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 
 		// Verify relations in database
 		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_ids_rel" WHERE first_id = 1`).Scan(&count)
+		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_id_rel" WHERE first_id = 1`).Scan(&count)
 		if count != 3 {
 			t.Errorf("Expected 3 relations, got %d", count)
 		}
@@ -315,7 +315,7 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	// Test with add command [[4, id]]
 	t.Run("add command", func(t *testing.T) {
 		values := map[string]interface{}{
-			"groups_ids": []interface{}{[]interface{}{4, 10}},
+			"groups_id": []interface{}{[]interface{}{4, 10}},
 		}
 
 		_, err := HandleMany2manyFields(ctx, pool, reg, "res.users", 2, values)
@@ -325,7 +325,7 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 
 		// Verify relation added
 		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_ids_rel" WHERE first_id = 2 AND second_id = 10`).Scan(&count)
+		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_id_rel" WHERE first_id = 2 AND second_id = 10`).Scan(&count)
 		if count != 1 {
 			t.Errorf("Expected 1 relation, got %d", count)
 		}
@@ -334,13 +334,13 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	// Test with remove command [[5, id]]
 	t.Run("remove command", func(t *testing.T) {
 		// First add a relation
-		_, err := pool.Exec(ctx, `INSERT INTO "res_users_res_groups_groups_ids_rel" (first_id, second_id) VALUES (3, 30) ON CONFLICT DO NOTHING`)
+		_, err := pool.Exec(ctx, `INSERT INTO "res_users_res_groups_groups_id_rel" (first_id, second_id) VALUES (3, 30) ON CONFLICT DO NOTHING`)
 		if err != nil {
 			t.Fatalf("Failed to insert test data: %v", err)
 		}
 
 		values := map[string]interface{}{
-			"groups_ids": []interface{}{[]interface{}{5, 30}},
+			"groups_id": []interface{}{[]interface{}{5, 30}},
 		}
 
 		_, err = HandleMany2manyFields(ctx, pool, reg, "res.users", 3, values)
@@ -350,7 +350,7 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 
 		// Verify relation removed
 		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_ids_rel" WHERE first_id = 3 AND second_id = 30`).Scan(&count)
+		pool.QueryRow(ctx, `SELECT COUNT(*) FROM "res_users_res_groups_groups_id_rel" WHERE first_id = 3 AND second_id = 30`).Scan(&count)
 		if count != 0 {
 			t.Errorf("Expected 0 relations, got %d", count)
 		}
@@ -367,8 +367,8 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields))
 
@@ -377,11 +377,11 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 	}
 	reg.Register(registry.NewModel("res.groups", "res_groups", "Groups", "", groupFields))
 
-	field := userFields["groups_ids"]
+	field := userFields["groups_id"]
 
 	t.Run("invalid command format", func(t *testing.T) {
 		// Invalid value format
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1, "invalid")
+		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1, "invalid")
 		if err == nil {
 			t.Error("Expected error for invalid command format")
 		}
@@ -389,7 +389,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("unknown command type", func(t *testing.T) {
 		// Unknown command type 99
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{99, 1}})
 		if err == nil {
 			t.Error("Expected error for unknown command type")
@@ -398,7 +398,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("add command missing id", func(t *testing.T) {
 		// Add command with no ID
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{4}})
 		if err == nil {
 			t.Error("Expected error for add command missing id")
@@ -407,7 +407,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("unlink command missing id", func(t *testing.T) {
 		// Unlink command with no ID
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{3}})
 		if err == nil {
 			t.Error("Expected error for unlink command missing id")
@@ -416,7 +416,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("replace command missing ids array", func(t *testing.T) {
 		// Replace command with missing ids array
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_ids", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{6, 0}})
 		if err == nil {
 			t.Error("Expected error for replace command missing ids array")
@@ -594,8 +594,8 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Create junction table
 	_, err := pool.Exec(ctx, `
-		DROP TABLE IF EXISTS "type_test_res_groups_groups_ids_rel";
-		CREATE TABLE "type_test_res_groups_groups_ids_rel" (
+		DROP TABLE IF EXISTS "type_test_res_groups_groups_id_rel";
+		CREATE TABLE "type_test_res_groups_groups_id_rel" (
 			first_id INTEGER NOT NULL,
 			second_id INTEGER NOT NULL,
 			PRIMARY KEY (first_id, second_id)
@@ -609,8 +609,8 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	reg.Register(registry.NewModel("type_test", "type_test", "Type Test", "", userFields))
 
@@ -619,11 +619,11 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 	}
 	reg.Register(registry.NewModel("res.groups", "res_groups", "Groups", "", groupFields))
 
-	field := userFields["groups_ids"]
+	field := userFields["groups_id"]
 
 	// Test with float64 IDs (common when parsing JSON)
 	t.Run("float64 IDs", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_ids", field, 100,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 100,
 			[]interface{}{[]interface{}{6, 0, []interface{}{float64(1), float64(2), float64(3)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with float64 IDs failed: %v", err)
@@ -632,7 +632,7 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Test with int64 IDs
 	t.Run("int64 IDs", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_ids", field, 101,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 101,
 			[]interface{}{[]interface{}{6, 0, []interface{}{int64(10), int64(20)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with int64 IDs failed: %v", err)
@@ -641,7 +641,7 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Test with mixed ID types
 	t.Run("mixed ID types", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_ids", field, 102,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 102,
 			[]interface{}{[]interface{}{6, 0, []interface{}{int(1), int64(2), float64(3)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with mixed ID types failed: %v", err)

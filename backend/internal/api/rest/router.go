@@ -452,7 +452,7 @@ func (r *Router) Update(c *gin.Context) {
 	delete(values, "updated_at")
 
 	// Hash password if updating user password
-	// Handle groups_ids for res.users (many2many via res_groups_users_rel)
+	// Handle groups_id for res.users (many2many via res_groups_users_rel)
 	var groupsIDs interface{}
 	if modelName == "res.users" {
 		if password, exists := values["password"]; exists && password != "" {
@@ -471,10 +471,10 @@ func (r *Router) Update(c *gin.Context) {
 			values["password"] = hashedPassword
 		}
 
-		// Extract groups_ids before it gets passed to Write (it's a many2many, not a table column)
-		if gids, exists := values["groups_ids"]; exists {
+		// Extract groups_id before it gets passed to Write (it's a many2many, not a table column)
+		if gids, exists := values["groups_id"]; exists {
 			groupsIDs = gids
-			delete(values, "groups_ids")
+			delete(values, "groups_id")
 		}
 	}
 
@@ -500,7 +500,7 @@ func (r *Router) Update(c *gin.Context) {
 		return
 	}
 
-	// Handle groups_ids for res.users (many2many via res_groups_users_rel)
+	// Handle groups_id for res.users (many2many via res_groups_users_rel)
 	if modelName == "res.users" && groupsIDs != nil {
 		if err := updateUserGroups(ctx, r.dbPool, id, groupsIDs); err != nil {
 			r.respondWithError(c, 500, fmt.Errorf("Failed to update user groups: %w", err))
@@ -1177,7 +1177,7 @@ func (r *Router) checkPermission(ctx context.Context, c *gin.Context, model stri
 
 // updateUserGroups updates the many-to-many relationship between users and groups
 func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groupsIDs interface{}) error {
-	// Parse groups_ids - can be PostgreSQL array string format: {1,2,3} or array
+	// Parse groups_id - can be PostgreSQL array string format: {1,2,3} or array
 	var groupIDs []int64
 
 	switch v := groupsIDs.(type) {

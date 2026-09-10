@@ -466,8 +466,8 @@ func TestGetJunctionTableNameForRead(t *testing.T) {
 			name:      "basic models",
 			model1:    "res.users",
 			model2:    "res.groups",
-			fieldName: "groups_ids",
-			expected:  "res_users_res_groups_groups_ids_rel",
+			fieldName: "groups_id",
+			expected:  "res_users_res_groups_groups_id_rel",
 		},
 		{
 			name:      "simple model names",

@@ -407,9 +407,9 @@ func TestWriteWithMany2manyExtraction(t *testing.T) {
 	// Create registry with many2many field
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -419,8 +419,8 @@ func TestWriteWithMany2manyExtraction(t *testing.T) {
 
 	// Write with many2many field - should extract and process
 	values := map[string]interface{}{
-		"name":       "Write M2M Test",
-		"groups_ids": []interface{}{}, // Empty many2many commands
+		"name":      "Write M2M Test",
+		"groups_id": []interface{}{}, // Empty many2many commands
 	}
 
 	err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{userID}, values)

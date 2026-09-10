@@ -260,7 +260,7 @@ func validateMany2manyClearCompanyIsolation(
 // Convention: model1_model2_rel or model1_fieldname_rel
 func getJunctionTableName(model1, model2, fieldName string) string {
 	// Use field name to make it unique: model_field_rel
-	// e.g., res_users_groups_ids_rel
+	// e.g., res_users_groups_id_rel
 	table1 := strings.ReplaceAll(model1, ".", "_")
 	table2 := strings.ReplaceAll(model2, ".", "_")
 	fieldNameClean := strings.ReplaceAll(fieldName, ".", "_")

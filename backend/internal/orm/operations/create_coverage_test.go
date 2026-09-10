@@ -353,9 +353,9 @@ func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
 	// Create a registry with many2many field
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -363,10 +363,10 @@ func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
 	// Create user with many2many field - should extract it from regular values
 	uniqueLogin := fmt.Sprintf("m2m_test_%d", time.Now().UnixNano())
 	values := map[string]interface{}{
-		"name":       "Many2many Test",
-		"login":      uniqueLogin,
-		"password":   "test",
-		"groups_ids": []interface{}{}, // Empty many2many commands
+		"name":      "Many2many Test",
+		"login":     uniqueLogin,
+		"password":  "test",
+		"groups_id": []interface{}{}, // Empty many2many commands
 	}
 
 	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", values)
@@ -444,11 +444,11 @@ func TestLoadMany2manyFieldResUsers(t *testing.T) {
 		t.Fatalf("Failed to link: %v", err)
 	}
 
-	// Create field for groups_ids
-	field := registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
+	// Create field for groups_id
+	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
 
-	// Load many2many for res.users.groups_ids (special case)
-	ids, err := loadMany2manyField(ctx, pool, "res.users", "groups_ids", field, userID)
+	// Load many2many for res.users.groups_id (special case)
+	ids, err := loadMany2manyField(ctx, pool, "res.users", "groups_id", field, userID)
 	if err != nil {
 		t.Fatalf("loadMany2manyField failed: %v", err)
 	}
@@ -468,7 +468,7 @@ func TestGetJunctionTableNameForReadVariants(t *testing.T) {
 		fieldName string
 		expected  string
 	}{
-		{"res.users", "res.groups", "groups_ids", "res_users_res_groups_groups_ids_rel"},
+		{"res.users", "res.groups", "groups_id", "res_users_res_groups_groups_id_rel"},
 		{"sale.order", "product.product", "product_ids", "sale_order_product_product_product_ids_rel"},
 	}
 

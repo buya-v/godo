@@ -26,10 +26,10 @@ func TestRequestedFields(t *testing.T) {
 		{
 			name: "positional list at index 1 (read, search_read)",
 			call: modelCall{Args: []interface{}{
-				[]interface{}{float64(1)}, []interface{}{"login", "groups_ids"},
+				[]interface{}{float64(1)}, []interface{}{"login", "groups_id"},
 			}},
 			index: 1,
-			want:  []string{"login", "groups_ids"},
+			want:  []string{"login", "groups_id"},
 		},
 		{
 			name: "fields kwarg wins over the positional list",

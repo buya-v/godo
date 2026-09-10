@@ -225,12 +225,12 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		values := make([]interface{}, len(columns))
 		valuePtrs := make([]interface{}, len(columns))
 		for i, col := range columns {
-			// Special handling for PostgreSQL array columns (like groups_ids in ir.ui.menu)
+			// Special handling for PostgreSQL array columns (like groups_id in ir.ui.menu)
 			// Check if this is a many2many field stored as array
 			if modelDefFound {
 				if field, ok := modelDef.Fields()[col]; ok && field.Type() == "many2many" {
-					// For ir.ui.menu.groups_ids, use []int64 to scan PostgreSQL INTEGER[] array
-					if model == "ir.ui.menu" && col == "groups_ids" {
+					// For ir.ui.menu.groups_id, use []int64 to scan PostgreSQL INTEGER[] array
+					if model == "ir.ui.menu" && col == "groups_id" {
 						var arr []int64
 						valuePtrs[i] = &arr
 						values[i] = &arr
@@ -294,10 +294,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 
 	// PHASE 2: Batch load relational fields (N+1 optimization)
 	if modelDefFound && len(results) > 0 {
-		// Filter out ir.ui.menu.groups_ids (stored as array, already loaded)
+		// Filter out ir.ui.menu.groups_id (stored as array, already loaded)
 		var actualM2MFields []string
 		for _, f := range many2manyFields {
-			if !(model == "ir.ui.menu" && f == "groups_ids") {
+			if !(model == "ir.ui.menu" && f == "groups_id") {
 				actualM2MFields = append(actualM2MFields, f)
 			}
 		}
@@ -318,7 +318,7 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			}
 		}
 
-		// Batch load many2many fields (including res.users.groups_ids)
+		// Batch load many2many fields (including res.users.groups_id)
 		if len(actualM2MFields) > 0 {
 			many2manyData, _ := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, actualM2MFields)
 			// Assign to records
@@ -636,8 +636,8 @@ func loadMany2manyField(
 				query4 := fmt.Sprintf(`SELECT id1 FROM "%s" WHERE id2 = $1`, junctionTable)
 				rows, err = dbPool.Query(ctx, query4, recordID)
 				if err != nil {
-					// Special case: res.users groups_ids uses res_groups_users_rel
-					if model == "res.users" && fieldName == "groups_ids" {
+					// Special case: res.users groups_id uses res_groups_users_rel
+					if model == "res.users" && fieldName == "groups_id" {
 						query5 := "SELECT gid FROM res_groups_users_rel WHERE uid = $1"
 						rows, err = dbPool.Query(ctx, query5, recordID)
 						if err != nil {
@@ -671,7 +671,7 @@ func loadMany2manyField(
 // getJunctionTableNameForRead generates junction table name for many2many relationship
 func getJunctionTableNameForRead(model1, model2, fieldName string) string {
 	// Use field name to make it unique: model_field_rel
-	// e.g., res_users_groups_ids_rel
+	// e.g., res_users_groups_id_rel
 	table1 := strings.ReplaceAll(model1, ".", "_")
 	table2 := strings.ReplaceAll(model2, ".", "_")
 	fieldNameClean := strings.ReplaceAll(fieldName, ".", "_")
@@ -862,8 +862,8 @@ func batchLoadMany2manyFields(
 			continue
 		}
 
-		// Skip PostgreSQL array-stored fields (like ir.ui.menu.groups_ids)
-		if model == "ir.ui.menu" && fieldName == "groups_ids" {
+		// Skip PostgreSQL array-stored fields (like ir.ui.menu.groups_id)
+		if model == "ir.ui.menu" && fieldName == "groups_id" {
 			continue
 		}
 
@@ -873,8 +873,8 @@ func batchLoadMany2manyFields(
 			continue
 		}
 
-		// Special case for res.users.groups_ids
-		if model == "res.users" && fieldName == "groups_ids" {
+		// Special case for res.users.groups_id
+		if model == "res.users" && fieldName == "groups_id" {
 			inClause, args := buildInClause(recordIDs, 1)
 			if inClause == "" {
 				continue

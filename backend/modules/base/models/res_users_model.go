@@ -16,11 +16,7 @@ func init() {
 		// this (res_groups_users_rel, uid/gid) and the REST layer already
 		// writes it, but the field was never registered, so Read could not
 		// classify it as many2many and both paths were dead code.
-		// NOTE: Odoo 18 names this field groups_id (singular). godo's own
-		// readers and writers use groups_ids, so it is registered under that
-		// name; reconciling with the reference is part of the version-target
-		// question recorded on REF-001.
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id":  registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 		"created_at": registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}

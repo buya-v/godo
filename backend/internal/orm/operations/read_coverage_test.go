@@ -91,7 +91,7 @@ func TestBatchLoadMany2manyFields_Empty(t *testing.T) {
 	reg := registry.GetRegistry()
 
 	// Empty record IDs
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{}, []string{"groups_ids"})
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestBatchLoadMany2manyFields_ModelNotFound(t *testing.T) {
 	pool := testutil.SharedTestDB(t)
 	reg := registry.GetRegistry()
 
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "nonexistent.model", []int64{1}, []string{"groups_ids"})
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "nonexistent.model", []int64{1}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -165,9 +165,9 @@ func TestBatchLoadMany2manyFields_WithRegisteredModel(t *testing.T) {
 	// Create a custom registry with a many2many field
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -212,16 +212,16 @@ func TestBatchLoadMany2manyFields_WithRegisteredModel(t *testing.T) {
 		t.Fatalf("Failed to link user to group: %v", err)
 	}
 
-	// Load groups_ids - this exercises the special res.users case
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID}, []string{"groups_ids"})
+	// Load groups_id - this exercises the special res.users case
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("batchLoadMany2manyFields failed: %v", err)
 	}
 
 	// With proper model definition, should have results
-	groupsResult, ok := result["groups_ids"]
+	groupsResult, ok := result["groups_id"]
 	if !ok {
-		t.Log("groups_ids not in result - model may not have relation defined")
+		t.Log("groups_id not in result - model may not have relation defined")
 		return
 	}
 
@@ -238,15 +238,15 @@ func TestBatchLoadMany2manyFields_SkipMenuGroupsIds(t *testing.T) {
 	reg := registry.GetRegistry()
 	testutil.RegisterTestModels(t, reg)
 
-	// ir.ui.menu.groups_ids uses PostgreSQL array storage, should be skipped
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "ir.ui.menu", []int64{1}, []string{"groups_ids"})
+	// ir.ui.menu.groups_id uses PostgreSQL array storage, should be skipped
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "ir.ui.menu", []int64{1}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	// Should return empty because this field is skipped
-	if _, ok := result["groups_ids"]; ok {
-		t.Error("expected groups_ids to be skipped for ir.ui.menu")
+	if _, ok := result["groups_id"]; ok {
+		t.Error("expected groups_id to be skipped for ir.ui.menu")
 	}
 }
 
@@ -258,9 +258,9 @@ func TestBatchLoadMany2manyFields_MultipleUsers(t *testing.T) {
 	// Create a custom registry with a many2many field
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -299,7 +299,7 @@ func TestBatchLoadMany2manyFields_MultipleUsers(t *testing.T) {
 	pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID2, groupID2)
 
 	// Load groups for both users - exercises the batch loading path
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID1, userID2}, []string{"groups_ids"})
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID1, userID2}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("batchLoadMany2manyFields failed: %v", err)
 	}
@@ -577,11 +577,11 @@ func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
 	// Use the existing res.users/res.groups many2many relationship
 	reg := registry.NewRegistry()
 
-	// Register res.users with groups_ids many2many
+	// Register res.users with groups_id many2many
 	userFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	userModel := registry.NewModel("res.users", "res_users", "Users", "base", userFields)
 	reg.Register(userModel)
@@ -615,13 +615,13 @@ func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
 	pool.Exec(ctx, `INSERT INTO res_groups_users_rel (uid, gid) VALUES ($1, $2)`, userID, groupID2)
 
 	// Load many2many field
-	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID}, []string{"groups_ids"})
+	result, err := batchLoadMany2manyFields(ctx, pool, reg, "res.users", []int64{userID}, []string{"groups_id"})
 	if err != nil {
 		t.Fatalf("batchLoadMany2manyFields failed: %v", err)
 	}
 
 	// Check results
-	if groupResults, ok := result["groups_ids"]; ok {
+	if groupResults, ok := result["groups_id"]; ok {
 		if groups, ok := groupResults[userID]; ok {
 			if len(groups) != 2 {
 				t.Logf("Expected 2 groups, got %d (junction table naming may differ)", len(groups))
@@ -630,7 +630,7 @@ func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
 			t.Log("No groups found for user ID - junction table naming may differ")
 		}
 	} else {
-		t.Log("groups_ids not in result - junction table may not exist with expected name")
+		t.Log("groups_id not in result - junction table may not exist with expected name")
 	}
 }
 

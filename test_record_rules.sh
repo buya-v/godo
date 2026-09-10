@@ -53,10 +53,10 @@ CREATE_RESPONSE=$(curl -s -X POST http://localhost:8080/api/v1/ir.rule \
   -d "{
     \"name\": \"Test Record Rule\",
     \"model_id\": $MODEL_ID,
-    \"domain\": \"[[\\\"name\\\", \\\"=\\\", \\\"test\\\"]]\",
+    \"domain_force\": \"[[\\\"name\\\", \\\"=\\\", \\\"test\\\"]]\",
     \"active\": true,
     \"global\": false,
-    \"groups_ids\": null
+    \"groups\": null
   }")
 
 RULE_ID=$(echo $CREATE_RESPONSE | python3 -c "import sys, json; print(json.load(sys.stdin).get('id', ''))" 2>/dev/null)
@@ -89,7 +89,7 @@ echo "5. Listing all record rules..."
 LIST_RESPONSE=$(curl -s -X POST http://localhost:8080/api/v1/ir.rule/search_read \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"domain":[],"fields":["id","name","model_id","domain","active","global"],"limit":10}')
+  -d '{"domain":[],"fields":["id","name","model_id","domain_force","active","global"],"limit":10}')
 
 COUNT=$(echo $LIST_RESPONSE | python3 -c "import sys, json; print(json.load(sys.stdin).get('count', 0))" 2>/dev/null)
 echo -e "${GREEN}✅ Found $COUNT record rule(s)${NC}"
@@ -102,7 +102,7 @@ UPDATE_RESPONSE=$(curl -s -X PUT http://localhost:8080/api/v1/ir.rule/$RULE_ID \
   -H "Authorization: Bearer $TOKEN" \
   -d "{
     \"name\": \"Updated Test Record Rule\",
-    \"domain\": \"[[\\\"name\\\", \\\"!=\\\", \\\"test\\\"]]\"
+    \"domain_force\": \"[[\\\"name\\\", \\\"!=\\\", \\\"test\\\"]]\"
   }")
 
 if echo $UPDATE_RESPONSE | python3 -c "import sys, json; data=json.load(sys.stdin); exit(0 if data.get('id') else 1)" 2>/dev/null; then

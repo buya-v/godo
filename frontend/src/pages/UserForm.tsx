@@ -16,7 +16,7 @@ interface User {
   email?: string;
   password?: string;
   active: boolean;
-  groups_ids?: number[];
+  groups_id?: number[];
   lang?: string;
 }
 
@@ -65,11 +65,11 @@ const UserForm: React.FC = () => {
       setInitialValues(user);
       
       // Load user's groups
-      // groups_ids can be an array or a Many2many field format [id, name]
+      // groups_id can be an array or a Many2many field format [id, name]
       let groupIds: number[] = [];
-      if (user.groups_ids) {
-        if (Array.isArray(user.groups_ids)) {
-          groupIds = user.groups_ids.map((g: any) => {
+      if (user.groups_id) {
+        if (Array.isArray(user.groups_id)) {
+          groupIds = user.groups_id.map((g: any) => {
             if (Array.isArray(g)) {
               return g[0]; // Many2many format: [id, name]
             }
@@ -97,10 +97,10 @@ const UserForm: React.FC = () => {
         delete values.password;
       }
 
-      // Add groups_ids - format as PostgreSQL array string: {1,2,3}
+      // Add groups_id - format as PostgreSQL array string: {1,2,3}
       // Group memberships are persisted through their relation endpoint;
-      // never send the UI-only `groups_ids` helper to the users table.
-      delete values.groups_ids;
+      // never send the UI-only `groups_id` helper to the users table.
+      delete values.groups_id;
 
       if (isEdit && id) {
         await apiClient.update('res.users', parseInt(id, 10), values);

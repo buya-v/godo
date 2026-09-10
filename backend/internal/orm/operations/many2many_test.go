@@ -18,8 +18,8 @@ func TestGetJunctionTableName(t *testing.T) {
 			name:      "basic models",
 			model1:    "res.users",
 			model2:    "res.groups",
-			fieldName: "groups_ids",
-			expected:  "res_users_res_groups_groups_ids_rel",
+			fieldName: "groups_id",
+			expected:  "res_users_res_groups_groups_id_rel",
 		},
 		{
 			name:      "simple model names",
@@ -177,8 +177,8 @@ func TestParseMany2manyCommandsContent(t *testing.T) {
 
 func TestHandleMany2manyFieldsNilRegistry(t *testing.T) {
 	values := map[string]interface{}{
-		"name":       "test",
-		"groups_ids": []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}},
+		"name":      "test",
+		"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}},
 	}
 
 	// With nil registry, should return values unchanged
@@ -331,8 +331,8 @@ func TestHandleMany2manyFieldsModelNotFound(t *testing.T) {
 	reg := newTestRegistry()
 
 	values := map[string]interface{}{
-		"name":       "test",
-		"groups_ids": []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}},
+		"name":      "test",
+		"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}},
 	}
 
 	// With model not in registry, should return values unchanged
@@ -385,12 +385,12 @@ func newTestRegistry() *registry.Registry {
 func newTestRegistryWithM2M() *registry.Registry {
 	reg := registry.NewRegistry()
 
-	// Register res.users with groups_ids many2many
+	// Register res.users with groups_id many2many
 	userFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"email":      registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
-		"groups_ids": registry.NewField("groups_ids", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"email":     registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
 	}
 	userModel := registry.NewModel("res.users", "res_users", "Users", "base", userFields)
 	reg.Register(userModel)

@@ -23,7 +23,7 @@ type MenuItem struct {
 	Sequence   int                    `json:"sequence"`
 	Children   []MenuItem             `json:"children,omitempty"`
 	Action     map[string]interface{} `json:"action,omitempty"`
-	GroupsIDs  []int64                `json:"groups_ids,omitempty"` // Groups that can access this menu
+	GroupsIDs  []int64                `json:"groups_id,omitempty"` // Groups that can access this menu
 }
 
 // GetMenus returns the menu hierarchy for the current user
@@ -107,7 +107,7 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 	rows, dbErr := r.dbPool.Query(ctx, `
 		SELECT id, name, parent_id, sequence, active,
 		       action_id, COALESCE(action_type, '') as action_type,
-		       groups_ids
+		       groups_id
 		FROM ir_ui_menu
 		WHERE active = true
 		ORDER BY sequence, id
@@ -149,7 +149,7 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 			record["action_type"] = actionType
 		}
 		if len(groupsIDs) > 0 {
-			record["groups_ids"] = groupsIDs
+			record["groups_id"] = groupsIDs
 		}
 		records = append(records, record)
 	}
@@ -181,8 +181,8 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 			menu.ActionType = atype
 		}
 
-		// Handle groups_ids
-		if groupsIDs, ok := record["groups_ids"].([]int64); ok && len(groupsIDs) > 0 {
+		// Handle groups_id
+		if groupsIDs, ok := record["groups_id"].([]int64); ok && len(groupsIDs) > 0 {
 			menu.GroupsIDs = groupsIDs
 		}
 
@@ -215,7 +215,7 @@ func (r *Router) getUserGroups(ctx context.Context, userID int64) ([]int64, erro
 
 // filterMenusByAccess filters menus based on user groups and access rights to the associated models
 // In Odoo style: menus are filtered by:
-// 1. Menu groups_ids: if menu has groups_ids, user must be in at least one of those groups
+// 1. Menu groups_id: if menu has groups_id, user must be in at least one of those groups
 // 2. Action model access: if menu has an action with a model, user must have read access to that model
 func (r *Router) filterMenusByAccess(ctx context.Context, menus []MenuItem, isSuperuser bool, userID int64) ([]MenuItem, error) {
 	if isSuperuser {
@@ -245,7 +245,7 @@ func (r *Router) filterMenusByAccess(ctx context.Context, menus []MenuItem, isSu
 	// Filter menus recursively
 	var filterMenu func(MenuItem) (MenuItem, bool)
 	filterMenu = func(menu MenuItem) (MenuItem, bool) {
-		// Check menu groups: if menu has groups_ids, user must be in at least one group
+		// Check menu groups: if menu has groups_id, user must be in at least one group
 		hasMenuGroupAccess := true
 		if len(menu.GroupsIDs) > 0 {
 			hasMenuGroupAccess = false
@@ -256,7 +256,7 @@ func (r *Router) filterMenusByAccess(ctx context.Context, menus []MenuItem, isSu
 				}
 			}
 		}
-		// If no groups_ids set, menu is visible to everyone (Odoo behavior)
+		// If no groups_id set, menu is visible to everyone (Odoo behavior)
 
 		// Check if user has access to this menu's model (if menu has an action)
 		hasModelAccess := true
