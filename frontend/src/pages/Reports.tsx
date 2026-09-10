@@ -253,8 +253,12 @@ const Reports: React.FC = () => {
                         </TableCell>
                         <TableCell>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            {getReportTypeIcon(report.report_type)}
-                            <Typography variant="body2">{report.report_type.toUpperCase()}</Typography>
+                            {getReportTypeIcon(report.report_type || 'pdf')}
+                            {/* report_type can be NULL: ir_actions_report does not require
+                                it, and the backend defaults it to pdf when generating. Calling
+                                toUpperCase() on null threw and took the whole page down -- one
+                                untyped report and the Report Actions list rendered nothing. */}
+                            <Typography variant="body2">{(report.report_type || 'pdf').toUpperCase()}</Typography>
                           </Box>
                         </TableCell>
                         <TableCell>
