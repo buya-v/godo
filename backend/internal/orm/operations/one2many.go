@@ -103,8 +103,7 @@ func processOne2manyField(
 	}
 
 	// Find inverse field (many2one field in relation model that points back to parent)
-	// Convention: if field is "line_ids", inverse is "order_id" (remove _ids, add _id)
-	inverseFieldName := inferInverseFieldName(fieldName)
+	inverseFieldName := inverseFieldNameFor(field, fieldName, inferInverseFieldName)
 
 	// Verify inverse field exists
 	inverseField, ok := relationModelDef.Fields()[inverseFieldName]

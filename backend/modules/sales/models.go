@@ -19,6 +19,11 @@ func init() {
 		"amount_total":   registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		"user_id":        registry.NewField("user_id", "many2one", "Salesperson", false, false, true, "res.users", "", "", "", []string{}),
 		"note":           registry.NewField("note", "text", "Terms and Conditions", false, false, true, "", "", "", "", []string{}),
+		// An order had no way to reach its own lines: the field was simply
+		// absent. The reference calls it order_line, not line_ids. Its inverse
+		// is sale_order_line.order_id, which no name-based guess produces, so
+		// the inverse is declared explicitly.
+		"order_line": registry.NewField("order_line", "one2many", "Order Lines", false, false, false, "sale.order.line", "", "", "", []string{}).SetRelationField("order_id"),
 	}
 	orderModel := registry.NewModel("sale.order", "sale_order", "Sales Order", "base", orderFields)
 	reg.Register(orderModel)

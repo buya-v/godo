@@ -1,6 +1,10 @@
 package operations
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/buya-v/godo/internal/orm/registry"
+)
 
 // auditUIDFields are the audit authorship columns. They are many2one fields to
 // res.users, but unlike every other many2one their column name is the field
@@ -42,4 +46,22 @@ func isAuditField(name string) bool {
 		return true
 	}
 	return false
+}
+
+// inverseFieldNameFor resolves the many2one on the related model that points
+// back at the parent of a one2many.
+//
+// An explicit declaration wins. Guessing from the field name -- order_line ->
+// order_line_id -- only holds when the child column happens to be named after
+// the parent's field, and it often does not: ir_workflow_state stores
+// workflow_id, so ir.workflow.state_ids resolved to a column that does not
+// exist and silently read as absent, and sale_order_line stores order_id,
+// which is why sale.order could not carry a lines field at all.
+func inverseFieldNameFor(field *registry.Field, fieldName string, infer func(string) string) string {
+	if field != nil {
+		if explicit := field.RelationField(); explicit != "" {
+			return explicit
+		}
+	}
+	return infer(fieldName)
 }

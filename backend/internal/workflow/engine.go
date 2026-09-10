@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/buya-v/godo/internal/db"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 
 	"github.com/rs/zerolog/log"
@@ -68,11 +71,34 @@ type HistoryEntry struct {
 // Engine executes workflow transitions
 type Engine struct {
 	dbPool *db.Pool
+	// reg is the model registry transition effects write through. It is
+	// explicit rather than read from the global singleton at the point of use:
+	// the global is only populated by whichever packages happen to have been
+	// imported, so an effect could silently find no models at all.
+	reg *registry.Registry
 }
 
-// NewEngine creates a new workflow engine
+// NewEngine creates a new workflow engine backed by the global model registry.
 func NewEngine(dbPool *db.Pool) *Engine {
-	return &Engine{dbPool: dbPool}
+	return &Engine{dbPool: dbPool, reg: registry.GetRegistry()}
+}
+
+// NewEngineWithRegistry creates a workflow engine that resolves models through
+// the given registry, for callers that already hold one.
+func NewEngineWithRegistry(dbPool *db.Pool, reg *registry.Registry) *Engine {
+	if reg == nil {
+		reg = registry.GetRegistry()
+	}
+	return &Engine{dbPool: dbPool, reg: reg}
+}
+
+// registryOrGlobal returns the engine's registry, falling back to the global one
+// for an Engine built as a zero value.
+func (e *Engine) registryOrGlobal() *registry.Registry {
+	if e.reg != nil {
+		return e.reg
+	}
+	return registry.GetRegistry()
 }
 
 // GetWorkflow retrieves a workflow definition by model name
@@ -410,7 +436,13 @@ func (e *Engine) executeAction(ctx context.Context, transition *Transition, mode
 	}
 }
 
-// executeUpdateFields updates record fields based on action data
+// executeUpdateFields writes the transition's action data onto the record.
+//
+// ActionData is a JSON object of field -> value, e.g. {"state": "done"}. The
+// write goes through the ORM rather than a hand-built UPDATE so that record
+// rules, field-level access, selection validation, computed-field
+// recomputation and the write_date/write_uid audit trail all still apply -- a
+// workflow effect is a write like any other and must not be a way around them.
 func (e *Engine) executeUpdateFields(ctx context.Context, transition *Transition, model string, recordID int64) error {
 	if transition.ActionData == "" {
 		return nil
@@ -420,36 +452,94 @@ func (e *Engine) executeUpdateFields(ctx context.Context, transition *Transition
 	if err := json.Unmarshal([]byte(transition.ActionData), &updates); err != nil {
 		return fmt.Errorf("failed to parse action data: %w", err)
 	}
+	if len(updates) == 0 {
+		return nil
+	}
 
-	// Build UPDATE query dynamically
-	// This is simplified - in production, use proper ORM operations
-	log.Debug().
+	reg := e.registryOrGlobal()
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return fmt.Errorf("model %s not found", model)
+	}
+
+	if err := operations.Write(ctx, e.dbPool, reg, nil, nil, model, modelDef.Table(), []int64{recordID}, updates); err != nil {
+		return fmt.Errorf("update_fields on %s(%d): %w", model, recordID, err)
+	}
+
+	log.Info().
 		Str("model", model).
 		Int64("record_id", recordID).
 		Interface("updates", updates).
-		Msg("Would update fields (not implemented)")
-
+		Msg("Workflow transition updated fields")
 	return nil
 }
 
-// executeCallMethod calls a method on the record (placeholder)
+// executeCallMethod invokes a registered model method on the record.
+//
+// ActionData names the method, either bare ("action_confirm") or as a JSON
+// object {"method": "action_confirm", "args": [...], "kwargs": {...}} when the
+// call takes arguments. Dispatch goes through operations.Call, which is the
+// same path the JSON-RPC layer uses and which enforces the caller's write
+// access to the model.
 func (e *Engine) executeCallMethod(ctx context.Context, transition *Transition, model string, recordID int64) error {
-	log.Debug().
+	if transition.ActionData == "" {
+		return nil
+	}
+
+	method, args, kwargs, err := parseCallMethodAction(transition.ActionData)
+	if err != nil {
+		return err
+	}
+	if method == "" {
+		return fmt.Errorf("call_method action on transition %d names no method", transition.ID)
+	}
+
+	reg := e.registryOrGlobal()
+	if _, err := operations.Call(ctx, e.dbPool, reg, model, method, []int64{recordID}, args, kwargs); err != nil {
+		return fmt.Errorf("call_method %s.%s(%d): %w", model, method, recordID, err)
+	}
+
+	log.Info().
 		Str("model", model).
 		Int64("record_id", recordID).
-		Str("action_data", transition.ActionData).
-		Msg("Would call method (not implemented)")
+		Str("method", method).
+		Msg("Workflow transition called method")
 	return nil
 }
 
-// executeSendEmail sends an email notification (placeholder)
+// parseCallMethodAction reads a call_method action's data. A bare string is the
+// method name; a JSON object may also carry positional and keyword arguments.
+func parseCallMethodAction(actionData string) (method string, args []interface{}, kwargs map[string]interface{}, err error) {
+	trimmed := strings.TrimSpace(actionData)
+	if trimmed == "" {
+		return "", nil, nil, nil
+	}
+	if !strings.HasPrefix(trimmed, "{") {
+		return trimmed, nil, nil, nil
+	}
+
+	var spec struct {
+		Method string                 `json:"method"`
+		Args   []interface{}          `json:"args"`
+		Kwargs map[string]interface{} `json:"kwargs"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+		return "", nil, nil, fmt.Errorf("failed to parse call_method action data: %w", err)
+	}
+	return spec.Method, spec.Args, spec.Kwargs, nil
+}
+
+// executeSendEmail reports that it cannot run.
+//
+// godo has no mail subsystem: no mail.mail or mail.template model, no outgoing
+// mail server configuration, no queue. Returning nil here would report success
+// for a notification nobody received, which on an approval or escalation
+// workflow is the kind of silence that gets noticed late. The transition itself
+// still proceeds -- executeAction's caller logs action failures without
+// blocking -- so this surfaces the gap without breaking the workflow.
 func (e *Engine) executeSendEmail(ctx context.Context, transition *Transition, model string, recordID int64) error {
-	log.Debug().
-		Str("model", model).
-		Int64("record_id", recordID).
-		Str("action_data", transition.ActionData).
-		Msg("Would send email (not implemented)")
-	return nil
+	return fmt.Errorf("send_email is not supported: godo has no mail subsystem (transition %d on %s(%d))",
+		transition.ID, model, recordID)
 }
 
 // getUserGroups retrieves group IDs for a user

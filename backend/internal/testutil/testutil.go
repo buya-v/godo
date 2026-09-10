@@ -276,18 +276,47 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		write_uid INTEGER
 	);
 
-	CREATE TABLE IF NOT EXISTS res_company (
+	CREATE TABLE IF NOT EXISTS res_currency (
 		id SERIAL PRIMARY KEY,
-		name VARCHAR(255) NOT NULL,
-		email VARCHAR(255),
-		phone VARCHAR(255),
-		website VARCHAR(255),
+		name VARCHAR(8) NOT NULL,
+		symbol VARCHAR(16) NOT NULL,
+		full_name VARCHAR(128),
+		rounding DOUBLE PRECISION DEFAULT 0.01,
+		decimal_places INTEGER DEFAULT 2,
+		position VARCHAR(8) DEFAULT 'after',
+		iso_numeric INTEGER,
+		currency_unit_label VARCHAR(64),
+		currency_subunit_label VARCHAR(64),
 		active BOOLEAN DEFAULT true,
 		create_date TIMESTAMP DEFAULT NOW(),
 		write_date TIMESTAMP DEFAULT NOW(),
 		create_uid INTEGER,
 		write_uid INTEGER
 	);
+
+	CREATE TABLE IF NOT EXISTS res_company (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		email VARCHAR(255),
+		phone VARCHAR(255),
+		website VARCHAR(255),
+		currency_id INTEGER,
+		active BOOLEAN DEFAULT true,
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
+	);
+
+	-- res_company predates res_currency in existing test databases, where
+	-- CREATE TABLE IF NOT EXISTS leaves the old shape alone.
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_company' AND column_name = 'currency_id') THEN
+			ALTER TABLE res_company ADD COLUMN currency_id INTEGER;
+		END IF;
+	END $$;
 
 	CREATE TABLE IF NOT EXISTS res_groups (
 		id SERIAL PRIMARY KEY,

@@ -40,7 +40,7 @@ func (r *Router) GetWorkflow(c *gin.Context) {
 	}
 
 	// Get workflow engine
-	engine := workflow.NewEngine(r.dbPool)
+	engine := workflow.NewEngineWithRegistry(r.dbPool, r.registry)
 
 	// Get workflow for model
 	wf, err := engine.GetWorkflow(ctx, modelName)
@@ -85,7 +85,7 @@ func (r *Router) GetAvailableTransitions(c *gin.Context) {
 	}
 
 	// Get workflow engine
-	engine := workflow.NewEngine(r.dbPool)
+	engine := workflow.NewEngineWithRegistry(r.dbPool, r.registry)
 
 	// Get workflow for model
 	wf, err := engine.GetWorkflow(ctx, modelName)
@@ -162,7 +162,7 @@ func (r *Router) ExecuteTransition(c *gin.Context) {
 	}
 
 	// Get workflow engine
-	engine := workflow.NewEngine(r.dbPool)
+	engine := workflow.NewEngineWithRegistry(r.dbPool, r.registry)
 
 	// Get workflow for model
 	wf, err := engine.GetWorkflow(ctx, modelName)
@@ -253,7 +253,7 @@ func (r *Router) GetWorkflowHistory(c *gin.Context) {
 	}
 
 	// Get workflow engine
-	engine := workflow.NewEngine(r.dbPool)
+	engine := workflow.NewEngineWithRegistry(r.dbPool, r.registry)
 
 	// Get history
 	history, err := engine.GetHistory(ctx, modelName, recordID)

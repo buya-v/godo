@@ -89,5 +89,5 @@ done
 
 echo
 echo "compared $compared model(s) against $ref_db at $ref_url"
-echo "note: godo now uses the reference's create_date/write_date names; it still"
-echo "      has no create_uid/write_uid, which counts as missing, not as drift."
+echo "note: godo follows the reference's audit-column names (create_date,"
+echo "      write_date, create_uid, write_uid), so none are excluded here."

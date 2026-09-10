@@ -9,12 +9,12 @@ func init() {
 
 	// Stock Location model
 	locationFields := map[string]*registry.Field{
-		"name":       registry.NewField("name", "char", "Location Name", true, false, true, "", "", "", "", []string{}),
+		"name":          registry.NewField("name", "char", "Location Name", true, false, true, "", "", "", "", []string{}),
 		"complete_name": registry.NewField("complete_name", "char", "Full Location Name", false, true, true, "", "", "", "", []string{}),
-		"parent_id":  registry.NewField("parent_id", "many2one", "Parent Location", false, false, true, "stock.location", "", "", "", []string{}),
-		"usage":      registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}),
-		"active":     registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"parent_id":     registry.NewField("parent_id", "many2one", "Parent Location", false, false, true, "stock.location", "", "", "", []string{}),
+		"usage":         registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}),
+		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	locationModel := registry.NewModel("stock.location", "stock_location", "Stock Location", "inventory", locationFields)
 	reg.Register(locationModel)
@@ -42,18 +42,80 @@ func init() {
 		"state":            registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}),
 		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 		"reference":        registry.NewField("reference", "char", "Reference", false, false, true, "", "", "", "", []string{}),
+		// The transfer this move belongs to; move_ids on stock.picking is its
+		// inverse. Optional: a move can still exist on its own, as every move in
+		// godo did before pickings existed.
+		"picking_id": registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("stock.move", "stock_move", "Stock Move", "inventory", moveFields)
 	reg.Register(moveModel)
 
 	// Stock Quant model (on-hand inventory)
 	quantFields := map[string]*registry.Field{
-		"product_id":   registry.NewField("product_id", "many2one", "Product", true, false, true, "product.product", "", "", "", []string{}),
-		"location_id":  registry.NewField("location_id", "many2one", "Location", true, false, true, "stock.location", "", "", "", []string{}),
-		"quantity":     registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+		"product_id":        registry.NewField("product_id", "many2one", "Product", true, false, true, "product.product", "", "", "", []string{}),
+		"location_id":       registry.NewField("location_id", "many2one", "Location", true, false, true, "stock.location", "", "", "", []string{}),
+		"quantity":          registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
 		"reserved_quantity": registry.NewField("reserved_quantity", "float", "Reserved Quantity", false, false, true, "", "", "", "", []string{}),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":        registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	quantModel := registry.NewModel("stock.quant", "stock_quant", "Stock Quant", "inventory", quantFields)
 	reg.Register(quantModel)
+
+	// Stock Picking Type: what kind of transfer a picking is. The reference
+	// makes this required on every picking, so it has to exist before pickings
+	// mean anything.
+	pickingTypeFields := map[string]*registry.Field{
+		"name":                     registry.NewField("name", "char", "Operation Type", true, false, true, "", "", "", "", []string{}),
+		"code":                     registry.NewField("code", "selection", "Type of Operation", true, false, true, "", "", "", "", []string{}),
+		"sequence_code":            registry.NewField("sequence_code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"sequence":                 registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"warehouse_id":             registry.NewField("warehouse_id", "many2one", "Warehouse", false, false, true, "stock.warehouse", "", "", "", []string{}),
+		"default_location_src_id":  registry.NewField("default_location_src_id", "many2one", "Default Source Location", false, false, true, "stock.location", "", "", "", []string{}),
+		"default_location_dest_id": registry.NewField("default_location_dest_id", "many2one", "Default Destination Location", false, false, true, "stock.location", "", "", "", []string{}),
+		"company_id":               registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"active":                   registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+	}
+	pickingTypeFields["code"].SetSelection(
+		"incoming", "Receipt",
+		"outgoing", "Delivery",
+		"internal", "Internal Transfer",
+	)
+	reg.Register(registry.NewModel("stock.picking.type", "stock_picking_type", "Picking Type", "inventory", pickingTypeFields))
+
+	// Stock Picking: the transfer document that groups stock moves. godo had
+	// moves but nothing to group them into, so stock_move carried a free-text
+	// `reference` where the reference model has a real picking_id link.
+	pickingFields := map[string]*registry.Field{
+		"name":             registry.NewField("name", "char", "Reference", true, false, true, "", "", "", "", []string{}),
+		"origin":           registry.NewField("origin", "char", "Source Document", false, false, true, "", "", "", "", []string{}),
+		"note":             registry.NewField("note", "text", "Notes", false, false, true, "", "", "", "", []string{}),
+		"state":            registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}),
+		"priority":         registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),
+		"picking_type_id":  registry.NewField("picking_type_id", "many2one", "Operation Type", true, false, true, "stock.picking.type", "", "", "", []string{}),
+		"partner_id":       registry.NewField("partner_id", "many2one", "Contact", false, false, true, "res.partner", "", "", "", []string{}),
+		"location_id":      registry.NewField("location_id", "many2one", "Source Location", true, false, true, "stock.location", "", "", "", []string{}),
+		"location_dest_id": registry.NewField("location_dest_id", "many2one", "Destination Location", true, false, true, "stock.location", "", "", "", []string{}),
+		"backorder_id":     registry.NewField("backorder_id", "many2one", "Back Order of", false, false, true, "stock.picking", "", "", "", []string{}),
+		"user_id":          registry.NewField("user_id", "many2one", "Responsible", false, false, true, "res.users", "", "", "", []string{}),
+		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"scheduled_date":   registry.NewField("scheduled_date", "datetime", "Scheduled Date", false, false, true, "", "", "", "", []string{}),
+		"date_deadline":    registry.NewField("date_deadline", "datetime", "Deadline", false, false, true, "", "", "", "", []string{}),
+		"date_done":        registry.NewField("date_done", "datetime", "Effective Date", false, false, true, "", "", "", "", []string{}),
+		// The inverse column is stock_move.picking_id, which the name-based
+		// guess (move_ids -> move_id) would never find.
+		"move_ids": registry.NewField("move_ids", "one2many", "Stock Moves", false, false, false, "stock.move", "", "", "", []string{}).SetRelationField("picking_id"),
+	}
+	pickingFields["state"].SetSelection(
+		"draft", "Draft",
+		"waiting", "Waiting Another Operation",
+		"confirmed", "Waiting",
+		"assigned", "Ready",
+		"done", "Done",
+		"cancel", "Cancelled",
+	)
+	pickingFields["priority"].SetSelection(
+		"0", "Normal",
+		"1", "Urgent",
+	)
+	reg.Register(registry.NewModel("stock.picking", "stock_picking", "Transfer", "inventory", pickingFields))
 }

@@ -14,7 +14,11 @@ func init() {
 		"model":       registry.NewField("model", "char", "Model", true, false, true, "", "", "Target model for this workflow", "", []string{}),
 		"state_field": registry.NewField("state_field", "char", "State Field", false, false, true, "", "", "Field that holds the state value", "", []string{}),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"state_ids":   registry.NewField("state_ids", "one2many", "States", false, false, false, "ir.workflow.state", "", "workflow_id", "", []string{}),
+		// The inverse column is ir_workflow_state.workflow_id, not the state_id
+		// the name-based guess produces, so it must be declared. "workflow_id"
+		// was already being passed here -- into the `help` argument, which had
+		// no effect, because there was nowhere to declare an inverse.
+		"state_ids":   registry.NewField("state_ids", "one2many", "States", false, false, false, "ir.workflow.state", "", "", "", []string{}).SetRelationField("workflow_id"),
 		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),

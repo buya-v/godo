@@ -26,14 +26,14 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			if field.Compute() != "" && len(field.Depends()) > 0 {
 				fullFieldName := fmt.Sprintf("%s.%s", model.Name(), fieldName)
 				graph.AddDependency(fullFieldName, field.Depends())
-				
+
 				// Resolve related dependencies
 				for _, dep := range field.Depends() {
 					parts := strings.Split(dep, ".")
 					if len(parts) > 1 {
 						relFieldName := parts[0]
 						targetFieldName := parts[1]
-						
+
 						relField, ok := model.Fields()[relFieldName]
 						if ok && relField.Type() == "many2one" {
 							targetModelName := relField.Relation()
@@ -121,7 +121,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				name, _ := record["name"].(string)
 				defaultCode, _ := record["default_code"].(string)
-				
+
 				var parts []string
 				if defaultCode != "" {
 					parts = append(parts, fmt.Sprintf("[%s]", defaultCode))
@@ -129,7 +129,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 				if name != "" {
 					parts = append(parts, name)
 				}
-				
+
 				if len(parts) == 0 {
 					return "[No Name]", nil
 				}
@@ -168,7 +168,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				listPrice, _ := getFloat64(record["list_price"])
 				standardPrice, _ := getFloat64(record["standard_price"])
-				
+
 				if listPrice == 0 {
 					return 0.0, nil
 				}
@@ -288,7 +288,26 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		}
 	}
 
+	// Every model gets the transient onchange hook. It has to come last: the
+	// handler reads the dependency graph and method registry that everything
+	// above fills in. A model with no computed fields returns the caller's
+	// values unchanged, which is what the RPC did for every model before this.
+	registerOnchangeHandlers(reg)
+
 	return nil
+}
+
+// registerOnchangeHandlers attaches the generic onchange hook to every
+// registered model, so the JSON-RPC "onchange" call recomputes dependent
+// computed fields instead of echoing the caller's values back.
+func registerOnchangeHandlers(reg *registry.Registry) {
+	for _, modelName := range reg.List() {
+		model, ok := reg.Get(modelName)
+		if !ok {
+			continue
+		}
+		model.SetOnchange(computed.NewOnchangeHandler(modelName, model))
+	}
 }
 
 // getFloat64 safely converts interface{} to float64

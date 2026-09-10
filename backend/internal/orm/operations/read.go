@@ -518,7 +518,7 @@ func loadOne2manyField(
 	}
 
 	// Find inverse field (many2one field in relation model that points back to parent)
-	inverseFieldName := inferInverseFieldNameForRead(fieldName)
+	inverseFieldName := inverseFieldNameFor(field, fieldName, inferInverseFieldNameForRead)
 
 	relationModelDef, ok := reg.Get(relationModel)
 	if !ok {
@@ -755,7 +755,7 @@ func batchLoadOne2manyFields(
 		}
 
 		// Find inverse field
-		inverseFieldName := inferInverseFieldNameForRead(fieldName)
+		inverseFieldName := inverseFieldNameFor(field, fieldName, inferInverseFieldNameForRead)
 		inverseField, ok := relationModelDef.Fields()[inverseFieldName]
 		if !ok || inverseField.Type() != "many2one" {
 			continue

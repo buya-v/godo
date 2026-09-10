@@ -43,13 +43,18 @@ type Model struct {
 
 // Field represents a field definition
 type Field struct {
-	name             string
-	typ              string
-	description      string
-	required         bool
-	readonly         bool
-	store            bool
-	relation         string
+	name        string
+	typ         string
+	description string
+	required    bool
+	readonly    bool
+	store       bool
+	relation    string
+	// relationField names the many2one on the far side of a one2many. Odoo
+	// calls it inverse_name. Without it the inverse is guessed from the field
+	// name, which only holds when the child column is named after the parent
+	// field -- sale_order_line stores order_id, not line_id.
+	relationField    string
 	index            string
 	help             string
 	compute          string
@@ -217,6 +222,17 @@ func (f *Field) CompanyDependent() bool { return f.companyDependent }
 // validated -- that is how every selection field behaved before options were
 // modelled, so undeclared fields keep their previous behaviour.
 func (f *Field) Selection() []SelectionOption { return f.selection }
+
+// RelationField returns the explicitly declared inverse field name for a
+// one2many, or "" when the inverse should be inferred from the field name.
+func (f *Field) RelationField() string { return f.relationField }
+
+// SetRelationField declares which many2one on the related model points back at
+// this record, for a one2many whose inverse is not named after this field.
+func (f *Field) SetRelationField(name string) *Field {
+	f.relationField = name
+	return f
+}
 
 // SetSelection declares the legal values of a selection field. Pairs are
 // given as value, label, value, label, ...

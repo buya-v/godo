@@ -3,10 +3,12 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -599,29 +601,42 @@ func TestWorkflow_EmptyStates(t *testing.T) {
 	}
 }
 
+// These three used to assert that the effects did nothing: each stub logged
+// "not implemented" and returned nil, so "no error" meant "no effect". They now
+// assert the real contract.
 func TestExecuteAction_UpdateFields(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	tests := []struct {
-		name       string
-		actionData string
-		wantErr    bool
+		name        string
+		actionData  string
+		wantErr     bool
+		errFragment string
 	}{
 		{
-			"valid JSON",
-			`{"field1": "value1", "field2": 42}`,
-			false,
+			// The action names a model that is not registered, which is now an
+			// error rather than a silent no-op.
+			name:        "unregistered model",
+			actionData:  `{"field1": "value1", "field2": 42}`,
+			wantErr:     true,
+			errFragment: "not found",
 		},
 		{
-			"empty action data",
-			"",
-			false,
+			name:       "empty action data does nothing",
+			actionData: "",
+			wantErr:    false,
 		},
 		{
-			"invalid JSON",
-			`{not valid json`,
-			true,
+			name:       "an object with no fields does nothing",
+			actionData: `{}`,
+			wantErr:    false,
+		},
+		{
+			name:        "invalid JSON",
+			actionData:  `{not valid json`,
+			wantErr:     true,
+			errFragment: "failed to parse action data",
 		},
 	}
 
@@ -631,9 +646,12 @@ func TestExecuteAction_UpdateFields(t *testing.T) {
 				ActionType: "update_fields",
 				ActionData: tt.actionData,
 			}
-			err := engine.executeUpdateFields(ctx, transition, "test.model", 1)
+			err := engine.executeUpdateFields(ctx, transition, "x.unregistered.model", 1)
 			if (err != nil) != tt.wantErr {
-				t.Errorf("executeUpdateFields() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("executeUpdateFields() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.errFragment != "" && !strings.Contains(err.Error(), tt.errFragment) {
+				t.Errorf("error %q does not mention %q", err, tt.errFragment)
 			}
 		})
 	}
@@ -643,27 +661,78 @@ func TestExecuteAction_CallMethod(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
-	transition := &Transition{
-		ActionType: "call_method",
-		ActionData: "action_confirm",
-	}
-	err := engine.executeCallMethod(ctx, transition, "sale.order", 1)
-	if err != nil {
-		t.Errorf("executeCallMethod() should not error, got: %v", err)
-	}
+	t.Run("a method that is not registered is an error", func(t *testing.T) {
+		transition := &Transition{ActionType: "call_method", ActionData: "action_confirm"}
+		err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1)
+		if err == nil {
+			t.Fatal("expected an error for a method on an unregistered model")
+		}
+	})
+
+	t.Run("empty action data does nothing", func(t *testing.T) {
+		transition := &Transition{ActionType: "call_method", ActionData: ""}
+		if err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1); err != nil {
+			t.Errorf("empty action data should be a no-op, got %v", err)
+		}
+	})
+
+	t.Run("an object naming no method is an error", func(t *testing.T) {
+		transition := &Transition{ActionType: "call_method", ActionData: `{"args": [1]}`}
+		err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1)
+		if err == nil || !strings.Contains(err.Error(), "names no method") {
+			t.Errorf("expected a 'names no method' error, got %v", err)
+		}
+	})
 }
 
+// ActionData may be a bare method name or an object carrying arguments.
+func TestParseCallMethodAction(t *testing.T) {
+	t.Parallel()
+	t.Run("bare method name", func(t *testing.T) {
+		method, args, kwargs, err := parseCallMethodAction("action_confirm")
+		if err != nil || method != "action_confirm" || args != nil || kwargs != nil {
+			t.Errorf("got (%q, %v, %v, %v)", method, args, kwargs, err)
+		}
+	})
+	t.Run("object with args and kwargs", func(t *testing.T) {
+		method, args, kwargs, err := parseCallMethodAction(`{"method":"action_post","args":[1,"x"],"kwargs":{"force":true}}`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if method != "action_post" || len(args) != 2 || kwargs["force"] != true {
+			t.Errorf("got (%q, %v, %v)", method, args, kwargs)
+		}
+	})
+	t.Run("malformed object", func(t *testing.T) {
+		if _, _, _, err := parseCallMethodAction(`{"method":`); err == nil {
+			t.Error("expected a parse error")
+		}
+	})
+	t.Run("empty", func(t *testing.T) {
+		method, _, _, err := parseCallMethodAction("   ")
+		if err != nil || method != "" {
+			t.Errorf("got (%q, %v)", method, err)
+		}
+	})
+}
+
+// send_email must report that it cannot run rather than returning nil, which
+// would claim success for a notification nobody received.
 func TestExecuteAction_SendEmail(t *testing.T) {
 	engine := NewEngine(nil)
 	ctx := context.Background()
 
 	transition := &Transition{
+		ID:         7,
 		ActionType: "send_email",
 		ActionData: `{"template_id": 1}`,
 	}
 	err := engine.executeSendEmail(ctx, transition, "sale.order", 1)
-	if err != nil {
-		t.Errorf("executeSendEmail() should not error, got: %v", err)
+	if err == nil {
+		t.Fatal("executeSendEmail() returned nil; godo has no mail subsystem, so it must not claim success")
+	}
+	if !strings.Contains(err.Error(), "no mail subsystem") {
+		t.Errorf("error %q does not explain why send_email cannot run", err)
 	}
 }
 
@@ -1043,5 +1112,79 @@ func TestExecuteTransition_WithActionType(t *testing.T) {
 	err := engine.ExecuteTransition(ctx, workflow, 1, "draft", "confirmed", "")
 	if err != nil {
 		t.Errorf("Expected no error when executing transition with action, got: %v", err)
+	}
+}
+
+// The point of update_fields is that the record actually changes. This writes a
+// real res.partner through the effect and reads the row back; the previous
+// implementation logged "Would update fields (not implemented)" and returned
+// nil, which no assertion on the returned error could have caught.
+func TestIntegration_ExecuteUpdateFieldsWritesTheRecord(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	var partnerID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO res_partner (name, active) VALUES ($1, true) RETURNING id
+	`, fmt.Sprintf("wf-effect-%d", time.Now().UnixNano())).Scan(&partnerID)
+	if err != nil {
+		t.Skipf("Skipping: cannot create a res_partner: %v", err)
+	}
+	defer pool.Exec(ctx, "DELETE FROM res_partner WHERE id = $1", partnerID)
+
+	// A registry holding just the model under test: the engine resolves models
+	// through the registry it is given, and the global one is only populated by
+	// whichever packages a binary happens to import.
+	reg := registry.NewRegistry()
+	partnerFields := map[string]*registry.Field{
+		"id":     registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":   registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"email":  registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
+		"active": registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("res.partner", "res_partner", "Partner", "", partnerFields)); err != nil {
+		t.Fatalf("failed to register res.partner: %v", err)
+	}
+
+	engine := NewEngineWithRegistry(pool, reg)
+	transition := &Transition{
+		ID:         1,
+		ActionType: "update_fields",
+		ActionData: `{"email": "workflow@example.com"}`,
+	}
+
+	if err := engine.executeUpdateFields(ctx, transition, "res.partner", partnerID); err != nil {
+		t.Fatalf("executeUpdateFields returned an error: %v", err)
+	}
+
+	var email *string
+	if err := pool.QueryRow(ctx, "SELECT email FROM res_partner WHERE id = $1", partnerID).Scan(&email); err != nil {
+		t.Fatalf("failed to read the partner back: %v", err)
+	}
+	if email == nil || *email != "workflow@example.com" {
+		got := "NULL"
+		if email != nil {
+			got = *email
+		}
+		t.Errorf("email = %s, want workflow@example.com; the effect did not reach the record", got)
+	}
+
+	// Going through the ORM means the audit trail moves too, which a hand-built
+	// UPDATE would have skipped.
+	var writeDate, createDate *string
+	if err := pool.QueryRow(ctx,
+		"SELECT write_date::text, create_date::text FROM res_partner WHERE id = $1", partnerID,
+	).Scan(&writeDate, &createDate); err != nil {
+		t.Fatalf("failed to read audit columns: %v", err)
+	}
+	if writeDate == nil || createDate == nil {
+		t.Fatal("audit columns are NULL after a workflow write")
+	}
+	if *writeDate == *createDate {
+		t.Errorf("write_date (%s) did not advance past create_date (%s)", *writeDate, *createDate)
 	}
 }
