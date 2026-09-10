@@ -80,7 +80,7 @@ function seedPermissionRules(): void {
   psql(`
     DELETE FROM ir_rule WHERE name = '${RECORD_RULE_NAME}';
 
-    INSERT INTO ir_rule (name, model_id, domain, groups_ids, active, global)
+    INSERT INTO ir_rule (name, model_id, domain_force, groups, active, global)
     SELECT
       '${RECORD_RULE_NAME}',
       im.id,

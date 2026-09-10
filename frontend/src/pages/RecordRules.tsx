@@ -112,7 +112,7 @@ const RecordRules: React.FC = () => {
       // Load record rules
       const rulesResponse = await apiClient.searchRead<any>('ir.rule', {
         domain: [],
-        fields: ['id', 'name', 'model_id', 'domain', 'groups_ids', 'active', 'global'],
+        fields: ['id', 'name', 'model_id', 'domain_force', 'groups', 'active', 'global'],
         limit: 1000,
       }).catch((_err) => {
         // Handle expected errors silently
@@ -144,16 +144,16 @@ const RecordRules: React.FC = () => {
         rulesResponse.records.map(async (rule: any) => {
           const model = modelsResponse.records.find((m: any) => m.id === rule.model_id?.[0] || m.id === rule.model_id);
           
-          // Parse groups_ids - can be array or PostgreSQL array string
+          // Parse ir.rule.groups - can be array or PostgreSQL array string
           let groupsIds: number[] = [];
           let groupNames: string[] = [];
           
-          if (rule.groups_ids) {
-            if (Array.isArray(rule.groups_ids)) {
-              groupsIds = rule.groups_ids;
-            } else if (typeof rule.groups_ids === 'string' && rule.groups_ids.startsWith('{')) {
+          if (rule.groups) {
+            if (Array.isArray(rule.groups)) {
+              groupsIds = rule.groups;
+            } else if (typeof rule.groups === 'string' && rule.groups.startsWith('{')) {
               // PostgreSQL array format: {1,2,3}
-              const idsStr = rule.groups_ids.slice(1, -1);
+              const idsStr = rule.groups.slice(1, -1);
               groupsIds = idsStr.split(',').map((id: string) => parseInt(id.trim())).filter((id: number) => !isNaN(id));
             }
             
@@ -171,7 +171,7 @@ const RecordRules: React.FC = () => {
             name: rule.name,
             model: model?.model || '',
             model_id: rule.model_id?.[0] || rule.model_id || 0,
-            domain: rule.domain || '[]',
+            domain: rule.domain_force || '[]',
             groups: groupNames,
             groups_ids: groupsIds,
             active: rule.active !== false,
@@ -243,18 +243,18 @@ const RecordRules: React.FC = () => {
       const data: any = {
         name: formData.name || `rule_${model.model}`,
         model_id: parseInt(formData.model_id),
-        domain: domainValue,
+        domain_force: domainValue,
         active: formData.active,
         global: formData.global,
       };
 
-      // Convert groups_ids array to PostgreSQL array string format: {1,2,3}
-      // Only include groups_ids if not global
+      // Convert the selected group ids to PostgreSQL array string format: {1,2,3}
+      // Only include groups if the rule is not global
       if (!formData.global) {
         if (formData.groups_ids.length > 0) {
-          data.groups_ids = `{${formData.groups_ids.join(',')}}`;
+          data.groups = `{${formData.groups_ids.join(',')}}`;
         } else {
-          data.groups_ids = null; // Empty array becomes null
+          data.groups = null; // Empty array becomes null
         }
       }
 
