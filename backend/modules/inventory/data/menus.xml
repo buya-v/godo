@@ -20,7 +20,6 @@
         <record id="menu_stock_moves" model="ir.ui.menu">
             <field name="name">Stock Moves</field>
             <field name="parent_id" ref="menu_inventory_operations"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="10"/>
             <field name="active" eval="True"/>
         </record>
@@ -29,7 +28,6 @@
         <record id="menu_stock_quants" model="ir.ui.menu">
             <field name="name">Inventory</field>
             <field name="parent_id" ref="menu_inventory_root"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="20"/>
             <field name="active" eval="True"/>
         </record>
@@ -46,7 +44,6 @@
         <record id="menu_stock_locations" model="ir.ui.menu">
             <field name="name">Locations</field>
             <field name="parent_id" ref="menu_inventory_config"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="10"/>
             <field name="active" eval="True"/>
         </record>
@@ -55,7 +52,6 @@
         <record id="menu_stock_warehouses" model="ir.ui.menu">
             <field name="name">Warehouses</field>
             <field name="parent_id" ref="menu_inventory_config"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="20"/>
             <field name="active" eval="True"/>
         </record>

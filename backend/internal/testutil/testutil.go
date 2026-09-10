@@ -533,15 +533,14 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		name VARCHAR(255) NOT NULL,
 		parent_id INTEGER REFERENCES ir_ui_menu(id) ON DELETE CASCADE,
 		action VARCHAR(255),
-		action_id INTEGER,
-		action_type VARCHAR(50),
+		action VARCHAR(255),
 		sequence INTEGER DEFAULT 10,
 		active BOOLEAN DEFAULT TRUE,
 		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_parent ON ir_ui_menu(parent_id);
-	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_action ON ir_ui_menu(action_id, action_type);
+	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_action ON ir_ui_menu(action);
 
 	-- Window Actions Table (ir.actions.act_window)
 	CREATE TABLE IF NOT EXISTS ir_actions_act_window (

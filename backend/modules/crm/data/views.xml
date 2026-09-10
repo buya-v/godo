@@ -380,8 +380,7 @@
     <record id="crm_menu_pipeline" model="ir.ui.menu">
         <field name="name">Pipeline</field>
         <field name="parent_id" ref="crm.crm_menu_sales"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_lead_action_pipeline"/>
+        <field name="action" ref="crm.crm_lead_action_pipeline"/>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -389,8 +388,7 @@
     <record id="crm_menu_leads" model="ir.ui.menu">
         <field name="name">Leads</field>
         <field name="parent_id" ref="crm.crm_menu_sales"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_lead_action"/>
+        <field name="action" ref="crm.crm_lead_action"/>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -398,8 +396,7 @@
     <record id="crm_menu_activities" model="ir.ui.menu">
         <field name="name">Activities</field>
         <field name="parent_id" ref="crm.crm_menu_sales"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_activity_action"/>
+        <field name="action" ref="crm.crm_activity_action"/>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -414,8 +411,7 @@
     <record id="crm_menu_teams" model="ir.ui.menu">
         <field name="name">Sales Teams</field>
         <field name="parent_id" ref="crm.crm_menu_config"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_team_action"/>
+        <field name="action" ref="crm.crm_team_action"/>
         <field name="sequence">10</field>
         <field name="active">true</field>
     </record>
@@ -423,8 +419,7 @@
     <record id="crm_menu_stages" model="ir.ui.menu">
         <field name="name">Stages</field>
         <field name="parent_id" ref="crm.crm_menu_config"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_stage_action"/>
+        <field name="action" ref="crm.crm_stage_action"/>
         <field name="sequence">20</field>
         <field name="active">true</field>
     </record>
@@ -432,8 +427,7 @@
     <record id="crm_menu_tags" model="ir.ui.menu">
         <field name="name">Tags</field>
         <field name="parent_id" ref="crm.crm_menu_config"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_tag_action"/>
+        <field name="action" ref="crm.crm_tag_action"/>
         <field name="sequence">30</field>
         <field name="active">true</field>
     </record>
@@ -441,8 +435,7 @@
     <record id="crm_menu_activity_types" model="ir.ui.menu">
         <field name="name">Activity Types</field>
         <field name="parent_id" ref="crm.crm_menu_config"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_activity_type_action"/>
+        <field name="action" ref="crm.crm_activity_type_action"/>
         <field name="sequence">40</field>
         <field name="active">true</field>
     </record>
@@ -450,8 +443,7 @@
     <record id="crm_menu_lost_reasons" model="ir.ui.menu">
         <field name="name">Lost Reasons</field>
         <field name="parent_id" ref="crm.crm_menu_config"/>
-        <field name="action_type">window</field>
-        <field name="action_id" ref="crm.crm_lost_reason_action"/>
+        <field name="action" ref="crm.crm_lost_reason_action"/>
         <field name="sequence">50</field>
         <field name="active">true</field>
     </record>

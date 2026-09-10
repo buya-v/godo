@@ -498,14 +498,14 @@ func TestRegistryRebuildRejectsEmptyComodelField(t *testing.T) {
 }
 
 func TestRegistryRebuildAllowsPolymorphicMany2oneWithoutRelation(t *testing.T) {
-	// many2one may carry an empty relation as a polymorphic reference, mirroring
-	// ir.ui.menu.action_id (which dispatches on action_type).
+	// many2one may carry an empty relation as a polymorphic reference, where the
+	// target model is decided at runtime rather than declared on the field.
 	reg := NewRegistry()
 	defs := []Definition{{
-		Name:  "ir.ui.menu",
-		Table: "ir_ui_menu",
+		Name:  "x.polymorphic",
+		Table: "x_polymorphic",
 		Fields: map[string]*Field{
-			"action_id": NewField("action_id", "many2one", "Action", false, false, false, "", "", "", "", nil),
+			"target_id": NewField("target_id", "many2one", "Target", false, false, false, "", "", "", "", nil),
 		},
 	}}
 	if err := reg.Rebuild(defs); err != nil {

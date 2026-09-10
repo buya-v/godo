@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/security"
@@ -18,8 +20,9 @@ type MenuItem struct {
 	ID         int64                  `json:"id"`
 	Name       string                 `json:"name"`
 	ParentID   *int64                 `json:"parent_id,omitempty"`
-	ActionID   *int64                 `json:"action_id,omitempty"`
-	ActionType string                 `json:"action_type,omitempty"`
+	ActionRef  string                 `json:"action_ref,omitempty"`  // the stored "<model>,<id>" reference
+	ActionID   *int64                 `json:"action_id,omitempty"`   // derived from ActionRef
+	ActionType string                 `json:"action_type,omitempty"` // derived from ActionRef
 	Sequence   int                    `json:"sequence"`
 	Children   []MenuItem             `json:"children,omitempty"`
 	Action     map[string]interface{} `json:"action,omitempty"`
@@ -106,7 +109,7 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 	// Direct database query to bypass permission checks (menus are system-level)
 	rows, dbErr := r.dbPool.Query(ctx, `
 		SELECT id, name, parent_id, sequence, active,
-		       action_id, COALESCE(action_type, '') as action_type,
+		       COALESCE(action, '') as action,
 		       groups_id
 		FROM ir_ui_menu
 		WHERE active = true
@@ -123,12 +126,11 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 		var id, sequence int64
 		var name string
 		var parentID sql.NullInt64
-		var actionID sql.NullInt64
-		var actionType string
+		var actionRef string
 		var active bool
 		var groupsIDs []int64 // PostgreSQL array
 
-		if scanErr := rows.Scan(&id, &name, &parentID, &sequence, &active, &actionID, &actionType, &groupsIDs); scanErr != nil {
+		if scanErr := rows.Scan(&id, &name, &parentID, &sequence, &active, &actionRef, &groupsIDs); scanErr != nil {
 			log.Warn().Err(scanErr).Msg("Failed to scan menu row")
 			continue
 		}
@@ -142,11 +144,8 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 		if parentID.Valid {
 			record["parent_id"] = parentID.Int64
 		}
-		if actionID.Valid {
-			record["action_id"] = actionID.Int64
-		}
-		if actionType != "" {
-			record["action_type"] = actionType
+		if actionRef != "" {
+			record["action"] = actionRef
 		}
 		if len(groupsIDs) > 0 {
 			record["groups_id"] = groupsIDs
@@ -170,15 +169,15 @@ func (r *Router) loadAllMenus(ctx context.Context) ([]MenuItem, error) {
 			}
 		}
 
-		// Handle action_id and action_type (new format)
-		if aid, ok := record["action_id"]; ok && aid != nil {
-			actionID := getInt64(aid)
-			if actionID > 0 {
+		// The stored field is a single "<model>,<id>" reference. The action
+		// kind and id are derived from it for the web client, which addresses
+		// the action-execution route by kind and id.
+		if ref, ok := record["action"].(string); ok && ref != "" {
+			menu.ActionRef = ref
+			if kind, actionID, ok := parseActionReference(ref); ok {
+				menu.ActionType = kind
 				menu.ActionID = &actionID
 			}
-		}
-		if atype, ok := record["action_type"].(string); ok && atype != "" {
-			menu.ActionType = atype
 		}
 
 		// Handle groups_id
@@ -269,7 +268,7 @@ func (r *Router) filterMenusByAccess(ctx context.Context, menus []MenuItem, isSu
 			}
 		}
 
-		// If no model found in Action, try loading it from action_id/action_type
+		// If no model found in Action, derive it from the action reference
 		if resModel == "" && menu.ActionID != nil && menu.ActionType == "window" {
 			actionData, err := r.loadMenuActionData(ctx, menu.ActionID, menu.ActionType)
 			if err == nil {
@@ -548,14 +547,15 @@ func (r *Router) loadMenuActionData(ctx context.Context, actionID *int64, action
 }
 
 // loadMenuAction loads the action for a menu item
-// Handles both old format (action field with model name) and new format (action_id/action_type)
+// The action is addressed by the kind and id parsed from the menu's
+// "<model>,<id>" reference.
 func (r *Router) loadMenuAction(ctx context.Context, menu *MenuItem) {
 	// If action is already set (old format), we're done
 	if menu.Action != nil {
 		return
 	}
 
-	// New format: load action by action_id and action_type
+	// Load the action named by the parsed reference
 	if menu.ActionID == nil || menu.ActionType == "" {
 		return
 	}
@@ -626,4 +626,32 @@ func getString(v interface{}) string {
 		return ""
 	}
 	return fmt.Sprintf("%v", v)
+}
+
+// actionModelToKind maps an action model name to the short kind used by the
+// action-execution route (/actions/:type/:id) and by loadMenuAction.
+var actionModelToKind = map[string]string{
+	"ir.actions.act_window": "window",
+	"ir.actions.server":     "server",
+	"ir.actions.url":        "url",
+}
+
+// parseActionReference splits an ir.ui.menu.action reference of the form
+// "<model>,<id>" into the short action kind and the record id. It reports
+// false for an empty, malformed or unknown-model reference, in which case the
+// menu is treated as having no action rather than a broken one.
+func parseActionReference(ref string) (kind string, id int64, ok bool) {
+	model, idPart, found := strings.Cut(ref, ",")
+	if !found {
+		return "", 0, false
+	}
+	kind, known := actionModelToKind[strings.TrimSpace(model)]
+	if !known {
+		return "", 0, false
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(idPart), 10, 64)
+	if err != nil || id <= 0 {
+		return "", 0, false
+	}
+	return kind, id, true
 }

@@ -690,12 +690,27 @@ func (dl *DataLoader) buildRecordFields(ctx context.Context, record XMLRecord, m
 		var value interface{}
 
 		if field.Ref != "" {
-			// Resolve reference to another record
-			resolvedID, err := dl.resolveXMLRef(ctx, field.Ref, moduleName)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
+			// Resolve reference to another record. A `reference` field stores
+			// "<model>,<id>" rather than a bare id, and which model it points
+			// at is only known from the external ID's own row, so it is
+			// resolved through the variant that reports the model too.
+			if dl.isReferenceField(record.Model, field.Name) {
+				refModel, resolvedID, err := dl.resolveXMLRefWithModel(ctx, field.Ref, moduleName)
+				if err != nil {
+					return nil, fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
+				}
+				if resolvedID == nil {
+					value = nil
+				} else {
+					value = fmt.Sprintf("%s,%d", refModel, *resolvedID)
+				}
+			} else {
+				resolvedID, err := dl.resolveXMLRef(ctx, field.Ref, moduleName)
+				if err != nil {
+					return nil, fmt.Errorf("failed to resolve ref %s for field %s: %w", field.Ref, field.Name, err)
+				}
+				value = resolvedID
 			}
-			value = resolvedID
 		} else if field.RefModel != "" {
 			// Resolve reference to a model by name (looks up in ir_model)
 			resolvedID, err := dl.resolveModelRef(ctx, field.RefModel)
@@ -739,18 +754,59 @@ func (dl *DataLoader) resolveModelRef(ctx context.Context, modelName string) (*i
 	return &modelID, nil
 }
 
+// isReferenceField reports whether model.fieldName is registered as a
+// `reference` field, which stores "<model>,<id>" instead of a bare id.
+func (dl *DataLoader) isReferenceField(model, fieldName string) bool {
+	if dl.registry == nil || model == "" {
+		return false
+	}
+	modelDef, ok := dl.registry.Get(model)
+	if !ok {
+		return false
+	}
+	field, ok := modelDef.Fields()[fieldName]
+	if !ok {
+		return false
+	}
+	return field.Type() == "reference"
+}
+
+// resolveXMLRefWithModel resolves an XML ref attribute to the model and record
+// ID it names. Unlike resolveXMLRef it reports the model, which a reference
+// field needs in order to build its "<model>,<id>" value.
+func (dl *DataLoader) resolveXMLRefWithModel(ctx context.Context, ref string, currentModule string) (string, *int, error) {
+	refModule, refName := splitXMLRef(ref, currentModule)
+
+	var model string
+	var resID int
+	err := dl.dbPool.QueryRow(ctx, `
+		SELECT model, res_id FROM ir_model_data
+		WHERE module = $1 AND name = $2
+	`, refModule, refName).Scan(&model, &resID)
+
+	if err != nil {
+		// Reference not found - log warning and return nil (will be set to NULL)
+		log.Warn().Str("ref", ref).Str("module", refModule).Str("name", refName).Msg("External ID reference not found")
+		return "", nil, nil
+	}
+
+	return model, &resID, nil
+}
+
+// splitXMLRef splits an external ID of the form "module.name" or bare "name",
+// defaulting the module to the one currently being loaded.
+func splitXMLRef(ref string, currentModule string) (module string, name string) {
+	parts := strings.SplitN(ref, ".", 2)
+	if len(parts) == 2 {
+		return parts[0], parts[1]
+	}
+	return currentModule, ref
+}
+
 // resolveXMLRef resolves an XML ref attribute to a database record ID
 func (dl *DataLoader) resolveXMLRef(ctx context.Context, ref string, currentModule string) (*int, error) {
 	// Parse ref format: "module.name" or just "name"
-	var refModule, refName string
-	parts := strings.SplitN(ref, ".", 2)
-	if len(parts) == 2 {
-		refModule = parts[0]
-		refName = parts[1]
-	} else {
-		refModule = currentModule
-		refName = ref
-	}
+	refModule, refName := splitXMLRef(ref, currentModule)
 
 	// Look up in ir_model_data
 	var resID int

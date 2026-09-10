@@ -219,7 +219,7 @@ func validateDefinitions(defs []Definition) error {
 			// name their target model. An empty relation would otherwise be
 			// treated as a non-relational field and surface later as an opaque
 			// join or lookup failure. many2one is exempt: it may be used as a
-			// polymorphic reference with an empty relation (e.g. ir.ui.menu.action_id).
+			// polymorphic reference with an empty relation.
 			if requiresComodel(field.typ) && field.relation == "" {
 				return fmt.Errorf("model %s field %s of type %s has no relation", def.Name, fieldName, field.typ)
 			}

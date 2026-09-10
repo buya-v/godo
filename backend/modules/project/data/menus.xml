@@ -12,7 +12,6 @@
         <record id="menu_projects" model="ir.ui.menu">
             <field name="name">Projects</field>
             <field name="parent_id" ref="menu_project_root"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="10"/>
             <field name="active" eval="True"/>
         </record>
@@ -21,7 +20,6 @@
         <record id="menu_all_tasks" model="ir.ui.menu">
             <field name="name">All Tasks</field>
             <field name="parent_id" ref="menu_project_root"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="20"/>
             <field name="active" eval="True"/>
         </record>
@@ -30,7 +28,6 @@
         <record id="menu_my_tasks" model="ir.ui.menu">
             <field name="name">My Tasks</field>
             <field name="parent_id" ref="menu_project_root"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="5"/>
             <field name="active" eval="True"/>
         </record>
@@ -47,7 +44,6 @@
         <record id="menu_task_stages" model="ir.ui.menu">
             <field name="name">Task Stages</field>
             <field name="parent_id" ref="menu_project_config"/>
-            <field name="action_type">ir.actions.act_window</field>
             <field name="sequence" eval="10"/>
             <field name="active" eval="True"/>
         </record>

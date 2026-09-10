@@ -448,8 +448,8 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 	// 1. Remove menus that reference module's models (via window actions)
 	_, err = tx.Exec(ctx, `
 		DELETE FROM ir_ui_menu
-		WHERE action_id IN (
-			SELECT id FROM ir_actions_act_window
+		WHERE action IN (
+			SELECT 'ir.actions.act_window,' || id FROM ir_actions_act_window
 			WHERE res_model LIKE $1
 		)
 	`, modulePrefix)
