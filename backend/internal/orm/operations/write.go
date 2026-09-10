@@ -77,6 +77,14 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// Odoo raises MissingError when a write targets ids that no longer exist.
+	// The UPDATE below reports success when it matches no rows, so without this
+	// check a caller writing to a deleted record is told the write worked and
+	// only finds out when a subsequent read fails.
+	if err := checkRecordsExist(ctx, dbPool, model, table, ids); err != nil {
+		return err
+	}
+
 	// A caller who already knows a record id must not mutate a company-scoped
 	// record that currently belongs to a company outside their membership set,
 	// even when company_id itself is left untouched. Shared records (NULL/0

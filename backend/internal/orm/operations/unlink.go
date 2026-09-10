@@ -33,6 +33,13 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Odoo raises MissingError when an unlink targets ids that no longer exist.
+	// The DELETE below matches no rows in that case and reports success, so the
+	// caller is told a record was deleted that was never there.
+	if err := checkRecordsExist(ctx, dbPool, model, table, ids); err != nil {
+		return err
+	}
+
 	// A non-superuser may not unlink a company-scoped record that belongs to a
 	// company outside their explicit membership set, even when the model-level
 	// unlink permission is granted.

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -98,6 +99,17 @@ func TranslateError(err error) *APIError {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return translatePgError(pgErr)
+	}
+
+	// A write or unlink aimed at ids that no longer exist. Odoo's MissingError:
+	// the caller's record is gone, which is a 404 and not a server fault.
+	var missing *operations.MissingRecordsError
+	if errors.As(err, &missing) {
+		return &APIError{
+			Code:       ErrCodeNotFound,
+			Message:    missing.Error(),
+			HTTPStatus: http.StatusNotFound,
+		}
 	}
 
 	// Handle no rows error
@@ -374,7 +386,7 @@ func extractAccessDeniedDetails(errMsg string) string {
 // RespondWithError sends a user-friendly error response
 func RespondWithError(c *gin.Context, err error) {
 	apiErr := TranslateError(err)
-	
+
 	// Try to get model from context if not set in error
 	if apiErr.Model == "" {
 		if m, exists := c.Get("model"); exists {

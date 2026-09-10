@@ -213,7 +213,7 @@ missing `ir_model` row there means nothing.
 
 ## Open findings from running the E2E suite
 
-The E2E suite had never been run during this work. Running it found four
+The E2E suite had never been run during this work. Running it found six
 things that no static check could reach, because each is a case where the
 field names are all correct and the behaviour is still wrong.
 
@@ -224,6 +224,50 @@ enforced. Writes through the ORM now reload the cache (d09b7c7). Rows written
 by RAW SQL still do not invalidate it, which is why permissions.spec.ts, which
 seeds through psql, still fails. Closing that needs a TTL or a notification
 channel.
+
+**FIXED -- writing to a record that no longer exists reported success.** A
+bulk-update E2E failure showed a dialog reading "An unexpected error occurred"
+over a 500. Neither was the real story. `Write` discarded the result of its
+UPDATE, so a statement that matched zero rows returned nil, and `Unlink` did the
+same with its DELETE -- the API answered `Record deleted successfully`, HTTP
+200, for a record that had never existed. The only reason the write path
+surfaced anything at all is that the handler reads the record back afterwards
+and that read failed; the delete path had no read-back and stayed silent.
+
+Checked against the pinned reference before changing anything. Odoo 18 raises
+`MissingError` for both, names only the ids that are actually gone, and applies
+nothing: `unlink([existing, 999999])` leaves the existing record in place.
+`Write` and `Unlink` now check existence up front and return a typed
+`MissingRecordsError`, which the REST layer maps to 404 with the record named.
+
+Two existing tests asserted the old behaviour outright -- `TestUnlinkNonExistent`
+("should not error, just do nothing") and `TestUnlinkMixedExistNonExist` ("no
+error for non-existing"). They were rewritten rather than deleted, each carrying
+the reference result that shows why the old expectation was wrong. Confirmed the
+new tests fail without the fix before keeping them.
+
+This is the silent-drop class again, in a third place: unknown fields are
+dropped from responses and ignored on writes, and now missing records were
+accepted on write and delete. The shape is always the same -- godo answers
+"fine" where the reference refuses.
+
+**FIXED -- the bulk-operations E2E suite raced against itself.** The failure
+above was only visible because three browser projects run `fullyParallel`
+against one database, and `should perform bulk delete` selected "the first two
+rows" while `should perform bulk update` selected "the first row". The delete
+in one worker removed the record the update in another had selected. Nothing
+about the symptom pointed at test isolation: it presented as a 500 from the
+update endpoint.
+
+Each test now seeds its own partners under a unique scope and filters the list
+to them, so no two concurrent tests can select the same record. Two further
+things surfaced while fixing it. The row-selection locator
+`tbody input[type="checkbox"]` also matched boolean data cells, so the delete
+test's `nth(1)` was the first row's `is_company` cell rather than the second row
+-- it had never selected two records. And every assertion sat behind an
+`if (await x.isVisible())` guard, so the test passed whether or not it did
+anything. Both are fixed; the guards are gone and the assertions now check the
+record actually changed.
 
 **FIXED -- fresh module installs produced tables that could not be written.**
 Migration 000035 added create_uid/write_uid to tables that existed then, and

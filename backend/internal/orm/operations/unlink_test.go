@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/buya-v/godo/internal/testutil"
@@ -106,10 +107,22 @@ func TestUnlinkNonExistent(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
 
-	// Try to delete non-existent record (should not error, just do nothing)
+	// This test previously asserted that unlinking a non-existent record is a
+	// silent no-op. That was the bug, not the contract: Odoo 18 raises
+	// MissingError, and godo answered "Record deleted successfully" with HTTP
+	// 200 for a record that never existed. Verified against the pinned
+	// reference: res.partner.unlink([999999]) -> odoo.exceptions.MissingError.
 	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{999999})
-	if err != nil {
-		t.Fatalf("Unlink of non-existent record should not error: %v", err)
+	if err == nil {
+		t.Fatal("expected unlink of a non-existent record to fail, got nil")
+	}
+
+	var missing *MissingRecordsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected *MissingRecordsError, got %T: %v", err, err)
+	}
+	if len(missing.IDs) != 1 || missing.IDs[0] != 999999 {
+		t.Errorf("expected missing ids [999999], got %v", missing.IDs)
 	}
 }
 
@@ -300,16 +313,46 @@ func TestUnlinkMixedExistNonExist(t *testing.T) {
 	// Create one test user
 	id := testutil.GetTestUserID(ctx, pool, t)
 
-	// Delete both existing and non-existing IDs (should succeed for existing, no error for non-existing)
+	// A mixed batch is all-or-nothing. This test previously asserted the
+	// opposite -- that the existing record is deleted and the missing one
+	// ignored. Checked against the pinned reference: unlink([existing, 999999])
+	// raises MissingError naming only 999999, and the existing record is still
+	// there afterwards.
 	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id, 999999})
-	if err != nil {
-		t.Fatalf("Unlink should not error for mixed IDs: %v", err)
+
+	var missing *MissingRecordsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected *MissingRecordsError for a mixed batch, got %T: %v", err, err)
+	}
+	if len(missing.IDs) != 1 || missing.IDs[0] != 999999 {
+		t.Errorf("expected only the missing id to be named, got %v", missing.IDs)
 	}
 
-	// Verify the existing one was deleted
+	// The existing record must survive: the batch is rejected before the DELETE.
 	var count int
-	pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE id = $1", id).Scan(&count)
-	if count != 0 {
-		t.Error("User should have been deleted")
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE id = $1", id).Scan(&count); err != nil {
+		t.Fatalf("failed to count the existing user: %v", err)
+	}
+	if count != 1 {
+		t.Errorf("the rejected batch was partially applied: existing user count = %d, want 1", count)
+	}
+}
+
+// Deleting the same record twice must succeed once and then report it gone.
+func TestUnlinkTwiceReportsMissingOnSecondCall(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	id := testutil.GetTestUserID(ctx, pool, t)
+
+	if err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id}); err != nil {
+		t.Fatalf("first unlink failed: %v", err)
+	}
+
+	err := Unlink(ctx, pool, nil, nil, "res.users", "res_users", []int64{id})
+	var missing *MissingRecordsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected the second unlink to report the record missing, got %T: %v", err, err)
 	}
 }

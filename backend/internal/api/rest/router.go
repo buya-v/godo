@@ -3,6 +3,7 @@ package rest
 import (
 	"context"
 	"encoding/csv"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -494,6 +495,13 @@ func (r *Router) Update(c *gin.Context) {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
 			r.respondWithConstraintError(c, err)
+			return
+		}
+		// A write to a record that no longer exists is the caller's mistake, not
+		// a server fault: report it as 404 with the record named.
+		var missing *operations.MissingRecordsError
+		if errors.As(err, &missing) {
+			r.respondWithError(c, 404, err)
 			return
 		}
 		r.respondWithError(c, 500, fmt.Errorf("Failed to update record: %w", err))

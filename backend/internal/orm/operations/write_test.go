@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -1286,5 +1287,84 @@ func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Expected Write to succeed when passing system fields alongside permitted fields, got: %v", err)
+	}
+}
+
+// A write aimed at ids that no longer exist must fail rather than report
+// success. The UPDATE matches no rows in that case, so before the existence
+// check the caller was told the write had worked and only discovered
+// otherwise when a later read of the same record failed. Odoo raises
+// MissingError here; this asserts the equivalent.
+func TestWriteMissingRecordReportsMissing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+	recomputeMgr := computed.NewRecomputeManager(pool)
+	validator := constraint.NewValidator(pool)
+
+	// An id far beyond anything the suite creates.
+	const missingID int64 = 2147483000
+
+	var exists bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM res_users WHERE id = $1)", missingID).Scan(&exists); err != nil {
+		t.Fatalf("failed to check the id is unused: %v", err)
+	}
+	if exists {
+		t.Fatalf("test precondition failed: res_users %d exists", missingID)
+	}
+
+	err := Write(ctx, pool, reg, recomputeMgr, validator, "res.users", "res_users",
+		[]int64{missingID}, map[string]interface{}{"name": "Ghost"})
+	if err == nil {
+		t.Fatal("expected a write to a missing record to fail, got nil")
+	}
+
+	var missing *MissingRecordsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected *MissingRecordsError, got %T: %v", err, err)
+	}
+	if missing.Model != "res.users" {
+		t.Errorf("expected model res.users, got %q", missing.Model)
+	}
+	if len(missing.IDs) != 1 || missing.IDs[0] != missingID {
+		t.Errorf("expected missing ids [%d], got %v", missingID, missing.IDs)
+	}
+}
+
+// A partially-missing write must fail as a whole and name only the ids that
+// are actually gone, so the caller can tell which records vanished.
+func TestWriteMissingRecordNamesOnlyTheMissingIDs(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+	recomputeMgr := computed.NewRecomputeManager(pool)
+	validator := constraint.NewValidator(pool)
+
+	existingID := testutil.GetTestUserID(ctx, pool, t)
+	const missingID int64 = 2147483001
+
+	err := Write(ctx, pool, reg, recomputeMgr, validator, "res.users", "res_users",
+		[]int64{existingID, missingID}, map[string]interface{}{"name": "Ghost"})
+
+	var missing *MissingRecordsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected *MissingRecordsError, got %T: %v", err, err)
+	}
+	if len(missing.IDs) != 1 || missing.IDs[0] != missingID {
+		t.Fatalf("expected only the missing id %d to be reported, got %v", missingID, missing.IDs)
+	}
+
+	// The existing record must be untouched: the write is rejected before the
+	// UPDATE runs, so a partial write cannot have happened.
+	var name string
+	if err := pool.QueryRow(ctx, "SELECT name FROM res_users WHERE id = $1", existingID).Scan(&name); err != nil {
+		t.Fatalf("failed to read the existing user: %v", err)
+	}
+	if name == "Ghost" {
+		t.Error("the rejected write was partially applied to the existing record")
 	}
 }
