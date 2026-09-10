@@ -16,6 +16,8 @@ func init() {
 		"invoiced_target": registry.NewField("invoiced_target", "float", "Invoicing Target", false, false, false, "", "", "", "", nil),
 		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":      registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":       registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.team", "crm_team", "Sales Teams", "", crmTeamFields),

@@ -257,7 +257,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		active BOOLEAN DEFAULT true,
 		is_superuser BOOLEAN DEFAULT false,
 		create_date TIMESTAMP DEFAULT NOW(),
-		write_date TIMESTAMP DEFAULT NOW()
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS res_partner (
@@ -269,7 +271,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		active BOOLEAN DEFAULT true,
 		is_company BOOLEAN DEFAULT false,
 		create_date TIMESTAMP DEFAULT NOW(),
-		write_date TIMESTAMP DEFAULT NOW()
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS res_company (
@@ -280,7 +284,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		website VARCHAR(255),
 		active BOOLEAN DEFAULT true,
 		create_date TIMESTAMP DEFAULT NOW(),
-		write_date TIMESTAMP DEFAULT NOW()
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS res_groups (
@@ -288,7 +294,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		name VARCHAR(255) NOT NULL,
 		comment TEXT,
 		create_date TIMESTAMP DEFAULT NOW(),
-		write_date TIMESTAMP DEFAULT NOW()
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS res_groups_users_rel (
@@ -311,7 +319,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		name VARCHAR(255) NOT NULL,
 		state VARCHAR(50),
 		create_date TIMESTAMP DEFAULT NOW(),
-		write_date TIMESTAMP DEFAULT NOW()
+		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_model_access (
@@ -326,6 +336,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		active BOOLEAN DEFAULT true,
 		create_date TIMESTAMP DEFAULT NOW(),
 		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER,
 		FOREIGN KEY (model_id) REFERENCES ir_model(id) ON DELETE CASCADE,
 		FOREIGN KEY (group_id) REFERENCES res_groups(id) ON DELETE CASCADE
 	);
@@ -342,6 +354,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		global BOOLEAN DEFAULT false,
 		create_date TIMESTAMP DEFAULT NOW(),
 		write_date TIMESTAMP DEFAULT NOW(),
+		create_uid INTEGER,
+		write_uid INTEGER,
 		FOREIGN KEY (model_id) REFERENCES ir_model(id) ON DELETE CASCADE
 	);
 
@@ -362,7 +376,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		priority INTEGER DEFAULT 16,
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_model_data (
@@ -373,6 +389,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		res_id INTEGER NOT NULL,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		UNIQUE(module, name)
 	);
 
@@ -387,6 +405,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		readonly BOOLEAN DEFAULT FALSE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		UNIQUE(model, name)
 	);
 
@@ -403,7 +423,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		company_id INTEGER,
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_cron (
@@ -421,7 +443,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		priority INTEGER DEFAULT 10,
 		user_id INTEGER,
 		active BOOLEAN DEFAULT TRUE,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_config_parameter (
@@ -430,6 +454,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		value TEXT NOT NULL,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		active BOOLEAN DEFAULT TRUE
 	);
 
@@ -452,7 +478,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		access_token VARCHAR(255),
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_favorite (
@@ -472,6 +500,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		res_name VARCHAR(255),
 		viewed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		UNIQUE(user_id, model_id, res_id)
 	);
 
@@ -487,6 +517,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		create_uid INTEGER,
 		write_uid INTEGER
 	);
@@ -504,6 +536,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		UNIQUE(model_id, field_name, group_id)
 	);
 
@@ -522,6 +556,8 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		comments TEXT,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
 		UNIQUE(name, res_id, lang)
 	);
 	CREATE INDEX idx_ir_translation_name_lang ON ir_translation(name, lang);
@@ -537,7 +573,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		sequence INTEGER DEFAULT 10,
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_parent ON ir_ui_menu(parent_id);
 	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_action ON ir_ui_menu(action);
@@ -558,7 +596,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		views TEXT,
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_model ON ir_actions_act_window(res_model);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_act_window_active ON ir_actions_act_window(active);
@@ -582,7 +622,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		value TEXT,
 		child_ids TEXT,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_model ON ir_actions_server(model_name);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_active ON ir_actions_server(active);

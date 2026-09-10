@@ -9,6 +9,8 @@ func init() {
 		"name":        registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("res.groups", "res_groups", "User Groups", "", resGroupsFields),
@@ -28,6 +30,8 @@ func init() {
 		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.model.fields.access", "ir_model_fields_access", "Field Access Rights", "", irModelFieldsAccessFields),
@@ -48,6 +52,8 @@ func init() {
 		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.model.access", "ir_model_access", "Access Rights", "", irModelAccessFields),
@@ -66,6 +72,8 @@ func init() {
 		"global":       registry.NewField("global", "boolean", "Global", false, false, false, "", "", "", "", nil),
 		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.rule", "ir_rule", "Record Rules", "", irRuleFields),

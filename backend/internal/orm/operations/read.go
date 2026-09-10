@@ -155,9 +155,7 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			colName := f
 			if modelDefFound {
 				if field, ok := modelDef.Fields()[f]; ok && field.Type() == "many2one" {
-					if !strings.HasSuffix(f, "_id") {
-						colName = f + "_id"
-					}
+					colName = many2oneColumnName(f)
 				}
 			}
 			quotedFields[i] = fmt.Sprintf(`"%s"`, colName)
@@ -252,8 +250,8 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			val := values[i]
 			// Map column names back to field names (remove _id suffix for many2one fields)
 			fieldName := col
-			if modelDefFound && strings.HasSuffix(col, "_id") && col != "id" {
-				potentialFieldName := strings.TrimSuffix(col, "_id")
+			if modelDefFound && col != "id" && (strings.HasSuffix(col, "_id") || auditUIDFields[col]) {
+				potentialFieldName := fieldNameForColumn(col)
 				if field, ok := modelDef.Fields()[potentialFieldName]; ok && field.Type() == "many2one" {
 					fieldName = potentialFieldName
 				}

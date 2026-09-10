@@ -115,7 +115,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		var restrictedFields []string
 		for fieldName := range values {
 			// Skip system fields
-			if fieldName == "id" || fieldName == "create_date" || fieldName == "write_date" {
+			if isAuditField(fieldName) {
 				continue
 			}
 
@@ -264,6 +264,16 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	// Add write_date timestamp
 	regularValues["write_date"] = time.Now()
 
+	// ... and who made the write, when the model declares the field and the
+	// context names a user.
+	if uid, ok := security.GetUserID(ctx); ok && uid > 0 && reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			if _, declared := modelDef.Fields()["write_uid"]; declared {
+				regularValues["write_uid"] = uid
+			}
+		}
+	}
+
 	// Convert many2one field names to column names (add _id suffix if not already present)
 	if reg != nil {
 		if modelDef, ok := reg.Get(model); ok {
@@ -271,10 +281,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			for fieldName, value := range regularValues {
 				colName := fieldName
 				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2one" {
-					// Only add _id suffix if the field name doesn't already end with _id
-					if !strings.HasSuffix(fieldName, "_id") {
-						colName = fieldName + "_id"
-					}
+					colName = many2oneColumnName(fieldName)
 				}
 				convertedValues[colName] = value
 			}
@@ -364,7 +371,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			// Mark dependents for recomputation for each changed field
 			for changedField := range filteredValues {
 				// Skip system fields
-				if changedField == "write_date" || changedField == "create_date" {
+				if isAuditField(changedField) {
 					continue
 				}
 				recomputeMgr.MarkDependents(model, changedField, ids)
@@ -552,10 +559,7 @@ func getParentIDs(ctx context.Context, dbPool *db.Pool, table, fieldName string,
 	}
 
 	// Build column name (many2one fields are stored with _id suffix)
-	colName := fieldName
-	if !strings.HasSuffix(fieldName, "_id") {
-		colName = fieldName + "_id"
-	}
+	colName := many2oneColumnName(fieldName)
 
 	// Build query to get distinct parent IDs
 	placeholders := make([]string, len(ids))

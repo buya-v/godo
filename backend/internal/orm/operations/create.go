@@ -109,6 +109,22 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	values["create_date"] = now
 	values["write_date"] = now
 
+	// Record authorship alongside the timestamps, as Odoo does. Two things gate
+	// it: the model has to declare the fields (a table that does not carry the
+	// columns must not have them forced into its INSERT), and the context has to
+	// name a user -- bootstrap, migrations and system jobs leave them NULL rather
+	// than attributing the write to someone who did not make it.
+	if uid, ok := security.GetUserID(ctx); ok && uid > 0 && reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			if _, declared := modelDef.Fields()["create_uid"]; declared {
+				values["create_uid"] = uid
+			}
+			if _, declared := modelDef.Fields()["write_uid"]; declared {
+				values["write_uid"] = uid
+			}
+		}
+	}
+
 	// Auto-assign company_id if model has company_id field and it's not set
 	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 {
 		if _, exists := values["company_id"]; !exists {
@@ -185,10 +201,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 			for fieldName, value := range values {
 				colName := fieldName
 				if field, ok := modelDef.Fields()[fieldName]; ok && field.Type() == "many2one" {
-					// Only add _id suffix if the field name doesn't already end with _id
-					if !strings.HasSuffix(fieldName, "_id") {
-						colName = fieldName + "_id"
-					}
+					colName = many2oneColumnName(fieldName)
 				}
 				convertedValues[colName] = value
 			}
@@ -269,10 +282,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 // At this point values has column names (with _id suffix for many2one fields)
 func getParentIDFromColumn(values map[string]interface{}, fieldName string) int64 {
 	// Try field name with _id suffix (standard column name for many2one)
-	colName := fieldName
-	if !strings.HasSuffix(fieldName, "_id") {
-		colName = fieldName + "_id"
-	}
+	colName := many2oneColumnName(fieldName)
 	if val, ok := values[colName]; ok {
 		return toInt64(val)
 	}

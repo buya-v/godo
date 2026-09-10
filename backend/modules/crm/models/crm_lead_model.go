@@ -42,6 +42,8 @@ func init() {
 		"activity_ids":     registry.NewField("activity_ids", "one2many", "Activities", false, false, false, "crm.activity,lead_id", "", "", "", nil),
 		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
+		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.lead", "crm_lead", "Leads/Opportunities", "", crmLeadFields),
