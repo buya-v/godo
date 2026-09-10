@@ -26,14 +26,28 @@ echo "database required: $TEST_DB_REQUIRED"
 
 set +e
 cd "$repo_dir/backend"
-go test -p 1 -parallel 1 -json ./... > "$result_dir/$mode.json"
+# -timeout: go's default is 10 minutes PER PACKAGE, and internal/modules takes
+# 638s on an unloaded machine -- it installs, upgrades and uninstalls real
+# modules many times over. That is already past the default, so the suite could
+# not pass regardless of the machine, and the failure arrives as
+# "panic: test timed out" with a goroutine dump, which reads as a hang and sends
+# whoever sees it looking for a deadlock that is not there. Under load it has
+# been measured at 813s.
+#
+# This is headroom, not leniency: no assertion changes and no test is skipped.
+# A genuine hang still fails the run, just later. The next slowest package is
+# internal/api/rest at 78s, so this ceiling only exists for the one package that
+# needs it.
+go test -p 1 -parallel 1 -timeout 1800s -json ./... > "$result_dir/$mode.json"
 status=$?
 set -e
 
-passed_events="$(grep -c '"Action":"pass"' "$result_dir/$mode.json" || true)"
-failed_events="$(grep -c '"Action":"fail"' "$result_dir/$mode.json" || true)"
-skipped_events="$(grep -c '"Action":"skip"' "$result_dir/$mode.json" || true)"
-echo "events: pass=$passed_events fail=$failed_events skip=$skipped_events"
+# Summarise through the script rather than by grepping actions: a package that
+# panics or times out emits a package-level "fail" with no Test field, and
+# counting raw action events blends that into the same total as test results.
+# A run that lost every test in a package to a timeout once reported "0 fail"
+# that way. test-summary.py separates the two and exits non-zero for either.
+python3 "$repo_dir/scripts/test-summary.py" "$result_dir/$mode.json" || true
 
 if [[ "$status" -ne 0 ]]; then
 	tail -n 50 "$result_dir/$mode.json" >&2
