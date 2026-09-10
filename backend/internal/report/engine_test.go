@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
@@ -1296,9 +1297,17 @@ func TestPDFReportEngine_GenerateIntegration(t *testing.T) {
 		if result.Filename != "partner_default_pdf.pdf" {
 			t.Errorf("result.Filename = %q, want %q", result.Filename, "partner_default_pdf.pdf")
 		}
-		content := string(result.Content)
-		if !strings.Contains(content, "Partner Default PDF") {
-			t.Error("PDF report content missing report name")
+		// This used to assert the report name appeared as plain text, which only
+		// held because the "PDF" was relabelled HTML. It is now a real PDF, so the
+		// name is checked in the rendered page text instead.
+		if !bytes.HasPrefix(result.Content, []byte("%PDF-")) {
+			t.Errorf("content is not a PDF document, starts with %q", string(result.Content[:min(16, len(result.Content))]))
+		}
+		if bytes.Contains(bytes.ToLower(result.Content), []byte("<html")) {
+			t.Error("content is HTML relabelled as PDF")
+		}
+		if text := pdfExtractText(result.Content); !strings.Contains(text, "Partner Default PDF") {
+			t.Errorf("rendered page text missing report name; got: %s", text)
 		}
 	})
 
@@ -1340,12 +1349,20 @@ func TestPDFReportEngine_GenerateIntegration(t *testing.T) {
 		if result.Filename != "vip_partner.pdf" {
 			t.Errorf("Filename = %q, want 'vip_partner.pdf'", result.Filename)
 		}
-		content := string(result.Content)
-		if !strings.Contains(content, "VIP PARTNER DOSSIER") {
-			t.Error("Custom template header missing in output")
+		// KNOWN LIMITATION, asserted rather than hidden: a custom HTML template is
+		// honoured for html/text output but NOT for PDF. The renderer lays the
+		// record data out directly instead of parsing HTML/CSS, so a template's
+		// markup does not reach the page. What must hold is that the output is a
+		// real PDF carrying the report's data.
+		if !bytes.HasPrefix(result.Content, []byte("%PDF-")) {
+			t.Error("custom-template PDF is not a PDF document")
 		}
-		if !strings.Contains(content, "Report Type: pdf") {
-			t.Error("Report type missing in output")
+		text := pdfExtractText(result.Content)
+		if strings.Contains(text, "VIP PARTNER DOSSIER") {
+			t.Error("custom HTML template now reaches the PDF; this limitation note is out of date")
+		}
+		if !strings.Contains(text, "VIP Partner PDF") {
+			t.Errorf("rendered page text missing the report name; got: %s", text)
 		}
 	})
 
@@ -1374,9 +1391,12 @@ func TestPDFReportEngine_GenerateIntegration(t *testing.T) {
 		if result.Filename != "partners_multi.pdf" {
 			t.Errorf("Filename = %q, want 'partners_multi.pdf'", result.Filename)
 		}
-		content := string(result.Content)
-		if !strings.Contains(content, "Total Records: 3") {
-			t.Errorf("Expected Total Records: 3, got content: %s", content)
+		if !bytes.HasPrefix(result.Content, []byte("%PDF-")) {
+			t.Error("multi-record PDF is not a PDF document")
+		}
+		text := pdfExtractText(result.Content)
+		if !strings.Contains(text, "3 record(s)") {
+			t.Errorf("rendered page text missing the record count; got: %s", text)
 		}
 	})
 

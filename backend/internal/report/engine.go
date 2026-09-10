@@ -102,17 +102,7 @@ func (e *ReportEngine) Generate(ctx context.Context, reportID int64, recordIDs [
 	case ReportTypeText:
 		return e.generateText(report, records)
 	case ReportTypePDF:
-		// For PDF, generate HTML first and note that actual PDF conversion
-		// would require external library like wkhtmltopdf
-		result, err := e.generateHTML(report, records)
-		if err != nil {
-			return nil, err
-		}
-		result.ContentType = "application/pdf"
-		result.Filename = strings.TrimSuffix(result.Filename, ".html") + ".pdf"
-		// Note: Actual PDF conversion not implemented
-		// Would use wkhtmltopdf or similar
-		return result, nil
+		return e.generatePDF(report, records)
 	default:
 		return nil, fmt.Errorf("unsupported report type: %s", report.ReportType)
 	}
@@ -171,10 +161,10 @@ func (e *ReportEngine) generateHTML(report *ReportAction, records []map[string]i
 	}
 
 	data := map[string]interface{}{
-		"report":    report,
-		"records":   records,
-		"now":       time.Now(),
-		"count":     len(records),
+		"report":  report,
+		"records": records,
+		"now":     time.Now(),
+		"count":   len(records),
 	}
 
 	var buf bytes.Buffer
@@ -206,11 +196,10 @@ func (e *ReportEngine) generateCSV(report *ReportAction, records []map[string]in
 	var buf bytes.Buffer
 	writer := csv.NewWriter(&buf)
 
-	// Get headers from first record
-	var headers []string
-	for key := range records[0] {
-		headers = append(headers, key)
-	}
+	// Column order comes from the shared helper: ranging over a map gives a
+	// different order on every call, which made repeated exports of the same
+	// records disagree with each other.
+	headers := reportColumns(records)
 
 	if err := writer.Write(headers); err != nil {
 		return nil, err
