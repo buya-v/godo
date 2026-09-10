@@ -33,8 +33,8 @@ interface Company {
   phone?: string;
   website?: string;
   logo?: string;
-  tax_id?: string;
-  registration_number?: string;
+  vat?: string;
+  company_registry?: string;
   active: boolean;
 }
 
@@ -100,7 +100,7 @@ const Companies: React.FC = () => {
       
       const response = await apiClient.searchRead<Company>('res.company', {
         domain: domain.length > 0 ? domain : [],
-        fields: ['id', 'name', 'email', 'phone', 'website', 'logo', 'tax_id', 'registration_number', 'active'],
+        fields: ['id', 'name', 'email', 'phone', 'website', 'logo', 'vat', 'company_registry', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       });
