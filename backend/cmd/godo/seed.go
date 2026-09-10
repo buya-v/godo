@@ -124,7 +124,7 @@ func handleSeedUsers(ctx context.Context, dbPool *db.Pool, count int) {
 		email := fmt.Sprintf("%s@example.com", login)
 
 		_, err := dbPool.Exec(ctx, `
-			INSERT INTO res_users (login, name, email, active, password, created_at, updated_at)
+			INSERT INTO res_users (login, name, email, active, password, create_date, write_date)
 			VALUES ($1, $2, $3, true, '$argon2id$v=19$m=65536,t=1,p=4$r/T9c7xvWcUaIT274xxxMg$Jb/S5gv+6AFmyn19/apMvJ2KAhomXNtlMvuKCh0bpcE', NOW(), NOW())
 			ON CONFLICT (login) DO NOTHING
 		`, login, name, email)
@@ -184,7 +184,7 @@ func handleSeedPartners(ctx context.Context, dbPool *db.Pool, count int) {
 		country = countries[rand.Intn(len(countries))]
 
 		_, err := dbPool.Exec(ctx, `
-			INSERT INTO res_partner (name, email, phone, city, country, is_company, active, created_at, updated_at)
+			INSERT INTO res_partner (name, email, phone, city, country, is_company, active, create_date, write_date)
 			VALUES ($1, $2, $3, $4, $5, $6, true, NOW(), NOW())
 		`, name, email, phone, city, country, isCompany)
 		if err != nil {
@@ -226,12 +226,12 @@ func handleSeedProducts(ctx context.Context, dbPool *db.Pool, count int) {
 			nouns[rand.Intn(len(nouns))],
 			rand.Intn(1000))
 
-		price := float64(rand.Intn(10000)) / 100.0 + 0.99 // $0.99 - $100.99
-		cost := price * (0.4 + rand.Float64()*0.3)        // 40-70% of price
+		price := float64(rand.Intn(10000))/100.0 + 0.99 // $0.99 - $100.99
+		cost := price * (0.4 + rand.Float64()*0.3)      // 40-70% of price
 		sku := fmt.Sprintf("SKU-%06d", rand.Intn(999999))
 
 		_, err := dbPool.Exec(ctx, `
-			INSERT INTO product_product (name, default_code, list_price, standard_price, active, type, created_at, updated_at)
+			INSERT INTO product_product (name, default_code, list_price, standard_price, active, type, create_date, write_date)
 			VALUES ($1, $2, $3, $4, true, 'product', NOW(), NOW())
 		`, name, sku, price, cost)
 		if err != nil {

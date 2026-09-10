@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS stock_location (
     usage VARCHAR(50) DEFAULT 'internal',
     active BOOLEAN DEFAULT TRUE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_location_parent ON stock_location(parent_id);
@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS stock_warehouse (
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     partner_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_warehouse_company ON stock_warehouse(company_id);
@@ -46,8 +46,8 @@ CREATE TABLE IF NOT EXISTS stock_move (
     state VARCHAR(50) DEFAULT 'draft',
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     reference VARCHAR(255),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_move_product ON stock_move(product_id);
@@ -65,8 +65,8 @@ CREATE TABLE IF NOT EXISTS stock_quant (
     quantity NUMERIC(15, 4) DEFAULT 0.0,
     reserved_quantity NUMERIC(15, 4) DEFAULT 0.0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(product_id, location_id)
 );
 

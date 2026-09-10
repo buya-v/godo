@@ -19,8 +19,8 @@ func init() {
 		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Company", false, false, true, "res.partner", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "_compute_display_name", "name", []string{"name"}),
-		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),

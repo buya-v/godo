@@ -141,7 +141,7 @@ func (vl *ViewLoader) insertView(ctx context.Context, record ViewRecord, moduleN
 		// View exists, update it
 		_, err = vl.dbPool.Exec(ctx, `
 			UPDATE ir_ui_view
-			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), updated_at = CURRENT_TIMESTAMP
+			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), write_date = CURRENT_TIMESTAMP
 			WHERE id = $6
 		`, record.View.Name, record.Model, record.View.Type, record.View.Arch, record.View.Priority, existingID)
 		if err == nil {
@@ -175,7 +175,7 @@ func (vl *ViewLoader) insertView(ctx context.Context, record ViewRecord, moduleN
 	// View doesn't exist, insert it
 	var viewID int
 	err = vl.dbPool.QueryRow(ctx, `
-		INSERT INTO ir_ui_view (name, model, type, arch, priority, inherit_id, active, created_at, updated_at)
+		INSERT INTO ir_ui_view (name, model, type, arch, priority, inherit_id, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, COALESCE($5, 16), $6, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		RETURNING id
 	`, record.View.Name, record.Model, record.View.Type, record.View.Arch, record.View.Priority, inheritID).Scan(&viewID)
@@ -270,7 +270,7 @@ func (vl *ViewLoader) insertEnhancedView(ctx context.Context, record EnhancedVie
 		// View exists, update it
 		_, err = vl.dbPool.Exec(ctx, `
 			UPDATE ir_ui_view
-			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), inherit_id = COALESCE($6, inherit_id), updated_at = CURRENT_TIMESTAMP
+			SET name = $1, model = $2, type = $3, arch = $4, priority = COALESCE($5, 16), inherit_id = COALESCE($6, inherit_id), write_date = CURRENT_TIMESTAMP
 			WHERE id = $7
 		`, record.View.Name, targetModel, record.View.Type, archContent, record.View.Priority, inheritID, existingID)
 
@@ -292,7 +292,7 @@ func (vl *ViewLoader) insertEnhancedView(ctx context.Context, record EnhancedVie
 	// View doesn't exist, insert it
 	var viewID int
 	err = vl.dbPool.QueryRow(ctx, `
-		INSERT INTO ir_ui_view (name, model, type, arch, priority, inherit_id, active, created_at, updated_at)
+		INSERT INTO ir_ui_view (name, model, type, arch, priority, inherit_id, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, COALESCE($5, 16), $6, true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		RETURNING id
 	`, record.View.Name, targetModel, record.View.Type, archContent, record.View.Priority, inheritID).Scan(&viewID)

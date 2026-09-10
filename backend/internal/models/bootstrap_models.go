@@ -22,7 +22,7 @@ func BootstrapModels(ctx context.Context, dbPool *db.Pool, reg *registry.Registr
 		// Insert model into ir_model table
 		// Use ON CONFLICT to avoid duplicate key errors and type inference issues
 		_, err := dbPool.Exec(ctx, `
-			INSERT INTO ir_model (model, name, state, created_at, updated_at)
+			INSERT INTO ir_model (model, name, state, create_date, write_date)
 			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
 			ON CONFLICT (model) DO NOTHING
 		`, modelName, model.Description())
@@ -34,4 +34,3 @@ func BootstrapModels(ctx context.Context, dbPool *db.Pool, reg *registry.Registr
 
 	return nil
 }
-

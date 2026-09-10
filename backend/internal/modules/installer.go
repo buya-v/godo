@@ -642,9 +642,9 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 		// Use ON CONFLICT to avoid duplicate key errors and get the ID
 		var modelID int
 		err := i.q().QueryRow(ctx, `
-			INSERT INTO ir_model (model, name, state, created_at, updated_at)
+			INSERT INTO ir_model (model, name, state, create_date, write_date)
 			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
-			ON CONFLICT (model) DO UPDATE SET updated_at = NOW()
+			ON CONFLICT (model) DO UPDATE SET write_date = NOW()
 			RETURNING id
 		`, modelName, model.Description()).Scan(&modelID)
 
@@ -656,7 +656,7 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 		// The external ID format follows Odoo convention: model_<model_name_with_underscores>
 		externalID := "model_" + strings.ReplaceAll(modelName, ".", "_")
 		_, err = i.q().Exec(ctx, `
-			INSERT INTO ir_model_data (module, name, model, res_id, created_at)
+			INSERT INTO ir_model_data (module, name, model, res_id, create_date)
 			VALUES ($1, $2, 'ir.model', $3, NOW())
 			ON CONFLICT (module, name) DO UPDATE SET res_id = $3
 		`, moduleName, externalID, modelID)

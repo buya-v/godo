@@ -40,8 +40,8 @@ func setupDelegationTest(t *testing.T) (context.Context, *db.Pool, *registry.Reg
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		email VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, partnerTable)); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func setupDelegationTest(t *testing.T) (context.Context, *db.Pool, *registry.Reg
 		id SERIAL PRIMARY KEY,
 		login VARCHAR(255) NOT NULL,
 		partner_id INTEGER,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, userTable)); err != nil {
 		t.Fatal(err)
 	}
@@ -281,8 +281,8 @@ func setupMultiParentDelegationTest(t *testing.T) (context.Context, *db.Pool, *r
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		legal_name VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, nameTable)); err != nil {
 		t.Fatal(err)
 	}
@@ -290,8 +290,8 @@ func setupMultiParentDelegationTest(t *testing.T) (context.Context, *db.Pool, *r
 		id SERIAL PRIMARY KEY,
 		email VARCHAR(255),
 		phone VARCHAR(255),
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, contactTable)); err != nil {
 		t.Fatal(err)
 	}
@@ -300,8 +300,8 @@ func setupMultiParentDelegationTest(t *testing.T) (context.Context, *db.Pool, *r
 		code VARCHAR(255) NOT NULL,
 		name_mixin_id INTEGER,
 		contact_mixin_id INTEGER,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, composedTable)); err != nil {
 		t.Fatal(err)
 	}

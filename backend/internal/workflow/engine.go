@@ -15,8 +15,8 @@ import (
 // State represents a workflow state
 type State struct {
 	ID          int64  `json:"id"`
-	Name        string `json:"name"`        // Value stored in records
-	Label       string `json:"label"`       // Display label
+	Name        string `json:"name"`  // Value stored in records
+	Label       string `json:"label"` // Display label
 	Sequence    int    `json:"sequence"`
 	Description string `json:"description"`
 	Fold        bool   `json:"fold"`
@@ -62,7 +62,7 @@ type HistoryEntry struct {
 	TransitionID int64  `json:"transition_id,omitempty"`
 	UserID       int64  `json:"user_id,omitempty"`
 	Reason       string `json:"reason,omitempty"`
-	CreatedAt    string `json:"created_at"`
+	CreatedAt    string `json:"create_date"`
 }
 
 // Engine executes workflow transitions
@@ -270,10 +270,10 @@ func (e *Engine) GetHistory(ctx context.Context, model string, recordID int64) (
 		SELECT h.id, h.workflow_id, h.model, h.record_id,
 		       COALESCE(h.from_state, ''), h.to_state,
 		       COALESCE(h.transition_id, 0), COALESCE(h.user_id, 0),
-		       COALESCE(h.reason, ''), h.created_at::text
+		       COALESCE(h.reason, ''), h.create_date::text
 		FROM ir_workflow_history h
 		WHERE h.model = $1 AND h.record_id = $2
-		ORDER BY h.created_at DESC
+		ORDER BY h.create_date DESC
 	`, model, recordID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query history: %w", err)

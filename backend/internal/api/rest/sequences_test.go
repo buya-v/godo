@@ -174,7 +174,7 @@ func TestSequences_NextWithCompanyID(t *testing.T) {
 	// Create test company
 	var companyID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, 'rest_co@example.com', TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("REST Company %d", time.Now().UnixNano())).Scan(&companyID)
@@ -393,6 +393,3 @@ func TestSequences_CallKw_NextByID(t *testing.T) {
 		t.Errorf("Expected IDCKW/005, got %q", resStr)
 	}
 }
-
-
-

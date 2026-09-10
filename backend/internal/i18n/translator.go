@@ -318,7 +318,7 @@ func (t *Translator) SetTranslation(ctx context.Context, key TranslationKey, lan
 		INSERT INTO ir_translation (name, res_id, lang, value, state)
 		VALUES ($1, $2, $3, $4, 'translated')
 		ON CONFLICT (name, res_id, lang) 
-		DO UPDATE SET value = EXCLUDED.value, updated_at = CURRENT_TIMESTAMP, state = 'translated'
+		DO UPDATE SET value = EXCLUDED.value, write_date = CURRENT_TIMESTAMP, state = 'translated'
 	`
 
 	_, err := t.dbPool.Exec(ctx, query, key.Name, key.ResID, lang, value)

@@ -67,7 +67,7 @@
                     <field name="active"/>
                     <field name="is_superuser" optional="hide"/>
                     <field name="last_login" optional="show"/>
-                    <field name="created_at" optional="hide"/>
+                    <field name="create_date" optional="hide"/>
                 </list>
             </field>
         </record>

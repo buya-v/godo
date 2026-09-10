@@ -99,8 +99,8 @@ func setupCompanyIsolationTest(t *testing.T) (ctx context.Context, pool *db.Pool
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		company_id INTEGER,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, partnerTable)); err != nil {
 		t.Fatal(err)
 	}
@@ -109,8 +109,8 @@ func setupCompanyIsolationTest(t *testing.T) (ctx context.Context, pool *db.Pool
 		name VARCHAR(255) NOT NULL,
 		company_id INTEGER,
 		partner_id INTEGER,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	)`, orderTable)); err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,8 @@ CREATE TABLE IF NOT EXISTS account_account_type (
     name VARCHAR(255) NOT NULL,
     type VARCHAR(50) NOT NULL,
     include_initial_balance BOOLEAN DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_account_type_type ON account_account_type(type);
@@ -22,8 +22,8 @@ CREATE TABLE IF NOT EXISTS account_account (
     reconcile BOOLEAN DEFAULT FALSE,
     deprecated BOOLEAN DEFAULT FALSE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(code, company_id)
 );
 
@@ -41,8 +41,8 @@ CREATE TABLE IF NOT EXISTS account_journal (
     default_account_id INTEGER REFERENCES account_account(id) ON DELETE SET NULL,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(code, company_id)
 );
 
@@ -61,8 +61,8 @@ CREATE TABLE IF NOT EXISTS account_move (
     partner_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,
     amount_total NUMERIC(15, 2) DEFAULT 0.0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_move_date ON account_move(date);
@@ -85,8 +85,8 @@ CREATE TABLE IF NOT EXISTS account_move_line (
     balance NUMERIC(15, 2) DEFAULT 0.0,
     date DATE,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_account_move_line_move ON account_move_line(move_id);

@@ -97,7 +97,7 @@ function seedPermissionRules(): void {
       AND group_id = ${testUserGroupSubquery()};
 
     INSERT INTO ir_model_fields_access
-      (model_id, field_name, group_id, perm_read, perm_write, perm_create, active, created_at, updated_at)
+      (model_id, field_name, group_id, perm_read, perm_write, perm_create, active, create_date, write_date)
     SELECT
       im.id,
       '${FIELD_ACCESS_FIELD}',

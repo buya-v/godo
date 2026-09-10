@@ -13,8 +13,8 @@ export type Domain = DomainElement[];
 // Base record type with common fields
 export interface BaseRecord {
   id: number;
-  created_at?: string;
-  updated_at?: string;
+  create_date?: string;
+  write_date?: string;
   active?: boolean;
 }
 

@@ -280,9 +280,9 @@ func addFieldToMapModel(modelFile, content string, config FieldAddConfig) error 
 	fieldDef := buildMapFieldDefinition(config)
 
 	for _, line := range lines {
-		// Insert before created_at or updated_at line
+		// Insert before create_date or write_date line
 		trimmed := strings.TrimSpace(line)
-		if !fieldAdded && (strings.HasPrefix(trimmed, `"created_at":`) || strings.HasPrefix(trimmed, `"updated_at":`)) {
+		if !fieldAdded && (strings.HasPrefix(trimmed, `"create_date":`) || strings.HasPrefix(trimmed, `"write_date":`)) {
 			result = append(result, fieldDef)
 			fieldAdded = true
 		}
@@ -313,13 +313,13 @@ func addFieldToStructModel(modelFile, content string, config FieldAddConfig) err
 			inFieldsMethod = true
 		}
 
-		// If in Fields method and we find a line with created_at or updated_at,
+		// If in Fields method and we find a line with create_date or write_date,
 		// insert our field before it
 		if inFieldsMethod && !fieldAdded {
 			trimmed := strings.TrimSpace(line)
-			if strings.Contains(trimmed, `"created_at"`) || strings.Contains(trimmed, `"updated_at"`) {
+			if strings.Contains(trimmed, `"create_date"`) || strings.Contains(trimmed, `"write_date"`) {
 				// Insert the new field before this line
-				// Remove the last added line (which is the created_at line)
+				// Remove the last added line (which is the create_date line)
 				result = result[:len(result)-1]
 				result = append(result, fieldDef)
 				result = append(result, line)
@@ -328,7 +328,7 @@ func addFieldToStructModel(modelFile, content string, config FieldAddConfig) err
 			}
 		}
 
-		// If we hit the closing of the return statement without finding created_at
+		// If we hit the closing of the return statement without finding create_date
 		if inFieldsMethod && !fieldAdded && strings.TrimSpace(line) == "}" && i > 0 {
 			prevLine := strings.TrimSpace(lines[i-1])
 			if strings.HasSuffix(prevLine, "},") || strings.HasSuffix(prevLine, "}") {

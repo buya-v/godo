@@ -75,7 +75,7 @@ func TestAssignUserToGroup(t *testing.T) {
 	// Create a unique group for this test
 	var groupID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO res_groups (name, comment, created_at, updated_at)
+		INSERT INTO res_groups (name, comment, create_date, write_date)
 		VALUES ('assign_test_group', 'test', NOW(), NOW())
 		ON CONFLICT DO NOTHING
 		RETURNING id
@@ -181,7 +181,7 @@ func TestSetupTestSecurity(t *testing.T) {
 	if !adminExists {
 		// Create admin user if it doesn't exist
 		_, err = pool.Exec(ctx, `
-			INSERT INTO res_users (name, login, email, password, active, created_at, updated_at)
+			INSERT INTO res_users (name, login, email, password, active, create_date, write_date)
 			VALUES ('Admin', 'admin', 'admin@example.com', 'hashed', true, NOW(), NOW())
 		`)
 		if err != nil {

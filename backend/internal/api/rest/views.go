@@ -432,11 +432,11 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 	}
 
 	type xmlForm struct {
-		XMLName xml.Name  `xml:"form"`
-		Header  xmlHeader `xml:"header"`
-		Sheet   xmlSheet  `xml:"sheet"`
-		Groups  []xmlGroup `xml:"group"`      // groups directly in form
-		Fields  []xmlField `xml:"field"`      // fields directly in form
+		XMLName xml.Name   `xml:"form"`
+		Header  xmlHeader  `xml:"header"`
+		Sheet   xmlSheet   `xml:"sheet"`
+		Groups  []xmlGroup `xml:"group"` // groups directly in form
+		Fields  []xmlField `xml:"field"` // fields directly in form
 	}
 
 	type xmlRoot struct {
@@ -706,10 +706,10 @@ func saveViewPreferences(ctx context.Context, pool *db.Pool, userID, viewID int,
 	}
 
 	_, err = pool.Exec(ctx, `
-		INSERT INTO ir_ui_view_custom (user_id, view_id, visible_fields, created_at, updated_at)
+		INSERT INTO ir_ui_view_custom (user_id, view_id, visible_fields, create_date, write_date)
 		VALUES ($1, $2, $3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		ON CONFLICT (user_id, view_id)
-		DO UPDATE SET visible_fields = $3, updated_at = CURRENT_TIMESTAMP
+		DO UPDATE SET visible_fields = $3, write_date = CURRENT_TIMESTAMP
 	`, userID, viewID, string(visibleFieldsJSON))
 
 	return err

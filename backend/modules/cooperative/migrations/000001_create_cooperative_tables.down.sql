@@ -2,13 +2,13 @@
 
 -- Drop triggers first
 DROP TRIGGER IF EXISTS trigger_coop_member_membership_number ON coop_member;
-DROP TRIGGER IF EXISTS trigger_coop_document_updated_at ON coop_document;
-DROP TRIGGER IF EXISTS trigger_coop_election_updated_at ON coop_election;
-DROP TRIGGER IF EXISTS trigger_coop_resolution_updated_at ON coop_resolution;
-DROP TRIGGER IF EXISTS trigger_coop_meeting_updated_at ON coop_meeting;
-DROP TRIGGER IF EXISTS trigger_coop_position_updated_at ON coop_position;
-DROP TRIGGER IF EXISTS trigger_coop_member_updated_at ON coop_member;
-DROP TRIGGER IF EXISTS trigger_coop_cooperative_updated_at ON coop_cooperative;
+DROP TRIGGER IF EXISTS trigger_coop_document_write_date ON coop_document;
+DROP TRIGGER IF EXISTS trigger_coop_election_write_date ON coop_election;
+DROP TRIGGER IF EXISTS trigger_coop_resolution_write_date ON coop_resolution;
+DROP TRIGGER IF EXISTS trigger_coop_meeting_write_date ON coop_meeting;
+DROP TRIGGER IF EXISTS trigger_coop_position_write_date ON coop_position;
+DROP TRIGGER IF EXISTS trigger_coop_member_write_date ON coop_member;
+DROP TRIGGER IF EXISTS trigger_coop_cooperative_write_date ON coop_cooperative;
 
 -- Drop function
 DROP FUNCTION IF EXISTS generate_membership_number();

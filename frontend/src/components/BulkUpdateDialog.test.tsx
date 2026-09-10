@@ -60,8 +60,8 @@ describe('BulkUpdateDialog', () => {
   it('should filter out system fields from selection', () => {
     const fieldsWithSystem = [
       ...mockFields,
-      { name: 'created_at', label: 'Created At', type: 'datetime' },
-      { name: 'updated_at', label: 'Updated At', type: 'datetime' },
+      { name: 'create_date', label: 'Created At', type: 'datetime' },
+      { name: 'write_date', label: 'Updated At', type: 'datetime' },
       { name: 'id', label: 'ID', type: 'integer' },
     ];
     

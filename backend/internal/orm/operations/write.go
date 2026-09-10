@@ -115,7 +115,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		var restrictedFields []string
 		for fieldName := range values {
 			// Skip system fields
-			if fieldName == "id" || fieldName == "created_at" || fieldName == "updated_at" {
+			if fieldName == "id" || fieldName == "create_date" || fieldName == "write_date" {
 				continue
 			}
 
@@ -140,7 +140,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		lang = envObj.Lang()
 	}
 
-	// Filter out readonly fields (like 'id', 'created_at') before processing
+	// Filter out readonly fields (like 'id', 'create_date') before processing
 	filteredValues := make(map[string]interface{})
 	if reg != nil {
 		if modelDef, ok := reg.Get(model); ok {
@@ -261,8 +261,8 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
-	// Add updated_at timestamp
-	regularValues["updated_at"] = time.Now()
+	// Add write_date timestamp
+	regularValues["write_date"] = time.Now()
 
 	// Convert many2one field names to column names (add _id suffix if not already present)
 	if reg != nil {
@@ -364,7 +364,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			// Mark dependents for recomputation for each changed field
 			for changedField := range filteredValues {
 				// Skip system fields
-				if changedField == "updated_at" || changedField == "created_at" {
+				if changedField == "write_date" || changedField == "create_date" {
 					continue
 				}
 				recomputeMgr.MarkDependents(model, changedField, ids)

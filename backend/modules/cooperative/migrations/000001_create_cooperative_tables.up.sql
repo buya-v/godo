@@ -17,20 +17,20 @@ CREATE TABLE IF NOT EXISTS coop_cooperative (
     active BOOLEAN DEFAULT TRUE,
     parent_cooperative_id INTEGER REFERENCES coop_cooperative(id) ON DELETE SET NULL,
     manager_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_cooperative_type ON coop_cooperative(type);
 CREATE INDEX idx_coop_cooperative_active ON coop_cooperative(active);
 CREATE INDEX idx_coop_cooperative_parent ON coop_cooperative(parent_cooperative_id);
 
--- Trigger for updated_at
-DROP TRIGGER IF EXISTS trigger_coop_cooperative_updated_at ON coop_cooperative;
-CREATE TRIGGER trigger_coop_cooperative_updated_at
+-- Trigger for write_date
+DROP TRIGGER IF EXISTS trigger_coop_cooperative_write_date ON coop_cooperative;
+CREATE TRIGGER trigger_coop_cooperative_write_date
     BEFORE UPDATE ON coop_cooperative
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- ==========================================================================
 -- coop_member - Membership Records
@@ -49,8 +49,8 @@ CREATE TABLE IF NOT EXISTS coop_member (
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'pending', 'approved', 'active', 'suspended', 'rejected', 'terminated')),
     exit_reason TEXT,
     notes TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
     -- Constraint: Individual members must have partner_id, cooperative members must have member_cooperative_id
     CONSTRAINT check_member_reference CHECK (
@@ -66,11 +66,11 @@ CREATE INDEX idx_coop_member_state ON coop_member(state);
 CREATE INDEX idx_coop_member_role ON coop_member(role);
 CREATE INDEX idx_coop_member_type ON coop_member(member_type);
 
-DROP TRIGGER IF EXISTS trigger_coop_member_updated_at ON coop_member;
-CREATE TRIGGER trigger_coop_member_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_member_write_date ON coop_member;
+CREATE TRIGGER trigger_coop_member_write_date
     BEFORE UPDATE ON coop_member
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- ==========================================================================
 -- coop_position - Governance Positions
@@ -83,18 +83,18 @@ CREATE TABLE IF NOT EXISTS coop_position (
     term_months INTEGER DEFAULT 12,
     max_terms INTEGER DEFAULT 0,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_position_cooperative ON coop_position(cooperative_id);
 CREATE INDEX idx_coop_position_active ON coop_position(active);
 
-DROP TRIGGER IF EXISTS trigger_coop_position_updated_at ON coop_position;
-CREATE TRIGGER trigger_coop_position_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_position_write_date ON coop_position;
+CREATE TRIGGER trigger_coop_position_write_date
     BEFORE UPDATE ON coop_position
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- ==========================================================================
 -- coop_meeting - Meeting Management
@@ -109,8 +109,8 @@ CREATE TABLE IF NOT EXISTS coop_meeting (
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'scheduled', 'in_progress', 'completed', 'cancelled')),
     agenda TEXT,
     minutes TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_meeting_cooperative ON coop_meeting(cooperative_id);
@@ -118,11 +118,11 @@ CREATE INDEX idx_coop_meeting_date ON coop_meeting(date);
 CREATE INDEX idx_coop_meeting_state ON coop_meeting(state);
 CREATE INDEX idx_coop_meeting_type ON coop_meeting(meeting_type);
 
-DROP TRIGGER IF EXISTS trigger_coop_meeting_updated_at ON coop_meeting;
-CREATE TRIGGER trigger_coop_meeting_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_meeting_write_date ON coop_meeting;
+CREATE TRIGGER trigger_coop_meeting_write_date
     BEFORE UPDATE ON coop_meeting
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- Meeting Attendees (Many2Many)
 CREATE TABLE IF NOT EXISTS coop_meeting_coop_member_attendee_ids_rel (
@@ -144,18 +144,18 @@ CREATE TABLE IF NOT EXISTS coop_resolution (
     votes_against INTEGER DEFAULT 0,
     votes_abstain INTEGER DEFAULT 0,
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'proposed', 'passed', 'rejected')),
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_resolution_meeting ON coop_resolution(meeting_id);
 CREATE INDEX idx_coop_resolution_state ON coop_resolution(state);
 
-DROP TRIGGER IF EXISTS trigger_coop_resolution_updated_at ON coop_resolution;
-CREATE TRIGGER trigger_coop_resolution_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_resolution_write_date ON coop_resolution;
+CREATE TRIGGER trigger_coop_resolution_write_date
     BEFORE UPDATE ON coop_resolution
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- ==========================================================================
 -- coop_election - Elections
@@ -168,8 +168,8 @@ CREATE TABLE IF NOT EXISTS coop_election (
     date DATE NOT NULL,
     state VARCHAR(20) NOT NULL DEFAULT 'draft' CHECK (state IN ('draft', 'nominations', 'voting', 'completed', 'cancelled')),
     winner_id INTEGER REFERENCES coop_member(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_election_cooperative ON coop_election(cooperative_id);
@@ -177,11 +177,11 @@ CREATE INDEX idx_coop_election_position ON coop_election(position_id);
 CREATE INDEX idx_coop_election_state ON coop_election(state);
 CREATE INDEX idx_coop_election_date ON coop_election(date);
 
-DROP TRIGGER IF EXISTS trigger_coop_election_updated_at ON coop_election;
-CREATE TRIGGER trigger_coop_election_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_election_write_date ON coop_election;
+CREATE TRIGGER trigger_coop_election_write_date
     BEFORE UPDATE ON coop_election
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- Election Candidates (Many2Many)
 CREATE TABLE IF NOT EXISTS coop_election_coop_member_candidate_ids_rel (
@@ -203,19 +203,19 @@ CREATE TABLE IF NOT EXISTS coop_document (
     version VARCHAR(50),
     date DATE,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX idx_coop_document_cooperative ON coop_document(cooperative_id);
 CREATE INDEX idx_coop_document_type ON coop_document(document_type);
 CREATE INDEX idx_coop_document_active ON coop_document(active);
 
-DROP TRIGGER IF EXISTS trigger_coop_document_updated_at ON coop_document;
-CREATE TRIGGER trigger_coop_document_updated_at
+DROP TRIGGER IF EXISTS trigger_coop_document_write_date ON coop_document;
+CREATE TRIGGER trigger_coop_document_write_date
     BEFORE UPDATE ON coop_document
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- ==========================================================================
 -- Sequence for membership numbers

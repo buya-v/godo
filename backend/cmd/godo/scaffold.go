@@ -237,8 +237,8 @@ func (m *%sModel) Fields() []field.Definition {
 		{Name: "active", Type: field.TypeBoolean, Default: true, Help: "Is active"},
 		{Name: "description", Type: field.TypeText, Help: "Description"},
 		{Name: "sequence", Type: field.TypeInteger, Default: 10, Help: "Sequence order"},
-		{Name: "created_at", Type: field.TypeDateTime, Readonly: true},
-		{Name: "updated_at", Type: field.TypeDateTime, Readonly: true},
+		{Name: "create_date", Type: field.TypeDateTime, Readonly: true},
+		{Name: "write_date", Type: field.TypeDateTime, Readonly: true},
 	}
 }
 
@@ -365,28 +365,28 @@ CREATE TABLE IF NOT EXISTS %s_%s (
     active BOOLEAN DEFAULT true,
     description TEXT,
     sequence INTEGER DEFAULT 10,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 -- Create indexes
 CREATE INDEX IF NOT EXISTS idx_%s_%s_name ON %s_%s(name);
 CREATE INDEX IF NOT EXISTS idx_%s_%s_active ON %s_%s(active);
 
--- Add trigger for updated_at
-CREATE OR REPLACE FUNCTION update_%s_%s_updated_at()
+-- Add trigger for write_date
+CREATE OR REPLACE FUNCTION update_%s_%s_write_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    NEW.updated_at = CURRENT_TIMESTAMP;
+    NEW.write_date = CURRENT_TIMESTAMP;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trigger_%s_%s_updated_at ON %s_%s;
-CREATE TRIGGER trigger_%s_%s_updated_at
+DROP TRIGGER IF EXISTS trigger_%s_%s_write_date ON %s_%s;
+CREATE TRIGGER trigger_%s_%s_write_date
     BEFORE UPDATE ON %s_%s
     FOR EACH ROW
-    EXECUTE FUNCTION update_%s_%s_updated_at();
+    EXECUTE FUNCTION update_%s_%s_write_date();
 `,
 		config.ModuleName,
 		config.ModuleName, strings.ToLower(config.ModuleName),
@@ -404,8 +404,8 @@ CREATE TRIGGER trigger_%s_%s_updated_at
 
 	// Create down migration
 	downMigrationContent := fmt.Sprintf(`-- Drop %s table
-DROP TRIGGER IF EXISTS trigger_%s_%s_updated_at ON %s_%s;
-DROP FUNCTION IF EXISTS update_%s_%s_updated_at();
+DROP TRIGGER IF EXISTS trigger_%s_%s_write_date ON %s_%s;
+DROP FUNCTION IF EXISTS update_%s_%s_write_date();
 DROP TABLE IF EXISTS %s_%s;
 `,
 		config.ModuleName,

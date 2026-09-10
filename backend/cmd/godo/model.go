@@ -208,8 +208,8 @@ func defaultFields() []FieldDef {
 		{Name: "id", Type: "integer", Required: true},
 		{Name: "name", Type: "char", Required: true, Size: 255},
 		{Name: "active", Type: "boolean", Required: false},
-		{Name: "created_at", Type: "datetime", Required: false},
-		{Name: "updated_at", Type: "datetime", Required: false},
+		{Name: "create_date", Type: "datetime", Required: false},
+		{Name: "write_date", Type: "datetime", Required: false},
 	}
 }
 
@@ -283,11 +283,11 @@ func createModelFile(config ModelConfig, filePath string) error {
 
 	// Standard fields that are always included in the template
 	standardFields := map[string]bool{
-		"id":         true,
-		"name":       true,
-		"active":     true,
-		"created_at": true,
-		"updated_at": true,
+		"id":          true,
+		"name":        true,
+		"active":      true,
+		"create_date": true,
+		"write_date":  true,
 	}
 
 	var fieldDefs strings.Builder
@@ -333,8 +333,8 @@ func (m *%sModel) Fields() []field.Definition {
 		{Name: "id", Type: field.TypeInteger, Required: true, Readonly: true},
 		{Name: "name", Type: field.TypeChar, Required: true, Size: 255},
 		{Name: "active", Type: field.TypeBoolean, Default: true},
-%s		{Name: "created_at", Type: field.TypeDateTime, Readonly: true},
-		{Name: "updated_at", Type: field.TypeDateTime, Readonly: true},
+%s		{Name: "create_date", Type: field.TypeDateTime, Readonly: true},
+		{Name: "write_date", Type: field.TypeDateTime, Readonly: true},
 	}
 }
 
@@ -393,14 +393,14 @@ func createModelMigration(config ModelConfig, modulePath string) error {
 	columns.WriteString("    active BOOLEAN DEFAULT true,\n")
 
 	for _, f := range config.Fields {
-		if f.Name == "id" || f.Name == "name" || f.Name == "active" || f.Name == "created_at" || f.Name == "updated_at" {
+		if f.Name == "id" || f.Name == "name" || f.Name == "active" || f.Name == "create_date" || f.Name == "write_date" {
 			continue
 		}
 		columns.WriteString(fmt.Sprintf("    %s %s,\n", f.Name, sqlFieldType(f.Type)))
 	}
 
-	columns.WriteString("    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,\n")
-	columns.WriteString("    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP")
+	columns.WriteString("    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,\n")
+	columns.WriteString("    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP")
 
 	upContent := fmt.Sprintf(`-- Create %s table
 CREATE TABLE IF NOT EXISTS %s (
@@ -411,20 +411,20 @@ CREATE TABLE IF NOT EXISTS %s (
 CREATE INDEX IF NOT EXISTS idx_%s_name ON %s(name);
 CREATE INDEX IF NOT EXISTS idx_%s_active ON %s(active);
 
--- Add trigger for updated_at
-CREATE OR REPLACE FUNCTION update_%s_updated_at()
+-- Add trigger for write_date
+CREATE OR REPLACE FUNCTION update_%s_write_date()
 RETURNS TRIGGER AS $$
 BEGIN
-    NEW.updated_at = CURRENT_TIMESTAMP;
+    NEW.write_date = CURRENT_TIMESTAMP;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
-DROP TRIGGER IF EXISTS trigger_%s_updated_at ON %s;
-CREATE TRIGGER trigger_%s_updated_at
+DROP TRIGGER IF EXISTS trigger_%s_write_date ON %s;
+CREATE TRIGGER trigger_%s_write_date
     BEFORE UPDATE ON %s
     FOR EACH ROW
-    EXECUTE FUNCTION update_%s_updated_at();
+    EXECUTE FUNCTION update_%s_write_date();
 `,
 		tableName, tableName, columns.String(),
 		tableName, tableName,
@@ -436,8 +436,8 @@ CREATE TRIGGER trigger_%s_updated_at
 	)
 
 	downContent := fmt.Sprintf(`-- Drop %s table
-DROP TRIGGER IF EXISTS trigger_%s_updated_at ON %s;
-DROP FUNCTION IF EXISTS update_%s_updated_at();
+DROP TRIGGER IF EXISTS trigger_%s_write_date ON %s;
+DROP FUNCTION IF EXISTS update_%s_write_date();
 DROP TABLE IF EXISTS %s;
 `,
 		tableName,

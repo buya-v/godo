@@ -30,8 +30,8 @@ func createTables(t *testing.T, pool *db.Pool) {
 			user_id INTEGER,
 			note TEXT,
 			company_id INTEGER,
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
+			create_date TIMESTAMP DEFAULT NOW(),
+			write_date TIMESTAMP DEFAULT NOW()
 		);
 		CREATE TABLE sale_order_line (
 			id SERIAL PRIMARY KEY,
@@ -42,8 +42,8 @@ func createTables(t *testing.T, pool *db.Pool) {
 			price_unit FLOAT,
 			price_subtotal FLOAT,
 			company_id INTEGER,
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
+			create_date TIMESTAMP DEFAULT NOW(),
+			write_date TIMESTAMP DEFAULT NOW()
 		);
 	`
 	if _, err := pool.Exec(ctx, setup); err != nil {
@@ -60,17 +60,17 @@ func TestSalesOrderLineComputation(t *testing.T) {
 	ctx := context.Background()
 	reg := registry.GetRegistry()
 	recomputeMgr := computed.NewRecomputeManager(pool)
-	
+
 	// Create Environment
 	e := env.New(ctx, pool, 1) // User ID 1 (superuser usually)
 	ctx = env.WithEnv(ctx, e)
 
 	// Create Sale Order
 	orderVals := map[string]interface{}{
-		"name": "SO001",
+		"name":  "SO001",
 		"state": "draft",
 	}
-	
+
 	orderID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order", "sale_order", orderVals)
 	if err != nil {
 		t.Fatalf("Failed to create sale order: %v", err)
@@ -79,9 +79,9 @@ func TestSalesOrderLineComputation(t *testing.T) {
 	// Create Sale Order Line
 	// quantity=2, price_unit=10 -> price_subtotal should be 20
 	lineVals := map[string]interface{}{
-		"order_id": orderID,
-		"name": "Test Product",
-		"quantity": 2.0,
+		"order_id":   orderID,
+		"name":       "Test Product",
+		"quantity":   2.0,
 		"price_unit": 10.0,
 	}
 

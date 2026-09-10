@@ -22,9 +22,10 @@ godo_url="${GODO_URL:-http://localhost:8081}"
 ref_url="${ODOO_REFERENCE_URL:-http://localhost:8070}"
 ref_db="${ODOO_REFERENCE_DB:-godo_ref_apps}"
 
-# godo's audit columns are a system-wide convention rather than per-model drift,
-# so they are reported once in the summary instead of on all 112 rows.
-audit_fields="created_at updated_at"
+# godo's audit columns now follow the reference's create_date/write_date names,
+# so nothing is excluded here any more. create_uid/write_uid are still absent,
+# which shows up as missing rather than as godo-only drift.
+audit_fields=""
 
 token="$(curl -s -m 10 -X POST "$godo_url/auth/login" \
   -H 'Content-Type: application/json' \
@@ -61,7 +62,7 @@ d=json.load(sys.stdin)
 print(" ".join(sorted(d["result"].keys())) if not d.get("error") else "__ERR__")' 2>/dev/null || echo "__ERR__"
 }
 
-printf "%-34s %6s %6s %7s  %s\n" "MODEL" "GODO" "ODOO" "SHARED" "GODO-ONLY (excluding audit columns)"
+printf "%-34s %6s %6s %7s  %s\n" "MODEL" "GODO" "ODOO" "SHARED" "GODO-ONLY"
 printf '%.0s-' {1..110}; echo
 
 absent=0; compared=0
@@ -88,5 +89,5 @@ done
 
 echo
 echo "compared $compared model(s) against $ref_db at $ref_url"
-echo "note: godo's audit columns ($audit_fields) are excluded from GODO-ONLY;"
-echo "      the reference uses create_date/write_date plus create_uid/write_uid."
+echo "note: godo now uses the reference's create_date/write_date names; it still"
+echo "      has no create_uid/write_uid, which counts as missing, not as drift."

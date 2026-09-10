@@ -19,8 +19,8 @@ func init() {
 		"priority":        registry.NewField("priority", "integer", "Priority", false, false, false, "", "", "", "", nil),
 		"user_id":         registry.NewField("user_id", "many2one", "User", false, false, false, "res.users", "", "", "", nil),
 		"active":          registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"created_at":      registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":      registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.cron", "ir_cron", "Scheduled Action", "", irCronFields),

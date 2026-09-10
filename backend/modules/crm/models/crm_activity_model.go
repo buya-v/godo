@@ -15,8 +15,8 @@ func init() {
 		"icon":            registry.NewField("icon", "char", "Icon", false, false, false, "", "", "", "", nil),
 		"decoration_type": registry.NewField("decoration_type", "selection", "Decoration Type", false, false, false, "", "", "", "", nil),
 		"category":        registry.NewField("category", "selection", "Action Type", false, false, false, "", "", "", "", nil),
-		"created_at":      registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":      registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.activity.type", "crm_activity_type", "Activity Types", "", crmActivityTypeFields),
@@ -37,8 +37,8 @@ func init() {
 		"done":             registry.NewField("done", "boolean", "Done", false, false, false, "", "", "", "", nil),
 		"date_done":        registry.NewField("date_done", "datetime", "Completed Date", false, true, false, "", "", "", "", nil),
 		"feedback":         registry.NewField("feedback", "text", "Feedback", false, false, false, "", "", "", "", nil),
-		"created_at":       registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":       registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.activity", "crm_activity", "Activities", "", crmActivityFields),

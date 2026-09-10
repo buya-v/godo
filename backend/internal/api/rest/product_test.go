@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
+	"github.com/gin-gonic/gin"
 )
 
 // setupProductTestRouter sets up a test router with product models
@@ -29,15 +29,15 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 			parent_id INTEGER REFERENCES product_category(id) ON DELETE SET NULL,
 			active BOOLEAN DEFAULT TRUE,
 			description TEXT,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 
 		CREATE TABLE IF NOT EXISTS product_uom_categ (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 
 		CREATE TABLE IF NOT EXISTS product_uom (
@@ -48,8 +48,8 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 			uom_type VARCHAR(50) DEFAULT 'reference',
 			rounding NUMERIC(10, 6) DEFAULT 0.01,
 			active BOOLEAN DEFAULT TRUE,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 
 		CREATE TABLE IF NOT EXISTS product_product (
@@ -66,8 +66,8 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 			barcode VARCHAR(255),
 			default_code VARCHAR(255),
 			uom_id INTEGER REFERENCES product_uom(id) ON DELETE SET NULL,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
 	if err != nil {

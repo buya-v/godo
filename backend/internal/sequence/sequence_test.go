@@ -224,7 +224,6 @@ func TestWeekOfYear(t *testing.T) {
 	}
 }
 
-
 func TestNewSequenceService(t *testing.T) {
 	t.Parallel()
 	svc := NewSequenceService(nil)
@@ -576,7 +575,7 @@ func TestIntegration_CreateWithCompany(t *testing.T) {
 	// Create a test company
 	var companyID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, $2, TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("Seq Test Co %d", time.Now().UnixNano()), "seq_co@example.com").Scan(&companyID)
@@ -663,7 +662,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	// Create 2 test companies
 	var company1ID, company2ID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, 'co1@example.com', TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("Company 1 %d", time.Now().UnixNano())).Scan(&company1ID)
@@ -673,7 +672,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company1ID) }()
 
 	err = pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, 'co2@example.com', TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("Company 2 %d", time.Now().UnixNano())).Scan(&company2ID)
@@ -877,7 +876,7 @@ func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
 	// Create 2 test companies
 	var company1ID, company2ID int64
 	err := pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, 'conc_co1@example.com', TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("Conc Co1 %d", time.Now().UnixNano())).Scan(&company1ID)
@@ -887,7 +886,7 @@ func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", company1ID) }()
 
 	err = pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, 'conc_co2@example.com', TRUE, NOW(), NOW())
 		RETURNING id
 	`, fmt.Sprintf("Conc Co2 %d", time.Now().UnixNano())).Scan(&company2ID)
@@ -1349,4 +1348,3 @@ func TestIntegration_PackageLevelFunctions(t *testing.T) {
 		t.Error("ListSequences() helper returned empty list")
 	}
 }
-

@@ -18,7 +18,7 @@ type Favorite struct {
 	ResModel  string    `json:"res_model"`
 	ResID     int64     `json:"res_id"`
 	ResName   string    `json:"res_name,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"create_date"`
 	ModelName string    `json:"model_name,omitempty"` // Populated from model description
 }
 
@@ -59,7 +59,7 @@ func (r *Router) GetFavorites(c *gin.Context) {
 
 	// Build query
 	query := `
-		SELECT id, user_id, res_model, res_id, created_at
+		SELECT id, user_id, res_model, res_id, create_date
 		FROM ir_favorite
 		WHERE user_id = $1
 	`
@@ -70,7 +70,7 @@ func (r *Router) GetFavorites(c *gin.Context) {
 		args = append(args, modelFilter)
 	}
 
-	query += ` ORDER BY created_at DESC LIMIT ` + strconv.Itoa(limit)
+	query += ` ORDER BY create_date DESC LIMIT ` + strconv.Itoa(limit)
 
 	rows, err := r.dbPool.Query(ctx, query, args...)
 	if err != nil {
@@ -155,7 +155,7 @@ func (r *Router) AddFavorite(c *gin.Context) {
 
 	// Insert the favorite (ignore if already exists)
 	query := `
-		INSERT INTO ir_favorite (user_id, res_model, res_id, created_at)
+		INSERT INTO ir_favorite (user_id, res_model, res_id, create_date)
 		VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
 		ON CONFLICT (user_id, res_model, res_id) DO NOTHING
 		RETURNING id

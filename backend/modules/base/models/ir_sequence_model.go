@@ -15,8 +15,8 @@ func init() {
 		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
 		"use_date_range":   registry.NewField("use_date_range", "boolean", "Use Date Range", false, false, false, "", "", "", "", nil),
 		"active":           registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"created_at":       registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":       registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.sequence", "ir_sequence", "Sequence", "", irSequenceFields),

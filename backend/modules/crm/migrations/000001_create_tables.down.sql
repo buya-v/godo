@@ -12,12 +12,12 @@ DROP TABLE IF EXISTS crm_lost_reason CASCADE;
 DROP TABLE IF EXISTS crm_tag CASCADE;
 
 -- Drop triggers (already handled by CASCADE, but for completeness)
-DROP TRIGGER IF EXISTS trigger_crm_activity_updated_at ON crm_activity;
-DROP TRIGGER IF EXISTS trigger_crm_lead_updated_at ON crm_lead;
-DROP TRIGGER IF EXISTS trigger_crm_activity_type_updated_at ON crm_activity_type;
-DROP TRIGGER IF EXISTS trigger_crm_stage_updated_at ON crm_stage;
-DROP TRIGGER IF EXISTS trigger_crm_team_updated_at ON crm_team;
-DROP TRIGGER IF EXISTS trigger_crm_lost_reason_updated_at ON crm_lost_reason;
-DROP TRIGGER IF EXISTS trigger_crm_tag_updated_at ON crm_tag;
+DROP TRIGGER IF EXISTS trigger_crm_activity_write_date ON crm_activity;
+DROP TRIGGER IF EXISTS trigger_crm_lead_write_date ON crm_lead;
+DROP TRIGGER IF EXISTS trigger_crm_activity_type_write_date ON crm_activity_type;
+DROP TRIGGER IF EXISTS trigger_crm_stage_write_date ON crm_stage;
+DROP TRIGGER IF EXISTS trigger_crm_team_write_date ON crm_team;
+DROP TRIGGER IF EXISTS trigger_crm_lost_reason_write_date ON crm_lost_reason;
+DROP TRIGGER IF EXISTS trigger_crm_tag_write_date ON crm_tag;
 
--- Note: We don't drop the update_updated_at_column() function as it may be used by other modules
+-- Note: We don't drop the update_write_date_column() function as it may be used by other modules

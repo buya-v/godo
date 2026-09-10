@@ -1230,8 +1230,8 @@ func setupReportTestDB(t *testing.T) (*db.Pool, *registry.Registry) {
 		binding_model VARCHAR(255),
 		binding_type VARCHAR(32) DEFAULT 'report',
 		active BOOLEAN DEFAULT TRUE,
-		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-		updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+		create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 	);`
 	if _, err := pool.Exec(ctx, createTableSQL); err != nil {
 		t.Fatalf("failed to create ir_actions_report table: %v", err)

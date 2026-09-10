@@ -25,7 +25,7 @@ func TestBootstrapDefaultAccessRights(t *testing.T) {
 
 	// Create registry and register test models
 	reg := registry.GetRegistry()
-	
+
 	// Register test models
 	testModel1 := registry.NewModel(
 		"test.model1",
@@ -45,7 +45,7 @@ func TestBootstrapDefaultAccessRights(t *testing.T) {
 			"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 		},
 	)
-	
+
 	if err := reg.Register(testModel1); err != nil {
 		t.Fatalf("Failed to register test model 1: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestBootstrapDefaultAccessRightsWithExistingGroup(t *testing.T) {
 	if err != nil {
 		// Group doesn't exist, create it
 		err = dbPool.QueryRow(ctx, `
-			INSERT INTO res_groups (name, created_at, updated_at)
+			INSERT INTO res_groups (name, create_date, write_date)
 			VALUES ('Administration / Access Rights', NOW(), NOW())
 			RETURNING id
 		`).Scan(&adminGroupID)
@@ -337,7 +337,7 @@ func TestModelsReadyForFieldAccessRights(t *testing.T) {
 	if err != nil {
 		// Create group if it doesn't exist
 		err = dbPool.QueryRow(ctx, `
-			INSERT INTO res_groups (name, created_at, updated_at)
+			INSERT INTO res_groups (name, create_date, write_date)
 			VALUES ('Administration / Access Rights', NOW(), NOW())
 			RETURNING id
 		`).Scan(&adminGroupID)
@@ -426,7 +426,7 @@ func TestCompleteBootstrapFlow(t *testing.T) {
 	dbPool := testutil.SharedTestDB(t)
 
 	reg := registry.GetRegistry()
-	
+
 	// Register multiple models
 	models := []struct {
 		name        string
@@ -523,4 +523,3 @@ func TestCompleteBootstrapFlow(t *testing.T) {
 		}
 	}
 }
-

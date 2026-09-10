@@ -64,7 +64,7 @@ func (sm *StateManager) SetState(ctx context.Context, moduleName string, state M
 			state = EXCLUDED.state,
 			installed_version = CASE WHEN EXCLUDED.state = 'installed' THEN EXCLUDED.installed_version ELSE ir_module_module.installed_version END,
 			latest_version = EXCLUDED.latest_version,
-			updated_at = CURRENT_TIMESTAMP
+			write_date = CURRENT_TIMESTAMP
 	`, moduleName, string(state), version, version)
 
 	return err
@@ -150,7 +150,7 @@ func (sm *StateManager) UpdateLatestVersion(ctx context.Context, moduleName, ver
 
 	_, err := sm.dbPool.Exec(ctx, `
 		UPDATE ir_module_module
-		SET latest_version = $2, updated_at = CURRENT_TIMESTAMP
+		SET latest_version = $2, write_date = CURRENT_TIMESTAMP
 		WHERE name = $1
 	`, moduleName, version)
 
@@ -197,7 +197,7 @@ func (sm *StateManager) MarkForUpgrade(ctx context.Context, moduleName string) e
 
 	_, err := sm.dbPool.Exec(ctx, `
 		UPDATE ir_module_module
-		SET state = $2, updated_at = CURRENT_TIMESTAMP
+		SET state = $2, write_date = CURRENT_TIMESTAMP
 		WHERE name = $1 AND state = 'installed'
 	`, moduleName, string(StateToUpgrade))
 
@@ -226,8 +226,8 @@ func (sm *StateManager) ensureTableExists(ctx context.Context) error {
 			installed_version VARCHAR(50),
 			latest_version VARCHAR(50),
 			state VARCHAR(50) DEFAULT 'uninstalled',
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_ir_module_module_name ON ir_module_module(name);
 		CREATE INDEX IF NOT EXISTS idx_ir_module_module_state ON ir_module_module(state);
@@ -277,16 +277,16 @@ func (sm *StateManager) ensureTableExists(ctx context.Context) error {
 				ALTER TABLE ir_module_module ADD COLUMN latest_version VARCHAR(50);
 			END IF;
 			
-			-- Add created_at if it doesn't exist
+			-- Add create_date if it doesn't exist
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
-				WHERE table_name = 'ir_module_module' AND column_name = 'created_at') THEN
-				ALTER TABLE ir_module_module ADD COLUMN created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+				WHERE table_name = 'ir_module_module' AND column_name = 'create_date') THEN
+				ALTER TABLE ir_module_module ADD COLUMN create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 			END IF;
 			
-			-- Add updated_at if it doesn't exist
+			-- Add write_date if it doesn't exist
 			IF NOT EXISTS (SELECT 1 FROM information_schema.columns 
-				WHERE table_name = 'ir_module_module' AND column_name = 'updated_at') THEN
-				ALTER TABLE ir_module_module ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
+				WHERE table_name = 'ir_module_module' AND column_name = 'write_date') THEN
+				ALTER TABLE ir_module_module ADD COLUMN write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP;
 			END IF;
 		END $$;
 	`

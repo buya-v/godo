@@ -95,10 +95,10 @@ func TestDateField(t *testing.T) {
 }
 
 func TestDateTimeField(t *testing.T) {
-	f := DateTime("created_at")
+	f := DateTime("create_date")
 
-	if f.Name != "created_at" {
-		t.Errorf("expected name 'created_at', got '%s'", f.Name)
+	if f.Name != "create_date" {
+		t.Errorf("expected name 'create_date', got '%s'", f.Name)
 	}
 	if f.Type != field.TypeDateTime {
 		t.Errorf("expected type TypeDateTime, got '%s'", f.Type)

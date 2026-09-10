@@ -20,7 +20,7 @@ import (
 
 // AttachmentService manages file attachments
 type AttachmentService struct {
-	dbPool       *db.Pool
+	dbPool        *db.Pool
 	filestorePath string
 	useFilestore  bool
 	maxFileSize   int64 // Maximum file size in bytes (0 = unlimited)
@@ -120,7 +120,7 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 		INSERT INTO ir_attachment (
 			name, type, res_model, res_id, res_field, datas, url, store_fname,
 			file_size, mimetype, checksum, description, company_id, public,
-			access_token, active, created_at, updated_at
+			access_token, active, create_date, write_date
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW()
 		) RETURNING id
@@ -153,7 +153,7 @@ func (s *AttachmentService) GetByID(ctx context.Context, id int64) (*Attachment,
 	err := s.dbPool.QueryRow(ctx, `
 		SELECT id, name, type, res_model, res_id, res_field, datas, url, store_fname,
 		       file_size, mimetype, checksum, description, company_id, public,
-		       access_token, active, created_at, updated_at
+		       access_token, active, create_date, write_date
 		FROM ir_attachment
 		WHERE id = $1
 	`, id).Scan(
@@ -222,10 +222,10 @@ func (s *AttachmentService) GetData(ctx context.Context, id int64) ([]byte, erro
 func (s *AttachmentService) GetByResource(ctx context.Context, resModel string, resID int64) ([]Attachment, error) {
 	rows, err := s.dbPool.Query(ctx, `
 		SELECT id, name, type, res_model, res_id, res_field, file_size, mimetype,
-		       description, public, active, created_at, updated_at
+		       description, public, active, create_date, write_date
 		FROM ir_attachment
 		WHERE res_model = $1 AND res_id = $2 AND active = TRUE
-		ORDER BY created_at DESC
+		ORDER BY create_date DESC
 	`, resModel, resID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get attachments: %w", err)

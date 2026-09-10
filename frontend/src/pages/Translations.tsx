@@ -59,8 +59,8 @@ interface Translation {
   src: string;
   value: string;
   state: string;
-  created_at?: string;
-  updated_at?: string;
+  create_date?: string;
+  write_date?: string;
 }
 
 interface LocaleInfo {
@@ -463,7 +463,7 @@ const Translations: React.FC = () => {
                           </TableCell>
                           <TableCell>
                             <Typography variant="body2" color="text.secondary">
-                              {trans.updated_at ? locale.formatDate(trans.updated_at, 'short') : '-'}
+                              {trans.write_date ? locale.formatDate(trans.write_date, 'short') : '-'}
                             </Typography>
                           </TableCell>
                           <TableCell align="right">

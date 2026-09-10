@@ -14,8 +14,8 @@ func init() {
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, false, "", "", "", "", nil),
 		"alias_email":     registry.NewField("alias_email", "char", "Email Alias", false, false, false, "", "", "", "", nil),
 		"invoiced_target": registry.NewField("invoiced_target", "float", "Invoicing Target", false, false, false, "", "", "", "", nil),
-		"created_at":      registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":      registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.team", "crm_team", "Sales Teams", "", crmTeamFields),

@@ -615,7 +615,7 @@ func TestAPI_ResponsePayloadFiltering_CreateAndRead(t *testing.T) {
 	}
 }
 
-// TestAPI_ResponsePayloadFiltering_UpdateReadonlyFieldsIgnored tests that readonly fields (id, created_at, updated_at) are ignored in update payloads
+// TestAPI_ResponsePayloadFiltering_UpdateReadonlyFieldsIgnored tests that readonly fields (id, create_date, write_date) are ignored in update payloads
 func TestAPI_ResponsePayloadFiltering_UpdateReadonlyFieldsIgnored(t *testing.T) {
 	t.Parallel()
 	router, pool := setupTestRouter(t)
@@ -632,13 +632,13 @@ func TestAPI_ResponsePayloadFiltering_UpdateReadonlyFieldsIgnored(t *testing.T) 
 		t.Fatalf("Failed to create partner: %v", err)
 	}
 
-	// Attempt to send readonly fields like id, created_at, updated_at in update payload
+	// Attempt to send readonly fields like id, create_date, write_date in update payload
 	updatePayload := map[string]interface{}{
-		"id":         int64(999999),
-		"created_at": "1990-01-01T00:00:00Z",
-		"updated_at": "1990-01-01T00:00:00Z",
-		"name":       partnerName + "_updated",
-		"email":      "updated_email@test.com",
+		"id":          int64(999999),
+		"create_date": "1990-01-01T00:00:00Z",
+		"write_date":  "1990-01-01T00:00:00Z",
+		"name":        partnerName + "_updated",
+		"email":       "updated_email@test.com",
 	}
 
 	updateBytes, _ := json.Marshal(updatePayload)
@@ -867,4 +867,3 @@ func TestAPI_ResponsePayloadFiltering_DeleteRecord(t *testing.T) {
 		t.Errorf("Expected 404 Not Found after deletion, got %d", getW.Code)
 	}
 }
-

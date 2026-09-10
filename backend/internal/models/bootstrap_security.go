@@ -15,11 +15,11 @@ func BootstrapDefaultAccessRights(ctx context.Context, dbPool *db.Pool, reg *reg
 	err := dbPool.QueryRow(ctx, `
 		SELECT id FROM res_groups WHERE name = 'Administration / Access Rights'
 	`).Scan(&adminGroupID)
-	
+
 	if err != nil {
 		// Create the group if it doesn't exist
 		err = dbPool.QueryRow(ctx, `
-			INSERT INTO res_groups (name, created_at, updated_at)
+			INSERT INTO res_groups (name, create_date, write_date)
 			VALUES ('Administration / Access Rights', NOW(), NOW())
 			RETURNING id
 		`).Scan(&adminGroupID)
@@ -30,14 +30,14 @@ func BootstrapDefaultAccessRights(ctx context.Context, dbPool *db.Pool, reg *reg
 
 	// Get all registered models
 	modelNames := reg.List()
-	
+
 	for _, modelName := range modelNames {
 		// Get model ID
 		var modelID int64
 		err := dbPool.QueryRow(ctx, `
 			SELECT id FROM ir_model WHERE model = $1
 		`, modelName).Scan(&modelID)
-		
+
 		if err != nil {
 			// Model not in database yet, skip
 			continue
@@ -51,7 +51,7 @@ func BootstrapDefaultAccessRights(ctx context.Context, dbPool *db.Pool, reg *reg
 				WHERE model_id = $1 AND group_id = $2
 			)
 		`, modelID, adminGroupID).Scan(&exists)
-		
+
 		if err != nil {
 			continue
 		}
@@ -62,12 +62,12 @@ func BootstrapDefaultAccessRights(ctx context.Context, dbPool *db.Pool, reg *reg
 				INSERT INTO ir_model_access (
 					name, model_id, group_id, 
 					perm_read, perm_write, perm_create, perm_unlink,
-					active, created_at, updated_at
+					active, create_date, write_date
 				) VALUES (
 					$1, $2, $3, true, true, true, true, true, NOW(), NOW()
 				)
 			`, fmt.Sprintf("access_%s_admin", modelName), modelID, adminGroupID)
-			
+
 			if err != nil {
 				return fmt.Errorf("failed to create access right for %s: %w", modelName, err)
 			}
@@ -76,4 +76,3 @@ func BootstrapDefaultAccessRights(ctx context.Context, dbPool *db.Pool, reg *reg
 
 	return nil
 }
-

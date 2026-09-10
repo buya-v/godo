@@ -15,24 +15,24 @@ func CreateTestUser(ctx context.Context, dbPool *db.Pool) error {
 	err := dbPool.QueryRow(ctx, `
 		SELECT id FROM res_users WHERE login = 'test'
 	`).Scan(&existingID)
-	
+
 	if err == nil {
 		// User exists, update password
 		hashedPassword, err := auth.HashPassword("test")
 		if err != nil {
 			return fmt.Errorf("failed to hash password: %w", err)
 		}
-		
+
 		_, err = dbPool.Exec(ctx, `
 			UPDATE res_users 
-			SET password = $1, active = true, updated_at = NOW()
+			SET password = $1, active = true, write_date = NOW()
 			WHERE id = $2
 		`, hashedPassword, existingID)
-		
+
 		if err != nil {
 			return fmt.Errorf("failed to update test user: %w", err)
 		}
-		
+
 		return nil
 	}
 
@@ -44,11 +44,11 @@ func CreateTestUser(ctx context.Context, dbPool *db.Pool) error {
 
 	var userID int64
 	err = dbPool.QueryRow(ctx, `
-		INSERT INTO res_users (name, login, email, password, active, created_at, updated_at)
+		INSERT INTO res_users (name, login, email, password, active, create_date, write_date)
 		VALUES ('Test User', 'test', 'test@example.com', $1, true, NOW(), NOW())
 		RETURNING id
 	`, hashedPassword).Scan(&userID)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to create test user: %w", err)
 	}
@@ -64,7 +64,7 @@ func CreateTestGroup(ctx context.Context, dbPool *db.Pool) (int64, error) {
 	err := dbPool.QueryRow(ctx, `
 		SELECT id FROM res_groups WHERE name IN ('Test Group', 'Test User Group') LIMIT 1
 	`).Scan(&groupID)
-	
+
 	if err == nil {
 		// Update name to "Test User Group" if it's "Test Group"
 		_, _ = dbPool.Exec(ctx, `
@@ -75,11 +75,11 @@ func CreateTestGroup(ctx context.Context, dbPool *db.Pool) (int64, error) {
 
 	// Create new test group with consistent name
 	err = dbPool.QueryRow(ctx, `
-		INSERT INTO res_groups (name, comment, created_at, updated_at)
+		INSERT INTO res_groups (name, comment, create_date, write_date)
 		VALUES ('Test User Group', 'Limited access test users', NOW(), NOW())
 		RETURNING id
 	`).Scan(&groupID)
-	
+
 	if err != nil {
 		return 0, fmt.Errorf("failed to create test group: %w", err)
 	}
@@ -106,17 +106,17 @@ func AssignUserToGroup(ctx context.Context, dbPool *db.Pool, userID, groupID int
 func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int64) error {
 	// Get model IDs
 	models := []struct {
-		name     string
-		read     bool
-		write    bool
-		create   bool
-		unlink   bool
+		name   string
+		read   bool
+		write  bool
+		create bool
+		unlink bool
 	}{
-		{"res.partner", true, false, false, false},  // Read only
-		{"res.company", true, true, false, false},   // Read and write, no create/delete
-		{"res.users", false, false, false, false},   // No access
+		{"res.partner", true, false, false, false},      // Read only
+		{"res.company", true, true, false, false},       // Read and write, no create/delete
+		{"res.users", false, false, false, false},       // No access
 		{"ir.model.access", false, false, false, false}, // No access to security settings
-		{"ir.rule", false, false, false, false},     // No access to record rules
+		{"ir.rule", false, false, false, false},         // No access to record rules
 	}
 
 	for _, modelInfo := range models {
@@ -125,7 +125,7 @@ func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int
 		err := dbPool.QueryRow(ctx, `
 			SELECT id FROM ir_model WHERE model = $1
 		`, modelInfo.name).Scan(&modelID)
-		
+
 		if err != nil {
 			// Model not found, skip
 			continue
@@ -139,7 +139,7 @@ func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int
 				WHERE model_id = $1 AND group_id = $2
 			)
 		`, modelID, groupID).Scan(&exists)
-		
+
 		if err != nil {
 			continue
 		}
@@ -149,7 +149,7 @@ func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int
 			_, err = dbPool.Exec(ctx, `
 				UPDATE ir_model_access
 				SET perm_read = $1, perm_write = $2, perm_create = $3, perm_unlink = $4,
-				    updated_at = NOW()
+				    write_date = NOW()
 				WHERE model_id = $5 AND group_id = $6
 			`, modelInfo.read, modelInfo.write, modelInfo.create, modelInfo.unlink, modelID, groupID)
 		} else {
@@ -158,14 +158,14 @@ func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int
 				INSERT INTO ir_model_access (
 					name, model_id, group_id, 
 					perm_read, perm_write, perm_create, perm_unlink,
-					active, created_at, updated_at
+					active, create_date, write_date
 				) VALUES (
 					$1, $2, $3, $4, $5, $6, $7, true, NOW(), NOW()
 				)
 			`, fmt.Sprintf("access_%s_test", modelInfo.name), modelID, groupID,
 				modelInfo.read, modelInfo.write, modelInfo.create, modelInfo.unlink)
 		}
-		
+
 		if err != nil {
 			return fmt.Errorf("failed to create access right for %s: %w", modelInfo.name, err)
 		}
@@ -181,7 +181,7 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 	err := dbPool.QueryRow(ctx, `
 		SELECT id FROM res_users WHERE login = 'admin' ORDER BY id LIMIT 1
 	`).Scan(&adminUserID)
-	
+
 	if err != nil {
 		return fmt.Errorf("admin user not found: %w", err)
 	}
@@ -196,7 +196,7 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 	err = dbPool.QueryRow(ctx, `
 		SELECT id FROM res_users WHERE login = 'test'
 	`).Scan(&testUserID)
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to get test user ID: %w", err)
 	}
@@ -208,7 +208,7 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 		if err != nil {
 			return fmt.Errorf("failed to delete test user: %w", err)
 		}
-		
+
 		// Create with explicit ID
 		hashedPassword, err := auth.HashPassword("test")
 		if err != nil {
@@ -218,11 +218,11 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 		// Insert with explicit ID (use admin ID + 1 to ensure it's not 1)
 		nextID := adminUserID + 1
 		err = dbPool.QueryRow(ctx, `
-			INSERT INTO res_users (id, name, login, email, password, active, created_at, updated_at)
+			INSERT INTO res_users (id, name, login, email, password, active, create_date, write_date)
 			VALUES ($1, 'Test User', 'test', 'test@example.com', $2, true, NOW(), NOW())
 			RETURNING id
 		`, nextID, hashedPassword).Scan(&testUserID)
-		
+
 		if err != nil {
 			return fmt.Errorf("failed to create test user with explicit ID: %w", err)
 		}
@@ -254,4 +254,3 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 
 	return nil
 }
-

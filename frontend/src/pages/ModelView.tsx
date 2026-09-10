@@ -238,7 +238,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       setLoading(true);
       setError(null);
 
-      // Build order string (e.g., "name asc" or "created_at desc")
+      // Build order string (e.g., "name asc" or "create_date desc")
       const order = sortBy ? `${sortBy} ${sortDirection}` : undefined;
 
       const response = await apiClient.searchRead<any>(model, {
@@ -444,8 +444,8 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     const isFieldEditable = (fieldId: string): boolean => {
       // ID is never editable
       if (fieldId === 'id') return false;
-      // created_at, updated_at are not editable
-      if (fieldId === 'created_at' || fieldId === 'updated_at') return false;
+      // create_date, write_date are not editable
+      if (fieldId === 'create_date' || fieldId === 'write_date') return false;
       // Check if viewField says readonly
       const vf = viewFieldMap.get(fieldId);
       if (vf?.readonly) return false;

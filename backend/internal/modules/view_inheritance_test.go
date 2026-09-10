@@ -30,7 +30,7 @@ func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context
 
 	var viewID int
 	err := pool.QueryRow(ctx, `
-		INSERT INTO ir_ui_view (name, model, type, arch, inherit_id, priority, active, created_at, updated_at)
+		INSERT INTO ir_ui_view (name, model, type, arch, inherit_id, priority, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		RETURNING id
 	`, externalID, model, viewType, arch, inheritID, priority, active).Scan(&viewID)
@@ -991,4 +991,3 @@ func TestViewInheritanceManager_ParseInheritanceModifications_DataWrappers(t *te
 		}
 	})
 }
-

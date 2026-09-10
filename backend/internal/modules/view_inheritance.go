@@ -193,7 +193,7 @@ func (vim *ViewInheritanceManager) processInheritanceChain(ctx context.Context, 
 		// Update the node's architecture with merged version
 		_, err := vim.dbPool.Exec(ctx, `
 			UPDATE ir_ui_view
-			SET arch = $1, updated_at = CURRENT_TIMESTAMP
+			SET arch = $1, write_date = CURRENT_TIMESTAMP
 			WHERE id = $2
 		`, mergedArch, node.ViewID)
 		if err == nil {

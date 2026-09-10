@@ -550,7 +550,7 @@ func copyableValues(model *registry.Model, row map[string]interface{}) map[strin
 	values := make(map[string]interface{}, len(row))
 	for key, value := range row {
 		switch key {
-		case "id", "created_at", "updated_at", "create_date", "write_date":
+		case "id", "create_date", "write_date":
 			continue
 		}
 		if model != nil {

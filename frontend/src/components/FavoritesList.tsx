@@ -184,7 +184,7 @@ export const FavoritesList: React.FC<FavoritesListProps> = ({
                       {favorite.model_name || favorite.res_model}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {formatTime(favorite.created_at)}
+                      {formatTime(favorite.create_date)}
                     </Typography>
                   </Box>
                 }

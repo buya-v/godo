@@ -41,8 +41,8 @@ func TestAttachments(t *testing.T) {
 			public BOOLEAN DEFAULT FALSE,
 			access_token VARCHAR(255),
 			active BOOLEAN DEFAULT TRUE,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)
 	`)
 

@@ -121,7 +121,7 @@ func (fc *FieldConverter) ValidateAndConvertFields(ctx context.Context, modelNam
 	// Validate and convert each field
 	for fieldName, value := range fields {
 		// Skip system fields that don't need validation
-		if fieldName == "id" || fieldName == "created_at" || fieldName == "updated_at" {
+		if fieldName == "id" || fieldName == "create_date" || fieldName == "write_date" {
 			convertedFields[fieldName] = value
 			continue
 		}

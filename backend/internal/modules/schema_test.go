@@ -47,7 +47,7 @@ func TestSchemaManager_CreateSchema(t *testing.T) {
 		CREATE TABLE IF NOT EXISTS test_module_table (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 	`
 	migrationFile := filepath.Join(migrationsPath, "000001_create_test_table.up.sql")

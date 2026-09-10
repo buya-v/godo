@@ -16,8 +16,8 @@ CREATE TABLE IF NOT EXISTS sale_order (
     validity_date DATE,
     payment_term_id INTEGER,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_sale_order_partner ON sale_order(partner_id);
@@ -41,8 +41,8 @@ CREATE TABLE IF NOT EXISTS sale_order_line (
     price_tax NUMERIC(15, 2) DEFAULT 0.0,
     price_total NUMERIC(15, 2) DEFAULT 0.0,
     product_uom_id INTEGER,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_sale_order_line_order ON sale_order_line(order_id);

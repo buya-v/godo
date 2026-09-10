@@ -76,17 +76,17 @@ func TestCreateWithTimestamps(t *testing.T) {
 
 	// Check timestamps were set
 	var createdAt, updatedAt time.Time
-	err = pool.QueryRow(ctx, "SELECT created_at, updated_at FROM res_users WHERE id = $1", id).Scan(&createdAt, &updatedAt)
+	err = pool.QueryRow(ctx, "SELECT create_date, write_date FROM res_users WHERE id = $1", id).Scan(&createdAt, &updatedAt)
 	if err != nil {
 		t.Fatalf("Failed to read timestamps: %v", err)
 	}
 
 	if createdAt.IsZero() {
-		t.Error("created_at should not be zero")
+		t.Error("create_date should not be zero")
 	}
 
 	if updatedAt.IsZero() {
-		t.Error("updated_at should not be zero")
+		t.Error("write_date should not be zero")
 	}
 }
 

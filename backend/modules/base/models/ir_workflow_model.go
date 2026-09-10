@@ -15,8 +15,8 @@ func init() {
 		"state_field": registry.NewField("state_field", "char", "State Field", false, false, true, "", "", "Field that holds the state value", "", []string{}),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"state_ids":   registry.NewField("state_ids", "one2many", "States", false, false, false, "ir.workflow.state", "", "workflow_id", "", []string{}),
-		"created_at":  registry.NewField("created_at", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
-		"updated_at":  registry.NewField("updated_at", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
+		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
 	}
 	workflowModel := registry.NewModel("ir.workflow", "ir_workflow", "Workflow", "base", workflowFields)
 	reg.Register(workflowModel)
@@ -32,8 +32,8 @@ func init() {
 		"fold":        registry.NewField("fold", "boolean", "Folded in Kanban", false, false, true, "", "", "", "", []string{}),
 		"is_start":    registry.NewField("is_start", "boolean", "Initial State", false, false, true, "", "", "New records start in this state", "", []string{}),
 		"is_terminal": registry.NewField("is_terminal", "boolean", "Terminal State", false, false, true, "", "", "No further transitions from this state", "", []string{}),
-		"created_at":  registry.NewField("created_at", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
-		"updated_at":  registry.NewField("updated_at", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
+		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
 	}
 	stateModel := registry.NewModel("ir.workflow.state", "ir_workflow_state", "Workflow State", "base", stateFields)
 	reg.Register(stateModel)
@@ -51,8 +51,8 @@ func init() {
 		"group_ids":     registry.NewField("group_ids", "many2many", "Allowed Groups", false, false, true, "res.groups", "ir_workflow_transition_group_rel", "transition_id", "group_id", []string{}),
 		"sequence":      registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
 		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"created_at":    registry.NewField("created_at", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
-		"updated_at":    registry.NewField("updated_at", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
+		"create_date":   registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
+		"write_date":    registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
 	}
 	transitionModel := registry.NewModel("ir.workflow.transition", "ir_workflow_transition", "Workflow Transition", "base", transitionFields)
 	reg.Register(transitionModel)
@@ -68,7 +68,7 @@ func init() {
 		"transition_id": registry.NewField("transition_id", "many2one", "Transition", false, false, true, "ir.workflow.transition", "", "", "", []string{}),
 		"user_id":       registry.NewField("user_id", "many2one", "User", false, false, true, "res.users", "", "", "", []string{}),
 		"reason":        registry.NewField("reason", "text", "Reason", false, false, true, "", "", "", "", []string{}),
-		"created_at":    registry.NewField("created_at", "datetime", "Date", false, true, true, "", "", "", "", []string{}),
+		"create_date":   registry.NewField("create_date", "datetime", "Date", false, true, true, "", "", "", "", []string{}),
 	}
 	historyModel := registry.NewModel("ir.workflow.history", "ir_workflow_history", "Workflow History", "base", historyFields)
 	reg.Register(historyModel)

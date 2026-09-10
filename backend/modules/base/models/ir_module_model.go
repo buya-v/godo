@@ -15,8 +15,8 @@ func init() {
 		"state":             registry.NewField("state", "char", "State", false, false, false, "", "", "", "", nil),
 		"installed_version": registry.NewField("installed_version", "char", "Installed Version", false, false, false, "", "", "", "", nil),
 		"latest_version":    registry.NewField("latest_version", "char", "Latest Version", false, false, false, "", "", "", "", nil),
-		"created_at":        registry.NewField("created_at", "datetime", "Created At", false, false, true, "", "", "", "", nil),
-		"updated_at":        registry.NewField("updated_at", "datetime", "Updated At", false, false, true, "", "", "", "", nil),
+		"create_date":       registry.NewField("create_date", "datetime", "Created At", false, false, true, "", "", "", "", nil),
+		"write_date":        registry.NewField("write_date", "datetime", "Updated At", false, false, true, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.module.module", "ir_module_module", "Modules", "", irModuleModuleFields),

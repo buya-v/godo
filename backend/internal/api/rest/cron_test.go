@@ -37,7 +37,7 @@ func TestCron(t *testing.T) {
 			priority INTEGER DEFAULT 10,
 			user_id INTEGER,
 			active BOOLEAN DEFAULT TRUE,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)
 	`)
 

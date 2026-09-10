@@ -108,7 +108,7 @@ func (s *SequenceService) NextByCodeForCompany(ctx context.Context, code string,
 
 	// Increment the counter
 	_, err = tx.Exec(
-		"UPDATE ir_sequence SET number_next = number_next + $1, updated_at = NOW() WHERE id = $2",
+		"UPDATE ir_sequence SET number_next = number_next + $1, write_date = NOW() WHERE id = $2",
 		seq.NumberIncrement, seq.ID,
 	)
 	if err != nil {
@@ -167,7 +167,7 @@ func (s *SequenceService) NextByID(ctx context.Context, id int64) (string, error
 	number := s.formatNumber(seq, time.Now())
 
 	_, err = tx.Exec(
-		"UPDATE ir_sequence SET number_next = number_next + $1, updated_at = NOW() WHERE id = $2",
+		"UPDATE ir_sequence SET number_next = number_next + $1, write_date = NOW() WHERE id = $2",
 		seq.NumberIncrement, seq.ID,
 	)
 	if err != nil {
@@ -311,7 +311,7 @@ func (s *SequenceService) GetSequenceByID(ctx context.Context, id int64) (*Seque
 func (s *SequenceService) CreateSequence(ctx context.Context, seq *SequenceInfo) (int64, error) {
 	var id int64
 	err := s.dbPool.QueryRow(ctx, `
-		INSERT INTO ir_sequence (name, code, prefix, suffix, padding, number_next, number_increment, company_id, use_date_range, active, created_at, updated_at)
+		INSERT INTO ir_sequence (name, code, prefix, suffix, padding, number_next, number_increment, company_id, use_date_range, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
 		RETURNING id
 	`, seq.Name, seq.Code, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberNext, seq.NumberIncrement, seq.CompanyID, seq.UseDateRange, seq.Active,
@@ -334,7 +334,7 @@ func (s *SequenceService) UpdateSequence(ctx context.Context, id int64, seq *Seq
 	result, err := s.dbPool.Exec(ctx, `
 		UPDATE ir_sequence
 		SET name = $1, prefix = $2, suffix = $3, padding = $4,
-		    number_increment = $5, use_date_range = $6, active = $7, updated_at = NOW()
+		    number_increment = $5, use_date_range = $6, active = $7, write_date = NOW()
 		WHERE id = $8
 	`, seq.Name, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberIncrement, seq.UseDateRange, seq.Active, id)
 
@@ -364,7 +364,7 @@ func (s *SequenceService) DeleteSequence(ctx context.Context, id int64) error {
 // ResetSequence resets a sequence to a specific number
 func (s *SequenceService) ResetSequence(ctx context.Context, code string, numberNext int64) error {
 	result, err := s.dbPool.Exec(ctx,
-		"UPDATE ir_sequence SET number_next = $1, updated_at = NOW() WHERE code = $2",
+		"UPDATE ir_sequence SET number_next = $1, write_date = NOW() WHERE code = $2",
 		numberNext, code,
 	)
 
@@ -387,7 +387,7 @@ func (s *SequenceService) ResetSequence(ctx context.Context, code string, number
 // ResetSequenceByID resets a sequence to a specific number by ID
 func (s *SequenceService) ResetSequenceByID(ctx context.Context, id int64, numberNext int64) error {
 	result, err := s.dbPool.Exec(ctx,
-		"UPDATE ir_sequence SET number_next = $1, updated_at = NOW() WHERE id = $2",
+		"UPDATE ir_sequence SET number_next = $1, write_date = NOW() WHERE id = $2",
 		numberNext, id,
 	)
 

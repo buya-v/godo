@@ -17,8 +17,8 @@ func init() {
 		"view_id":      registry.NewField("view_id", "integer", "View ID", false, false, false, "", "", "", "", nil),
 		"views":        registry.NewField("views", "text", "Views", false, false, false, "", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.actions.act_window", "ir_actions_act_window", "Window Action", "", irActionsActWindowFields),

@@ -5,10 +5,10 @@ import "github.com/buya-v/godo/internal/orm/registry"
 func init() {
 	// Register res.groups model
 	resGroupsFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"created_at": registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":        registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("res.groups", "res_groups", "User Groups", "", resGroupsFields),
@@ -26,8 +26,8 @@ func init() {
 		"perm_write":  registry.NewField("perm_write", "boolean", "Write Permission", false, false, false, "", "", "", "", nil),
 		"perm_create": registry.NewField("perm_create", "boolean", "Create Permission", false, false, false, "", "", "", "", nil),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"created_at":  registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":  registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.model.fields.access", "ir_model_fields_access", "Field Access Rights", "", irModelFieldsAccessFields),
@@ -46,8 +46,8 @@ func init() {
 		"perm_create": registry.NewField("perm_create", "boolean", "Create Permission", false, false, false, "", "", "", "", nil),
 		"perm_unlink": registry.NewField("perm_unlink", "boolean", "Delete Permission", false, false, false, "", "", "", "", nil),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"created_at":  registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":  registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.model.access", "ir_model_access", "Access Rights", "", irModelAccessFields),
@@ -64,8 +64,8 @@ func init() {
 		"groups":       registry.NewField("groups", "text", "Groups", false, false, false, "", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"global":       registry.NewField("global", "boolean", "Global", false, false, false, "", "", "", "", nil),
-		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.rule", "ir_rule", "Record Rules", "", irRuleFields),

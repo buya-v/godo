@@ -11,8 +11,8 @@ func init() {
 		"is_won":       registry.NewField("is_won", "boolean", "Is Won Stage", false, false, false, "", "", "", "", nil),
 		"requirements": registry.NewField("requirements", "text", "Requirements", false, false, false, "", "", "", "", nil).SetTranslate(true),
 		"team_id":      registry.NewField("team_id", "many2one", "Sales Team", false, false, false, "crm.team", "", "", "", nil),
-		"created_at":   registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":   registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.stage", "crm_stage", "CRM Stages", "", crmStageFields),

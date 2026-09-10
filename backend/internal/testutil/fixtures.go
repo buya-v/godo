@@ -132,7 +132,7 @@ func (fm *FixtureManager) createUser(ctx context.Context, data map[string]interf
 
 	var id int64
 	err = fm.pool.QueryRow(ctx, `
-		INSERT INTO res_users (name, login, email, password, active, is_superuser, created_at, updated_at)
+		INSERT INTO res_users (name, login, email, password, active, is_superuser, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING id
 	`, name, login, email, hashedPassword, active, isSuperuser).Scan(&id)
@@ -149,7 +149,7 @@ func (fm *FixtureManager) createPartner(ctx context.Context, data map[string]int
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO res_partner (name, email, phone, active, is_company, created_at, updated_at)
+		INSERT INTO res_partner (name, email, phone, active, is_company, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
 		RETURNING id
 	`, name, email, phone, active, isCompany).Scan(&id)
@@ -164,7 +164,7 @@ func (fm *FixtureManager) createCompany(ctx context.Context, data map[string]int
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO res_company (name, email, active, created_at, updated_at)
+		INSERT INTO res_company (name, email, active, create_date, write_date)
 		VALUES ($1, $2, $3, NOW(), NOW())
 		RETURNING id
 	`, name, email, active).Scan(&id)
@@ -178,7 +178,7 @@ func (fm *FixtureManager) createGroup(ctx context.Context, data map[string]inter
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO res_groups (name, comment, created_at, updated_at)
+		INSERT INTO res_groups (name, comment, create_date, write_date)
 		VALUES ($1, $2, NOW(), NOW())
 		RETURNING id
 	`, name, comment).Scan(&id)
@@ -193,7 +193,7 @@ func (fm *FixtureManager) createProduct(ctx context.Context, data map[string]int
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO product_product (name, active, list_price, created_at, updated_at)
+		INSERT INTO product_product (name, active, list_price, create_date, write_date)
 		VALUES ($1, $2, $3, NOW(), NOW())
 		RETURNING id
 	`, name, active, listPrice).Scan(&id)
@@ -210,7 +210,7 @@ func (fm *FixtureManager) createLead(ctx context.Context, data map[string]interf
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO crm_lead (name, type, active, probability, expected_revenue, created_at, updated_at)
+		INSERT INTO crm_lead (name, type, active, probability, expected_revenue, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
 		RETURNING id
 	`, name, leadType, active, probability, expectedRevenue).Scan(&id)
@@ -226,7 +226,7 @@ func (fm *FixtureManager) createStage(ctx context.Context, data map[string]inter
 
 	var id int64
 	err := fm.pool.QueryRow(ctx, `
-		INSERT INTO crm_stage (name, sequence, fold, is_won, created_at, updated_at)
+		INSERT INTO crm_stage (name, sequence, fold, is_won, create_date, write_date)
 		VALUES ($1, $2, $3, $4, NOW(), NOW())
 		RETURNING id
 	`, name, sequence, fold, isWon).Scan(&id)

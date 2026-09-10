@@ -127,11 +127,11 @@ func (s *ParameterService) GetParamFloat(ctx context.Context, key string, defaul
 // SetParam sets a parameter value (creates if not exists)
 func (s *ParameterService) SetParam(ctx context.Context, key, value string) error {
 	_, err := s.dbPool.Exec(ctx, `
-		INSERT INTO ir_config_parameter (key, value, active, created_at, updated_at)
+		INSERT INTO ir_config_parameter (key, value, active, create_date, write_date)
 		VALUES ($1, $2, TRUE, NOW(), NOW())
 		ON CONFLICT (key) DO UPDATE SET
 			value = EXCLUDED.value,
-			updated_at = NOW()
+			write_date = NOW()
 	`, key, value)
 
 	if err != nil {

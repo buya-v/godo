@@ -42,8 +42,8 @@ func setupBenchmarkDB(b *testing.B) (*db.Pool, *registry.Registry) {
 		email VARCHAR(255),
 		phone VARCHAR(255),
 		active BOOLEAN DEFAULT true,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
+		create_date TIMESTAMP DEFAULT NOW(),
+		write_date TIMESTAMP DEFAULT NOW()
 	);
 	`
 	_, err = pool.Exec(ctx, migrationSQL)

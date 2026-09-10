@@ -113,8 +113,8 @@ const GraphView: React.FC<GraphViewProps> = ({ model, domain = [], context = {} 
   const availableFields = [
     { value: 'id', label: 'ID' },
     { value: 'name', label: 'Name' },
-    { value: 'created_at', label: 'Created At' },
-    { value: 'updated_at', label: 'Updated At' },
+    { value: 'create_date', label: 'Created At' },
+    { value: 'write_date', label: 'Updated At' },
   ];
 
   // Render chart based on type

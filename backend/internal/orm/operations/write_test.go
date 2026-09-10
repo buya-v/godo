@@ -370,9 +370,9 @@ func TestWriteUpdatedAtTimestamp(t *testing.T) {
 	// Create test user
 	id := testutil.GetTestUserID(ctx, pool, t)
 
-	// Get original updated_at
+	// Get original write_date
 	var originalUpdatedAt, newUpdatedAt interface{}
-	pool.QueryRow(ctx, "SELECT updated_at FROM res_users WHERE id = $1", id).Scan(&originalUpdatedAt)
+	pool.QueryRow(ctx, "SELECT write_date FROM res_users WHERE id = $1", id).Scan(&originalUpdatedAt)
 
 	// Wait a tiny bit to ensure timestamp differs
 	values := map[string]interface{}{
@@ -384,11 +384,11 @@ func TestWriteUpdatedAtTimestamp(t *testing.T) {
 		t.Fatalf("Write failed: %v", err)
 	}
 
-	// Check updated_at was modified
-	pool.QueryRow(ctx, "SELECT updated_at FROM res_users WHERE id = $1", id).Scan(&newUpdatedAt)
+	// Check write_date was modified
+	pool.QueryRow(ctx, "SELECT write_date FROM res_users WHERE id = $1", id).Scan(&newUpdatedAt)
 	if newUpdatedAt == originalUpdatedAt {
-		// This might be flaky in very fast tests, but generally updated_at should change
-		t.Log("Note: updated_at might not have changed if test ran too fast")
+		// This might be flaky in very fast tests, but generally write_date should change
+		t.Log("Note: write_date might not have changed if test ran too fast")
 	}
 }
 
@@ -1250,7 +1250,7 @@ func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
 		t.Fatalf("Failed to create model access: %v", err)
 	}
 
-	// Only name has explicit field access, system fields like id, created_at, updated_at do not have rules
+	// Only name has explicit field access, system fields like id, create_date, write_date do not have rules
 	_, err = pool.Exec(ctx, `
 		INSERT INTO ir_model_fields_access (model_id, field_name, group_id, perm_read, perm_write, perm_create, active)
 		VALUES ($1, 'name', $2, true, true, true, true)
@@ -1261,10 +1261,10 @@ func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
 
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"created_at": registry.NewField("created_at", "datetime", "Created At", false, false, false, "", "", "", "", nil),
-		"updated_at": registry.NewField("updated_at", "datetime", "Updated At", false, false, false, "", "", "", "", nil),
+		"id":          registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"name":        registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created At", false, false, false, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, false, false, "", "", "", "", nil),
 	}
 	m := registry.NewModel(modelName, "res_users", "System Fields Model", "base", fields)
 	reg.Register(m)
@@ -1277,12 +1277,12 @@ func TestWriteRestriction_SystemFieldsIgnored(t *testing.T) {
 	userCtx = security.WithUserID(userCtx, userID)
 	userCtx = security.WithSuperuser(userCtx, false)
 
-	// Updating permitted field 'name' along with system fields 'id', 'created_at', 'updated_at'
+	// Updating permitted field 'name' along with system fields 'id', 'create_date', 'write_date'
 	err = Write(userCtx, pool, reg, nil, nil, modelName, "res_users", []int64{userID}, map[string]interface{}{
-		"id":         userID,
-		"name":       "System Field Test Name",
-		"created_at": time.Now(),
-		"updated_at": time.Now(),
+		"id":          userID,
+		"name":        "System Field Test Name",
+		"create_date": time.Now(),
+		"write_date":  time.Now(),
 	})
 	if err != nil {
 		t.Fatalf("Expected Write to succeed when passing system fields alongside permitted fields, got: %v", err)

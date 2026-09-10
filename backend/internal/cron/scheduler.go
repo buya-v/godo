@@ -14,13 +14,13 @@ import (
 
 // Scheduler runs scheduled jobs
 type Scheduler struct {
-	dbPool       *db.Pool
-	ticker       *time.Ticker
-	done         chan bool
-	running      bool
-	mu           sync.Mutex
+	dbPool        *db.Pool
+	ticker        *time.Ticker
+	done          chan bool
+	running       bool
+	mu            sync.Mutex
 	checkInterval time.Duration
-	jobHandlers  map[string]JobHandler
+	jobHandlers   map[string]JobHandler
 }
 
 // JobHandler is a function that handles a cron job
@@ -230,7 +230,7 @@ func (s *Scheduler) updateJobState(ctx context.Context, job *CronJob) error {
 
 	_, err := s.dbPool.Exec(ctx, `
 		UPDATE ir_cron
-		SET lastcall = $1, nextcall = $2, numbercall = $3, active = $4, updated_at = NOW()
+		SET lastcall = $1, nextcall = $2, numbercall = $3, active = $4, write_date = NOW()
 		WHERE id = $5
 	`, now, nextCall, newNumberCall, active, job.ID)
 

@@ -1,10 +1,10 @@
 -- CRM Module Tables Migration
 
--- Create updated_at trigger function (if not exists)
-CREATE OR REPLACE FUNCTION update_updated_at_column()
+-- Create write_date trigger function (if not exists)
+CREATE OR REPLACE FUNCTION update_write_date_column()
 RETURNS TRIGGER AS $$
 BEGIN
-    NEW.updated_at = CURRENT_TIMESTAMP;
+    NEW.write_date = CURRENT_TIMESTAMP;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -14,34 +14,34 @@ CREATE TABLE IF NOT EXISTS crm_tag (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     color INTEGER DEFAULT 0,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_tag_name ON crm_tag(name);
 
-DROP TRIGGER IF EXISTS trigger_crm_tag_updated_at ON crm_tag;
-CREATE TRIGGER trigger_crm_tag_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_tag_write_date ON crm_tag;
+CREATE TRIGGER trigger_crm_tag_write_date
     BEFORE UPDATE ON crm_tag
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Lost Reasons
 CREATE TABLE IF NOT EXISTS crm_lost_reason (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     active BOOLEAN DEFAULT true,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_lost_reason_name ON crm_lost_reason(name);
 
-DROP TRIGGER IF EXISTS trigger_crm_lost_reason_updated_at ON crm_lost_reason;
-CREATE TRIGGER trigger_crm_lost_reason_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_lost_reason_write_date ON crm_lost_reason;
+CREATE TRIGGER trigger_crm_lost_reason_write_date
     BEFORE UPDATE ON crm_lost_reason
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Sales Teams
 CREATE TABLE IF NOT EXISTS crm_team (
@@ -54,19 +54,19 @@ CREATE TABLE IF NOT EXISTS crm_team (
     color INTEGER DEFAULT 0,
     alias_email VARCHAR(255),
     invoiced_target DECIMAL(15, 2) DEFAULT 0,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_team_name ON crm_team(name);
 CREATE INDEX IF NOT EXISTS idx_crm_team_active ON crm_team(active);
 CREATE INDEX IF NOT EXISTS idx_crm_team_user_id ON crm_team(user_id);
 
-DROP TRIGGER IF EXISTS trigger_crm_team_updated_at ON crm_team;
-CREATE TRIGGER trigger_crm_team_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_team_write_date ON crm_team;
+CREATE TRIGGER trigger_crm_team_write_date
     BEFORE UPDATE ON crm_team
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Team Members (Many2many relation)
 CREATE TABLE IF NOT EXISTS crm_team_member_rel (
@@ -84,19 +84,19 @@ CREATE TABLE IF NOT EXISTS crm_stage (
     is_won BOOLEAN DEFAULT false,
     requirements TEXT,
     team_id INTEGER REFERENCES crm_team(id),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_stage_name ON crm_stage(name);
 CREATE INDEX IF NOT EXISTS idx_crm_stage_sequence ON crm_stage(sequence);
 CREATE INDEX IF NOT EXISTS idx_crm_stage_team_id ON crm_stage(team_id);
 
-DROP TRIGGER IF EXISTS trigger_crm_stage_updated_at ON crm_stage;
-CREATE TRIGGER trigger_crm_stage_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_stage_write_date ON crm_stage;
+CREATE TRIGGER trigger_crm_stage_write_date
     BEFORE UPDATE ON crm_stage
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Activity Types
 CREATE TABLE IF NOT EXISTS crm_activity_type (
@@ -110,18 +110,18 @@ CREATE TABLE IF NOT EXISTS crm_activity_type (
     icon VARCHAR(100),
     decoration_type VARCHAR(50), -- warning, danger, success
     category VARCHAR(50), -- default, email, meeting, call, upload
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_activity_type_name ON crm_activity_type(name);
 CREATE INDEX IF NOT EXISTS idx_crm_activity_type_active ON crm_activity_type(active);
 
-DROP TRIGGER IF EXISTS trigger_crm_activity_type_updated_at ON crm_activity_type;
-CREATE TRIGGER trigger_crm_activity_type_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_activity_type_write_date ON crm_activity_type;
+CREATE TRIGGER trigger_crm_activity_type_write_date
     BEFORE UPDATE ON crm_activity_type
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Leads/Opportunities
 CREATE TABLE IF NOT EXISTS crm_lead (
@@ -159,8 +159,8 @@ CREATE TABLE IF NOT EXISTS crm_lead (
     day_open DECIMAL(10, 2),
     day_close DECIMAL(10, 2),
     lost_reason_id INTEGER REFERENCES crm_lost_reason(id),
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_lead_name ON crm_lead(name);
@@ -174,11 +174,11 @@ CREATE INDEX IF NOT EXISTS idx_crm_lead_date_deadline ON crm_lead(date_deadline)
 CREATE INDEX IF NOT EXISTS idx_crm_lead_probability ON crm_lead(probability);
 CREATE INDEX IF NOT EXISTS idx_crm_lead_email_from ON crm_lead(email_from);
 
-DROP TRIGGER IF EXISTS trigger_crm_lead_updated_at ON crm_lead;
-CREATE TRIGGER trigger_crm_lead_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_lead_write_date ON crm_lead;
+CREATE TRIGGER trigger_crm_lead_write_date
     BEFORE UPDATE ON crm_lead
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- CRM Lead Tags (Many2many relation)
 CREATE TABLE IF NOT EXISTS crm_lead_tag_rel (
@@ -200,8 +200,8 @@ CREATE TABLE IF NOT EXISTS crm_activity (
     done BOOLEAN DEFAULT false,
     date_done TIMESTAMP WITH TIME ZONE,
     feedback TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_crm_activity_lead_id ON crm_activity(lead_id);
@@ -210,11 +210,11 @@ CREATE INDEX IF NOT EXISTS idx_crm_activity_date_deadline ON crm_activity(date_d
 CREATE INDEX IF NOT EXISTS idx_crm_activity_done ON crm_activity(done);
 CREATE INDEX IF NOT EXISTS idx_crm_activity_type_id ON crm_activity(activity_type_id);
 
-DROP TRIGGER IF EXISTS trigger_crm_activity_updated_at ON crm_activity;
-CREATE TRIGGER trigger_crm_activity_updated_at
+DROP TRIGGER IF EXISTS trigger_crm_activity_write_date ON crm_activity;
+CREATE TRIGGER trigger_crm_activity_write_date
     BEFORE UPDATE ON crm_activity
     FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+    EXECUTE FUNCTION update_write_date_column();
 
 -- Insert default stages
 INSERT INTO crm_stage (name, sequence, fold, is_won) VALUES

@@ -116,8 +116,8 @@ func TestCompanyDependentReadWriteRoundTrip(t *testing.T) {
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
 			note JSONB,
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
+			create_date TIMESTAMP DEFAULT NOW(),
+			write_date TIMESTAMP DEFAULT NOW()
 		)`)
 	if err != nil {
 		t.Fatalf("failed to create test table: %v", err)

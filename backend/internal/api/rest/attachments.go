@@ -60,13 +60,13 @@ func (r *Router) ListModelAttachments(c *gin.Context) {
 	records := make([]map[string]interface{}, 0, len(attachments))
 	for _, att := range attachments {
 		record := map[string]interface{}{
-			"id":         att.ID,
-			"name":       att.Name,
-			"type":       att.Type,
-			"file_size":  att.FileSize,
-			"mimetype":   att.Mimetype,
-			"public":     att.Public,
-			"created_at": att.CreatedAt,
+			"id":          att.ID,
+			"name":        att.Name,
+			"type":        att.Type,
+			"file_size":   att.FileSize,
+			"mimetype":    att.Mimetype,
+			"public":      att.Public,
+			"create_date": att.CreatedAt,
 		}
 		if att.Description != "" {
 			record["description"] = att.Description
@@ -264,8 +264,8 @@ func (r *Router) GetAttachment(c *gin.Context) {
 		"mimetype":    att.Mimetype,
 		"description": att.Description,
 		"public":      att.Public,
-		"created_at":  att.CreatedAt,
-		"updated_at":  att.UpdatedAt,
+		"create_date": att.CreatedAt,
+		"write_date":  att.UpdatedAt,
 	})
 }
 

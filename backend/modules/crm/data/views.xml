@@ -7,7 +7,7 @@
         <field name="model">crm.lead</field>
         <field name="type">list</field>
         <field name="arch" type="xml">
-            <list string="Leads" default_order="created_at desc">
+            <list string="Leads" default_order="create_date desc">
                 <field name="name"/>
                 <field name="contact_name" optional="show"/>
                 <field name="email_from" optional="show"/>

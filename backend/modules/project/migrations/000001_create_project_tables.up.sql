@@ -12,8 +12,8 @@ CREATE TABLE IF NOT EXISTS project_project (
     description TEXT,
     color INTEGER DEFAULT 0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_project_partner ON project_project(partner_id);
@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS project_task_stage (
     sequence INTEGER DEFAULT 10,
     fold BOOLEAN DEFAULT FALSE,
     project_id INTEGER REFERENCES project_project(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_task_stage_project ON project_task_stage(project_id);
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS project_task (
     active BOOLEAN DEFAULT TRUE,
     color INTEGER DEFAULT 0,
     company_id INTEGER REFERENCES res_company(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_project_task_project ON project_task(project_id);

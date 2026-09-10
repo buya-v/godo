@@ -58,7 +58,7 @@ func handleUserCreate(ctx context.Context, dbPool *db.Pool, args []string) {
 
 	// Create user
 	query := `
-		INSERT INTO res_users (login, password, name, email, is_superuser, active, created_at, updated_at)
+		INSERT INTO res_users (login, password, name, email, is_superuser, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING id
 	`
@@ -77,4 +77,3 @@ func handleUserCreate(ctx context.Context, dbPool *db.Pool, args []string) {
 		fmt.Printf("  Superuser: Yes\n")
 	}
 }
-

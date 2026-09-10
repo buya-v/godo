@@ -203,8 +203,8 @@ const BulkUpdateDialog: React.FC<BulkUpdateDialogProps> = ({
   const editableFields = fields.filter(f => 
     !f.name.includes('_at') && 
     f.name !== 'id' && 
-    f.name !== 'created_at' && 
-    f.name !== 'updated_at'
+    f.name !== 'create_date' && 
+    f.name !== 'write_date'
   );
 
   return (

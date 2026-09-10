@@ -747,7 +747,7 @@ export interface AttachmentRecord {
   file_size?: number;
   mimetype?: string;
   public?: boolean;
-  created_at?: string;
+  create_date?: string;
   description?: string;
 }
 
@@ -773,7 +773,7 @@ export interface Favorite {
   res_model: string;
   res_id: number;
   res_name?: string;
-  created_at: string;
+  create_date: string;
   model_name?: string;
 }
 
@@ -820,8 +820,8 @@ export interface TranslationItem {
   src: string;
   value: string;
   state: string;
-  created_at?: string;
-  updated_at?: string;
+  create_date?: string;
+  write_date?: string;
 }
 
 export interface GetTranslationsResponse {

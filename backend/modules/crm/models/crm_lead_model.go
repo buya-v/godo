@@ -36,12 +36,12 @@ func init() {
 		"campaign_id":      registry.NewField("campaign_id", "many2one", "Campaign", false, false, false, "utm.campaign", "", "", "", nil),
 		"referred":         registry.NewField("referred", "char", "Referred By", false, false, false, "", "", "", "", nil),
 		"date_open":        registry.NewField("date_open", "datetime", "Assigned Date", false, true, false, "", "", "", "", nil),
-		"day_open":         registry.NewField("day_open", "float", "Days to Assign", false, true, false, "", "", "_compute_day_open", "date_open,created_at", []string{"date_open", "created_at"}),
-		"day_close":        registry.NewField("day_close", "float", "Days to Close", false, true, false, "", "", "_compute_day_close", "date_closed,created_at", []string{"date_closed", "created_at"}),
+		"day_open":         registry.NewField("day_open", "float", "Days to Assign", false, true, false, "", "", "_compute_day_open", "date_open,create_date", []string{"date_open", "create_date"}),
+		"day_close":        registry.NewField("day_close", "float", "Days to Close", false, true, false, "", "", "_compute_day_close", "date_closed,create_date", []string{"date_closed", "create_date"}),
 		"lost_reason":      registry.NewField("lost_reason", "many2one", "Lost Reason", false, false, false, "crm.lost.reason", "", "", "", nil),
 		"activity_ids":     registry.NewField("activity_ids", "one2many", "Activities", false, false, false, "crm.activity,lead_id", "", "", "", nil),
-		"created_at":       registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":       registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("crm.lead", "crm_lead", "Leads/Opportunities", "", crmLeadFields),

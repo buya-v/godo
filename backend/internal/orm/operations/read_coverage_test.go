@@ -449,8 +449,8 @@ func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
 		CREATE TABLE sale_order (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255),
-			created_at TIMESTAMP,
-			updated_at TIMESTAMP
+			create_date TIMESTAMP,
+			write_date TIMESTAMP
 		)
 	`)
 	if err != nil {
@@ -461,8 +461,8 @@ func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255),
 			line_id INTEGER REFERENCES sale_order(id),
-			created_at TIMESTAMP,
-			updated_at TIMESTAMP
+			create_date TIMESTAMP,
+			write_date TIMESTAMP
 		)
 	`)
 	if err != nil {
@@ -472,7 +472,7 @@ func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
 	// Create test data
 	var orderID int64
 	err = pool.QueryRow(ctx, `
-		INSERT INTO sale_order (name, created_at, updated_at)
+		INSERT INTO sale_order (name, create_date, write_date)
 		VALUES ('Test Order', NOW(), NOW())
 		RETURNING id
 	`).Scan(&orderID)
@@ -482,7 +482,7 @@ func TestBatchLoadOne2manyFieldsWithData(t *testing.T) {
 
 	// Create order lines
 	_, err = pool.Exec(ctx, `
-		INSERT INTO sale_order_line (name, line_id, created_at, updated_at)
+		INSERT INTO sale_order_line (name, line_id, create_date, write_date)
 		VALUES ('Line 1', $1, NOW(), NOW()), ('Line 2', $1, NOW(), NOW())
 	`, orderID)
 	if err != nil {

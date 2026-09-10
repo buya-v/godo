@@ -106,8 +106,8 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 
 	// Add timestamps
 	now := time.Now()
-	values["created_at"] = now
-	values["updated_at"] = now
+	values["create_date"] = now
+	values["write_date"] = now
 
 	// Auto-assign company_id if model has company_id field and it's not set
 	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 {
@@ -309,8 +309,8 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 	// Add timestamps to all records
 	now := time.Now()
 	for _, record := range records {
-		record["created_at"] = now
-		record["updated_at"] = now
+		record["create_date"] = now
+		record["write_date"] = now
 	}
 
 	// Check if all records have the same fields (optimized path)

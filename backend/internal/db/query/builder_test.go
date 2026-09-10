@@ -102,7 +102,7 @@ func TestBuilder_OrderBy(t *testing.T) {
 		expected  string
 	}{
 		{"asc", "name", "ASC", "name ASC"},
-		{"desc", "created_at", "DESC", "created_at DESC"},
+		{"desc", "create_date", "DESC", "create_date DESC"},
 		{"lowercase", "id", "desc", "id DESC"},
 		{"empty direction", "id", "", "id ASC"},
 	}
@@ -251,10 +251,10 @@ func TestBuilder_BuildSelect_WithHaving(t *testing.T) {
 func TestBuilder_BuildSelect_WithOrderBy(t *testing.T) {
 	b := NewBuilder("users").
 		OrderBy("name", "ASC").
-		OrderBy("created_at", "DESC")
+		OrderBy("create_date", "DESC")
 	sql, _ := b.BuildSelect()
 
-	if !strings.Contains(sql, "ORDER BY name ASC, created_at DESC") {
+	if !strings.Contains(sql, "ORDER BY name ASC, create_date DESC") {
 		t.Errorf("unexpected SQL: %s", sql)
 	}
 }

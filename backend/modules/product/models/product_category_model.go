@@ -4,15 +4,15 @@ import "github.com/buya-v/godo/internal/orm/registry"
 
 func init() {
 	productCategoryFields := map[string]*registry.Field{
-		"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":        registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil).SetTranslate(true),
-		"parent_id":   registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
-		"child_ids":   registry.NewField("child_ids", "one2many", "Child Categories", false, false, false, "product.category,parent_id", "", "", "", nil),
+		"id":            registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":          registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil).SetTranslate(true),
+		"parent_id":     registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
+		"child_ids":     registry.NewField("child_ids", "one2many", "Child Categories", false, false, false, "product.category,parent_id", "", "", "", nil),
 		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, false, "", "", "_compute_complete_name", "name,parent_id", []string{"name", "parent_id"}),
-		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"description": registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil).SetTranslate(true),
-		"created_at":  registry.NewField("created_at", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"updated_at":  registry.NewField("updated_at", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
+		"active":        registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"description":   registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil).SetTranslate(true),
+		"create_date":   registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
+		"write_date":    registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("product.category", "product_category", "Product Categories", "", productCategoryFields),
@@ -20,4 +20,3 @@ func init() {
 		panic(err)
 	}
 }
-

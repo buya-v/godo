@@ -11,22 +11,22 @@ import (
 
 // AuditEvent represents a security audit event
 type AuditEvent struct {
-	ID          int64
-	UserID      int64
-	Action      string // "login", "logout", "permission_check", "access_denied", etc.
-	Model       string
-	RecordID    *int64
-	Permission  string
-	Result      string // "allowed", "denied", "error"
-	IPAddress   string
-	UserAgent   string
-	Details     string
-	CreatedAt   time.Time
+	ID         int64
+	UserID     int64
+	Action     string // "login", "logout", "permission_check", "access_denied", etc.
+	Model      string
+	RecordID   *int64
+	Permission string
+	Result     string // "allowed", "denied", "error"
+	IPAddress  string
+	UserAgent  string
+	Details    string
+	CreatedAt  time.Time
 }
 
 // AuditLogger logs security events
 type AuditLogger struct {
-	dbPool *db.Pool
+	dbPool  *db.Pool
 	enabled bool
 }
 
@@ -79,7 +79,7 @@ func (al *AuditLogger) storeInDatabase(ctx context.Context, event AuditEvent) {
 	_, err = al.dbPool.Exec(ctx, `
 		INSERT INTO security_audit_log (
 			user_id, action, model, record_id, permission, result,
-			ip_address, user_agent, details, created_at
+			ip_address, user_agent, details, create_date
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`, event.UserID, event.Action, event.Model, event.RecordID, event.Permission,
 		event.Result, event.IPAddress, event.UserAgent, event.Details, time.Now())
@@ -153,4 +153,3 @@ func (al *AuditLogger) LogLogout(ctx context.Context, userID int64, ipAddress, u
 		CreatedAt: time.Now(),
 	})
 }
-

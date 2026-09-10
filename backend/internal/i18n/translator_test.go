@@ -73,8 +73,8 @@ func setupTestDB(t *testing.T) *db.Pool {
 			state VARCHAR(50) DEFAULT 'translated',
 			module VARCHAR(255),
 			comments TEXT,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(name, res_id, lang)
 		)
 	`)

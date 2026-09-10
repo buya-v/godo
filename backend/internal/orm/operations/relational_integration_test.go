@@ -448,16 +448,16 @@ func TestOne2manyIntegration(t *testing.T) {
 		CREATE TABLE test_order (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
+			create_date TIMESTAMP DEFAULT NOW(),
+			write_date TIMESTAMP DEFAULT NOW()
 		);
 		CREATE TABLE test_order_line (
 			id SERIAL PRIMARY KEY,
 			order_line_id INTEGER REFERENCES test_order(id) ON DELETE CASCADE,
 			product_name VARCHAR(255),
 			quantity INTEGER DEFAULT 1,
-			created_at TIMESTAMP DEFAULT NOW(),
-			updated_at TIMESTAMP DEFAULT NOW()
+			create_date TIMESTAMP DEFAULT NOW(),
+			write_date TIMESTAMP DEFAULT NOW()
 		);
 	`)
 	if err != nil {

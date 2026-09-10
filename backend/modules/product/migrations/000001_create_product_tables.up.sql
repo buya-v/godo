@@ -7,8 +7,8 @@ CREATE TABLE IF NOT EXISTS product_category (
     parent_id INTEGER REFERENCES product_category(id) ON DELETE SET NULL,
     active BOOLEAN DEFAULT TRUE,
     description TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_category_parent ON product_category(parent_id);
@@ -18,8 +18,8 @@ CREATE INDEX IF NOT EXISTS idx_product_category_name ON product_category(name);
 CREATE TABLE IF NOT EXISTS product_uom_categ (
     id SERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_uom_categ_name ON product_uom_categ(name);
@@ -33,8 +33,8 @@ CREATE TABLE IF NOT EXISTS product_uom (
     uom_type VARCHAR(50) DEFAULT 'reference',
     rounding NUMERIC(10, 6) DEFAULT 0.01,
     active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_uom_category ON product_uom(category_id);
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS product_product (
     barcode VARCHAR(255),
     default_code VARCHAR(255),
     uom_id INTEGER REFERENCES product_uom(id) ON DELETE SET NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_product_product_category ON product_product(categ_id);

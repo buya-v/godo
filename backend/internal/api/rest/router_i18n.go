@@ -64,8 +64,8 @@ func (r *Router) GetTranslations(c *gin.Context) {
 	locale := i18n.GetLocale(lang)
 
 	c.JSON(200, gin.H{
-		"lang":              lang,
-		"translations":      translations,
+		"lang":               lang,
+		"translations":       translations,
 		"recordTranslations": recordTranslations,
 		"locale": gin.H{
 			"code":           locale.Code,
@@ -87,10 +87,10 @@ func (r *Router) SetTranslation(c *gin.Context) {
 	translator := i18n.NewTranslator(r.dbPool)
 
 	var req struct {
-		Name   string `json:"name" binding:"required"`
-		ResID  *int   `json:"res_id"`
-		Lang   string `json:"lang" binding:"required"`
-		Value  string `json:"value" binding:"required"`
+		Name  string `json:"name" binding:"required"`
+		ResID *int   `json:"res_id"`
+		Lang  string `json:"lang" binding:"required"`
+		Value string `json:"value" binding:"required"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -176,7 +176,7 @@ func (r *Router) ListTranslations(c *gin.Context) {
 
 	// Build query
 	query := `
-		SELECT id, name, COALESCE(res_id, 0), lang, COALESCE(src, ''), value, state, created_at, updated_at
+		SELECT id, name, COALESCE(res_id, 0), lang, COALESCE(src, ''), value, state, create_date, write_date
 		FROM ir_translation
 		WHERE 1=1
 	`
@@ -231,14 +231,14 @@ func (r *Router) ListTranslations(c *gin.Context) {
 		}
 
 		item := gin.H{
-			"id":         id,
-			"name":       name,
-			"lang":       lang,
-			"src":        src,
-			"value":      value,
-			"state":      state,
-			"created_at": createdAt,
-			"updated_at": updatedAt,
+			"id":          id,
+			"name":        name,
+			"lang":        lang,
+			"src":         src,
+			"value":       value,
+			"state":       state,
+			"create_date": createdAt,
+			"write_date":  updatedAt,
 		}
 		if resID > 0 {
 			item["res_id"] = resID
@@ -304,4 +304,3 @@ func (r *Router) SetupI18nRoutes() {
 		api.DELETE("/i18n/translation/:id", r.DeleteTranslation)
 	}
 }
-

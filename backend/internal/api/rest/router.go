@@ -40,14 +40,14 @@ func (r *Router) GetConstraintValidator() *constraint.Validator {
 }
 
 // generateRecordETag creates an ETag from a record's metadata
-// Uses model name, record ID, and updated_at timestamp for uniqueness
+// Uses model name, record ID, and write_date timestamp for uniqueness
 func (r *Router) generateRecordETag(modelName string, id int64, record map[string]interface{}) string {
-	// Build ETag from model, id, and updated_at
+	// Build ETag from model, id, and write_date
 	idStr := strconv.FormatInt(id, 10)
 
-	// Try to get updated_at timestamp
+	// Try to get write_date timestamp
 	var updatedStr string
-	if updatedAt, ok := record["updated_at"]; ok {
+	if updatedAt, ok := record["write_date"]; ok {
 		switch v := updatedAt.(type) {
 		case time.Time:
 			updatedStr = v.UTC().Format(time.RFC3339Nano)
@@ -57,7 +57,7 @@ func (r *Router) generateRecordETag(modelName string, id int64, record map[strin
 			updatedStr = fmt.Sprintf("%v", v)
 		}
 	} else {
-		// Fallback to current time if no updated_at
+		// Fallback to current time if no write_date
 		updatedStr = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 
@@ -387,7 +387,7 @@ func (r *Router) Read(c *gin.Context) {
 		return
 	}
 
-	// Generate ETag from record's updated_at timestamp and ID
+	// Generate ETag from record's write_date timestamp and ID
 	etag := r.generateRecordETag(modelName, id, record)
 
 	// Check If-None-Match for conditional request
@@ -401,7 +401,7 @@ func (r *Router) Read(c *gin.Context) {
 	middleware.SetCacheHeaders(c, etag, 60) // 1 minute cache
 
 	// Set Last-Modified if available
-	if updatedAt, ok := record["updated_at"]; ok {
+	if updatedAt, ok := record["write_date"]; ok {
 		if t, ok := updatedAt.(time.Time); ok {
 			middleware.SetLastModified(c, t)
 		}
@@ -446,10 +446,10 @@ func (r *Router) Update(c *gin.Context) {
 		return
 	}
 
-	// Remove readonly fields (id, created_at, updated_at)
+	// Remove readonly fields (id, create_date, write_date)
 	delete(values, "id")
-	delete(values, "created_at")
-	delete(values, "updated_at")
+	delete(values, "create_date")
+	delete(values, "write_date")
 
 	// Hash password if updating user password
 	// Handle groups_id for res.users (many2many via res_groups_users_rel)
