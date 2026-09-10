@@ -19,9 +19,9 @@ Measured by `./scripts/field-coverage.sh` against the pinned reference
 
 | | count |
 |---|---|
-| models with zero godo-only fields (goal state) | 25 |
+| models with zero godo-only fields (goal state) | 30 |
 | models still carrying godo-only fields | 14 |
-| models registered but NOT READABLE | 5 |
+| models registered but NOT READABLE | 0 |
 | godo-only models (deliberate extensions) | 20 |
 
 ### Renames completed
@@ -82,23 +82,34 @@ third column rather than a rename of either), and `active` on the
 `ir.actions.*` family, `ir.attachment`, `ir.config_parameter` and
 `product.category`.
 
-## OPEN DEFECT: five models are registered but have no table
+## RESOLVED: five models were registered but had no table
 
 `res.country`, `res.country.state`, `utm.campaign`, `utm.medium` and
-`utm.source` are registered in the base module by
-`backend/modules/base/models/res_country_model.go`, and **no migration
-anywhere creates their tables**. Reading any of them fails with "The requested
-resource type does not exist".
+`utm.source` were registered in the base module with **no migration anywhere
+creating their tables**, so every read failed with "The requested resource type
+does not exist". They were registered on purpose -- `crm.lead`'s
+`source_id`/`medium_id`/`campaign_id` need their targets present for relation
+validation -- but nothing ever created the tables.
 
-This was invisible to the field-coverage measurement until now: `fields_get`
-answers from the registry, so a model with no table reports a full field list
-and scores as fully migrated. The script now probes readability and reports
-`NOT READABLE`, excluding such models from the comparison. Before that fix
-these five were being counted as being at goal state.
+This was invisible to the measurement: `fields_get` answers from the registry,
+so a model with no table reported a full field list and **scored as fully
+migrated**. All five were being counted at goal state while being unreadable.
+`scripts/field-coverage.sh` now probes readability and reports NOT READABLE.
 
-It matters beyond the score: `res.partner.country` cannot become the
-reference's `country_id` many2one while its target model cannot be read, so
-one of the type changes above is blocked on this.
+Fixed in 1615897 (migration 000037): the tables exist, the full ISO country set
+is seeded from the reference, and `crm_lead`'s foreign keys are added by a
+second migration in the crm module -- core migrations run before any module
+installs, so guarded constraints in a core migration silently skip on a fresh
+database and would never have appeared.
+
+A related finding, corrected: several `ir_*` TABLES have no `ir_model` row in
+dev either -- `ir_ui_view`, `ir_model_data`, `ir_translation`,
+`ir_ui_view_custom`, `ir_module_migration`, `ir_favorite`, `ir_recent`. That is
+not a bootstrap gap: none of them is a registered ORM model, so they are
+deliberately outside the ORM and reached by hand-written SQL. It does explain
+967 dangling `ir_model_data` external-ID references. Whether they SHOULD be ORM
+models is a design question, not a missing-rows bug.
+
 
 ## Features delivered alongside the migration
 
@@ -130,28 +141,75 @@ one of the type changes above is blocked on this.
 
 ## Test baseline
 
-`./scripts/test-backend.sh integration` as of 2026-09-10:
+`./scripts/test-backend.sh integration`:
 
 ```
-pass=3349 fail=0 skip=21 package_failures=0
+pass=3364 fail=0 skip=11 package_failures=0
 ```
 
-Summarise a run with `python3 scripts/test-summary.py <event log>`. Use that
-rather than counting test-level events by hand: a package that panics or hits
-the test binary's 10-minute timeout emits a package-level failure with no Test
-field, and a summary that counts only test events reports "0 fail" for a run
-that lost every test in that package. That happened here once, hiding 168
-tests, which is why the script exists and exits non-zero on package failures.
+Summarise a run with `python3 scripts/test-summary.py <event log>`; the suite
+script now does this itself. Do NOT count action events by hand. A package that
+panics or hits the test binary's timeout emits a package-level "fail" with no
+Test field, so counting `"Action":"fail"` blends it into the test totals and a
+run that lost every test in a package reports "0 fail". That happened here,
+hiding 168 tests, and the script had the same defect until 02c010b.
 
-## Known flake
 
-`TestLifecycle_RegistryRebuildAfterInstallUpgradeUninstall`
-(`internal/modules`) installs base, crm and product for real, upgrades and
-uninstalls them. Measured runtimes on an unchanged tree: 93s, 101s, 148s,
-192s. That variance occasionally pushes the whole `internal/modules` package
-past its 600s timeout, which fails the package and takes its other tests with
-it. Re-running usually passes. Not fixed, and the timeout has deliberately not
-been raised to hide it.
+## The suite needs an explicit timeout (not a flake)
+
+`internal/modules` was recorded here as a flaky package whose runtime varied
+between 93s and 192s. That was wrong twice over, and the correction is worth
+keeping because the wrong version cost a long investigation.
+
+Those figures were measured with `-run TestLifecycle_RegistryRebuildAfterInstallUpgradeUninstall`,
+so they timed ONE test, not the package. The package installs, upgrades and
+uninstalls real modules many times over and takes **638s on an unloaded
+machine**, against go's **600s per-package default**. The suite therefore could
+not pass on any machine. It was not marginal and it was not flaky.
+
+The apparent variance was machine load. An unrelated container on the
+development machine was measured holding 9.2 of 10 cores (load average 47),
+under which the same package took 813s. Every timing taken during that window
+was meaningless. If test timings start behaving strangely, check `uptime`
+before theorising about the code -- three hypotheses were built and discarded
+here before anyone looked at the machine.
+
+`scripts/test-backend.sh` now passes `-timeout 1800s`. No assertion is weakened
+and no test skipped; a genuine hang still fails, just later. The ceiling is
+wide only because one package needs it: the next slowest is `internal/api/rest`
+at 78s.
+
+## Test-database hygiene
+
+The fixture helpers leaked. `GetTestUserID` and `GetTestPartnerID` inserted a
+row and never removed it, so the shared test database had accumulated 46,000
+users, 305 leftover `test_*` tables and 4,684 `ir_model` rows. That is not
+merely untidy: the module installer runs
+`SELECT id FROM ir_model WHERE model LIKE $1` four times per uninstall, so the
+bloat fed straight into the slowest package.
+
+Both helpers now register a `t.Cleanup`, and three tests in
+`internal/testutil/fixture_cleanup_test.go` pin the contract -- including one
+asserting fixtures survive DURING the test that uses them, since a cleanup that
+ran eagerly would be worse than the leak. Measured: a full run leaked 330 users
+before the fix and 161 after.
+
+The remaining 161 come from **98 hand-rolled `INSERT INTO res_users`**
+statements in test files, concentrated in `internal/api/rest` (10 files) and
+`internal/orm/operations` (9). They use bespoke logins (`user1_<ts>`,
+`nil_reg_<ts>`, `m2o_test_<ts>`), NOT a shared prefix, so they cannot be swept
+by pattern and have to be converted per call site.
+
+`CleanupTestDB` closes the pool and cleans no data, despite the name.
+
+## The test database is not a substitute for dev
+
+Three conclusions in this work were drawn from the test database and were wrong
+about the product, so: **check product state against dev.** The test harness
+builds its schema inline and never runs `BootstrapModels`, so `ir_model` there
+holds only what tests insert; it also carries whatever previous runs leaked. A
+missing `ir_model` row there means nothing.
+
 
 ## Rules worth keeping
 
