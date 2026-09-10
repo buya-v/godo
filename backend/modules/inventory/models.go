@@ -35,7 +35,7 @@ func init() {
 		"name":             registry.NewField("name", "char", "Description", true, false, true, "", "", "", "", []string{}),
 		"product_id":       registry.NewField("product_id", "many2one", "Product", true, false, true, "product.product", "", "", "", []string{}),
 		"product_uom_qty":  registry.NewField("product_uom_qty", "float", "Demand", false, false, true, "", "", "", "", []string{}),
-		"quantity_done":    registry.NewField("quantity_done", "float", "Done", false, false, true, "", "", "", "", []string{}),
+		"quantity":         registry.NewField("quantity", "float", "Quantity Done", false, false, true, "", "", "", "", []string{}),
 		"location_id":      registry.NewField("location_id", "many2one", "Source Location", true, false, true, "stock.location", "", "", "", []string{}),
 		"location_dest_id": registry.NewField("location_dest_id", "many2one", "Destination Location", true, false, true, "stock.location", "", "", "", []string{}),
 		"date":             registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", []string{}),

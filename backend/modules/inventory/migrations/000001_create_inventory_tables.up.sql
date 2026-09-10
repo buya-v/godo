@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS stock_move (
     name TEXT NOT NULL,
     product_id INTEGER NOT NULL REFERENCES product_product(id) ON DELETE RESTRICT,
     product_uom_qty NUMERIC(15, 4) DEFAULT 0.0,
-    quantity_done NUMERIC(15, 4) DEFAULT 0.0,
+    quantity NUMERIC(15, 4) DEFAULT 0.0,
     location_id INTEGER NOT NULL REFERENCES stock_location(id) ON DELETE RESTRICT,
     location_dest_id INTEGER NOT NULL REFERENCES stock_location(id) ON DELETE RESTRICT,
     date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
