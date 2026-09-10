@@ -24,6 +24,12 @@ func invalidateCache(ctx context.Context, model string, ids []int64) {
 		return
 	}
 
+	// The security service caches record rules and access rights in memory and
+	// reloads them only at startup, so a write to one of those models has to
+	// tell it to re-read. Done here rather than at each call site so that every
+	// path which already invalidates the record cache invalidates this too.
+	invalidateSecurityCache(ctx, model)
+
 	envObj, ok := env.FromContext(ctx)
 	if !ok || envObj == nil {
 		return
