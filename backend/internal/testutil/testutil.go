@@ -116,6 +116,11 @@ func SetupTestDB(t *testing.T) *db.Pool {
 }
 
 // CleanupTestDB cleans up test database
+// CleanupTestDB closes the pool. It does NOT delete any data, despite the
+// name: fixture rows are removed by the t.Cleanup that GetTestUserID and
+// GetTestPartnerID register when they create them. The name is kept because
+// callers already use it, but it should not be read as a promise to clean the
+// database -- for years it was, and nothing was cleaning anything.
 func CleanupTestDB(t *testing.T, pool *db.Pool) {
 	t.Helper()
 	if pool != nil {
@@ -686,6 +691,15 @@ func GetTestUserID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 		t.Fatalf("Failed to create test user: %v", err)
 	}
 
+	// Delete the row when the test finishes. Without this every call leaked a
+	// user permanently: the shared test database had accumulated 46,000 of them,
+	// which is what turned a routine module-install test into a package that
+	// exceeded its timeout. Every foreign key pointing at res_users is either
+	// SET NULL (the create_uid/write_uid audit columns) or CASCADE
+	// (res_groups_users_rel, res_users_company_rel), so the delete cannot be
+	// blocked and cannot orphan a row.
+	registerTestRowCleanup(t, pool, "res_users", id)
+
 	return id
 }
 
@@ -712,5 +726,26 @@ func GetTestPartnerID(ctx context.Context, pool *db.Pool, t *testing.T) int64 {
 		t.Fatalf("Failed to create test partner: %v", err)
 	}
 
+	// Same leak as GetTestUserID; nothing references res_partner with a
+	// blocking delete rule.
+	registerTestRowCleanup(t, pool, "res_partner", id)
+
 	return id
+}
+
+// registerTestRowCleanup deletes a fixture row when the test that created it
+// finishes.
+//
+// A failure to delete is logged, not fatal: the test itself has already done
+// its work by then, and failing it for a cleanup problem would report the wrong
+// thing. A row left behind is the old behaviour, so this can only improve on it.
+func registerTestRowCleanup(t *testing.T, pool *db.Pool, table string, id int64) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(ctx, fmt.Sprintf("DELETE FROM %s WHERE id = $1", table), id); err != nil {
+			t.Logf("cleanup: failed to delete %s id=%d: %v", table, id, err)
+		}
+	})
 }
