@@ -239,17 +239,45 @@ sale.order.line list silently lost its Quantity column. Migration 000038, each
 statement scoped by model: `quantity` is a real un-renamed field on stock.quant
 and a blanket substitution would have broken working views.
 
-**OPEN -- a one2many's child columns never reach the client.** The form view
-for sale.order returns `order_line` with no nested field list, though the arch
-declares six columns for it. `ViewField` in internal/api/rest/views.go has no
-place to carry them. The frontend asks for `field.fields`, gets nothing, and
-derives columns from whatever keys the child records happen to have -- which is
-why renaming a field changed a user-visible column header from "Quantity" to
-"Product Uom Qty". Two tests assert the correct behaviour and fail:
-view-arch.spec.ts:189 and relational-widgets.spec.ts:269. They are LEFT FAILING
-on purpose. Editing them to expect the derived header would record the gap as
-intended behaviour. Closing it means extending ViewField with nested fields,
-parsing the nested arch, and plumbing it through -- VIEW-001 and WEB-002.
+**OPEN -- the view parser is depth-blind and misattributes nested fields.**
+First diagnosed here as "the child columns never reach the client, ViewField has
+nowhere to carry them". That was incidental. Reading parseViewFields
+(internal/api/rest/views.go) shows the real shape: it is a FLAT token walk that
+collects every <field> element at any depth, dedupes by name, and resolves each
+one's metadata against the PARENT model.
+
+So the sale.order form view returns 18 fields, eight of which carry no type
+because they are not fields of sale.order at all. Six are sale.order.line
+columns attached to the wrong model, and two (company_id, validity_date) are
+simply not registered on sale.order:
+
+    order_line        one2many                        correct
+    sequence          (not a field of sale.order)  ]
+    product_id        (not a field of sale.order)  ]  the nested <list>
+    product_uom_qty   (not a field of sale.order)  ]  columns, flattened
+    price_unit        (not a field of sale.order)  ]  into the parent
+    discount          (not a field of sale.order)  ]
+    price_subtotal    (not a field of sale.order)  ]
+
+The child columns are present but misattributed, which is why `order_line`
+itself carries none and the frontend falls back to deriving headers from
+whatever keys the child records happen to have. That is why renaming a field
+changed a visible column header from "Quantity" to "Product Uom Qty".
+
+The same walk explains company_id and validity_date appearing with no type:
+they are in the arch and are not registered on sale.order at all -- the silent
+drop, in the view layer rather than the frontend.
+
+Two tests assert the correct behaviour and fail: view-arch.spec.ts:189 and
+relational-widgets.spec.ts:269. They are LEFT FAILING on purpose; editing them
+to expect the derived header would record the gap as intended behaviour.
+
+Closing it is NOT the plumbing job it first looked like. It needs the parser to
+track element depth, resolve a child's metadata against the RELATION's model
+rather than the parent's, and a decision about the fields currently
+misattributed -- the frontend has had them at top level all along and may rely
+on it. That is a change to view semantics with real blast radius. VIEW-001 and
+WEB-002.
 
 ## OPEN: fields_get reports store=False for nearly every field
 
