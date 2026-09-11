@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
@@ -263,20 +264,40 @@ func (e *Engine) ExecuteTransition(ctx context.Context, workflow *Workflow, reco
 		}
 	}
 
-	// Execute action if configured
-	if transition.ActionType != "" {
-		if err := e.executeAction(ctx, transition, workflow.Model, recordID); err != nil {
-			log.Error().Err(err).
-				Int64("transition_id", transition.ID).
-				Str("action_type", transition.ActionType).
-				Msg("Failed to execute transition action")
-			// Don't block transition on action failure, just log it
-		}
+	// The state write, the effect and the history row are one unit of work: if
+	// the effect fails the record's state must not move and no history row may
+	// claim the transition happened. An engine without a pool is used only for
+	// validation in unit tests, so there is nothing to persist.
+	if e.dbPool == nil {
+		return nil
 	}
 
-	// Record history
-	if err := e.recordHistory(ctx, workflow, recordID, fromState, toState, transition.ID, userID, reason); err != nil {
-		log.Warn().Err(err).Msg("Failed to record workflow history")
+	err := e.dbPool.RunInTransaction(ctx, func(tx *db.Transaction) error {
+		txPool := tx.Pool()
+
+		if err := e.writeState(ctx, txPool, workflow, recordID, toState); err != nil {
+			return fmt.Errorf("failed to update state: %w", err)
+		}
+
+		if transition.ActionType != "" {
+			if err := e.executeAction(ctx, txPool, transition, workflow.Model, recordID); err != nil {
+				return fmt.Errorf("transition action %s failed: %w", transition.ActionType, err)
+			}
+		}
+
+		if err := e.recordHistory(ctx, txPool, workflow, recordID, fromState, toState, transition.ID, userID, reason); err != nil {
+			return fmt.Errorf("failed to record workflow history: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		log.Error().Err(err).
+			Str("model", workflow.Model).
+			Int64("record_id", recordID).
+			Str("from", fromState).
+			Str("to", toState).
+			Msg("Workflow transition rolled back")
+		return err
 	}
 
 	log.Info().
@@ -288,6 +309,20 @@ func (e *Engine) ExecuteTransition(ctx context.Context, workflow *Workflow, reco
 		Msg("Workflow transition executed")
 
 	return nil
+}
+
+// writeState sets the workflow's state field on the record through the ORM, so
+// field access, selection validation, computed recomputation and the audit
+// columns all apply to a state change exactly as they do to any other write.
+func (e *Engine) writeState(ctx context.Context, dbPool *db.Pool, workflow *Workflow, recordID int64, toState string) error {
+	reg := e.registryOrGlobal()
+	modelDef, ok := reg.Get(workflow.Model)
+	if !ok {
+		return fmt.Errorf("model %s not found", workflow.Model)
+	}
+	recomputeMgr := computed.NewRecomputeManager(dbPool)
+	return operations.Write(ctx, dbPool, reg, recomputeMgr, nil, workflow.Model, modelDef.Table(), []int64{recordID},
+		map[string]interface{}{workflow.StateField: toState})
 }
 
 // GetHistory retrieves transition history for a record
@@ -321,12 +356,12 @@ func (e *Engine) GetHistory(ctx context.Context, model string, recordID int64) (
 }
 
 // recordHistory saves a transition to the history table
-func (e *Engine) recordHistory(ctx context.Context, workflow *Workflow, recordID int64, fromState, toState string, transitionID, userID int64, reason string) error {
-	if e.dbPool == nil {
+func (e *Engine) recordHistory(ctx context.Context, dbPool *db.Pool, workflow *Workflow, recordID int64, fromState, toState string, transitionID, userID int64, reason string) error {
+	if dbPool == nil {
 		// Skip history recording if no database pool (testing)
 		return nil
 	}
-	_, err := e.dbPool.Exec(ctx, `
+	_, err := dbPool.Exec(ctx, `
 		INSERT INTO ir_workflow_history (workflow_id, model, record_id, from_state, to_state, transition_id, user_id, reason)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, 0), NULLIF($7, 0), NULLIF($8, ''))
 	`, workflow.ID, workflow.Model, recordID, fromState, toState, transitionID, userID, reason)
@@ -422,14 +457,14 @@ func toFloat(v interface{}) float64 {
 }
 
 // executeAction executes a transition action
-func (e *Engine) executeAction(ctx context.Context, transition *Transition, model string, recordID int64) error {
+func (e *Engine) executeAction(ctx context.Context, dbPool *db.Pool, transition *Transition, model string, recordID int64) error {
 	switch transition.ActionType {
 	case "update_fields":
-		return e.executeUpdateFields(ctx, transition, model, recordID)
+		return e.executeUpdateFields(ctx, dbPool, transition, model, recordID)
 	case "call_method":
-		return e.executeCallMethod(ctx, transition, model, recordID)
+		return e.executeCallMethod(ctx, dbPool, transition, model, recordID)
 	case "send_email":
-		return e.executeSendEmail(ctx, transition, model, recordID)
+		return e.executeSendEmail(ctx, dbPool, transition, model, recordID)
 	default:
 		log.Debug().Str("action_type", transition.ActionType).Msg("Unknown action type")
 		return nil
@@ -443,7 +478,7 @@ func (e *Engine) executeAction(ctx context.Context, transition *Transition, mode
 // rules, field-level access, selection validation, computed-field
 // recomputation and the write_date/write_uid audit trail all still apply -- a
 // workflow effect is a write like any other and must not be a way around them.
-func (e *Engine) executeUpdateFields(ctx context.Context, transition *Transition, model string, recordID int64) error {
+func (e *Engine) executeUpdateFields(ctx context.Context, dbPool *db.Pool, transition *Transition, model string, recordID int64) error {
 	if transition.ActionData == "" {
 		return nil
 	}
@@ -462,7 +497,7 @@ func (e *Engine) executeUpdateFields(ctx context.Context, transition *Transition
 		return fmt.Errorf("model %s not found", model)
 	}
 
-	if err := operations.Write(ctx, e.dbPool, reg, nil, nil, model, modelDef.Table(), []int64{recordID}, updates); err != nil {
+	if err := operations.Write(ctx, dbPool, reg, nil, nil, model, modelDef.Table(), []int64{recordID}, updates); err != nil {
 		return fmt.Errorf("update_fields on %s(%d): %w", model, recordID, err)
 	}
 
@@ -481,7 +516,7 @@ func (e *Engine) executeUpdateFields(ctx context.Context, transition *Transition
 // call takes arguments. Dispatch goes through operations.Call, which is the
 // same path the JSON-RPC layer uses and which enforces the caller's write
 // access to the model.
-func (e *Engine) executeCallMethod(ctx context.Context, transition *Transition, model string, recordID int64) error {
+func (e *Engine) executeCallMethod(ctx context.Context, dbPool *db.Pool, transition *Transition, model string, recordID int64) error {
 	if transition.ActionData == "" {
 		return nil
 	}
@@ -495,7 +530,7 @@ func (e *Engine) executeCallMethod(ctx context.Context, transition *Transition, 
 	}
 
 	reg := e.registryOrGlobal()
-	if _, err := operations.Call(ctx, e.dbPool, reg, model, method, []int64{recordID}, args, kwargs); err != nil {
+	if _, err := operations.Call(ctx, dbPool, reg, model, method, []int64{recordID}, args, kwargs); err != nil {
 		return fmt.Errorf("call_method %s.%s(%d): %w", model, method, recordID, err)
 	}
 
@@ -534,10 +569,11 @@ func parseCallMethodAction(actionData string) (method string, args []interface{}
 // godo has no mail subsystem: no mail.mail or mail.template model, no outgoing
 // mail server configuration, no queue. Returning nil here would report success
 // for a notification nobody received, which on an approval or escalation
-// workflow is the kind of silence that gets noticed late. The transition itself
-// still proceeds -- executeAction's caller logs action failures without
-// blocking -- so this surfaces the gap without breaking the workflow.
-func (e *Engine) executeSendEmail(ctx context.Context, transition *Transition, model string, recordID int64) error {
+// workflow is the kind of silence that gets noticed late. Since the caller
+// treats an action error as fatal to the transition, a send_email transition
+// now fails loudly and rolls back rather than reporting success for a message
+// that was never sent.
+func (e *Engine) executeSendEmail(ctx context.Context, dbPool *db.Pool, transition *Transition, model string, recordID int64) error {
 	return fmt.Errorf("send_email is not supported: godo has no mail subsystem (transition %d on %s(%d))",
 		transition.ID, model, recordID)
 }

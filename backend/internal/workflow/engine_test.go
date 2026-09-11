@@ -646,7 +646,7 @@ func TestExecuteAction_UpdateFields(t *testing.T) {
 				ActionType: "update_fields",
 				ActionData: tt.actionData,
 			}
-			err := engine.executeUpdateFields(ctx, transition, "x.unregistered.model", 1)
+			err := engine.executeUpdateFields(ctx, nil, transition, "x.unregistered.model", 1)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("executeUpdateFields() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -663,7 +663,7 @@ func TestExecuteAction_CallMethod(t *testing.T) {
 
 	t.Run("a method that is not registered is an error", func(t *testing.T) {
 		transition := &Transition{ActionType: "call_method", ActionData: "action_confirm"}
-		err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1)
+		err := engine.executeCallMethod(ctx, nil, transition, "x.unregistered.model", 1)
 		if err == nil {
 			t.Fatal("expected an error for a method on an unregistered model")
 		}
@@ -671,14 +671,14 @@ func TestExecuteAction_CallMethod(t *testing.T) {
 
 	t.Run("empty action data does nothing", func(t *testing.T) {
 		transition := &Transition{ActionType: "call_method", ActionData: ""}
-		if err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1); err != nil {
+		if err := engine.executeCallMethod(ctx, nil, transition, "x.unregistered.model", 1); err != nil {
 			t.Errorf("empty action data should be a no-op, got %v", err)
 		}
 	})
 
 	t.Run("an object naming no method is an error", func(t *testing.T) {
 		transition := &Transition{ActionType: "call_method", ActionData: `{"args": [1]}`}
-		err := engine.executeCallMethod(ctx, transition, "x.unregistered.model", 1)
+		err := engine.executeCallMethod(ctx, nil, transition, "x.unregistered.model", 1)
 		if err == nil || !strings.Contains(err.Error(), "names no method") {
 			t.Errorf("expected a 'names no method' error, got %v", err)
 		}
@@ -727,7 +727,7 @@ func TestExecuteAction_SendEmail(t *testing.T) {
 		ActionType: "send_email",
 		ActionData: `{"template_id": 1}`,
 	}
-	err := engine.executeSendEmail(ctx, transition, "sale.order", 1)
+	err := engine.executeSendEmail(ctx, nil, transition, "sale.order", 1)
 	if err == nil {
 		t.Fatal("executeSendEmail() returned nil; godo has no mail subsystem, so it must not claim success")
 	}
@@ -745,7 +745,7 @@ func TestExecuteAction_UnknownType(t *testing.T) {
 		ActionData: "data",
 	}
 	// Unknown action types should not return error - just log
-	err := engine.executeAction(ctx, transition, "test.model", 1)
+	err := engine.executeAction(ctx, nil, transition, "test.model", 1)
 	if err != nil {
 		t.Errorf("executeAction() with unknown type should not error, got: %v", err)
 	}
@@ -769,7 +769,7 @@ func TestRecordHistory_NilDB(t *testing.T) {
 	ctx := context.Background()
 
 	wf := &Workflow{ID: 1, Model: "test.model"}
-	err := engine.recordHistory(ctx, wf, 1, "draft", "confirmed", 1, 1, "test")
+	err := engine.recordHistory(ctx, nil, wf, 1, "draft", "confirmed", 1, 1, "test")
 	if err != nil {
 		t.Errorf("recordHistory with nil DB should not error, got: %v", err)
 	}
@@ -1051,7 +1051,7 @@ func TestIntegration_RecordHistory(t *testing.T) {
 	}()
 
 	wf := &Workflow{ID: wfID, Model: modelName}
-	err = engine.recordHistory(ctx, wf, 1, "draft", "confirmed", 0, 0, "integration test")
+	err = engine.recordHistory(ctx, pool, wf, 1, "draft", "confirmed", 0, 0, "integration test")
 	if err != nil {
 		t.Fatalf("recordHistory() error = %v", err)
 	}
@@ -1157,7 +1157,7 @@ func TestIntegration_ExecuteUpdateFieldsWritesTheRecord(t *testing.T) {
 		ActionData: `{"email": "workflow@example.com"}`,
 	}
 
-	if err := engine.executeUpdateFields(ctx, transition, "res.partner", partnerID); err != nil {
+	if err := engine.executeUpdateFields(ctx, pool, transition, "res.partner", partnerID); err != nil {
 		t.Fatalf("executeUpdateFields returned an error: %v", err)
 	}
 
@@ -1186,5 +1186,119 @@ func TestIntegration_ExecuteUpdateFieldsWritesTheRecord(t *testing.T) {
 	}
 	if *writeDate == *createDate {
 		t.Errorf("write_date (%s) did not advance past create_date (%s)", *writeDate, *createDate)
+	}
+}
+
+// A transition whose effect fails must not leave a partial transition behind.
+// The state write and the history insert run in the same transaction as the
+// effect, and the effect here names a selection value outside the field's
+// declared options, which operations.Write rejects. Both the record's state and
+// the history table must be exactly as they were before the call.
+func TestIntegration_ExecuteTransition_RollsBackWhenEffectFails(t *testing.T) {
+	// Deliberately not parallel: this test may stub ir_workflow_history when the
+	// hand-written test migrations have not built the workflow schema. Running
+	// before the parallel tests resume keeps that stub from changing the schema
+	// those tests observe.
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	table := fmt.Sprintf("test_wf_atomic_%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE %s (
+			id SERIAL PRIMARY KEY,
+			name TEXT,
+			state TEXT,
+			write_date TIMESTAMPTZ
+		)`, table)); err != nil {
+		t.Skipf("Skipping: cannot create a scratch table: %v", err)
+	}
+	defer pool.Exec(ctx, "DROP TABLE IF EXISTS "+table)
+
+	// The failing effect aborts before recordHistory runs, but the assertion
+	// still needs a history table to count. Stub one only when the migrated
+	// table is absent, and drop only what this test created.
+	var historyRegclass *string
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('ir_workflow_history')::text").Scan(&historyRegclass); err != nil {
+		t.Fatalf("failed to check ir_workflow_history: %v", err)
+	}
+	if historyRegclass == nil {
+		if _, err := pool.Exec(ctx, `CREATE TABLE ir_workflow_history (
+			id SERIAL PRIMARY KEY,
+			workflow_id INTEGER NOT NULL,
+			model VARCHAR(128) NOT NULL,
+			record_id INTEGER NOT NULL,
+			from_state VARCHAR(100),
+			to_state VARCHAR(100) NOT NULL,
+			transition_id INTEGER,
+			user_id INTEGER,
+			reason TEXT
+		)`); err != nil {
+			t.Skipf("Skipping: cannot create a stub ir_workflow_history: %v", err)
+		}
+		defer pool.Exec(ctx, "DROP TABLE IF EXISTS ir_workflow_history")
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":   registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"state": registry.NewField("state", "selection", "State", false, false, true, "", "", "", "", nil).
+			SetSelection("draft", "Draft", "confirmed", "Confirmed"),
+	}
+	if err := reg.Register(registry.NewModel(table, table, "Atomic Transition", "", fields)); err != nil {
+		t.Fatalf("failed to register %s: %v", table, err)
+	}
+
+	var recordID int64
+	if err := pool.QueryRow(ctx,
+		fmt.Sprintf("INSERT INTO %s (name, state, write_date) VALUES ($1, 'draft', now()) RETURNING id", table),
+		"atomic").Scan(&recordID); err != nil {
+		t.Fatalf("failed to insert a record: %v", err)
+	}
+
+	workflow := &Workflow{
+		ID:         1,
+		Model:      table,
+		StateField: "state",
+		States: []State{
+			{ID: 1, Name: "draft", Label: "Draft"},
+			{ID: 2, Name: "confirmed", Label: "Confirmed"},
+		},
+		Transitions: []Transition{
+			{
+				FromState:  "draft",
+				ToState:    "confirmed",
+				Name:       "Confirm",
+				ActionType: "update_fields",
+				ActionData: `{"state": "archived"}`,
+				Active:     true,
+			},
+		},
+	}
+
+	engine := NewEngineWithRegistry(pool, reg)
+	if err := engine.ExecuteTransition(ctx, workflow, recordID, "draft", "confirmed", "should fail"); err == nil {
+		t.Fatal("ExecuteTransition returned nil although the update_fields effect was invalid")
+	}
+
+	var state string
+	if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT state FROM %s WHERE id = $1", table), recordID).Scan(&state); err != nil {
+		t.Fatalf("failed to read the record back: %v", err)
+	}
+	if state != "draft" {
+		t.Errorf("state = %q after a failed effect, want %q; the state write was not rolled back", state, "draft")
+	}
+
+	var historyCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM ir_workflow_history
+		WHERE model = $1 AND record_id = $2`, table, recordID).Scan(&historyCount); err != nil {
+		t.Fatalf("failed to count history rows: %v", err)
+	}
+	if historyCount != 0 {
+		t.Errorf("history has %d rows after a failed effect, want 0; the transition was recorded despite failing", historyCount)
 	}
 }

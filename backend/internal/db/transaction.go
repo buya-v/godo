@@ -39,6 +39,13 @@ func (p *Pool) BeginTxWithOptions(ctx context.Context, opts pgx.TxOptions) (*Tra
 	}, nil
 }
 
+// Pool returns a view of the originating pool whose statements execute inside
+// this transaction. It lets code written against *Pool -- notably the ORM
+// operations -- participate in the caller's transaction.
+func (t *Transaction) Pool() *Pool {
+	return t.pool.WithTx(t.tx)
+}
+
 // Commit commits the transaction
 func (t *Transaction) Commit() error {
 	if err := t.tx.Commit(t.ctx); err != nil {

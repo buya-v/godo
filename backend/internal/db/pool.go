@@ -17,6 +17,21 @@ type Pool struct {
 	readPool *pgxpool.Pool // Optional read replica
 	config   *Config
 	ctx      context.Context
+	// tx, when non-nil, makes every statement this Pool executes run inside the
+	// given transaction instead of acquiring a pooled connection. It is set only
+	// by WithTx and is always nil for a pool built by NewPool.
+	tx pgx.Tx
+}
+
+// WithTx returns a copy of the pool whose statements execute on tx instead of on
+// a pooled connection. It lets code written against *Pool -- the ORM operations
+// in particular -- be composed into a caller-owned transaction so that a
+// multi-step write commits or rolls back as one unit. The returned pool is only
+// valid while tx is open and must not be shared across goroutines.
+func (p *Pool) WithTx(tx pgx.Tx) *Pool {
+	view := *p
+	view.tx = tx
+	return &view
 }
 
 // Config holds database pool configuration
@@ -127,35 +142,51 @@ func (p *Pool) GetRead(ctx context.Context) (*pgxpool.Conn, error) {
 	return p.pool.Acquire(ctx)
 }
 
-// Exec executes a query on the main pool
+// Exec executes a query, inside the bound transaction when there is one.
 func (p *Pool) Exec(ctx context.Context, sql string, arguments ...interface{}) (pgconn.CommandTag, error) {
 	start := time.Now()
-	result, err := p.pool.Exec(ctx, sql, arguments...)
+	var (
+		result pgconn.CommandTag
+		err    error
+	)
+	if p.tx != nil {
+		result, err = p.tx.Exec(ctx, sql, arguments...)
+	} else {
+		result, err = p.pool.Exec(ctx, sql, arguments...)
+	}
 	p.logQuery("EXEC", sql, arguments, time.Since(start), err)
 	return result, err
 }
 
-// Query executes a query on the read pool if available
+// Query executes a query, inside the bound transaction when there is one,
+// otherwise on the read pool if available.
 func (p *Pool) Query(ctx context.Context, sql string, arguments ...interface{}) (pgx.Rows, error) {
 	start := time.Now()
 	var rows pgx.Rows
 	var err error
-	if p.readPool != nil {
+	switch {
+	case p.tx != nil:
+		rows, err = p.tx.Query(ctx, sql, arguments...)
+	case p.readPool != nil:
 		rows, err = p.readPool.Query(ctx, sql, arguments...)
-	} else {
+	default:
 		rows, err = p.pool.Query(ctx, sql, arguments...)
 	}
 	p.logQuery("QUERY", sql, arguments, time.Since(start), err)
 	return rows, err
 }
 
-// QueryRow executes a query that returns a single row
+// QueryRow executes a query that returns a single row, inside the bound
+// transaction when there is one.
 func (p *Pool) QueryRow(ctx context.Context, sql string, arguments ...interface{}) pgx.Row {
 	start := time.Now()
 	var row pgx.Row
-	if p.readPool != nil {
+	switch {
+	case p.tx != nil:
+		row = p.tx.QueryRow(ctx, sql, arguments...)
+	case p.readPool != nil:
 		row = p.readPool.QueryRow(ctx, sql, arguments...)
-	} else {
+	default:
 		row = p.pool.QueryRow(ctx, sql, arguments...)
 	}
 	p.logQuery("QUERY_ROW", sql, arguments, time.Since(start), nil)
@@ -193,8 +224,12 @@ func (p *Pool) logQuery(operation, sql string, args []interface{}, duration time
 	}
 }
 
-// Begin starts a transaction
+// Begin starts a transaction. On a transaction-bound pool it starts a nested
+// transaction (a savepoint) on the bound transaction instead of the pool.
 func (p *Pool) Begin(ctx context.Context) (pgx.Tx, error) {
+	if p.tx != nil {
+		return p.tx.Begin(ctx)
+	}
 	return p.pool.Begin(ctx)
 }
 

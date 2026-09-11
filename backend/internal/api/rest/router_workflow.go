@@ -204,19 +204,11 @@ func (r *Router) ExecuteTransition(c *gin.Context) {
 		return
 	}
 
-	// Execute the transition (log history, execute actions)
+	// Execute the transition. The state write, the transition effect and the
+	// history row are applied atomically inside the engine, so an effect failure
+	// leaves no partial transition behind.
 	if err := engine.ExecuteTransition(ctx, wf, recordID, currentState, req.ToState, req.Reason); err != nil {
 		r.respondWithError(c, 500, err)
-		return
-	}
-
-	// Update the record's state field
-	updateValues := map[string]interface{}{
-		wf.StateField: req.ToState,
-	}
-	recomputeMgr := r.newRecomputeManager()
-	if err := operations.Write(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), []int64{recordID}, updateValues); err != nil {
-		r.respondWithError(c, 500, fmt.Errorf("failed to update state: %w", err))
 		return
 	}
 
