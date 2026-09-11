@@ -20,7 +20,6 @@ ones needs no new product code.
 
 
 
-- [ ] ORM-007: A child contact's display_name differs from the reference. The reference's res.partner._get_complete_name (odoo/odoo/addons/base/models/res_partner.py) prefixes a contact that is not a company with its company -- a partner "DNP John" with parent "DNP Acme" displays as "DNP Acme, DNP John" -- and names a nameless contact of a displayed type after that type; godo's partnerDisplayName (backend/internal/models/computed_fields.go) returns only the stripped name, so it shows "DNP John". Checked live against godo_ref_apps. Implement the parent prefix (commercial_company_name, falling back to the parent's name) and add the child-contact case to the display_name differential scenario in lifecycle_differential_test.go.
 
 - [ ] ORM-003: like/ilike/not like/not ilike on a non-text column errors in godo. search_count on res.partner with [["id","ilike","5"]] fails with SQLSTATE 42883 (operator does not exist: integer ~~* unknown) and a -32000 envelope, while the pinned reference returns a count: odoo/odoo/models.py _condition_to_sql casts the left side as (field)::text when the operator ends in 'like' and the field type is not char/text/html. Apply the same cast in backend/internal/orm/domain/parser.go buildLikeCondition (it needs the field type, so thread it from the registry or cast every non-text column), keeping the %value% wrapping, NULL and empty-value rules from e8d032f. Add a scenario to backend/internal/compatdiff/differential_test.go that runs ilike on an integer field against the reference, scoped to the fixture prefix.
 - [ ] VIEW-001: sale.order.line order_id is labelled "Order" in godo (backend/modules/sales/models.go) and "Order Reference" in the pinned reference (fields_get on godo_ref_apps); the other eight sale.order.line list columns already match. Match the label, update the header expectations in frontend/e2e/view-arch.spec.ts and relational-widgets.spec.ts to the reference's label (browser specs are run during review), and check no other test asserts "Order" for that column.
@@ -29,6 +28,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] ORM-007: a child contact's display_name carries its company prefix; five cases match the reference (cd689ef)
 - [x] WEB-002: onchange on commit with stale answers dropped; a server value landing is proven in a browser (43a4a19)
 - [x] APP-SALE-001: a new product's list_price defaults to 1.0 like the reference (09a3fff)
 - [x] RPC-001: read_group matches the reference shape incl. many2one keys; GroupedListView renders it (ebeeec4)
