@@ -34,6 +34,12 @@ type Router struct {
 	constraintValidator *constraint.Validator
 }
 
+// errImportRowsFailed signals that at least one CSV row failed to create. The
+// import transaction is rolled back before this sentinel reaches the handler,
+// reproducing base_import.load()'s all-or-nothing rollback while still
+// reporting every row error.
+var errImportRowsFailed = errors.New("import rolled back after row errors")
+
 // newRecomputeManager returns a recompute manager scoped to a single request.
 // Its pending set is private, so one request's ProcessPending cannot drain
 // work another request marked and recompute it under the wrong context
@@ -997,20 +1003,51 @@ func (r *Router) Import(c *gin.Context) {
 		return
 	}
 
-	// Import records
-	// One per-request manager for the whole import: each Create drains its own
-	// pending work, and nothing leaks to a concurrent request.
-	recomputeMgr := r.newRecomputeManager()
+	// Import records.
+	//
+	// base_import.load() is all-or-nothing: it attempts every row, collects
+	// each row's error, and if any row failed it rolls the whole import back
+	// and reports ids=False with the complete error list. Mirror that here by
+	// running every row in one transaction and isolating each row in a
+	// savepoint, so a database-level failure (for example a NOT NULL
+	// violation) cannot abort the transaction before the later rows are
+	// checked. If any row failed, the outer transaction is rolled back.
 	var createdIDs []int64
 	var importErrors []string
 
-	for i, record := range records {
-		id, err := operations.Create(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), record)
-		if err != nil {
-			importErrors = append(importErrors, fmt.Sprintf("record %d: %v", i+1, err))
-			continue
+	txErr := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		for i, record := range records {
+			rowTx, err := txPool.BeginTx(txCtx)
+			if err != nil {
+				return fmt.Errorf("failed to begin row transaction: %w", err)
+			}
+			rowPool := rowTx.Pool()
+			id, err := operations.Create(txCtx, rowPool, r.registry, computed.NewRecomputeManager(rowPool), r.constraintValidator.WithDB(rowPool), modelName, model.Table(), record)
+			if err != nil {
+				importErrors = append(importErrors, fmt.Sprintf("record %d: %v", i+1, err))
+				if rbErr := rowTx.Rollback(); rbErr != nil {
+					return fmt.Errorf("failed to roll back row %d: %w", i+1, rbErr)
+				}
+				continue
+			}
+			if err := rowTx.Commit(); err != nil {
+				return fmt.Errorf("failed to commit row %d: %w", i+1, err)
+			}
+			createdIDs = append(createdIDs, id)
 		}
-		createdIDs = append(createdIDs, id)
+		if len(importErrors) > 0 {
+			return errImportRowsFailed
+		}
+		return nil
+	})
+	if txErr != nil && txErr != errImportRowsFailed {
+		r.respondWithError(c, http.StatusInternalServerError, txErr)
+		return
+	}
+	if txErr == errImportRowsFailed {
+		// The outer transaction was rolled back: nothing was persisted, so the
+		// import is reported as a complete failure with the row errors intact.
+		createdIDs = nil
 	}
 
 	// Return result

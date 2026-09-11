@@ -1,12 +1,15 @@
 package rest
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/buya-v/godo/internal/db"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
@@ -140,26 +143,30 @@ func (r *Router) CreateFilter(c *gin.Context) {
 		filterUserID = &uid
 	}
 
-	// If setting as default, clear other defaults for this user/model
-	if req.IsDefault {
-		_, err := r.dbPool.Exec(ctx, `
-			UPDATE ir_filters
-			SET is_default = false, write_date = $1, write_uid = $2
-			WHERE model_id = $3 AND (user_id = $4 OR ($4 IS NULL AND user_id IS NULL))
-		`, now, uid, req.ModelID, filterUserID)
-		if err != nil {
-			r.respondWithError(c, http.StatusInternalServerError, err)
-			return
-		}
-	}
-
-	// Insert the new filter
+	// Clearing any existing default and inserting the new filter are one unit
+	// of work: the whole call runs in a single transaction like an Odoo RPC
+	// call, so a failure after the default was cleared cannot leave the user
+	// with no default filter and no replacement.
 	var id int64
-	err := r.dbPool.QueryRow(ctx, `
-		INSERT INTO ir_filters (name, model_id, domain, context, sort, user_id, is_default, active, create_date, write_date, create_uid, write_uid)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $8, $9, $9)
-		RETURNING id
-	`, req.Name, req.ModelID, domainStr, contextStr, req.Sort, filterUserID, req.IsDefault, now, uid).Scan(&id)
+	err := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		// If setting as default, clear other defaults for this user/model
+		if req.IsDefault {
+			if _, err := txPool.Exec(txCtx, `
+				UPDATE ir_filters
+				SET is_default = false, write_date = $1, write_uid = $2
+				WHERE model_id = $3 AND (user_id = $4 OR ($4 IS NULL AND user_id IS NULL))
+			`, now, uid, req.ModelID, filterUserID); err != nil {
+				return err
+			}
+		}
+
+		// Insert the new filter
+		return txPool.QueryRow(txCtx, `
+			INSERT INTO ir_filters (name, model_id, domain, context, sort, user_id, is_default, active, create_date, write_date, create_uid, write_uid)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $8, $9, $9)
+			RETURNING id
+		`, req.Name, req.ModelID, domainStr, contextStr, req.Sort, filterUserID, req.IsDefault, now, uid).Scan(&id)
+	})
 	if err != nil {
 		r.respondWithError(c, http.StatusInternalServerError, err)
 		return
@@ -214,19 +221,6 @@ func (r *Router) UpdateFilter(c *gin.Context) {
 	if filterUserID.Valid && filterUserID.Int64 != uid {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You can only edit your own filters"})
 		return
-	}
-
-	// If setting as default, clear other defaults
-	if req.IsDefault != nil && *req.IsDefault {
-		_, err = r.dbPool.Exec(ctx, `
-			UPDATE ir_filters
-			SET is_default = false, write_date = $1, write_uid = $2
-			WHERE model_id = $3 AND id != $4 AND (user_id = $5 OR ($5 IS NULL AND user_id IS NULL))
-		`, now, uid, modelID, id, filterUserID)
-		if err != nil {
-			r.respondWithError(c, http.StatusInternalServerError, err)
-			return
-		}
 	}
 
 	// Build update query dynamically
@@ -284,7 +278,22 @@ func (r *Router) UpdateFilter(c *gin.Context) {
 
 	query := "UPDATE ir_filters SET " + joinStrings(updates, ", ") + " WHERE id = $" + strconv.Itoa(argNum)
 
-	_, err = r.dbPool.Exec(ctx, query, args...)
+	// Clearing the previous default and applying the update are one unit of
+	// work: a failure between them must not leave the model without a default
+	// filter (or with two).
+	err = r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		if req.IsDefault != nil && *req.IsDefault {
+			if _, err := txPool.Exec(txCtx, `
+				UPDATE ir_filters
+				SET is_default = false, write_date = $1, write_uid = $2
+				WHERE model_id = $3 AND id != $4 AND (user_id = $5 OR ($5 IS NULL AND user_id IS NULL))
+			`, now, uid, modelID, id, filterUserID); err != nil {
+				return err
+			}
+		}
+		_, err := txPool.Exec(txCtx, query, args...)
+		return err
+	})
 	if err != nil {
 		r.respondWithError(c, http.StatusInternalServerError, err)
 		return
@@ -329,7 +338,10 @@ func (r *Router) DeleteFilter(c *gin.Context) {
 	}
 
 	// Delete the filter
-	_, err = r.dbPool.Exec(ctx, `DELETE FROM ir_filters WHERE id = $1`, id)
+	err = r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		_, err := txPool.Exec(txCtx, `DELETE FROM ir_filters WHERE id = $1`, id)
+		return err
+	})
 	if err != nil {
 		r.respondWithError(c, http.StatusInternalServerError, err)
 		return

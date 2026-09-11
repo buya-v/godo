@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -191,5 +192,185 @@ func TestIntegration_RESTSuccessfulCreateCommits(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Fatalf("the successful create committed %d rows, want 1", rows)
+	}
+}
+
+// importRequest builds the multipart POST the React client sends: a single
+// "file" part carrying the CSV. The handler requires the .csv suffix.
+func importRequest(t *testing.T, model, csvData string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "import.csv")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, err := fw.Write([]byte(csvData)); err != nil {
+		t.Fatalf("write csv: %v", err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart writer: %v", err)
+	}
+	req := httptest.NewRequest("POST", "/api/v1/"+model+"/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	return req
+}
+
+type importResult struct {
+	Model      string   `json:"model"`
+	TotalRows  int      `json:"total_rows"`
+	Imported   int      `json:"imported"`
+	Failed     int      `json:"failed"`
+	CreatedIDs []int64  `json:"created_ids"`
+	Errors     []string `json:"errors"`
+}
+
+func decodeImportResult(t *testing.T, w *httptest.ResponseRecorder) importResult {
+	t.Helper()
+	var result importResult
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode import result %q: %v", w.Body.String(), err)
+	}
+	return result
+}
+
+// A row that cannot be created must roll the successful rows back too, exactly
+// like base_import.load(): the response reports every error and no created ids,
+// and nothing reaches the database.
+func TestIntegration_RESTImportRollsBackOnRowError(t *testing.T) {
+	router, pool, _ := newTransactionTestRouter(t)
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	goodLogin := fmt.Sprintf("orm010_import_good_%d", stamp)
+	badLogin := fmt.Sprintf("orm010_import_bad_%d", stamp)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE login = ANY($1)", []string{goodLogin, badLogin})
+	})
+
+	// The second row omits the required name, so its INSERT violates the NOT NULL
+	// constraint after the first row has already been inserted.
+	csvData := "name,login,password\n" +
+		"ORM010 Import Good," + goodLogin + ",s3cret\n" +
+		"," + badLogin + ",s3cret\n"
+
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, importRequest(t, "res.users", csvData))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 (a rolled-back import is not an HTTP error), got %d: %s", w.Code, w.Body.String())
+	}
+	result := decodeImportResult(t, w)
+	if result.TotalRows != 2 {
+		t.Fatalf("total_rows = %d, want 2", result.TotalRows)
+	}
+	if result.Imported != 0 {
+		t.Fatalf("imported = %d, want 0 after a row error", result.Imported)
+	}
+	if result.Failed != 1 {
+		t.Fatalf("failed = %d, want 1", result.Failed)
+	}
+	if len(result.CreatedIDs) != 0 {
+		t.Fatalf("created_ids = %v, want none after rollback", result.CreatedIDs)
+	}
+	if len(result.Errors) == 0 {
+		t.Fatalf("no row error was reported")
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", goodLogin).Scan(&rows); err != nil {
+		t.Fatalf("count imported users: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("the failed import left %d successful row(s) committed", rows)
+	}
+}
+
+// Each row is isolated in a savepoint, so a database error on one row does not
+// abort the outer transaction and later rows are still attempted -- the
+// reference keeps validating every row before it decides to roll back.
+func TestIntegration_RESTImportChecksLaterRowsAfterDatabaseError(t *testing.T) {
+	router, pool, _ := newTransactionTestRouter(t)
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	firstLogin := fmt.Sprintf("orm010_import_first_%d", stamp)
+	lastLogin := fmt.Sprintf("orm010_import_last_%d", stamp)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE login = ANY($1)",
+			[]string{firstLogin, lastLogin})
+	})
+
+	// The middle row omits login. res_users.login is NOT NULL and the model
+	// registers no required constraint for it, so the INSERT raises a real
+	// database error (SQLSTATE 23502) after row 1 was inserted and before row 3.
+	// An aborted transaction would also fail row 3 with SQLSTATE 25P02, so
+	// seeing exactly one error proves each row's savepoint kept the outer
+	// transaction usable.
+	csvData := "name,login,password\n" +
+		"ORM010 First," + firstLogin + ",s3cret\n" +
+		"ORM010 Missing,,s3cret\n" +
+		"ORM010 Last," + lastLogin + ",s3cret\n"
+
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, importRequest(t, "res.users", csvData))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	result := decodeImportResult(t, w)
+	if result.Failed != 1 {
+		t.Fatalf("failed = %d, want exactly 1 (later rows must still be checked; an aborted transaction would fail row 3 too): %v",
+			result.Failed, result.Errors)
+	}
+	if result.Imported != 0 {
+		t.Fatalf("imported = %d, want 0 after rollback", result.Imported)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM res_users WHERE login = ANY($1)", []string{firstLogin, lastLogin}).Scan(&rows); err != nil {
+		t.Fatalf("count imported users: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("the failed import left %d committed row(s)", rows)
+	}
+}
+
+// The positive control: when every row is valid the transaction commits and the
+// created ids are reported.
+func TestIntegration_RESTImportCommitsWhenAllRowsSucceed(t *testing.T) {
+	router, pool, _ := newTransactionTestRouter(t)
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	loginA := fmt.Sprintf("orm010_import_ok_a_%d", stamp)
+	loginB := fmt.Sprintf("orm010_import_ok_b_%d", stamp)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE login = ANY($1)", []string{loginA, loginB})
+	})
+
+	csvData := "name,login,password\n" +
+		"ORM010 Ok A," + loginA + ",s3cret\n" +
+		"ORM010 Ok B," + loginB + ",s3cret\n"
+
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, importRequest(t, "res.users", csvData))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	result := decodeImportResult(t, w)
+	if result.Imported != 2 {
+		t.Fatalf("imported = %d, want 2: %v", result.Imported, result.Errors)
+	}
+	if result.Failed != 0 {
+		t.Fatalf("failed = %d, want 0", result.Failed)
+	}
+	if len(result.CreatedIDs) != 2 {
+		t.Fatalf("created_ids = %v, want 2 ids", result.CreatedIDs)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx,
+		"SELECT COUNT(*) FROM res_users WHERE login = ANY($1)", []string{loginA, loginB}).Scan(&rows); err != nil {
+		t.Fatalf("count imported users: %v", err)
+	}
+	if rows != 2 {
+		t.Fatalf("the successful import committed %d rows, want 2", rows)
 	}
 }

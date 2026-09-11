@@ -16,12 +16,12 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] ORM-010: REST Import (router.go Import, ~line 1000) and the favorites/filters handlers still write on the root pool outside a per-call transaction. Import: decide by the reference -- base_import's load() is all-or-nothing (any row error rolls the whole import back and reports every error); check the reference with a CSV where one row fails, then make godo match, running the import through runInTransaction (internal/api/rest/transaction.go). Wrap the filters create/update/delete handlers too. DB-backed tests for a failing import row and a successful import.
 - [ ] SEC-003: Copying a res.users record copies its password hash; in the reference password has copy=False, so a copied user has no password (and the copy's login gets " (copy)"). Check the reference's res.users.copy() output live, then make godo's copy (internal/api/jsonrpc model_service.go "copy", and any REST copy) skip fields the reference does not copy -- password at least; if the registry has no copy attribute, add Field.SetCopy(false) and honour it in copy. Differential: copy a user on both systems and compare login and whether the copy can log in with the original password.
 - [ ] APP-SALE-001: No quotation -> order -> cancel/confirm lifecycle scenario is compared with the reference. On both systems create a quotation with two lines, call action_confirm, and compare state, the order name sequence form, amount_total and date_order handling; then action_cancel and, on a draft, unlink rules (the reference refuses to unlink a confirmed order). Record each step as equivalent or divergent in the APP-SALE-001 MATRIX row; fix a divergence only if it is small and well understood.
 
 ## Done
 
+- [x] ORM-010: REST import all-or-nothing like load(); favorites/filters transactional (SHA)
 - [x] RPC-001: many2one as [id, display_name], empty values as False/0/[] over JSON-RPC (0735a1b)
 - [x] APP-CRM-001: convert_opportunity + action_new_quotation; context defaults on create; 7-step differential (0e0cfa3)
 - [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (5fdb44b)

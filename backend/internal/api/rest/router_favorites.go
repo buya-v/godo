@@ -1,10 +1,12 @@
 package rest
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/security"
 
 	"github.com/gin-gonic/gin"
@@ -161,32 +163,38 @@ func (r *Router) AddFavorite(c *gin.Context) {
 		RETURNING id
 	`
 
+	// The insert and the "already exists" fallback read run in one
+	// transaction so the fallback cannot miss a row committed or removed
+	// between the two statements.
 	var id int64
-	err := r.dbPool.QueryRow(ctx, query, userID, req.ResModel, req.ResID).Scan(&id)
-	if err != nil {
-		// Check if it's because the record already exists (ON CONFLICT DO NOTHING)
-		if err.Error() == "no rows in result set" {
-			// Already favorited - get existing ID
-			existingQuery := `SELECT id FROM ir_favorite WHERE user_id = $1 AND res_model = $2 AND res_id = $3`
-			err = r.dbPool.QueryRow(ctx, existingQuery, userID, req.ResModel, req.ResID).Scan(&id)
-			if err != nil {
-				log.Error().Err(err).Msg("Failed to get existing favorite")
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"error": "Failed to add favorite",
-				})
-				return
-			}
-			c.JSON(http.StatusOK, gin.H{
-				"id":       id,
-				"success":  true,
-				"existing": true,
-			})
-			return
+	existing := false
+	err := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		scanErr := txPool.QueryRow(txCtx, query, userID, req.ResModel, req.ResID).Scan(&id)
+		if scanErr == nil {
+			return nil
 		}
-
+		// ON CONFLICT DO NOTHING returns no row when the favorite already
+		// exists; fetch its id instead.
+		if scanErr.Error() != "no rows in result set" {
+			return scanErr
+		}
+		existing = true
+		existingQuery := `SELECT id FROM ir_favorite WHERE user_id = $1 AND res_model = $2 AND res_id = $3`
+		return txPool.QueryRow(txCtx, existingQuery, userID, req.ResModel, req.ResID).Scan(&id)
+	})
+	if err != nil {
 		log.Error().Err(err).Msg("Failed to add favorite")
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "Failed to add favorite",
+		})
+		return
+	}
+
+	if existing {
+		c.JSON(http.StatusOK, gin.H{
+			"id":       id,
+			"success":  true,
+			"existing": true,
 		})
 		return
 	}
@@ -225,7 +233,15 @@ func (r *Router) RemoveFavorite(c *gin.Context) {
 
 	// Delete the favorite
 	query := `DELETE FROM ir_favorite WHERE user_id = $1 AND res_model = $2 AND res_id = $3`
-	result, err := r.dbPool.Exec(ctx, query, userID, req.ResModel, req.ResID)
+	var deleted int64
+	err := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		result, err := txPool.Exec(txCtx, query, userID, req.ResModel, req.ResID)
+		if err != nil {
+			return err
+		}
+		deleted = result.RowsAffected()
+		return nil
+	})
 	if err != nil {
 		log.Error().Err(err).Msg("Failed to remove favorite")
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -235,7 +251,7 @@ func (r *Router) RemoveFavorite(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"deleted": result.RowsAffected(),
+		"deleted": deleted,
 		"success": true,
 	})
 }
