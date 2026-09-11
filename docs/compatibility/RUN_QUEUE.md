@@ -23,7 +23,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] VIEW-001: validity_date computed from company quotation_validity_days; explicit value kept; discount stays a scalar (SHA)
+- [x] VIEW-001: validity_date computed from company quotation_validity_days; explicit value kept; discount stays a scalar (ee6bd25)
 - [x] SEC-004: two-company differential vs the reference; shared records, AccessError on read/create/write/unlink, id kept (c1f12cb)
 - [x] TECH-005: a transition whose effect fails rolls back state, effect and history (criterion still open) (8e725b1)
 - [x] E2E-001: view-arch search test scoped to its own orders (4b9b3cc)
