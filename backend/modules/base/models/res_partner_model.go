@@ -18,7 +18,7 @@ func init() {
 		// parser's child_of/parent_of CTEs resolve through this column.
 		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Company", false, false, true, "res.partner", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
 		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),

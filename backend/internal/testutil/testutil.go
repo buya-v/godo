@@ -219,6 +219,16 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		END IF;
 	END $$;
 
+	-- Add parent_id column to res_partner if it doesn't exist
+	-- (mirrors production migration 000029_add_res_partner_parent_id)
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'parent_id') THEN
+			ALTER TABLE res_partner ADD COLUMN parent_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL;
+		END IF;
+	END $$;
+
 	-- Add city column to res_partner if it doesn't exist
 	DO $$
 	BEGIN
@@ -275,6 +285,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		city VARCHAR(255),
 		active BOOLEAN DEFAULT true,
 		is_company BOOLEAN DEFAULT false,
+		parent_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,
 		create_date TIMESTAMP DEFAULT NOW(),
 		write_date TIMESTAMP DEFAULT NOW(),
 		create_uid INTEGER,

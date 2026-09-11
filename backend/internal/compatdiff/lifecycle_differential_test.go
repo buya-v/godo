@@ -188,6 +188,39 @@ func TestDifferentialLifecycle(t *testing.T) {
 			readShape(godoResult, sourceName), readShape(odooResult, sourceName))
 	})
 
+	t.Run("child contact display_name prefixes its company", func(t *testing.T) {
+		// The pinned reference's res.partner._get_complete_name prefixes a
+		// contact that is not a company with its commercial company, so a
+		// partner named "John" under the company "Acme" reads as "Acme, John".
+		// godo returned only the stripped name and labelled it "John", dropping
+		// the parent from every many2one display. The company itself is not a
+		// contact and keeps its bare name.
+		companyName := seedPrefix + "-Disp-Acme"
+		childName := seedPrefix + "-Disp-John"
+
+		godoCompany := h.godoCreate(t, map[string]interface{}{"name": companyName, "is_company": true})
+		odooCompany := h.odooCreate(t, map[string]interface{}{"name": companyName, "is_company": true})
+		godoChild := h.godoCreate(t, map[string]interface{}{"name": childName, "parent_id": godoCompany})
+		odooChild := h.odooCreate(t, map[string]interface{}{"name": childName, "parent_id": odooCompany})
+		h.godoIDs = append(h.godoIDs, godoCompany, godoChild)
+		h.odooIDs = append(h.odooIDs, odooCompany, odooChild)
+
+		godoChildName := h.readDisplayName(t, godoChild, true)
+		odooChildName := h.readDisplayName(t, odooChild, false)
+		godoCompanyName := h.readDisplayName(t, godoCompany, true)
+		odooCompanyName := h.readDisplayName(t, odooCompany, false)
+
+		// Assert the measured reference value directly so a shared wrong
+		// rendering cannot pass as "equivalent".
+		if want := companyName + ", " + childName; odooChildName != want {
+			t.Fatalf("reference display_name = %q, want %q", odooChildName, want)
+		}
+
+		compareLifecycle(t, "display_name-child-prefix",
+			map[string]interface{}{"child": godoChildName, "company": godoCompanyName},
+			map[string]interface{}{"child": odooChildName, "company": odooCompanyName})
+	})
+
 	t.Run("search_read honors a positional field list", func(t *testing.T) {
 		// Odoo calls search_read(domain, fields) with the field list as the
 		// SECOND POSITIONAL argument. godo read it only from the `fields`
@@ -572,6 +605,32 @@ func readShape(result interface{}, expectedName string) map[string]interface{} {
 		"keys":            keys,
 		"display_name_ok": fmt.Sprint(row["display_name"]) == expectedName,
 	}
+}
+
+// readDisplayName reads a single id's display_name over JSON-RPC and returns it
+// as a string, for scenarios that compare the rendered label itself.
+func (h *diffHarness) readDisplayName(t *testing.T, id int64, godo bool) string {
+	t.Helper()
+	args := []interface{}{[]interface{}{id}, []interface{}{"display_name"}}
+	var result interface{}
+	if godo {
+		rows, err := h.godoRPC(t, partnerModel, "read", args, nil)
+		if err != nil {
+			t.Fatalf("godo read display_name for %d: %v", id, err)
+		}
+		result = rows
+	} else if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "read", args, nil, &result); err != nil {
+		t.Fatalf("odoo read display_name for %d: %v", id, err)
+	}
+	rows, ok := result.([]interface{})
+	if !ok || len(rows) != 1 {
+		t.Fatalf("read display_name for %d returned %#v, want one row", id, result)
+	}
+	row, ok := rows[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("read display_name row %#v is not an object", rows[0])
+	}
+	return fmt.Sprint(row["display_name"])
 }
 
 func compareLifecycle(t *testing.T, scenario string, godoValue, odooValue interface{}) {

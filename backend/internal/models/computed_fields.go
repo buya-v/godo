@@ -18,17 +18,115 @@ import (
 // treating it as an email address.
 var singleEmailRE = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$`)
 
-// partnerDisplayName is the stripped name, or the empty string when there is
-// no name -- the reference invents no placeholder for a nameless partner.
+// partnerDisplayName renders res.partner's display_name the way the reference's
+// res.partner._get_complete_name does (odoo/addons/base/models/res_partner.py):
+// a contact that is not a company is prefixed with its company, as
+// "Acme, John", and the whole string is stripped. The reference invents no
+// placeholder for a nameless partner, so an empty name yields "" (or "Acme,"
+// for a nameless contact under a company).
 //
-// It is only part of the reference's _get_complete_name
-// (odoo/addons/base/models/res_partner.py): that also prefixes a contact that
-// is not a company with its company, as "Acme, John", and names a nameless
-// typed contact after its type. godo does neither, so a child contact's
-// display_name is "John" here and "Acme, John" in the reference (queued).
-func partnerDisplayName(record map[string]interface{}) string {
+// prefix is the resolved commercial_company_name -- the nearest ancestor that
+// is a company, falling back to the direct parent's name -- and hasParent
+// records whether a parent row exists at all. A company and a parentless
+// contact get no prefix. The prefix is resolved from the database by
+// partnerParentPrefix; keeping the formatting here pure makes it testable
+// without a live connection.
+func partnerDisplayName(record map[string]interface{}, prefix string, hasParent bool) string {
 	name, _ := record["name"].(string)
-	return strings.TrimSpace(name)
+	if !hasParent {
+		return strings.TrimSpace(name)
+	}
+	return strings.TrimSpace(prefix + ", " + name)
+}
+
+// partnerParentPrefix resolves the name res.partner._get_complete_name prefixes
+// a contact's complete name with, plus whether the contact has a parent. The
+// reference prefixes when the record is not a company and has a parent
+// (godo has no company_name field, so that leg of the guard cannot fire):
+//
+//	partner.commercial_company_name or partner.parent_id.name
+//
+// commercial_company_name is the name of the nearest ancestor (including self)
+// that is a company, or empty when the chain has none; in that case the direct
+// parent's name is used. The whole ancestor chain is walked because a contact's
+// parent may itself only be a contact under a company, e.g. grandchild ->
+// contact -> company renders "Company, Grandchild". Returns ("", false) for a
+// company, a parentless contact, or an unresolved parent chain so the caller
+// falls back to the bare name.
+func partnerParentPrefix(ctx context.Context, dbPool *db.Pool, record map[string]interface{}) (string, bool) {
+	if dbPool == nil {
+		return "", false
+	}
+	if isCompany, _ := record["is_company"].(bool); isCompany {
+		return "", false
+	}
+	parentID := relationID(record["parent_id"])
+	if parentID <= 0 {
+		return "", false
+	}
+
+	// Walk up from the direct parent; the nearest is_company ancestor is the
+	// commercial company. The depth guard bounds a malformed parent cycle.
+	const sql = `WITH RECURSIVE ancestors AS (
+		SELECT name, is_company, parent_id, 1 AS depth FROM res_partner WHERE id = $1
+		UNION ALL
+		SELECT p.name, p.is_company, p.parent_id, a.depth + 1
+		FROM res_partner p JOIN ancestors a ON p.id = a.parent_id
+		WHERE a.depth < 32
+	)
+	SELECT name, is_company FROM ancestors ORDER BY depth`
+	rows, err := dbPool.Query(ctx, sql, parentID)
+	if err != nil {
+		return "", false
+	}
+	defer rows.Close()
+
+	directParent := ""
+	found := false
+	for rows.Next() {
+		var name *string
+		var isCompany *bool
+		if err := rows.Scan(&name, &isCompany); err != nil {
+			return "", false
+		}
+		current := ""
+		if name != nil {
+			current = *name
+		}
+		if !found {
+			directParent = current
+			found = true
+		}
+		if isCompany != nil && *isCompany {
+			return current, true
+		}
+	}
+	if !found {
+		// parent_id points at a row that does not exist: no prefix to add.
+		return "", false
+	}
+	return directParent, true
+}
+
+// relationID reads the record id out of a many2one value. Reads yield the raw
+// driver type (INTEGER columns surface as int32), in-flight onchange values
+// arrive as JSON numbers (float64), and some callers pass the [id, label] pair.
+func relationID(value interface{}) int64 {
+	switch v := value.(type) {
+	case int:
+		return int64(v)
+	case int32:
+		return int64(v)
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	case []interface{}:
+		if len(v) > 0 {
+			return relationID(v[0])
+		}
+	}
+	return 0
 }
 
 // productDisplayName mirrors product.product._compute_display_name's fallback
@@ -101,7 +199,8 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 	// Register compute method
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		return partnerDisplayName(record), nil
+		prefix, hasParent := partnerParentPrefix(ctx, dbPool, record)
+		return partnerDisplayName(record, prefix, hasParent), nil
 	}
 
 	// Register the compute method - this will also update the field metadata

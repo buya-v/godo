@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -366,30 +368,122 @@ func TestRegisterComputedFields_CategoryCompleteName(t *testing.T) {
 	}
 }
 
-// TestComputeFunctions_PartnerDisplayName pins res.partner._compute_display_name:
-// display_name is (name or "").strip(), so a nameless partner reports "" and no
-// placeholder such as "[No Name]" (matching the pinned Odoo 18 reference, which
-// creates name_create("   ") as a partner named "").
+// TestComputeFunctions_PartnerDisplayName pins res.partner._get_complete_name's
+// formatting: a parentless partner is (name or "").strip() -- so a nameless
+// partner reports "" and no placeholder such as "[No Name]" (matching the
+// pinned Odoo 18 reference, which creates name_create("   ") as a partner named
+// ""). A contact under a company is "<company>, <name>" stripped, which is why
+// a nameless contact of a company is "Acme,". The prefix/hasParent arguments
+// stand in for the value partnerParentPrefix resolves from the database; the
+// live resolution is covered by TestPartnerParentPrefixIntegration.
 func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		record   map[string]interface{}
-		expected string
+		name      string
+		record    map[string]interface{}
+		prefix    string
+		hasParent bool
+		expected  string
 	}{
-		{"with name", map[string]interface{}{"name": "John Doe"}, "John Doe"},
-		{"trims surrounding space", map[string]interface{}{"name": "  John Doe  "}, "John Doe"},
-		{"empty name", map[string]interface{}{"name": ""}, ""},
-		{"whitespace only name", map[string]interface{}{"name": "   "}, ""},
-		{"missing name", map[string]interface{}{}, ""},
-		{"nil name", map[string]interface{}{"name": nil}, ""},
+		{"with name", map[string]interface{}{"name": "John Doe"}, "", false, "John Doe"},
+		{"trims surrounding space", map[string]interface{}{"name": "  John Doe  "}, "", false, "John Doe"},
+		{"empty name", map[string]interface{}{"name": ""}, "", false, ""},
+		{"whitespace only name", map[string]interface{}{"name": "   "}, "", false, ""},
+		{"missing name", map[string]interface{}{}, "", false, ""},
+		{"nil name", map[string]interface{}{"name": nil}, "", false, ""},
+		{"child of a company", map[string]interface{}{"name": "John"}, "Acme", true, "Acme, John"},
+		{"nameless child of a company", map[string]interface{}{"name": ""}, "Acme", true, "Acme,"},
+		{"child keeps name whitespace", map[string]interface{}{"name": "  John  "}, "Acme", true, "Acme,   John"},
+		{"parent that is not a company", map[string]interface{}{"name": "Kid"}, "Contact", true, "Contact, Kid"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := partnerDisplayName(tt.record); got != tt.expected {
+			if got := partnerDisplayName(tt.record, tt.prefix, tt.hasParent); got != tt.expected {
 				t.Errorf("partnerDisplayName() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
+// TestPartnerParentPrefixIntegration walks the real res_partner parent chain
+// that partnerParentPrefix resolves, mirroring a live probe of the pinned Odoo
+// 18 reference (name / display_name read back for each fixture):
+//
+//	Acme(company) -> John              "Acme, John"
+//	Acme(company) -> ""                "Acme,"
+//	Contact(contact) -> Kid            "Contact, Kid"
+//	Holding(company) -> Mid(contact) -> Kid2  "Holding, Kid2"
+//
+// A company and a parentless contact get no prefix, and a dangling parent_id
+// falls back to the bare name rather than dropping the row.
+func TestPartnerParentPrefixIntegration(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+
+	prefix := fmt.Sprintf("ORM007Probe-%d", time.Now().UnixNano())
+	insert := func(name string, isCompany bool, parentID int) int {
+		t.Helper()
+		var parent interface{}
+		if parentID > 0 {
+			parent = parentID
+		}
+		var id int
+		err := pool.QueryRow(ctx,
+			`INSERT INTO res_partner (name, is_company, parent_id, active) VALUES ($1, $2, $3, true) RETURNING id`,
+			name, isCompany, parent).Scan(&id)
+		if err != nil {
+			t.Fatalf("insert partner %q: %v", name, err)
+		}
+		return id
+	}
+
+	acme := insert(prefix+"-Acme", true, 0)
+	john := insert(prefix+"-John", false, acme)
+	noname := insert("", false, acme)
+	contact := insert(prefix+"-Contact", false, 0)
+	kid := insert(prefix+"-Kid", false, contact)
+	holding := insert(prefix+"-Holding", true, 0)
+	mid := insert(prefix+"-Mid", false, holding)
+	kid2 := insert(prefix+"-Kid2", false, mid)
+
+	inserted := []int{acme, john, noname, contact, kid, holding, mid, kid2}
+	t.Cleanup(func() {
+		for i := len(inserted) - 1; i >= 0; i-- {
+			if _, err := pool.Exec(ctx, `DELETE FROM res_partner WHERE id = $1`, inserted[i]); err != nil {
+				t.Errorf("cleanup partner %d: %v", inserted[i], err)
+			}
+		}
+	})
+
+	cases := []struct {
+		label     string
+		name      string
+		isCompany bool
+		parentID  int
+		want      string
+	}{
+		{"company has no prefix", prefix + "-Acme", true, 0, prefix + "-Acme"},
+		{"named child of a company", prefix + "-John", false, acme, prefix + "-Acme, " + prefix + "-John"},
+		{"nameless child of a company", "", false, acme, prefix + "-Acme,"},
+		{"parentless contact has no prefix", prefix + "-Contact", false, 0, prefix + "-Contact"},
+		{"child of a contact uses the contact name", prefix + "-Kid", false, contact, prefix + "-Contact, " + prefix + "-Kid"},
+		{"contact child of a company", prefix + "-Mid", false, holding, prefix + "-Holding, " + prefix + "-Mid"},
+		{"grandchild uses the nearest company ancestor", prefix + "-Kid2", false, mid, prefix + "-Holding, " + prefix + "-Kid2"},
+		{"missing parent falls back to the bare name", prefix + "-Orphan", false, 2147480000, prefix + "-Orphan"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.label, func(t *testing.T) {
+			record := map[string]interface{}{"name": tc.name, "is_company": tc.isCompany}
+			if tc.parentID > 0 {
+				record["parent_id"] = tc.parentID
+			}
+			resolved, hasParent := partnerParentPrefix(ctx, pool, record)
+			if got := partnerDisplayName(record, resolved, hasParent); got != tc.want {
+				t.Errorf("display_name = %q, want %q", got, tc.want)
 			}
 		})
 	}
