@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestParseModelCallDirect(t *testing.T) {
@@ -157,5 +158,106 @@ func TestParseModelCallRejectsUnsupportedService(t *testing.T) {
 func TestToIDsRejectsNonNumericValues(t *testing.T) {
 	if _, err := toIDs([]interface{}{"one"}); err == nil {
 		t.Fatal("expected ID validation error")
+	}
+}
+
+func TestRecordNameFieldPrefersNameThenXName(t *testing.T) {
+	named := registry.NewModel("x.named", "x_named", "", "", map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+	})
+	if got := recordNameField(named); got != "name" {
+		t.Fatalf("recordNameField(name model) = %q, want name", got)
+	}
+
+	custom := registry.NewModel("x.custom", "x_custom", "", "", map[string]*registry.Field{
+		"x_name": registry.NewField("x_name", "char", "Name", true, false, true, "", "", "", "", nil),
+	})
+	if got := recordNameField(custom); got != "x_name" {
+		t.Fatalf("recordNameField(x_name model) = %q, want x_name", got)
+	}
+
+	nameless := registry.NewModel("x.nameless", "x_nameless", "", "", map[string]*registry.Field{
+		"code": registry.NewField("code", "char", "Code", false, false, true, "", "", "", "", nil),
+	})
+	if got := recordNameField(nameless); got != "" {
+		t.Fatalf("recordNameField(nameless model) = %q, want empty", got)
+	}
+}
+
+func TestNameCreateWithoutRecNameReturnsFalse(t *testing.T) {
+	reg := registry.NewRegistry()
+	if err := reg.Register(registry.NewModel("x.nameless", "x_nameless", "", "", map[string]*registry.Field{
+		"code": registry.NewField("code", "char", "Code", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.nameless", Method: "name_create", Args: []interface{}{"Anything"},
+	})
+	if err != nil {
+		t.Fatalf("name_create on a nameless model must not raise: %v", err)
+	}
+	if result != false {
+		t.Fatalf("name_create on a nameless model = %#v, want false", result)
+	}
+}
+
+func TestNameCreateRejectsInvalidArguments(t *testing.T) {
+	reg := registry.NewRegistry()
+	if err := reg.Register(registry.NewModel("x.named", "x_named", "", "", map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.named", Method: "name_create", Args: []interface{}{},
+	}); err == nil {
+		t.Fatal("name_create without a name must fail")
+	}
+	if _, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.named", Method: "name_create", Args: []interface{}{42},
+	}); err == nil {
+		t.Fatal("name_create with a non-string name must fail")
+	}
+}
+
+func TestNameCreateIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.NewRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	name := testutil.UniqueName("NameCreate")
+	result, err := executeModelCall(ctx, pool, reg, nil, nil, modelCall{
+		Model: "res.partner", Method: "name_create", Args: []interface{}{name},
+	})
+	if err != nil {
+		t.Fatalf("name_create failed: %v", err)
+	}
+	pair, ok := result.([]interface{})
+	if !ok || len(pair) != 2 {
+		t.Fatalf("name_create returned %#v, want [id, display_name]", result)
+	}
+	id, ok := pair[0].(int64)
+	if !ok || id <= 0 {
+		t.Fatalf("name_create id = %#v, want a positive int64", pair[0])
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM res_partner WHERE id = $1", id); err != nil {
+			t.Logf("cleanup of name_create row %d failed: %v", id, err)
+		}
+	})
+	if pair[1] != name {
+		t.Fatalf("name_create display name = %#v, want %q", pair[1], name)
+	}
+
+	var stored string
+	if err := pool.QueryRow(ctx, "SELECT name FROM res_partner WHERE id = $1", id).Scan(&stored); err != nil {
+		t.Fatalf("read created partner: %v", err)
+	}
+	if stored != name {
+		t.Fatalf("stored name = %q, want %q", stored, name)
 	}
 }

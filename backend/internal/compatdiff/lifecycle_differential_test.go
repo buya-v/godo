@@ -289,6 +289,45 @@ func TestDifferentialLifecycle(t *testing.T) {
 		compareLifecycle(t, "relational-traversal-no-match", hierarchyNames(godoMiss), hierarchyNames(odooMiss))
 	})
 
+	t.Run("name_create builds a minimal named record", func(t *testing.T) {
+		// Odoo's name_create(name) is the call behind every many2one "Create"
+		// dialog: it writes the record's display-name field and returns
+		// (id, name). godo had no handler, so the reference's own call shape fell
+		// through to the model-method registry and failed. Both sides must accept
+		// the call, create a distinct record, and label it with the given name.
+		createdName := seedPrefix + "-NameCreate"
+
+		godoResult, err := h.godoRPC(t, partnerModel, "name_create", []interface{}{createdName}, nil)
+		if err != nil {
+			t.Fatalf("godo name_create: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "name_create", []interface{}{createdName}, nil, &odooResult); err != nil {
+			t.Fatalf("odoo name_create: %v", err)
+		}
+
+		// Both sides return [id, display_name]; the id sequences are unrelated, so
+		// register the new rows for cleanup and compare the shape and label.
+		godoPair, ok := godoResult.([]interface{})
+		if !ok || len(godoPair) != 2 {
+			t.Fatalf("godo name_create returned %#v, want [id, display_name]", godoResult)
+		}
+		odooPair, ok := odooResult.([]interface{})
+		if !ok || len(odooPair) != 2 {
+			t.Fatalf("odoo name_create returned %#v, want [id, display_name]", odooResult)
+		}
+		if id := firstID(godoPair[0]); id != 0 {
+			h.godoIDs = append(h.godoIDs, id)
+		}
+		if id := firstID(odooPair[0]); id != 0 {
+			h.odooIDs = append(h.odooIDs, id)
+		}
+
+		compareLifecycle(t, "name_create-return",
+			map[string]interface{}{"pair_len": len(godoPair), "name": fmt.Sprint(godoPair[1])},
+			map[string]interface{}{"pair_len": len(odooPair), "name": fmt.Sprint(odooPair[1])})
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable

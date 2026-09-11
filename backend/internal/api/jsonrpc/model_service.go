@@ -52,6 +52,20 @@ func rowID(row map[string]interface{}) int64 {
 	return 0
 }
 
+// recordNameField mirrors Odoo's _rec_name: a model labels its records with
+// its "name" field when it has one, falling back to "x_name" for models created
+// through the UI. An empty result means the model has no display-name field, so
+// name_create cannot fabricate a record and answers false.
+func recordNameField(model *registry.Model) string {
+	if _, ok := model.Fields()["name"]; ok {
+		return "name"
+	}
+	if _, ok := model.Fields()["x_name"]; ok {
+		return "x_name"
+	}
+	return ""
+}
+
 func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
 	recompute := computed.NewRecomputeManager(dbPool)
 	constraints := constraint.NewValidator(dbPool)
@@ -235,6 +249,44 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			result = append(result, []interface{}{rowID(row), fmt.Sprint(row["name"])})
 		}
 		return result, nil
+	case "name_create":
+		// Odoo's name_create(name) is the minimal create behind every many2one
+		// "Create" dialog: it writes only the record's display-name field and
+		// returns (id, display_name). A model with no name field (Odoo's
+		// _rec_name, with the x_name fallback for UI-created models) answers
+		// false instead of raising or creating anything.
+		if len(call.Args) == 0 {
+			return nil, fmt.Errorf("name_create expects a record name")
+		}
+		name, ok := call.Args[0].(string)
+		if !ok {
+			return nil, fmt.Errorf("name_create expects a string name")
+		}
+		recName := recordNameField(model)
+		if recName == "" {
+			return false, nil
+		}
+		id, err := operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, map[string]interface{}{recName: name})
+		if err != nil {
+			return nil, err
+		}
+		// Prefer the computed display_name (Odoo's _compute_display_name can
+		// differ from the raw name, e.g. product templates prepend the
+		// reference), but fall back to the name we just wrote for models that
+		// do not register one.
+		displayName := name
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, []int64{id}, []string{recName, "display_name"})
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 1 {
+			if value, present := rows[0]["display_name"]; present && value != nil {
+				displayName = fmt.Sprint(value)
+			} else if value, present := rows[0][recName]; present && value != nil {
+				displayName = fmt.Sprint(value)
+			}
+		}
+		return []interface{}{id, displayName}, nil
 	case "fields_get":
 		fields := map[string]interface{}{}
 		modelFields := model.Fields()
