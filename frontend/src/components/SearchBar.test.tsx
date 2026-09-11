@@ -69,5 +69,19 @@ describe('SearchBar', () => {
       expect(mockOnSearch).toHaveBeenCalledWith('');
     }
   });
+
+  it('seeds the input from initialValue so a restored search is visible', () => {
+    render(<SearchBar {...defaultProps} initialValue="Acme" />);
+
+    const input = screen.getByPlaceholderText('Search...') as HTMLInputElement;
+    expect(input.value).toBe('Acme');
+  });
+
+  it('defaults to an empty input when initialValue is omitted', () => {
+    render(<SearchBar {...defaultProps} />);
+
+    const input = screen.getByPlaceholderText('Search...') as HTMLInputElement;
+    expect(input.value).toBe('');
+  });
 });
 

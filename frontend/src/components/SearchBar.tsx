@@ -11,14 +11,17 @@ interface SearchBarProps {
   placeholder?: string;
   onSearch: (query: string) => void;
   debounceMs?: number;
+  // Seeds the input on mount so a restored list search is visible again.
+  initialValue?: string;
 }
 
 const SearchBar: React.FC<SearchBarProps> = ({
   placeholder = 'Search...',
   onSearch,
   debounceMs = 300,
+  initialValue = '',
 }) => {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialValue);
   const [timeoutId, setTimeoutId] = useState<ReturnType<typeof setTimeout> | null>(null);
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {

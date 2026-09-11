@@ -190,13 +190,10 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
   });
 
   test('browser Back restores the list and its previous filtered state', async ({ page }) => {
-    // KNOWN GAP, kept as an executable assertion rather than a skip: no list
-    // view persists its search/filter/page state across unmount -- nothing in
-    // sessionStorage, localStorage, history.state or the URL -- so browser Back
-    // cannot restore a filtered list. test.fail() keeps the suite green while the
-    // gap stands AND turns red the moment it is fixed, so it cannot rot into a
-    // permanently ignored failure.
-    test.fail();
+    // The Partners list persists its search/filter/page state in
+    // sessionStorage on unmount and reads it back on mount
+    // (useListStatePersistence), so browser Back restores the filtered list
+    // rather than resetting to the default full page.
     await login(page);
     await page.goto('/partners');
     await page.waitForLoadState('networkidle');

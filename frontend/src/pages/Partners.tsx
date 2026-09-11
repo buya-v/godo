@@ -13,6 +13,7 @@ import SavedFilters from '../components/SavedFilters';
 import ThemeToggle from '../components/ThemeToggle';
 import CompanySwitcher from '../components/CompanySwitcher';
 import { useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+import { readListState, usePersistListState } from '../hooks/useListStatePersistence';
 import GraphView from '../views/graph/GraphView';
 import KanbanView from '../views/kanban/KanbanView';
 import PivotView from '../views/pivot/PivotView';
@@ -73,16 +74,32 @@ const Partners: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
+  // Re-open the list with the search, filters and page the user left. The
+  // state is read once on mount (browser Back remounts this route) and written
+  // back when the route unmounts, so a record edit and Back restores the list.
+  const [restoredListState] = useState(() => readListState('/partners'));
+  const [page, setPage] = useState(restoredListState?.page ?? 0);
+  const [rowsPerPage, setRowsPerPage] = useState(restoredListState?.rowsPerPage ?? 10);
   const [totalCount, setTotalCount] = useState(0);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(restoredListState?.searchQuery ?? '');
   const [openAdvancedSearchDialog, setOpenAdvancedSearchDialog] = useState(false);
-  const [advancedDomain, setAdvancedDomain] = useState<any[]>([]);
-  const [activeFilters, setActiveFilters] = useState<string[]>([]);
+  const [advancedDomain, setAdvancedDomain] = useState<any[]>(
+    restoredListState?.advancedDomain ?? []
+  );
+  const [activeFilters, setActiveFilters] = useState<string[]>(
+    restoredListState?.activeFilters ?? []
+  );
   const [viewFields, setViewFields] = useState<ViewField[]>([]);
   const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
   const [viewType, setViewType] = useState<ViewType>('list');
+
+  usePersistListState('/partners', () => ({
+    searchQuery,
+    advancedDomain,
+    activeFilters,
+    page,
+    rowsPerPage,
+  }));
 
   useEffect(() => {
     setError(null);
@@ -465,6 +482,7 @@ const Partners: React.FC = () => {
             <SearchBar
               placeholder="Search partners by name, email, or phone..."
               onSearch={handleSearch}
+              initialValue={searchQuery}
             />
             <SavedFilters
               modelId="res.partner"
