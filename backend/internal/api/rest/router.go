@@ -335,12 +335,26 @@ func (r *Router) Create(c *gin.Context) {
 		return
 	}
 
-	// Create record (permission already checked above)
-	// Note: one2many and many2many fields are handled inside Create operation
-	// A per-request manager keeps this request's pending recomputes from being
-	// drained by a concurrent request.
-	recomputeMgr := r.newRecomputeManager()
-	id, err := operations.Create(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), values)
+	// Create record (permission already checked above).
+	// One2many and many2many fields are handled inside Create. The whole call
+	// is one transaction: a create whose many2many link fails must leave no
+	// parent row (ORM-010). A per-request manager keeps this request's pending
+	// recomputes from being drained by a concurrent request.
+	var id int64
+	var record map[string]interface{}
+	err := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		created, createErr := operations.Create(txCtx, txPool, r.registry, computed.NewRecomputeManager(txPool), r.constraintValidator.WithDB(txPool), modelName, model.Table(), values)
+		if createErr != nil {
+			return createErr
+		}
+		id = created
+		rec, readErr := operations.ReadOne(txCtx, txPool, r.registry, modelName, model.Table(), id, nil)
+		if readErr != nil {
+			return fmt.Errorf("Record created but failed to read: %w", readErr)
+		}
+		record = rec
+		return nil
+	})
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
@@ -348,13 +362,6 @@ func (r *Router) Create(c *gin.Context) {
 			return
 		}
 		r.respondWithError(c, 500, err)
-		return
-	}
-
-	// Read created record
-	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table(), id, nil)
-	if err != nil {
-		r.respondWithError(c, 500, fmt.Errorf("Record created but failed to read: %w", err))
 		return
 	}
 
@@ -497,10 +504,29 @@ func (r *Router) Update(c *gin.Context) {
 		return
 	}
 
-	// Update record (permission already checked above)
-	// Note: one2many and many2many fields are handled inside Write operation
-	recomputeMgr := r.newRecomputeManager()
-	err = operations.WriteOne(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), id, values)
+	// Update record (permission already checked above).
+	// One2many and many2many fields are handled inside Write. The scalar
+	// update, the group links and the read-back all run in one transaction, so
+	// a write that fails part-way leaves nothing (ORM-010).
+	var record map[string]interface{}
+	err = r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		writeErr := operations.WriteOne(txCtx, txPool, r.registry, computed.NewRecomputeManager(txPool), r.constraintValidator.WithDB(txPool), modelName, model.Table(), id, values)
+		if writeErr != nil {
+			return writeErr
+		}
+		// Handle groups_id for res.users (many2many via res_groups_users_rel)
+		if modelName == "res.users" && groupsIDs != nil {
+			if gErr := updateUserGroups(txCtx, txPool, id, groupsIDs); gErr != nil {
+				return fmt.Errorf("Failed to update user groups: %w", gErr)
+			}
+		}
+		rec, readErr := operations.ReadOne(txCtx, txPool, r.registry, modelName, model.Table(), id, nil)
+		if readErr != nil {
+			return fmt.Errorf("Record updated but failed to read: %w", readErr)
+		}
+		record = rec
+		return nil
+	})
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
@@ -515,21 +541,6 @@ func (r *Router) Update(c *gin.Context) {
 			return
 		}
 		r.respondWithError(c, 500, fmt.Errorf("Failed to update record: %w", err))
-		return
-	}
-
-	// Handle groups_id for res.users (many2many via res_groups_users_rel)
-	if modelName == "res.users" && groupsIDs != nil {
-		if err := updateUserGroups(ctx, r.dbPool, id, groupsIDs); err != nil {
-			r.respondWithError(c, 500, fmt.Errorf("Failed to update user groups: %w", err))
-			return
-		}
-	}
-
-	// Read updated record
-	record, err := operations.ReadOne(ctx, r.dbPool, r.registry, modelName, model.Table(), id, nil)
-	if err != nil {
-		r.respondWithError(c, 500, fmt.Errorf("Record updated but failed to read: %w", err))
 		return
 	}
 
@@ -565,9 +576,11 @@ func (r *Router) Delete(c *gin.Context) {
 		return // Error response already sent
 	}
 
-	// Delete record (permission already checked above)
-	recomputeMgr := r.newRecomputeManager()
-	err = operations.UnlinkOne(ctx, r.dbPool, r.registry, recomputeMgr, modelName, model.Table(), id)
+	// Delete record (permission already checked above). The unlink runs in one
+	// transaction with the related-row cleanup it performs (ORM-010).
+	err = r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		return operations.UnlinkOne(txCtx, txPool, r.registry, computed.NewRecomputeManager(txPool), modelName, model.Table(), id)
+	})
 	if err != nil {
 		r.respondWithError(c, 500, err)
 		return
@@ -1121,8 +1134,17 @@ func (r *Router) CallMethod(c *gin.Context) {
 		return
 	}
 
-	// Call method
-	result, err := operations.Call(ctx, r.dbPool, r.registry, model, method, req.IDs, req.Args, req.KWArgs)
+	// Call method inside one transaction: a method that fails part-way must
+	// leave nothing, as every Odoo RPC call is atomic (ORM-010).
+	var result interface{}
+	err := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		res, callErr := operations.Call(txCtx, txPool, r.registry, model, method, req.IDs, req.Args, req.KWArgs)
+		if callErr != nil {
+			return callErr
+		}
+		result = res
+		return nil
+	})
 	if err != nil {
 		// Handle specific errors
 		if _, ok := err.(operations.ErrModelNotFound); ok {

@@ -1,84 +1,33 @@
 package models
 
 import (
-	"context"
-	"fmt"
-
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/constraint"
 )
 
-// RegisterConstraints registers all constraints for models
+// RegisterConstraints registers the model constraints the reference enforces.
+//
+// Only rules the pinned Odoo 18 reference has belong here. Checked live: it
+// accepts two partners with the same email, an email that is not an address,
+// and a partner named "" -- so the unique-email and email-format constraints
+// godo carried as examples are gone -- but refuses a partner with no name
+// ("Contacts require a name", the check_name SQL constraint, which tests for
+// NULL) and a second user with the same login.
 func RegisterConstraints(dbPool *db.Pool, validator *constraint.Validator) error {
-	// Register constraints for res.partner
-	// Example: Unique email constraint
 	validator.AddConstraint("res.partner", &constraint.Constraint{
-		Name:    "partner_email_unique",
-		Type:    constraint.TypeUnique,
-		Fields:  []string{"email"},
-		Message: "A partner with this email already exists",
+		Name:       "partner_name_required",
+		Type:       constraint.TypeRequired,
+		Fields:     []string{"name"},
+		AllowEmpty: true,
+		Message:    "Contacts require a name",
 	})
 
-	// Example: Required name constraint (also handled by field.Required, but this provides better error messages)
-	validator.AddConstraint("res.partner", &constraint.Constraint{
-		Name:    "partner_name_required",
-		Type:    constraint.TypeRequired,
-		Fields:  []string{"name"},
-		Message: "Partner name is required",
-	})
-
-	// Example: Custom check constraint - email format validation
-	validator.AddConstraint("res.partner", &constraint.Constraint{
-		Name:    "partner_email_format",
-		Type:    constraint.TypeCheck,
-		Fields:  []string{"email"},
-		Message: "Invalid email format",
-		CheckFunc: func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
-			email, ok := values["email"].(string)
-			if !ok || email == "" {
-				return nil // Email is optional, skip if empty
-			}
-			// Simple email validation
-			if !isValidEmail(email) {
-				return fmt.Errorf("invalid email format")
-			}
-			return nil
-		},
-	})
-
-	// Register constraints for res.users
-	// Unique login constraint
 	validator.AddConstraint("res.users", &constraint.Constraint{
 		Name:    "user_login_unique",
 		Type:    constraint.TypeUnique,
 		Fields:  []string{"login"},
-		Message: "A user with this login already exists",
+		Message: "You can not have two users with the same login!",
 	})
 
 	return nil
-}
-
-// isValidEmail performs basic email validation
-func isValidEmail(email string) bool {
-	if len(email) < 3 {
-		return false
-	}
-	// Check for @ symbol
-	hasAt := false
-	hasDot := false
-	for i, char := range email {
-		if char == '@' {
-			if i == 0 || i == len(email)-1 {
-				return false
-			}
-			hasAt = true
-		}
-		if hasAt && char == '.' {
-			if i == len(email)-1 {
-				return false
-			}
-			hasDot = true
-		}
-	}
-	return hasAt && hasDot
 }

@@ -117,7 +117,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		// We'll check each ID separately to provide better error messages
 		for _, id := range ids {
 			if err := constraintValidator.ValidateWithExclude(ctx, model, values, &id); err != nil {
-				return fmt.Errorf("constraint validation failed: %w", err)
+				return constraintViolation(err)
 			}
 		}
 	}

@@ -1,11 +1,13 @@
 package rest
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/workflow"
@@ -205,9 +207,15 @@ func (r *Router) ExecuteTransition(c *gin.Context) {
 	}
 
 	// Execute the transition. The state write, the transition effect and the
-	// history row are applied atomically inside the engine, so an effect failure
-	// leaves no partial transition behind.
-	if err := engine.ExecuteTransition(ctx, wf, recordID, currentState, req.ToState, req.Reason); err != nil {
+	// history row are applied atomically inside the engine; wrapping the call
+	// in a transaction also joins the request environment and the ORM side
+	// effects to it (ORM-010), so an effect failure leaves no partial
+	// transition behind.
+	err = r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
+		engine := workflow.NewEngineWithRegistry(txPool, r.registry)
+		return engine.ExecuteTransition(txCtx, wf, recordID, currentState, req.ToState, req.Reason)
+	})
+	if err != nil {
 		r.respondWithError(c, 500, err)
 		return
 	}

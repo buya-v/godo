@@ -31,6 +31,9 @@ type Constraint struct {
 	Message   string
 	Error     string
 	CheckFunc func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error // Custom check function
+	// AllowEmpty makes a required constraint a NOT NULL rule: "" counts as a
+	// value. res.partner's check_name in the reference only tests for NULL.
+	AllowEmpty bool
 }
 
 // Validator validates constraints
@@ -45,6 +48,17 @@ func NewValidator(dbPool *db.Pool) *Validator {
 		constraints: make(map[string][]*Constraint),
 		dbPool:      dbPool,
 	}
+}
+
+// WithDB returns a copy of the validator bound to dbPool. Registered
+// constraints are shared (and read-only at validation time), so a
+// transaction-bound copy keeps enforcing them while its checks query inside
+// the caller's transaction instead of on another connection (ORM-010).
+func (v *Validator) WithDB(dbPool *db.Pool) *Validator {
+	if v == nil {
+		return NewValidator(dbPool)
+	}
+	return &Validator{constraints: v.constraints, dbPool: dbPool}
 }
 
 // AddConstraint adds a constraint to a model
@@ -114,7 +128,7 @@ func (v *Validator) validateConstraint(ctx context.Context, constraint *Constrai
 		}
 		return nil
 	case TypeRequired:
-		return v.validateRequired(constraint, values)
+		return v.validateRequired(constraint, values, excludeID != nil)
 	case TypeForeign:
 		// Foreign key constraints are validated at database level
 		return nil
@@ -183,10 +197,19 @@ func (v *Validator) validateUnique(ctx context.Context, constraint *Constraint, 
 }
 
 // validateRequired checks required fields
-func (v *Validator) validateRequired(constraint *Constraint, values map[string]interface{}) error {
+// validateRequired checks a required constraint. On a write (isWrite) values
+// hold only the fields being changed, so an absent field keeps its stored value
+// and is not missing; before, any write that did not repeat the field failed.
+func (v *Validator) validateRequired(constraint *Constraint, values map[string]interface{}, isWrite bool) error {
 	for _, field := range constraint.Fields {
 		value, ok := values[field]
-		if !ok || value == nil || value == "" {
+		if !ok {
+			if isWrite {
+				continue
+			}
+			return fmt.Errorf("field %s is required", field)
+		}
+		if value == nil || value == false || (value == "" && !constraint.AllowEmpty) {
 			return fmt.Errorf("field %s is required", field)
 		}
 	}

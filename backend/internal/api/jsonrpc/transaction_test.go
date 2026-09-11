@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/constraint"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 )
@@ -37,7 +39,7 @@ func TestIntegration_CallThatFailsPartWayLeavesNothing(t *testing.T) {
 
 	t.Run("a create whose many2many link fails keeps no row", func(t *testing.T) {
 		login := fmt.Sprintf("tx_create_%d", stamp)
-		_, err := executeInTransaction(ctx, pool, reg, modelCall{Model: "res.users", Method: "create", Args: []interface{}{
+		_, err := executeInTransaction(ctx, pool, reg, nil, modelCall{Model: "res.users", Method: "create", Args: []interface{}{
 			map[string]interface{}{"name": "Tx User", "login": login, "active": true,
 				"groups_id": []interface{}{[]interface{}{4, missingGroup}}},
 		}})
@@ -67,7 +69,7 @@ func TestIntegration_CallThatFailsPartWayLeavesNothing(t *testing.T) {
 		}
 		// The scalar UPDATE covers both rows before the link to a missing
 		// group fails on the first of them.
-		_, err := executeInTransaction(ctx, pool, reg, modelCall{Model: "res.users", Method: "write", Args: []interface{}{
+		_, err := executeInTransaction(ctx, pool, reg, nil, modelCall{Model: "res.users", Method: "write", Args: []interface{}{
 			ids, map[string]interface{}{"name": "After", "groups_id": []interface{}{[]interface{}{4, missingGroup}}},
 		}})
 		if err == nil {
@@ -84,7 +86,7 @@ func TestIntegration_CallThatFailsPartWayLeavesNothing(t *testing.T) {
 
 	t.Run("a successful call commits", func(t *testing.T) {
 		login := fmt.Sprintf("tx_ok_%d", stamp)
-		result, err := executeInTransaction(ctx, pool, reg, modelCall{Model: "res.users", Method: "create", Args: []interface{}{
+		result, err := executeInTransaction(ctx, pool, reg, nil, modelCall{Model: "res.users", Method: "create", Args: []interface{}{
 			map[string]interface{}{"name": "Tx Ok", "login": login, "active": true},
 		}})
 		if err != nil {
@@ -96,4 +98,43 @@ func TestIntegration_CallThatFailsPartWayLeavesNothing(t *testing.T) {
 			t.Fatalf("the committed row is not visible outside the call: id %d, result %v, err %v", id, result, err)
 		}
 	})
+}
+
+// A JSON-RPC call enforces the constraints registered on the server's
+// validator. Each call used to build a fresh validator with none of them.
+func TestIntegration_CallEnforcesRegisteredConstraints(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	reg := registry.NewRegistry()
+	if err := reg.Register(registry.NewModel("res.users", "res_users", "Users", "", map[string]*registry.Field{
+		"name":   registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"login":  registry.NewField("login", "char", "Login", true, false, true, "", "", "", "", nil),
+		"active": registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+	})); err != nil {
+		t.Fatalf("register res.users: %v", err)
+	}
+	validator := constraint.NewValidator(pool)
+	validator.AddConstraint("res.users", &constraint.Constraint{
+		Name: "no_forbidden_name", Type: constraint.TypePython, Model: "res.users", Fields: []string{"name"},
+		CheckFunc: func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
+			if values["name"] == "Forbidden" {
+				return fmt.Errorf("the name Forbidden is not allowed")
+			}
+			return nil
+		},
+	})
+
+	login := fmt.Sprintf("tx_constraint_%d", time.Now().UnixNano())
+	_, err := executeInTransaction(ctx, pool, reg, validator, modelCall{Model: "res.users", Method: "create", Args: []interface{}{
+		map[string]interface{}{"name": "Forbidden", "login": login, "active": true},
+	}})
+	if err == nil {
+		_, _ = pool.Exec(ctx, "DELETE FROM res_users WHERE login = $1", login)
+		t.Fatal("a create violating a registered constraint succeeded")
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = $1", login).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("the refused create left %d row(s) (err %v)", rows, err)
+	}
 }

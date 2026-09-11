@@ -59,7 +59,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	// Validate constraints before creating
 	if constraintValidator != nil {
 		if err := constraintValidator.Validate(ctx, model, values); err != nil {
-			return 0, fmt.Errorf("constraint validation failed: %w", err)
+			return 0, constraintViolation(err)
 		}
 	}
 

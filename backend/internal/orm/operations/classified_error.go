@@ -16,9 +16,17 @@ func (e *ClassifiedError) Error() string { return e.Message }
 
 // Odoo exception classes godo reports.
 const (
-	OdooValueError  = "builtins.ValueError"
-	OdooAccessError = "odoo.exceptions.AccessError"
+	OdooValueError      = "builtins.ValueError"
+	OdooAccessError     = "odoo.exceptions.AccessError"
+	OdooValidationError = "odoo.exceptions.ValidationError"
 )
+
+// constraintViolation reports a failed model constraint. The reference raises
+// ValidationError; the "constraint validation failed: " prefix is what the REST
+// layer maps to HTTP 400.
+func constraintViolation(err error) error {
+	return &ClassifiedError{Class: OdooValidationError, Message: "constraint validation failed: " + err.Error()}
+}
 
 // accessDenied is the ORM's refusal of an operation the caller may not
 // perform: a model ACL, a field ACL, or a company outside their memberships.

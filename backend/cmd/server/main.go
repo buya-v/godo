@@ -402,7 +402,6 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 
 	// JSON-RPC endpoint (register before REST to avoid conflicts)
 	jsonrpcServer := jsonrpc.NewServer()
-	jsonrpc.RegisterModelService(jsonrpcServer, dbPool, reg)
 	// Odoo model calls always require an authenticated request identity. Keep
 	// the development-wide optional auth policy for read-only REST endpoints,
 	// but do not allow anonymous writes (or model introspection) over JSON-RPC.
@@ -421,6 +420,8 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	} else {
 		log.Info().Msg("Constraints registered successfully")
 	}
+	// JSON-RPC calls enforce the same registered constraints as REST.
+	jsonrpc.RegisterModelService(jsonrpcServer, dbPool, reg, restRouter.GetConstraintValidator())
 
 	restRouter.SetupRoutes()
 

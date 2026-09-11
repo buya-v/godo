@@ -69,13 +69,18 @@ func recordNameField(model *registry.Model) string {
 	return ""
 }
 
-func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
+// RegisterModelService registers the model `call` method. constraints is the
+// validator the model constraints are registered on (the REST router's); each
+// call binds a copy of it to its transaction. A fresh validator per call, as
+// before, carried none of the registered constraints, so JSON-RPC creates and
+// writes skipped them.
+func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator) {
 	server.RegisterContextMethod("call", func(ctx context.Context, params json.RawMessage) (interface{}, error) {
 		call, err := parseModelCall(params)
 		if err != nil {
 			return nil, err
 		}
-		return executeInTransaction(ctx, dbPool, reg, call)
+		return executeInTransaction(ctx, dbPool, reg, constraints, call)
 	})
 }
 
@@ -90,7 +95,7 @@ func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registr
 // functions and model methods -- which reach the database through the
 // environment -- see the call's own uncommitted rows. Cache evictions and the
 // security reload are collected and run only after the commit.
-func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, call modelCall) (interface{}, error) {
+func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator, call modelCall) (interface{}, error) {
 	tx, err := dbPool.BeginTx(ctx)
 	if err != nil {
 		return nil, err
@@ -114,7 +119,7 @@ func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Re
 	// under the wrong context. The dependency graph and method registry stay
 	// shared.
 	recompute := computed.NewRecomputeManager(txPool)
-	result, err := executeModelCall(callCtx, txPool, reg, recompute, constraint.NewValidator(txPool), call)
+	result, err := executeModelCall(callCtx, txPool, reg, recompute, constraints.WithDB(txPool), call)
 	if err != nil {
 		return nil, err
 	}
