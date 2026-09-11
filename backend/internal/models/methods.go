@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
@@ -25,8 +26,12 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 				return nil, nil
 			}
 
+			// The reference's action_confirm writes
+			// _prepare_confirmation_values: the state plus the confirmation
+			// time as date_order, overwriting whatever the quotation carried.
 			values := map[string]interface{}{
-				"state": "sale",
+				"state":      "sale",
+				"date_order": time.Now().UTC().Format("2006-01-02 15:04:05"),
 			}
 
 			err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids, values)

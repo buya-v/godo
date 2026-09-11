@@ -19,6 +19,7 @@ const (
 	OdooValueError      = "builtins.ValueError"
 	OdooAccessError     = "odoo.exceptions.AccessError"
 	OdooValidationError = "odoo.exceptions.ValidationError"
+	OdooUserError       = "odoo.exceptions.UserError"
 )
 
 // constraintViolation reports a failed model constraint. The reference raises

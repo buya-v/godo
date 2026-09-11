@@ -47,6 +47,12 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return err
 	}
 
+	// Model-specific rules may forbid deleting a record in its current state
+	// (the reference's sale.order.unlink refuses a sent or confirmed order).
+	if err := applyUnlinkGuard(ctx, dbPool, reg, model, ids); err != nil {
+		return err
+	}
+
 	return unlinkRecords(ctx, dbPool, reg, recomputeMgr, model, table, ids)
 }
 
