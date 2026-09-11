@@ -1,14 +1,23 @@
 package models
 
-import "github.com/buya-v/godo/internal/orm/registry"
+import (
+	"context"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+)
 
 func init() {
 	resUserFields := map[string]*registry.Field{
-		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"login":        registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
-		"email":        registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
-		"password":     registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil), // Will be set to default if not provided
+		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"login": registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		// The reference declares password copy=False, so copying a user must
+		// not carry the source's credential and the copy cannot authenticate
+		// with it.
+		"password":     registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil).SetCopy(false),
 		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"is_superuser": registry.NewField("is_superuser", "boolean", "Is Superuser", false, false, false, "", "", "", "", nil),
@@ -34,9 +43,50 @@ func init() {
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
-	if err := registry.GetRegistry().Register(
-		registry.NewModel("res.users", "res_users", "Users", "", resUserFields),
-	); err != nil {
+	resUsers := registry.NewModel("res.users", "res_users", "Users", "", resUserFields)
+	resUsers.SetCopyData(resUsersCopyData)
+	if err := registry.GetRegistry().Register(resUsers); err != nil {
 		panic(err)
+	}
+	// password is a non-stored computed field in the reference: it is never
+	// part of a copy (copy=False) and it always reads as "" when no credential
+	// was set, so the reference creates a passwordless user without an error.
+	// godo stores it in a plain column, so a create that omits it must still
+	// write the empty credential the reference exposes; otherwise the INSERT
+	// hits the column's NOT NULL constraint.
+	operations.RegisterCreateDefaults("res.users", defaultUserPassword)
+}
+
+// defaultUserPassword gives a user created without a password the empty
+// credential the reference's _compute_password produces, instead of leaving
+// the NOT NULL column unset.
+func defaultUserPassword(_ context.Context, _ *db.Pool, _ *registry.Registry, values map[string]interface{}) error {
+	if _, provided := values["password"]; !provided {
+		values["password"] = ""
+	}
+	return nil
+}
+
+// resUsersCopyData mirrors res.users.copy_data in the reference: a copy gets
+// the login "<login> (copy)" and the name "<name> (copy)". The login rename is
+// what keeps the copy from colliding with its source's unique login; the name
+// rename matches the reference's displayed copy name. As there, an explicit
+// copy default wins (this runs before the defaults are merged), and the name is
+// left alone when the caller supplies a partner_id, because the reference's
+// name comes from its partner.
+func resUsersCopyData(values, defaults map[string]interface{}) {
+	if _, overridden := defaults["name"]; !overridden {
+		if _, partnerOverridden := defaults["partner_id"]; !partnerOverridden {
+			appendCopySuffix(values, "name")
+		}
+	}
+	if _, overridden := defaults["login"]; !overridden {
+		appendCopySuffix(values, "login")
+	}
+}
+
+func appendCopySuffix(values map[string]interface{}, field string) {
+	if text, ok := values[field].(string); ok {
+		values[field] = text + " (copy)"
 	}
 }

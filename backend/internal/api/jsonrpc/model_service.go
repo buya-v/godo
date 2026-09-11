@@ -503,14 +503,24 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		// into the insert failed with `column "display_name" does not exist`,
 		// which made copy unusable on any model carrying a computed field.
 		values := copyableValues(model, rows[0])
+		overrides := map[string]interface{}{}
 		if len(call.Args) > 1 {
-			overrides, ok := call.Args[1].(map[string]interface{})
+			parsed, ok := call.Args[1].(map[string]interface{})
 			if !ok {
 				return nil, fmt.Errorf("copy defaults must be an object")
 			}
-			for key, value := range overrides {
-				values[key] = value
+			overrides = parsed
+		}
+		// Odoo runs the model's copy_data override (res.users renames the
+		// copy's login and name) before merging the caller's defaults, so an
+		// explicit default always wins.
+		if model != nil {
+			if copyData := model.CopyData(); copyData != nil {
+				copyData(values, overrides)
 			}
+		}
+		for key, value := range overrides {
+			values[key] = value
 		}
 		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 	case "read_group":
@@ -819,6 +829,12 @@ func copyableValues(model *registry.Model, row map[string]interface{}) map[strin
 				continue
 			}
 			if field.Compute() != "" && !field.Store() {
+				continue
+			}
+			// Odoo's copy_data copies only fields whose `copy` option is
+			// true; res.users.password is copy=False so a copied user must
+			// not inherit the source's credential.
+			if !field.Copy() {
 				continue
 			}
 		}

@@ -17,6 +17,13 @@ type OnchangeHandler func(context.Context, map[string]interface{}, []string, map
 // "Name <email@example.com>" into both name and email.
 type NameCreateHandler func(name string) map[string]interface{}
 
+// CopyDataHandler adjusts the values a copy will insert, mirroring an Odoo
+// model's copy_data() override. values holds the fields read from the source
+// record and defaults holds the caller's overrides; the handler runs before
+// the defaults are merged, so it can rename a unique field (res.users.login)
+// without overriding an explicit default.
+type CopyDataHandler func(values, defaults map[string]interface{})
+
 // Registry holds all registered models
 type Registry struct {
 	models map[string]*Model
@@ -34,6 +41,7 @@ type Model struct {
 	abstract    bool // Abstract models share fields only and have no table.
 	onchange    OnchangeHandler
 	nameCreate  NameCreateHandler
+	copyData    CopyDataHandler
 
 	// inherits records Odoo delegation inheritance (`_inherits`): each entry
 	// maps a parent model to the many2one delegate field that links a child
@@ -79,6 +87,11 @@ type Field struct {
 	translate        bool
 	companyDependent bool
 	selection        []SelectionOption
+	// copy records Odoo's `copy` field option. It defaults to true, so a
+	// field is copied unless explicitly opted out with SetCopy(false) -- the
+	// reference marks res.users.password copy=False so a copied user cannot
+	// inherit the source's credential.
+	copy bool
 }
 
 // SelectionOption is one legal value of a selection field, paired with the
@@ -117,6 +130,7 @@ func NewField(name, typ, description string, required, readonly, store bool, rel
 		compute:     compute,
 		depends:     depends,
 		translate:   false,
+		copy:        true,
 	}
 }
 
@@ -184,6 +198,16 @@ func (m *Model) SetNameCreate(handler NameCreateHandler) *Model {
 // NameCreate returns the configured name_create override, if any.
 func (m *Model) NameCreate() NameCreateHandler { return m.nameCreate }
 
+// SetCopyData registers the model's copy_data override, Odoo's hook for
+// adjusting copied values (res.users renames the copy's login and name).
+func (m *Model) SetCopyData(handler CopyDataHandler) *Model {
+	m.copyData = handler
+	return m
+}
+
+// CopyData returns the configured copy_data override, if any.
+func (m *Model) CopyData() CopyDataHandler { return m.copyData }
+
 // SetTransient marks the model as transient (temporary, for wizards)
 func (m *Model) SetTransient() *Model {
 	m.transient = true
@@ -238,6 +262,17 @@ func (f *Field) Translate() bool     { return f.translate }
 // SetTranslate sets the field as translatable
 func (f *Field) SetTranslate(translate bool) *Field {
 	f.translate = translate
+	return f
+}
+
+// Copy reports whether a copy carries this field's value, Odoo's `copy`
+// field option. It is true unless the field was opted out with SetCopy(false).
+func (f *Field) Copy() bool { return f.copy }
+
+// SetCopy marks whether a copy carries this field's value. The reference sets
+// res.users.password copy=False so a copied user gets no credential.
+func (f *Field) SetCopy(copy bool) *Field {
+	f.copy = copy
 	return f
 }
 
