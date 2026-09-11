@@ -22,7 +22,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] RPC-001: many2one as [id, display_name], empty values as False/0/[] over JSON-RPC (SHA)
+- [x] RPC-001: many2one as [id, display_name], empty values as False/0/[] over JSON-RPC (0735a1b)
 - [x] APP-CRM-001: convert_opportunity + action_new_quotation; context defaults on create; 7-step differential (0e0cfa3)
 - [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (5fdb44b)
 - [x] ORM-010: REST create/write/unlink/call_kw/workflow in one transaction; JSON-RPC runs registered constraints; constraints match the reference (d68d291)
