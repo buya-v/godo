@@ -997,6 +997,11 @@ func ReadOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model
 // ReadGroup reads and groups records with optional pagination
 // limit and offset are applied at the SQL level for efficient server-side pagination
 func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string, domain interface{}, groupBy []string, aggregates map[string]string, orderBy string, limit int, offset int) ([]map[string]interface{}, int, error) {
+	// Keep the caller's domain before record rules and company scope rewrite
+	// it: Odoo's read_group reports the caller's domain in the "__domain" key
+	// of every result row, not the effective WHERE clause.
+	callerDomain := domainSlice(domain)
+
 	// Grouped reads must enforce the same record rules and company scope as
 	// search/read; otherwise dashboards can disclose restricted aggregates.
 	if securityService, ok := security.FromContext(ctx); ok && !security.IsSuperuser(ctx) {
@@ -1070,10 +1075,18 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 	}
 
-	// Add aggregates
+	// Add aggregates. Odoo keys an aggregate by the field it aggregates
+	// ("amount_total"), not by the SQL alias ("sum_amount_total"), so clients
+	// can read the value under the field name they requested.
 	for field, agg := range aggregates {
-		selectCols = append(selectCols, fmt.Sprintf("%s(%s) as %s_%s", agg, field, agg, field))
+		selectCols = append(selectCols, fmt.Sprintf(`%s(%s) AS "%s"`, agg, field, field))
 	}
+
+	// Odoo always reports how many records fall in a group. With a groupby the
+	// count is keyed after the first grouping field ("state_count"); an
+	// ungrouped read collapses to one row keyed "__count".
+	countKey := groupCountKey(groupBy)
+	selectCols = append(selectCols, fmt.Sprintf(`COUNT(*) AS "%s"`, countKey))
 
 	if len(selectCols) > 0 {
 		builder.Select(selectCols...)
@@ -1172,6 +1185,17 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		for i, col := range columns {
 			record[col] = values[i]
 		}
+		// An empty group key is False in Odoo, both in the row and in the
+		// group's __domain -- never null.
+		for _, field := range groupBy {
+			if record[field] == nil {
+				record[field] = false
+			}
+		}
+		// Odoo hands back the domain that would fetch this group's records,
+		// so a client can drill into the group without reconstructing the
+		// groupby predicate itself.
+		record["__domain"] = groupEnvelopeDomain(callerDomain, groupBy, record)
 		results = append(results, record)
 	}
 
@@ -1179,5 +1203,178 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		return nil, 0, fmt.Errorf("error iterating rows: %w", err)
 	}
 
+	if err := labelMany2oneGroupKeys(ctx, dbPool, model, groupBy, results); err != nil {
+		return nil, 0, err
+	}
+
 	return results, totalCount, nil
+}
+
+// labelMany2oneGroupKeys turns each many2one group key from a bare id into
+// Odoo's (id, display_name) pair, e.g. partner_id: [3, "Administrator"].
+// Checked against the pinned reference: its read_group answers the pair, and a
+// grouped list needs the label for its group header rather than "1241". The
+// __domain keeps the bare id, as the reference's does. Labels come from Read,
+// so computed display_name values apply; a related record Read does not return
+// (for example one hidden by a record rule) keeps an empty label -- the
+// reference reads the label with sudo.
+func labelMany2oneGroupKeys(ctx context.Context, dbPool *db.Pool, model string, groupBy []string, results []map[string]interface{}) error {
+	reg := registry.GetRegistry()
+	if reg == nil || len(results) == 0 {
+		return nil
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return nil
+	}
+	for _, field := range groupBy {
+		fieldDef, ok := modelDef.Fields()[field]
+		if !ok || fieldDef.Type() != "many2one" || fieldDef.Relation() == "" {
+			continue
+		}
+		relation, ok := reg.Get(fieldDef.Relation())
+		if !ok {
+			continue
+		}
+		var ids []int64
+		for _, row := range results {
+			if id, ok := groupKeyID(row[field]); ok {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		related, err := Read(ctx, dbPool, reg, fieldDef.Relation(), relation.Table(), ids, []string{"display_name", "name"})
+		if err != nil {
+			return fmt.Errorf("failed to label %s group keys: %w", field, err)
+		}
+		labels := make(map[int64]string, len(related))
+		for _, rec := range related {
+			id, ok := groupKeyID(rec["id"])
+			if !ok {
+				continue
+			}
+			if label, _ := rec["display_name"].(string); label != "" {
+				labels[id] = label
+			} else if label, _ := rec["name"].(string); label != "" {
+				labels[id] = label
+			}
+		}
+		for _, row := range results {
+			if id, ok := groupKeyID(row[field]); ok {
+				row[field] = []interface{}{id, labels[id]}
+			}
+		}
+	}
+	return nil
+}
+
+// groupKeyID reads a scanned integer id; false (an empty group) is not an id.
+func groupKeyID(value interface{}) (int64, bool) {
+	switch v := value.(type) {
+	case int64:
+		return v, true
+	case int32:
+		return int64(v), true
+	case int:
+		return int64(v), true
+	}
+	return 0, false
+}
+
+// groupCountKey names the record count Odoo returns for a read_group row.
+// Odoo groups only one level by default and keys the count after that first
+// grouping field ("state_count"); an ungrouped read returns one row keyed
+// "__count".
+func groupCountKey(groupBy []string) string {
+	if len(groupBy) > 0 {
+		return groupBy[0] + "_count"
+	}
+	return "__count"
+}
+
+// domainSlice normalises the various domain representations an operation may
+// receive into a dom.Domain without mutating the caller's value.
+func domainSlice(domain interface{}) dom.Domain {
+	switch d := domain.(type) {
+	case dom.Domain:
+		return append(dom.Domain{}, d...)
+	case []interface{}:
+		return append(dom.Domain{}, d...)
+	default:
+		return dom.Domain{}
+	}
+}
+
+// groupEnvelopeDomain builds the "__domain" Odoo attaches to a read_group row:
+// the caller's domain AND each grouping predicate. When the caller's domain is
+// empty the result is just the grouping predicates; otherwise the two are
+// combined with a single "&" prefix, matching Odoo's expression.AND result.
+func groupEnvelopeDomain(base dom.Domain, groupBy []string, record map[string]interface{}) []interface{} {
+	if len(groupBy) == 0 {
+		return append([]interface{}{}, base...)
+	}
+
+	conditions := make([]interface{}, 0, len(groupBy))
+	for _, field := range groupBy {
+		conditions = append(conditions, []interface{}{field, "=", domainScalarValue(record[field])})
+	}
+
+	groupDomain := make([]interface{}, 0, len(conditions)*2)
+	for i := 1; i < len(conditions); i++ {
+		groupDomain = append(groupDomain, "&")
+	}
+	groupDomain = append(groupDomain, conditions...)
+
+	if len(base) == 0 {
+		return groupDomain
+	}
+
+	// Odoo's expression.AND normalizes each operand first, so a caller domain
+	// of two implicitly-ANDed leaves [A, B] becomes ["&", A, B] before the
+	// group predicate is added: ["&", "&", A, B, G]. Without the normalization
+	// the result was ["&", A, B, G] -- equivalent, but not the reference's value.
+	terms := topLevelDomainTerms(base)
+	combined := make([]interface{}, 0, terms+len(base)+len(groupDomain))
+	for i := 0; i < terms; i++ {
+		combined = append(combined, "&")
+	}
+	combined = append(combined, base...)
+	combined = append(combined, groupDomain...)
+	return combined
+}
+
+// topLevelDomainTerms counts the top-level expressions in a prefix-notation
+// domain: "&" and "|" take two operands, "!" takes one, anything else is a
+// leaf. [A, B] has two terms; ["&", A, B] has one.
+func topLevelDomainTerms(domain dom.Domain) int {
+	terms, need := 0, 0
+	for _, token := range domain {
+		if need == 0 {
+			terms++
+			need = 1
+		}
+		switch token {
+		case "&", "|":
+			need++
+		case "!":
+		default:
+			need--
+		}
+	}
+	return terms
+}
+
+// domainScalarValue renders a scanned column value so it survives a JSON round
+// trip inside "__domain". Byte slices become strings and NUMERIC values become
+// float64, mirroring how Read serialises the same columns.
+func domainScalarValue(value interface{}) interface{} {
+	if raw, ok := value.([]byte); ok {
+		return string(raw)
+	}
+	if numeric, ok := numericJSONValue(value); ok {
+		return numeric
+	}
+	return value
 }

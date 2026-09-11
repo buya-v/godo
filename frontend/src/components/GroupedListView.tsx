@@ -42,6 +42,9 @@ interface GroupedListViewProps<T> {
   domain?: any[];
   groupBy: string;
   groupByLabel?: string;
+  // Field type of groupBy. read_group answers False for an empty group of any
+  // type, so only a boolean field's False means "No".
+  groupByType?: string;
   onEdit?: (record: T) => void;
   onDelete?: (record: T) => void;
   onView?: (record: T) => void;
@@ -55,13 +58,21 @@ interface GroupState {
   loaded: boolean;
 }
 
+// A stable empty domain. A `domain = []` default created a new array on every
+// render, and the load effect depends on `domain`, so a caller that omitted it
+// reloaded the groups on every render -- an endless loading/re-render loop in
+// which the table only flickered into view. ModelView passes a memoized domain
+// and was unaffected; any caller relying on the default was not.
+const NO_DOMAIN: NonNullable<GroupedListViewProps<unknown>['domain']> = [];
+
 function GroupedListView<T extends { id: number }>({
   title,
   columns,
   model,
-  domain = [],
+  domain = NO_DOMAIN,
   groupBy,
   groupByLabel,
+  groupByType,
   onEdit,
   onDelete,
   onView,
@@ -72,13 +83,20 @@ function GroupedListView<T extends { id: number }>({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Format group value for display
+  // Format group value for display. read_group answers a many2one key as Odoo's
+  // [id, display_name] pair and an empty group of any type as False.
   const formatGroupValue = (value: any): string => {
     if (value === null || value === undefined) {
       return '(None)';
     }
+    if (Array.isArray(value)) {
+      return String(value[1] || value[0]);
+    }
     if (typeof value === 'boolean') {
-      return value ? 'Yes' : 'No';
+      if (groupByType === 'boolean') {
+        return value ? 'Yes' : 'No';
+      }
+      return value ? 'Yes' : '(None)';
     }
     return String(value);
   };
@@ -158,12 +176,14 @@ function GroupedListView<T extends { id: number }>({
     }));
 
     try {
-      // Build domain for this group
+      // Fetch this group's records with the __domain read_group returns for
+      // it -- the caller's domain AND the group predicate, with a many2one key
+      // already reduced to its id. Fall back to building it for servers that
+      // do not send one.
       const groupValue = group[groupBy];
-      const groupDomain = [
-        ...domain,
-        [groupBy, '=', groupValue],
-      ];
+      const groupDomain = Array.isArray(group.__domain)
+        ? group.__domain
+        : [...domain, [groupBy, '=', Array.isArray(groupValue) ? groupValue[0] : groupValue]];
 
       const response = await apiClient.searchRead<T>(model, {
         domain: groupDomain,
@@ -287,7 +307,7 @@ function GroupedListView<T extends { id: number }>({
               const key = getGroupKey(group);
               const state = groupStates[key] || { expanded: false, loading: false, records: [], loaded: false };
               const groupValue = group[groupBy];
-              const count = group.__count || group.count_id || group.id_count || 0;
+              const count = group.__count || group[`${groupBy}_count`] || group.count_id || group.id_count || 0;
 
               return (
                 <React.Fragment key={key}>
@@ -400,7 +420,7 @@ function GroupedListView<T extends { id: number }>({
       <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider' }}>
         <Typography variant="body2" color="text.secondary">
           {groups.length} group{groups.length !== 1 ? 's' : ''} |{' '}
-          {groups.reduce((sum, g) => sum + (Number(g.__count) || Number(g.count_id) || Number(g.id_count) || 0), 0)} total records
+          {groups.reduce((sum, g) => sum + (Number(g.__count) || Number(g[`${groupBy}_count`]) || Number(g.count_id) || Number(g.id_count) || 0), 0)} total records
         </Typography>
       </Box>
     </Paper>

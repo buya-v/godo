@@ -749,6 +749,7 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
           domain={effectiveDomain}
           groupBy={groupBy}
           groupByLabel={groupableFields.find(f => f.id === groupBy)?.label}
+          groupByType={viewFields.find(f => f.name === groupBy)?.type}
           onEdit={handleEdit}
           onDelete={handleDelete}
           onView={handleView}

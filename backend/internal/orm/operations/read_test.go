@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -436,6 +437,142 @@ func TestReadGroupNoGroupBy(t *testing.T) {
 
 	if len(results) == 0 {
 		t.Error("Expected at least one result")
+	}
+}
+
+// TestReadGroupEnvelopeUngrouped pins the Odoo read_group envelope for an
+// ungrouped aggregate: the aggregate is keyed by the field name and the single
+// row carries "__count" and "__domain".
+func TestReadGroupEnvelopeUngrouped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	testutil.GetTestUserID(ctx, pool, t)
+
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", nil, nil, map[string]string{"id": "COUNT"}, "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadGroup failed: %v", err)
+	}
+	if len(results) != 1 {
+		t.Fatalf("Expected a single ungrouped row, got %d", len(results))
+	}
+
+	row := results[0]
+	if _, ok := row["id"]; !ok {
+		t.Errorf("aggregate is not keyed by the field name: %#v", row)
+	}
+	for _, stale := range []string{"count_id", "sum_id", "avg_id"} {
+		if _, ok := row[stale]; ok {
+			t.Errorf("aggregate leaked the old aliased key %q: %#v", stale, row)
+		}
+	}
+	if _, ok := row["__count"]; !ok {
+		t.Errorf("ungrouped row missing __count: %#v", row)
+	}
+	domain, ok := row["__domain"].([]interface{})
+	if !ok {
+		t.Fatalf("__domain is not a list: %#v", row["__domain"])
+	}
+	if len(domain) != 0 {
+		t.Errorf("__domain for an empty caller domain = %#v, want []", domain)
+	}
+}
+
+// TestReadGroupEnvelopeGrouped pins the grouped envelope: the count is keyed
+// after the first grouping field and "__domain" ANDs the caller's domain with
+// the group predicate.
+func TestReadGroupEnvelopeGrouped(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	testutil.GetTestUserID(ctx, pool, t)
+
+	domain := []interface{}{[]interface{}{"active", "=", true}}
+	results, _, err := ReadGroup(ctx, pool, "res.users", "res_users", domain, []string{"active"}, map[string]string{"id": "COUNT"}, "", 0, 0)
+	if err != nil {
+		t.Fatalf("ReadGroup failed: %v", err)
+	}
+	if len(results) == 0 {
+		t.Fatal("Expected at least one group result")
+	}
+
+	for _, row := range results {
+		if _, ok := row["active"]; !ok {
+			t.Errorf("grouped row missing the grouping field: %#v", row)
+		}
+		if _, ok := row["active_count"]; !ok {
+			t.Errorf("grouped row missing active_count: %#v", row)
+		}
+		if _, ok := row["__count"]; ok {
+			t.Errorf("grouped row should use the field-prefixed count, not __count: %#v", row)
+		}
+		if _, ok := row["id"]; !ok {
+			t.Errorf("grouped row aggregate not keyed by field name: %#v", row)
+		}
+
+		envelope, ok := row["__domain"].([]interface{})
+		if !ok {
+			t.Fatalf("__domain is not a list: %#v", row["__domain"])
+		}
+		if len(envelope) != 3 {
+			t.Fatalf("__domain = %#v, want base AND one group predicate", envelope)
+		}
+		if envelope[0] != "&" {
+			t.Errorf("__domain prefix = %#v, want \"&\"", envelope[0])
+		}
+		base, ok := envelope[1].([]interface{})
+		if !ok || len(base) != 3 || base[0] != "active" || base[1] != "=" || base[2] != true {
+			t.Errorf("__domain base = %#v, want the caller's [active = true]", envelope[1])
+		}
+		groupCond, ok := envelope[2].([]interface{})
+		if !ok || len(groupCond) != 3 || groupCond[0] != "active" || groupCond[1] != "=" {
+			t.Errorf("__domain group predicate = %#v, want [active = <value>]", envelope[2])
+		}
+	}
+}
+
+// TestGroupCountKey covers the two count keys Odoo uses: the first grouping
+// field name plus "_count" when grouping, "__count" otherwise.
+func TestGroupCountKey(t *testing.T) {
+	t.Parallel()
+	if got := groupCountKey(nil); got != "__count" {
+		t.Errorf("groupCountKey(nil) = %q, want __count", got)
+	}
+	if got := groupCountKey([]string{"state"}); got != "state_count" {
+		t.Errorf("groupCountKey([state]) = %q, want state_count", got)
+	}
+	if got := groupCountKey([]string{"state", "partner_id"}); got != "state_count" {
+		t.Errorf("groupCountKey([state partner_id]) = %q, want state_count", got)
+	}
+}
+
+// TestGroupEnvelopeDomain covers the shape of the "__domain" Odoo attaches to a
+// group row, including the empty-caller-domain and combined cases.
+func TestGroupEnvelopeDomain(t *testing.T) {
+	t.Parallel()
+
+	grouped := groupEnvelopeDomain(nil, []string{"state"}, map[string]interface{}{"state": "draft"})
+	wantGrouped := []interface{}{[]interface{}{"state", "=", "draft"}}
+	if !reflect.DeepEqual(grouped, wantGrouped) {
+		t.Errorf("groupEnvelopeDomain(no base) = %#v, want %#v", grouped, wantGrouped)
+	}
+
+	base := dom.Domain{[]interface{}{"active", "=", true}}
+	combined := groupEnvelopeDomain(base, []string{"state"}, map[string]interface{}{"state": "draft"})
+	wantCombined := []interface{}{
+		"&",
+		[]interface{}{"active", "=", true},
+		[]interface{}{"state", "=", "draft"},
+	}
+	if !reflect.DeepEqual(combined, wantCombined) {
+		t.Errorf("groupEnvelopeDomain(with base) = %#v, want %#v", combined, wantCombined)
+	}
+
+	ungrouped := groupEnvelopeDomain(base, nil, map[string]interface{}{})
+	if !reflect.DeepEqual(ungrouped, []interface{}{[]interface{}{"active", "=", true}}) {
+		t.Errorf("groupEnvelopeDomain(no groupby) = %#v, want the caller's domain", ungrouped)
 	}
 }
 
@@ -1496,5 +1633,59 @@ func TestReadFieldFiltering_RestrictedComputedAndRelationalFields(t *testing.T) 
 	}
 	if computedExecuted {
 		t.Error("Expected computed method NOT to be executed for unauthorized field")
+	}
+}
+
+// The group __domain matches the reference's expression.AND, which normalizes
+// the caller's domain before adding the group predicate. Checked live: the
+// reference answers ["&", "&", A, B, G] for a two-leaf caller domain [A, B].
+func TestGroupEnvelopeDomainNormalizesCallerDomain(t *testing.T) {
+	a := []interface{}{"amount_total", ">=", 0}
+	b := []interface{}{"id", ">", 0}
+	g := []interface{}{"state", "=", "draft"}
+	record := map[string]interface{}{"state": "draft"}
+
+	tests := []struct {
+		name string
+		base dom.Domain
+		want []interface{}
+	}{
+		{"empty caller domain", dom.Domain{}, []interface{}{g}},
+		{"one leaf", dom.Domain{a}, []interface{}{"&", a, g}},
+		{"two implicit leaves", dom.Domain{a, b}, []interface{}{"&", "&", a, b, g}},
+		{"already normalized", dom.Domain{"&", a, b}, []interface{}{"&", "&", a, b, g}},
+		{"or group", dom.Domain{"|", a, b}, []interface{}{"&", "|", a, b, g}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := groupEnvelopeDomain(tt.base, []string{"state"}, record)
+			if fmt.Sprint(got) != fmt.Sprint(tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTopLevelDomainTerms(t *testing.T) {
+	a := []interface{}{"x", "=", 1}
+	tests := []struct {
+		name   string
+		domain dom.Domain
+		want   int
+	}{
+		{"empty", dom.Domain{}, 0},
+		{"one leaf", dom.Domain{a}, 1},
+		{"three leaves", dom.Domain{a, a, a}, 3},
+		{"and", dom.Domain{"&", a, a}, 1},
+		{"not", dom.Domain{"!", a}, 1},
+		{"not then leaf", dom.Domain{"!", a, a}, 2},
+		{"nested", dom.Domain{"|", "&", a, a, a}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := topLevelDomainTerms(tt.domain); got != tt.want {
+				t.Errorf("got %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
