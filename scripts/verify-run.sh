@@ -73,6 +73,26 @@ else
   record "backend integration" "FAILED: $(head -1 <<<"$summary") (see $out/backend-summary.txt)"
 fi
 
+echo "== ledger shape"
+# Every capability row in MATRIX.md must parse as five cells with a known
+# status. Runs append evidence to rows, and a missing space before a pipe once
+# merged a row's evidence and status cells, which the summary then misread.
+if python3 - "$repo_root/docs/compatibility/MATRIX.md" >"$out/ledger.log" 2>&1 <<'LEDGER'
+import re, sys
+allowed = {"Not started", "Investigating", "Implementing", "Locally verified",
+           "Differentially verified", "Accepted exclusion"}
+bad = []
+for number, line in enumerate(open(sys.argv[1]), 1):
+    if not re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) or line.startswith("| ID |"):
+        continue
+    cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+    if len(cells) != 5 or cells[3] not in allowed:
+        bad.append(f"line {number}: {cells[0]} has {len(cells)} cells, status {cells[3][:40]!r}" if len(cells) > 3 else f"line {number}: {cells[0]} has {len(cells)} cells")
+print("\n".join(bad) if bad else "all capability rows well-formed")
+sys.exit(1 if bad else 0)
+LEDGER
+then record "ledger shape" "ok"; else record "ledger shape" "FAILED (see $out/ledger.log)"; fi
+
 cd "$repo_root/frontend" || exit 1
 step "frontend tsc" "$out/tsc.log" npx tsc --noEmit
 step "frontend vitest" "$out/vitest.log" env CI=true npx vitest run --reporter=dot
