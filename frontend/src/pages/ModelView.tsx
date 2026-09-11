@@ -89,6 +89,11 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
   const [viewType, setViewType] = useState<ViewType>('list');
   const [viewFields, setViewFields] = useState<ViewField[]>([]);
+  // False until the list-view definition request has settled (resolved or
+  // rejected). While it is pending we must not derive columns from record keys:
+  // records can arrive first and would otherwise repaint the headers until the
+  // arch lands (VIEW-001).
+  const [viewDefinitionSettled, setViewDefinitionSettled] = useState(false);
   const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
   const [modelDisplayName, setModelDisplayName] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('id');
@@ -188,6 +193,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   useEffect(() => {
     const loadViewDefinition = async () => {
       if (!model) return;
+      setViewDefinitionSettled(false);
       try {
         const viewDef = await apiClient.getViewDefinition(model, 'list');
         setViewFields(viewDef.fields);
@@ -212,17 +218,21 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       } catch (err) {
         // View definition not available - use all columns
         console.log('View definition not available, using default columns');
+      } finally {
+        setViewDefinitionSettled(true);
       }
     };
     loadViewDefinition();
   }, [model]);
 
-  // Fall back to deriving columns from the first record only when the model has
-  // no list view definition. With an arch present it is authoritative: deriving
-  // headers from record keys drops arch-only fields and relabels columns to the
-  // response shape (VIEW-001).
+  // Fall back to deriving columns from the first record only once the view
+  // request has settled with no arch. With an arch present it is authoritative:
+  // deriving headers from record keys drops arch-only fields and relabels
+  // columns to the response shape (VIEW-001). While the request is pending we
+  // render no derived columns, so records arriving first cannot flash the
+  // record-key headers.
   useEffect(() => {
-    if (viewFields.length > 0 || data.length === 0) {
+    if (!viewDefinitionSettled || viewFields.length > 0 || data.length === 0) {
       return;
     }
     const fieldNames = Object.keys(data[0]).filter((key) => key !== 'id');
@@ -232,7 +242,7 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       minWidth: 150,
     })));
     setVisibleColumnNames(new Set(fieldNames));
-  }, [viewFields, data]);
+  }, [viewDefinitionSettled, viewFields, data]);
 
   // Handle column visibility changes from ColumnPicker
   const handleColumnsChange = useCallback((visibleFields: string[]) => {
