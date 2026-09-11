@@ -120,6 +120,10 @@ test.describe('Functional Tests with Log Capture', () => {
 
     // Wait for navigation (after login redirects to root)
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     // Verify login success (redirects to root, not /home)
     await expect(page).not.toHaveURL(/.*\/login/);
@@ -138,6 +142,10 @@ test.describe('Functional Tests with Log Capture', () => {
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     const logs = await captureConsoleLogs(page);
 
@@ -168,6 +176,10 @@ test.describe('Functional Tests with Log Capture', () => {
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     const logs = await captureConsoleLogs(page);
 
@@ -193,6 +205,10 @@ test.describe('Functional Tests with Log Capture', () => {
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     const logs = await captureConsoleLogs(page);
 
@@ -221,6 +237,10 @@ test.describe('Functional Tests with Log Capture', () => {
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     const logs = await captureConsoleLogs(page);
 
@@ -254,6 +274,10 @@ test.describe('Error Handling Tests', () => {
     await page.fill('input[name="password"]', 'admin');
     await page.click('button[type="submit"]');
     await page.waitForURL('**/', { timeout: 10000 });
+    // Let the dashboard's requests finish before navigating away. Otherwise the
+    // navigation cancels them, and WebKit reports each cancelled fetch as a
+    // console error ("... due to access control checks") that is counted below.
+    await page.waitForLoadState('networkidle');
 
     // Try to access a non-existent resource
     await page.goto('/nonexistent-page');
