@@ -23,12 +23,12 @@ ones needs no new product code.
 
 
 
-- [ ] ORM-007: res.partner display_name costs one query per record. partnerParentPrefix (backend/internal/models/computed_fields.go, cd689ef) runs a recursive parent-chain CTE for each partner read, so reading n partners issues n extra queries -- every partner list and many2one label pays it. Batch it: resolve the prefixes for all records of one Read in a single recursive query keyed by the starting ids, and have the per-record compute look them up (the compute already runs inside operations.Read, which holds the whole id set). Keep the five live-verified cases identical (company; child; grandchild through a contact takes the nearest company; child of a non-company takes its direct parent; nameless child gives "Acme,"), and add a test asserting one query for a multi-partner read.
 - [ ] ORM-010: Pending recomputes are shared across requests. One RecomputeManager serves every REST and JSON-RPC request (e6b531f made its map thread-safe), so one request's ProcessPending can recompute records another request marked, under the first request's context. Make pending work per request -- a manager (or a pending set) scoped to the request/transaction, created where the routers call Create/Write/Unlink -- while the dependency graph and method registry stay shared. Keep TestRecomputeManagerConcurrentMarkAndProcess and add a test that two concurrent requests each process only their own marks.
 - [ ] E2E-001: view-arch.spec.ts:151 races across browser projects. It records a baseline count of sale orders, filters, clears the filter and expects the baseline back; the three browser projects seed and delete their own orders concurrently, so the count moves mid-test (seen as 'Expected: 20, Received: 18'). Assert on the test's own scoped records instead of a table-wide count -- the same fix bulk-operations.spec.ts got in ae2f7ec. Browser specs are run during review.
 
 ## Done
 
+- [x] ORM-007: partner display_name prefixes resolved in one query per read (40d33f3)
 - [x] MOD-003: upgrade applies unrecorded migrations; a no-op reports "already up to date" (b654d7d)
 - [x] TECH-004: PDF reports render non-ASCII text with an embedded DejaVu Sans (no CJK) (c93a168)
 - [x] APP-SALE-001: description_sale on products and in the sale line name (d869426)
