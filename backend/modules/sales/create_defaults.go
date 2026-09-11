@@ -21,9 +21,10 @@ func init() {
 
 // defaultSaleOrderLineName reproduces the reference's _compute_name for
 // sale.order.line: when name is missing or empty and a product is set, the
-// line inherits the product's display name. The reference also appends
-// description_sale; godo's product model has no such field, so only the
-// display-name half is replicated here (recorded as a gap on APP-SALE-001).
+// line inherits the product's display name. When the product also carries a
+// description_sale, the reference's get_product_multiline_description_sale
+// appends it after a newline, so the line name is
+// "display_name\ndescription_sale".
 func defaultSaleOrderLineName(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, values map[string]interface{}) error {
 	if name, ok := values["name"].(string); ok && strings.TrimSpace(name) != "" {
 		return nil
@@ -33,16 +34,20 @@ func defaultSaleOrderLineName(ctx context.Context, dbPool *db.Pool, reg *registr
 		return nil
 	}
 
-	var name, defaultCode string
+	var name, defaultCode, descriptionSale string
 	err := dbPool.QueryRow(ctx,
-		`SELECT name, COALESCE(default_code, '') FROM product_product WHERE id = $1`,
-		productID).Scan(&name, &defaultCode)
+		`SELECT name, COALESCE(default_code, ''), COALESCE(description_sale, '') FROM product_product WHERE id = $1`,
+		productID).Scan(&name, &defaultCode, &descriptionSale)
 	if err != nil {
 		// Leave name unset: a missing product or table must not be masked
 		// here. The INSERT (or the foreign key) reports the real problem.
 		return nil
 	}
-	values["name"] = productDisplayName(name, defaultCode)
+	lineName := productDisplayName(name, defaultCode)
+	if descriptionSale != "" {
+		lineName += "\n" + descriptionSale
+	}
+	values["name"] = lineName
 	return nil
 }
 

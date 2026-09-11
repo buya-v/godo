@@ -55,6 +55,8 @@ func TestSaleOrderLineNameDefaultDifferential(t *testing.T) {
 
 	var gLine, gOrder, gProduct, gPartner int64
 	var oLine, oOrder, oProduct, oPartner int64
+	var gDescLine, gDescProduct int64
+	var oDescLine, oDescProduct int64
 	t.Cleanup(func() {
 		// The test context is canceled by the time cleanups run, so use a
 		// fresh one to actually remove the seeded records.
@@ -62,22 +64,26 @@ func TestSaleOrderLineNameDefaultDifferential(t *testing.T) {
 		defer cancelCleanup()
 		h.ctx = cleanupCtx
 
-		if gLine != 0 {
-			h.godoDeleteModel(t, "sale.order.line", gLine)
-		}
-		if gOrder != 0 {
-			h.godoDeleteModel(t, "sale.order", gOrder)
-		}
-		if gProduct != 0 {
-			h.godoDeleteModel(t, "product.product", gProduct)
-		}
-		if gPartner != 0 {
-			h.godoDeleteModel(t, "res.partner", gPartner)
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{
+			{"sale.order.line", gDescLine}, {"product.product", gDescProduct},
+			{"sale.order.line", gLine}, {"sale.order", gOrder},
+			{"product.product", gProduct}, {"res.partner", gPartner},
+		} {
+			if record.id != 0 {
+				h.godoDeleteModel(t, record.model, record.id)
+			}
 		}
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"product.product", oProduct}, {"res.partner", oPartner}} {
+		}{
+			{"sale.order.line", oDescLine}, {"product.product", oDescProduct},
+			{"sale.order.line", oLine}, {"sale.order", oOrder},
+			{"product.product", oProduct}, {"res.partner", oPartner},
+		} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -122,6 +128,43 @@ func TestSaleOrderLineNameDefaultDifferential(t *testing.T) {
 	}
 	if godoName != odooName {
 		t.Errorf("line name diverges: godo %q != reference %q", godoName, odooName)
+	}
+
+	// A product that carries description_sale: the reference's
+	// get_product_multiline_description_sale appends it after a newline, so the
+	// line name must be "display_name\ndescription_sale" on both systems.
+	descProductName := "ZQ7Sale-Described-" + suffix
+	descProductCode := "ZQ7SALEDESC" + suffix
+	descText := "Described sales copy " + suffix
+	descValues := map[string]interface{}{
+		"name":             descProductName,
+		"default_code":     descProductCode,
+		"description_sale": descText,
+	}
+	gDescProduct = h.godoCreateModel(t, "product.product", descValues)
+	oDescProduct = h.odooCreateModel(t, "product.product", descValues)
+
+	gDescLine = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gOrder, "product_id": gDescProduct,
+		"product_uom_qty": 1.0, "price_unit": 5.0,
+	})
+	oDescLine = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oOrder, "product_id": oDescProduct,
+		"product_uom_qty": 1.0, "price_unit": 5.0,
+	})
+
+	godoDescName := h.godoLineName(t, gDescLine)
+	odooDescName := h.odooLineName(t, oDescLine)
+
+	descWant := fmt.Sprintf("[%s] %s\n%s", descProductCode, descProductName, descText)
+	if godoDescName != descWant {
+		t.Errorf("godo described line name = %q, want %q", godoDescName, descWant)
+	}
+	if odooDescName != descWant {
+		t.Errorf("reference described line name = %q, want %q", odooDescName, descWant)
+	}
+	if godoDescName != odooDescName {
+		t.Errorf("described line name diverges: godo %q != reference %q", godoDescName, odooDescName)
 	}
 }
 

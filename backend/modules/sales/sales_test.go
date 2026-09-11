@@ -78,7 +78,8 @@ func ensureProductTable(t *testing.T, pool *db.Pool) func() {
 		CREATE TABLE product_product (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
-			default_code VARCHAR(255)
+			default_code VARCHAR(255),
+			description_sale TEXT
 		)`); err != nil {
 		t.Fatalf("create product_product: %v", err)
 	}
@@ -228,6 +229,35 @@ func TestSaleOrderLineNameDefaultsFromProduct(t *testing.T) {
 	}
 	if want := "[ZQ7NAME] ZQ7Name-Product"; name != want {
 		t.Errorf("default line name = %q, want %q", name, want)
+	}
+
+	// A product with description_sale: the reference's _compute_name appends it
+	// after a newline, so the line name is "display_name\ndescription_sale".
+	var describedProductID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO product_product (name, default_code, description_sale) VALUES ($1, $2, $3) RETURNING id`,
+		"ZQ7Desc-Product", "ZQ7DESC", "Sales copy for the customer").Scan(&describedProductID); err != nil {
+		t.Fatalf("seed product with description_sale: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM product_product WHERE id = $1`, describedProductID)
+	})
+
+	describedLineID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line",
+		map[string]interface{}{
+			"order_id":        orderID,
+			"product_id":      describedProductID,
+			"product_uom_qty": 1.0,
+			"price_unit":      5.0,
+		})
+	if err != nil {
+		t.Fatalf("create sale order line for a described product: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT name FROM sale_order_line WHERE id = $1`, describedLineID).Scan(&name); err != nil {
+		t.Fatalf("read described line name: %v", err)
+	}
+	if want := "[ZQ7DESC] ZQ7Desc-Product\nSales copy for the customer"; name != want {
+		t.Errorf("described line name = %q, want %q", name, want)
 	}
 
 	// A name the caller provides is their data and must not be overwritten.
