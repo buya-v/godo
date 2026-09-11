@@ -319,12 +319,13 @@ dev database the column never appeared and creating a product returned an
 error while the row was still inserted. The CLI now blank-imports the same
 module packages as cmd/server.
 
-Two related traps, both still true: Upgrade returns early when the installed
-version equals the manifest version, so a new migration needs a manifest
-version bump or it is never applied; and the CLI prints "upgraded
-successfully" for that no-op. The server does not apply pending module
-migrations at start either -- as in Odoo, an existing install needs an
-explicit upgrade.
+Two related traps, fixed since: Upgrade used to return early whenever the
+installed version equalled the manifest version, so a migration added without
+a version bump was never applied, and the CLI printed "upgraded successfully"
+for that no-op. Upgrade now applies any unrecorded migration regardless of the
+version (logging a warning), and a true no-op reports "already up to date".
+The server still does not apply pending module migrations at start -- as in
+Odoo, an existing install needs an explicit upgrade.
 
 **FIXED -- concurrent requests could crash the whole server.** One
 RecomputeManager is shared by every REST and JSON-RPC request, and its map

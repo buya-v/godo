@@ -2,13 +2,22 @@ package modules
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
+
+	"github.com/rs/zerolog/log"
 )
+
+// ErrAlreadyUpToDate is returned by Upgrade when the module's manifest version
+// already matches the installed version and it has no unrecorded migrations.
+// It is a successful no-op rather than a failure: callers should report that
+// the module is already up to date instead of claiming it was upgraded.
+var ErrAlreadyUpToDate = errors.New("module already up to date")
 
 // Installer handles module installation
 type Installer struct {
@@ -251,8 +260,25 @@ func (i *Installer) Upgrade(ctx context.Context, moduleName string) error {
 		}
 
 		manifestVersion := module.Manifest.Version
+
+		// A module can gain a migration file without bumping its manifest
+		// version. Treating "installed version == manifest version" as proof
+		// that there is nothing to do would silently skip that migration, so
+		// consult the applied-migration ledger first: if a migration is
+		// unrecorded the module still has work to do even though its version
+		// did not change.
+		pendingMigrations, err := i.schemaManager.PendingMigrations(ctx, module)
+		if err != nil {
+			return fmt.Errorf("failed to inspect pending migrations: %w", err)
+		}
+		if installedVersion == manifestVersion && len(pendingMigrations) == 0 {
+			return ErrAlreadyUpToDate
+		}
 		if installedVersion == manifestVersion {
-			return nil // Already up to date
+			log.Warn().
+				Str("module", moduleName).
+				Int("pending_migrations", len(pendingMigrations)).
+				Msg("applying migrations for an unchanged module version (migration added without a version bump)")
 		}
 
 		// Run pre-upgrade hooks
@@ -350,6 +376,9 @@ func (i *Installer) UpgradeAll(ctx context.Context) ([]string, error) {
 	var upgraded []string
 	for _, info := range upgrades {
 		if err := i.Upgrade(ctx, info.Name); err != nil {
+			if errors.Is(err, ErrAlreadyUpToDate) {
+				continue
+			}
 			return upgraded, fmt.Errorf("failed to upgrade %s: %w", info.Name, err)
 		}
 		upgraded = append(upgraded, info.Name)

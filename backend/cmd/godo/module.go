@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -116,6 +117,10 @@ func handleModuleUpgrade(ctx context.Context, installer *modules.Installer, args
 		fmt.Printf("Upgrading module: %s\n", moduleName)
 
 		if err := installer.Upgrade(ctx, moduleName); err != nil {
+			if errors.Is(err, modules.ErrAlreadyUpToDate) {
+				fmt.Printf("✓ Module %s is already up to date\n", moduleName)
+				return
+			}
 			log.Fatal().Err(err).Str("module", moduleName).Msg("Failed to upgrade module")
 		}
 

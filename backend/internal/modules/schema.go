@@ -92,6 +92,42 @@ func (sm *SchemaManager) CreateSchema(ctx context.Context, module *Module) error
 	return nil
 }
 
+// PendingMigrations returns the module's up-migration files that are present
+// on disk but have no row in ir_module_migration yet. An empty result means
+// the module's schema is up to date. It is used by Upgrade to detect a
+// migration that was added without bumping __manifest__.json's version: such
+// a migration would otherwise be skipped forever, because Upgrade used to
+// return early whenever the installed version already equalled the manifest
+// version.
+func (sm *SchemaManager) PendingMigrations(ctx context.Context, module *Module) ([]Migration, error) {
+	migrationsPath := filepath.Join(module.Path, "migrations")
+
+	if _, err := os.Stat(migrationsPath); os.IsNotExist(err) {
+		return nil, nil
+	}
+
+	migrations, err := sm.findMigrations(migrationsPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to find migrations: %w", err)
+	}
+	if len(migrations) == 0 {
+		return nil, nil
+	}
+
+	applied, err := sm.getAppliedMigrations(ctx, module.Name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get applied migrations: %w", err)
+	}
+
+	var pending []Migration
+	for _, migration := range migrations {
+		if !sm.isApplied(migration, applied) {
+			pending = append(pending, migration)
+		}
+	}
+	return pending, nil
+}
+
 // DropSchema drops the database schema for a module (uninstallation)
 func (sm *SchemaManager) DropSchema(ctx context.Context, module *Module) error {
 	migrationsPath := filepath.Join(module.Path, "migrations")
