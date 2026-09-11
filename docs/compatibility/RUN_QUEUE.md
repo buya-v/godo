@@ -20,7 +20,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (SHA)
+- [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (5fdb44b)
 - [x] ORM-010: REST create/write/unlink/call_kw/workflow in one transaction; JSON-RPC runs registered constraints; constraints match the reference (d68d291)
 - [x] RPC-001: dates/datetimes over JSON-RPC in the reference wire form; default_get evaluates defaults; ORM stamps UTC (a50cd17)
 - [x] ORM-005: junction inference removed; every many2many declares its table or array storage; empty x2many reads as [] (4850ecb)
