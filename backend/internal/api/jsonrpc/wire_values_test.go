@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
@@ -276,5 +277,72 @@ func TestFormatRelationalFieldsBatchesLabelReads(t *testing.T) {
 		if record["note"] != false {
 			t.Errorf("null char note = %#v, want false", record["note"])
 		}
+	}
+}
+
+// A many2one target in another company is still labelled: the reference reads
+// the target's display_name as superuser (fields.Many2one.convert_to_read uses
+// value.sudo()), so the environment's company read scope must not filter the
+// label lookup. This mirrors RPC-001: a company-A child whose parent lives in
+// company B reads parent_id as [id, "B name"], not [id, ""].
+func TestFormatRelationalFieldsLabelsCrossCompanyTarget(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	parentTable := uniqueWireTableName("wire_rpc1_parent")
+	childTable := uniqueWireTableName("wire_rpc1_child")
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s (id serial PRIMARY KEY, name text, company_id integer)`, parentTable)); err != nil {
+		t.Fatalf("create parent table: %v", err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s (id serial PRIMARY KEY, name text, parent_id integer)`, childTable)); err != nil {
+		t.Fatalf("create child table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), fmt.Sprintf(`DROP TABLE IF EXISTS %s`, childTable))
+		_, _ = pool.Exec(context.Background(), fmt.Sprintf(`DROP TABLE IF EXISTS %s`, parentTable))
+	})
+
+	reg := registry.NewRegistry()
+	parentModel := registry.NewModel("x.wire.rpc1parent", parentTable, "Parent", "", map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, true, true, "res.company", "", "", "", nil),
+	})
+	childModel := registry.NewModel("x.wire.rpc1child", childTable, "Child", "", map[string]*registry.Field{
+		"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "x.wire.rpc1parent", "", "", "", nil),
+	})
+	for _, model := range []*registry.Model{parentModel, childModel} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+
+	const otherCompany, currentCompany int64 = 990001, 1
+	var parentID int64
+	if err := pool.QueryRow(ctx, fmt.Sprintf(
+		`INSERT INTO %s (name, company_id) VALUES ($1, $2) RETURNING id`, parentTable), "CrossCo", otherCompany).Scan(&parentID); err != nil {
+		t.Fatalf("insert cross-company parent: %v", err)
+	}
+
+	scopedCtx := env.WithEnv(ctx, env.New(ctx, pool, 1).WithCompany(currentCompany))
+	// A plain scoped read cannot see the other company's parent, which is why
+	// the label lookup must request the unscoped read.
+	visible, err := operations.Read(scopedCtx, pool, reg, "x.wire.rpc1parent", parentTable, []int64{parentID}, []string{"name"})
+	if err != nil {
+		t.Fatalf("scoped read: %v", err)
+	}
+	if len(visible) != 0 {
+		t.Fatalf("company-scoped read unexpectedly saw the other company's parent: %v", visible)
+	}
+
+	records := []map[string]interface{}{{"id": int64(1), "name": "Child", "parent_id": parentID}}
+	if err := formatRelationalFields(scopedCtx, pool, reg, childModel, records); err != nil {
+		t.Fatalf("formatRelationalFields: %v", err)
+	}
+	want := fmt.Sprint([]interface{}{parentID, "CrossCo"})
+	if got := fmt.Sprint(records[0]["parent_id"]); got != want {
+		t.Errorf("cross-company parent_id = %s, want %s", got, want)
 	}
 }

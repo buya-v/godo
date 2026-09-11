@@ -584,3 +584,29 @@ func TestEnvironment_ReadScopeFallsBackForEmptyScope(t *testing.T) {
 		t.Errorf("ReadScope after clearing the scope = %v, want [5]", got)
 	}
 }
+
+func TestEnvironment_UnscopedReadSuspendsCompanyScope(t *testing.T) {
+	base := New(context.Background(), nil, 7).WithCompany(5).WithCompanyScope([]int64{5, 9})
+	if base.UnscopedRead() {
+		t.Fatal("a fresh environment must not be marked unscoped")
+	}
+
+	unscoped := base.WithUnscopedRead()
+	if !unscoped.UnscopedRead() {
+		t.Fatal("WithUnscopedRead must set the marker")
+	}
+	if got := unscoped.ReadScope(); got != nil {
+		t.Errorf("ReadScope with the unscoped marker = %v, want nil", got)
+	}
+	// The marker is a copy-on-write clone: the source keeps its scope.
+	if base.UnscopedRead() {
+		t.Error("WithUnscopedRead must not mutate the source environment")
+	}
+	if got := base.ReadScope(); len(got) != 2 {
+		t.Errorf("source ReadScope = %v, want the original [5 9]", got)
+	}
+	// A later clone carries the marker too.
+	if !unscoped.WithCompany(4).UnscopedRead() {
+		t.Error("the marker must survive further clones")
+	}
+}

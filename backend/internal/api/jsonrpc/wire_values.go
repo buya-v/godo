@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
@@ -103,8 +104,14 @@ func relationLabels(ctx context.Context, dbPool *db.Pool, reg *registry.Registry
 	}
 	// The reference labels a many2one with its target's display_name read as
 	// superuser (fields.Many2one.convert_to_read uses value.sudo()), so a
-	// target the caller may not read still shows its name.
-	related, err := operations.Read(security.WithSuperuser(ctx, true), dbPool, reg, relation, modelDef.Table(), uniqueIDs(ids), []string{"display_name", "name"})
+	// target the caller may not read still shows its name -- including a target
+	// in another company, which the environment's company scope would otherwise
+	// filter out of this read.
+	readCtx := security.WithSuperuser(ctx, true)
+	if envObj, ok := env.FromContext(readCtx); ok && envObj != nil {
+		readCtx = env.WithEnv(readCtx, envObj.WithUnscopedRead())
+	}
+	related, err := operations.Read(readCtx, dbPool, reg, relation, modelDef.Table(), uniqueIDs(ids), []string{"display_name", "name"})
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve %s display names: %w", relation, err)
 	}

@@ -17,6 +17,12 @@ type Environment struct {
 	// allowed set a particular call asked to read (Odoo's
 	// context.allowed_company_ids). When empty, reads fall back to company.
 	companyScope []int64
+	// unscopedRead suspends the company read scope entirely. It is not a user
+	// facing switch: the reference resolves a many2one's label by reading the
+	// target as superuser (fields.Many2one.convert_to_read uses value.sudo()),
+	// so a target in another company still displays its name. Internal label
+	// lookups set it to keep that read from being company-filtered.
+	unscopedRead bool
 	lang         string // Language code
 	tz           string // Timezone code
 	context      map[string]interface{}
@@ -270,10 +276,30 @@ func (e *Environment) CompanyScope() []int64 {
 	return cp
 }
 
+// WithUnscopedRead returns a new environment whose reads ignore the company
+// scope. It backs the reference's sudo() label lookup for a many2one target in
+// another company, not a caller-supplied context switch.
+func (e *Environment) WithUnscopedRead() *Environment {
+	newEnv := e.clone()
+	newEnv.unscopedRead = true
+	return newEnv
+}
+
+// UnscopedRead reports whether the environment's reads ignore the company scope.
+func (e *Environment) UnscopedRead() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.unscopedRead
+}
+
 // ReadScope returns the companies a read should be restricted to: the explicit
 // scope when one was set, otherwise the single current company. It returns nil
-// when there is nothing to scope by, leaving the read unscoped.
+// when there is nothing to scope by, leaving the read unscoped -- including
+// whenever the environment carries the internal unscoped-read marker.
 func (e *Environment) ReadScope() []int64 {
+	if e.UnscopedRead() {
+		return nil
+	}
 	if scope := e.CompanyScope(); len(scope) > 0 {
 		return scope
 	}
@@ -358,6 +384,7 @@ func (e *Environment) clone() *Environment {
 		company:      e.company,
 		companies:    companies,
 		companyScope: companyScope,
+		unscopedRead: e.unscopedRead,
 		lang:         e.lang,
 		tz:           e.tz,
 		context:      newContext,
