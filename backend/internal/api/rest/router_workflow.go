@@ -214,7 +214,8 @@ func (r *Router) ExecuteTransition(c *gin.Context) {
 	updateValues := map[string]interface{}{
 		wf.StateField: req.ToState,
 	}
-	if err := operations.Write(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), []int64{recordID}, updateValues); err != nil {
+	recomputeMgr := r.newRecomputeManager()
+	if err := operations.Write(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), []int64{recordID}, updateValues); err != nil {
 		r.respondWithError(c, 500, fmt.Errorf("failed to update state: %w", err))
 		return
 	}

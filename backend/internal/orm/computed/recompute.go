@@ -13,21 +13,30 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// RecomputeManager manages field recomputation
+// RecomputeManager manages field recomputation.
+//
+// The dependency graph and the compute-method registry are process-wide and
+// read-only, so every manager shares them. Pending work is the only mutable
+// state and it belongs to the manager, so the REST and JSON-RPC routers create
+// one manager per request, next to their Create/Write/Unlink calls. A single
+// process-wide manager let one request's ProcessPending drain records another
+// request had marked and recompute them under the first request's context.
 type RecomputeManager struct {
 	graph   *DependencyGraph
 	methods *MethodRegistry
 	dbPool  *db.Pool
 
-	// mu guards pending. One manager is shared by every request the REST and
-	// JSON-RPC routers serve, so concurrent writes reach the same map; without
-	// the lock two simultaneous creates crashed the whole server with
+	// mu guards pending. A manager is normally private to one request, but the
+	// API still permits concurrent Mark/Process on the same manager; without
+	// the lock two simultaneous operators crashed the whole server with
 	// "fatal error: concurrent map writes", which recover() cannot catch.
 	mu      sync.Mutex
 	pending map[string]map[int64]bool // model.field -> record IDs set
 }
 
-// NewRecomputeManager creates a new recompute manager
+// NewRecomputeManager creates a recompute manager with its own pending set.
+// Routers call it once per request so pending work cannot leak between them;
+// the dependency graph and method registry it consults stay shared.
 func NewRecomputeManager(dbPool *db.Pool) *RecomputeManager {
 	return &RecomputeManager{
 		graph:   GetGraph(),

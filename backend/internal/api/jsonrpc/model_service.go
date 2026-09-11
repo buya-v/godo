@@ -67,13 +67,17 @@ func recordNameField(model *registry.Model) string {
 }
 
 func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
-	recompute := computed.NewRecomputeManager(dbPool)
 	constraints := constraint.NewValidator(dbPool)
 	server.RegisterContextMethod("call", func(ctx context.Context, params json.RawMessage) (interface{}, error) {
 		call, err := parseModelCall(params)
 		if err != nil {
 			return nil, err
 		}
+		// Pending recomputations are per call: a process-wide manager let one
+		// call's ProcessPending drain another call's marks and recompute them
+		// under the wrong context (ORM-010). The dependency graph and method
+		// registry stay shared.
+		recompute := computed.NewRecomputeManager(dbPool)
 		return executeModelCall(ctx, dbPool, reg, recompute, constraints, call)
 	})
 }

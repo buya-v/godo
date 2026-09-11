@@ -31,8 +31,15 @@ type Router struct {
 	engine              *gin.Engine
 	dbPool              *db.Pool
 	registry            *registry.Registry
-	recomputeMgr        *computed.RecomputeManager
 	constraintValidator *constraint.Validator
+}
+
+// newRecomputeManager returns a recompute manager scoped to a single request.
+// Its pending set is private, so one request's ProcessPending cannot drain
+// work another request marked and recompute it under the wrong context
+// (ORM-010). The dependency graph and method registry stay process-wide.
+func (r *Router) newRecomputeManager() *computed.RecomputeManager {
+	return computed.NewRecomputeManager(r.dbPool)
 }
 
 // GetConstraintValidator returns the constraint validator (for registration)
@@ -72,7 +79,6 @@ func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Rou
 		engine:              engine,
 		dbPool:              dbPool,
 		registry:            reg,
-		recomputeMgr:        computed.NewRecomputeManager(dbPool),
 		constraintValidator: constraint.NewValidator(dbPool),
 	}
 }
@@ -331,7 +337,10 @@ func (r *Router) Create(c *gin.Context) {
 
 	// Create record (permission already checked above)
 	// Note: one2many and many2many fields are handled inside Create operation
-	id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), values)
+	// A per-request manager keeps this request's pending recomputes from being
+	// drained by a concurrent request.
+	recomputeMgr := r.newRecomputeManager()
+	id, err := operations.Create(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), values)
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
@@ -490,7 +499,8 @@ func (r *Router) Update(c *gin.Context) {
 
 	// Update record (permission already checked above)
 	// Note: one2many and many2many fields are handled inside Write operation
-	err = operations.WriteOne(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), id, values)
+	recomputeMgr := r.newRecomputeManager()
+	err = operations.WriteOne(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), id, values)
 	if err != nil {
 		// Check if it's a constraint validation error
 		if strings.Contains(err.Error(), "constraint validation failed") {
@@ -556,7 +566,8 @@ func (r *Router) Delete(c *gin.Context) {
 	}
 
 	// Delete record (permission already checked above)
-	err = operations.UnlinkOne(ctx, r.dbPool, r.registry, r.recomputeMgr, modelName, model.Table(), id)
+	recomputeMgr := r.newRecomputeManager()
+	err = operations.UnlinkOne(ctx, r.dbPool, r.registry, recomputeMgr, modelName, model.Table(), id)
 	if err != nil {
 		r.respondWithError(c, 500, err)
 		return
@@ -974,11 +985,14 @@ func (r *Router) Import(c *gin.Context) {
 	}
 
 	// Import records
+	// One per-request manager for the whole import: each Create drains its own
+	// pending work, and nothing leaks to a concurrent request.
+	recomputeMgr := r.newRecomputeManager()
 	var createdIDs []int64
 	var importErrors []string
 
 	for i, record := range records {
-		id, err := operations.Create(ctx, r.dbPool, r.registry, r.recomputeMgr, r.constraintValidator, modelName, model.Table(), record)
+		id, err := operations.Create(ctx, r.dbPool, r.registry, recomputeMgr, r.constraintValidator, modelName, model.Table(), record)
 		if err != nil {
 			importErrors = append(importErrors, fmt.Sprintf("record %d: %v", i+1, err))
 			continue

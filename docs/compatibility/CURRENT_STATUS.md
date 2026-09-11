@@ -328,16 +328,23 @@ The server still does not apply pending module migrations at start -- as in
 Odoo, an existing install needs an explicit upgrade.
 
 **FIXED -- concurrent requests could crash the whole server.** One
-RecomputeManager is shared by every REST and JSON-RPC request, and its map
+RecomputeManager was shared by every REST and JSON-RPC request, and its map
 of pending recomputations had no lock. Two creates landing at once crashed
 the process with `fatal error: concurrent map writes` -- a Go runtime fatal
 error, which gin's recovery middleware cannot catch, so every connection
 dropped. It surfaced only when the view browser specs were stress-run for
 three browsers in parallel, and some earlier "flaky" browser failures
 ("fetch failed: other side closed") were probably this. In production it
-is any two users saving at the same moment. The map is now mutex-guarded;
-see ORM-010 for the regression test and the remaining design gap (pending
-work is shared across requests).
+was any two users saving at the same moment. The map is now mutex-guarded.
+The shared manager was also wrong in a second way: one request's
+ProcessPending could drain records another request had marked and recompute
+them under the first request's context. Pending work is now scoped per
+request -- the REST router, the JSON-RPC model service and the CLI shell each
+construct their own manager next to Create/Write/Unlink, while the dependency
+graph and compute-method registry stay process-wide and read-only. See
+ORM-010 for the regression tests
+(`TestConcurrentRequestsKeepSeparatePendingWork` and the PostgreSQL-backed
+`TestConcurrentRequestsProcessOnlyTheirOwnMarks`).
 
 **OPEN -- count-based E2E assertions race across browser projects.**
 view-arch.spec.ts:151 records a baseline count of sale orders, filters, clears
