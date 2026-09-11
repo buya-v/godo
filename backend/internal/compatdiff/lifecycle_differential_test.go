@@ -400,6 +400,52 @@ func TestDifferentialLifecycle(t *testing.T) {
 		compareLifecycle(t, "name_create-parses-email", godoShape, odooShape)
 	})
 
+	t.Run("name_create with a blank name yields an empty display_name", func(t *testing.T) {
+		// The pinned reference's res.partner._compute_display_name sets
+		// display_name to the stripped name, so name_create("   ") stores a
+		// partner named "" and returns an empty display_name. godo used to invent
+		// "[No Name]" for that record (and the product.product compute did the
+		// same). Both sides must agree on the empty label.
+		blank := "   "
+
+		godoResult, err := h.godoRPC(t, partnerModel, "name_create", []interface{}{blank}, nil)
+		if err != nil {
+			t.Fatalf("godo name_create: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "name_create", []interface{}{blank}, nil, &odooResult); err != nil {
+			t.Fatalf("odoo name_create: %v", err)
+		}
+
+		godoPair, ok := godoResult.([]interface{})
+		if !ok || len(godoPair) != 2 {
+			t.Fatalf("godo name_create returned %#v, want [id, display_name]", godoResult)
+		}
+		odooPair, ok := odooResult.([]interface{})
+		if !ok || len(odooPair) != 2 {
+			t.Fatalf("odoo name_create returned %#v, want [id, display_name]", odooResult)
+		}
+		if id := firstID(godoPair[0]); id != 0 {
+			h.godoIDs = append(h.godoIDs, id)
+		}
+		if id := firstID(odooPair[0]); id != 0 {
+			h.odooIDs = append(h.odooIDs, id)
+		}
+
+		// The measured reference value is "" -- assert it directly so a
+		// placeholder cannot pass as "equivalent" on either side.
+		if got := fmt.Sprint(godoPair[1]); got != "" {
+			t.Errorf("godo display_name = %q, want the reference's empty string", got)
+		}
+		if got := fmt.Sprint(odooPair[1]); got != "" {
+			t.Errorf("reference display_name = %q, want empty string", got)
+		}
+
+		compareLifecycle(t, "name_create-blank-name",
+			map[string]interface{}{"pair_len": len(godoPair), "name": fmt.Sprint(godoPair[1])},
+			map[string]interface{}{"pair_len": len(odooPair), "name": fmt.Sprint(odooPair[1])})
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable

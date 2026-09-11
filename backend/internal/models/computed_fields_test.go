@@ -366,10 +366,12 @@ func TestRegisterComputedFields_CategoryCompleteName(t *testing.T) {
 	}
 }
 
-// TestComputeFunctions tests the inline compute functions directly via the computed package
+// TestComputeFunctions_PartnerDisplayName pins res.partner._compute_display_name:
+// display_name is (name or "").strip(), so a nameless partner reports "" and no
+// placeholder such as "[No Name]" (matching the pinned Odoo 18 reference, which
+// creates name_create("   ") as a partner named "").
 func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 
 	tests := []struct {
 		name     string
@@ -377,28 +379,17 @@ func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 		expected string
 	}{
 		{"with name", map[string]interface{}{"name": "John Doe"}, "John Doe"},
-		{"empty name", map[string]interface{}{"name": ""}, "[No Name]"},
-		{"missing name", map[string]interface{}{}, "[No Name]"},
-		{"nil name", map[string]interface{}{"name": nil}, "[No Name]"},
-	}
-
-	// Build the compute function inline (same logic as in computed_fields.go)
-	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		name, _ := record["name"].(string)
-		if name == "" {
-			return "[No Name]", nil
-		}
-		return name, nil
+		{"trims surrounding space", map[string]interface{}{"name": "  John Doe  "}, "John Doe"},
+		{"empty name", map[string]interface{}{"name": ""}, ""},
+		{"whitespace only name", map[string]interface{}{"name": "   "}, ""},
+		{"missing name", map[string]interface{}{}, ""},
+		{"nil name", map[string]interface{}{"name": nil}, ""},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := computeFunc(ctx, 1, tt.record)
-			if err != nil {
-				t.Fatalf("computeFunc error: %v", err)
-			}
-			if result != tt.expected {
-				t.Errorf("got %v, want %v", result, tt.expected)
+			if got := partnerDisplayName(tt.record); got != tt.expected {
+				t.Errorf("partnerDisplayName() = %q, want %q", got, tt.expected)
 			}
 		})
 	}
@@ -406,32 +397,6 @@ func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 
 func TestComputeFunctions_ProductDisplayName(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-
-	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		name, _ := record["name"].(string)
-		defaultCode, _ := record["default_code"].(string)
-
-		var parts []string
-		if defaultCode != "" {
-			parts = append(parts, "["+defaultCode+"]")
-		}
-		if name != "" {
-			parts = append(parts, name)
-		}
-
-		if len(parts) == 0 {
-			return "[No Name]", nil
-		}
-		result := ""
-		for i, p := range parts {
-			if i > 0 {
-				result += " "
-			}
-			result += p
-		}
-		return result, nil
-	}
 
 	tests := []struct {
 		name     string
@@ -441,17 +406,14 @@ func TestComputeFunctions_ProductDisplayName(t *testing.T) {
 		{"name and code", map[string]interface{}{"name": "Widget", "default_code": "WDG"}, "[WDG] Widget"},
 		{"name only", map[string]interface{}{"name": "Widget"}, "Widget"},
 		{"code only", map[string]interface{}{"default_code": "WDG"}, "[WDG]"},
-		{"neither", map[string]interface{}{}, "[No Name]"},
+		{"empty name", map[string]interface{}{"name": ""}, ""},
+		{"neither", map[string]interface{}{}, ""},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := computeFunc(ctx, 1, tt.record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result != tt.expected {
-				t.Errorf("got %v, want %v", result, tt.expected)
+			if got := productDisplayName(tt.record); got != tt.expected {
+				t.Errorf("productDisplayName() = %q, want %q", got, tt.expected)
 			}
 		})
 	}

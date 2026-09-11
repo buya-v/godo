@@ -18,6 +18,38 @@ import (
 // treating it as an email address.
 var singleEmailRE = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$`)
 
+// partnerDisplayName is the stripped name, or the empty string when there is
+// no name -- the reference invents no placeholder for a nameless partner.
+//
+// It is only part of the reference's _get_complete_name
+// (odoo/addons/base/models/res_partner.py): that also prefixes a contact that
+// is not a company with its company, as "Acme, John", and names a nameless
+// typed contact after its type. godo does neither, so a child contact's
+// display_name is "John" here and "Acme, John" in the reference (queued).
+func partnerDisplayName(record map[string]interface{}) string {
+	name, _ := record["name"].(string)
+	return strings.TrimSpace(name)
+}
+
+// productDisplayName mirrors product.product._compute_display_name's fallback
+// for a product with no matching supplier: get_display_name(name, default_code)
+// (odoo/addons/product/models/product_product.py). It renders
+// "[default_code] name" when a code is set and the name otherwise, collapsing
+// to the empty string when both are empty. The reference invents no placeholder.
+func productDisplayName(record map[string]interface{}) string {
+	name, _ := record["name"].(string)
+	defaultCode, _ := record["default_code"].(string)
+
+	var parts []string
+	if defaultCode != "" {
+		parts = append(parts, fmt.Sprintf("[%s]", defaultCode))
+	}
+	if name != "" {
+		parts = append(parts, name)
+	}
+	return strings.Join(parts, " ")
+}
+
 // RegisterComputedFields registers compute methods for computed fields
 func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	// Register dependencies for all computed fields in all models
@@ -69,12 +101,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 	// Register compute method
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-		// Build display name from name field
-		name, _ := record["name"].(string)
-		if name == "" {
-			return "[No Name]", nil
-		}
-		return name, nil
+		return partnerDisplayName(record), nil
 	}
 
 	// Register the compute method - this will also update the field metadata
@@ -125,21 +152,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		// Register display_name
 		if field, ok := productModel.Fields()["display_name"]; ok && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				name, _ := record["name"].(string)
-				defaultCode, _ := record["default_code"].(string)
-
-				var parts []string
-				if defaultCode != "" {
-					parts = append(parts, fmt.Sprintf("[%s]", defaultCode))
-				}
-				if name != "" {
-					parts = append(parts, name)
-				}
-
-				if len(parts) == 0 {
-					return "[No Name]", nil
-				}
-				return strings.Join(parts, " "), nil
+				return productDisplayName(record), nil
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {

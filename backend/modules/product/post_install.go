@@ -44,7 +44,9 @@ func registerProductComputedFields() error {
 				}
 
 				if len(parts) == 0 {
-					return "[No Name]", nil
+					// product.product._compute_display_name returns the empty
+					// name when there is no default_code and no name.
+					return "", nil
 				}
 				return strings.Join(parts, " "), nil
 			}

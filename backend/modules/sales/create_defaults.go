@@ -47,7 +47,8 @@ func defaultSaleOrderLineName(ctx context.Context, dbPool *db.Pool, reg *registr
 }
 
 // productDisplayName mirrors the product.product display_name compute in
-// internal/models: "[default_code] name", or "[No Name]" when both are empty.
+// internal/models: "[default_code] name", or the empty name when both are
+// empty (the reference invents no placeholder).
 func productDisplayName(name, defaultCode string) string {
 	var parts []string
 	if defaultCode != "" {
@@ -55,9 +56,6 @@ func productDisplayName(name, defaultCode string) string {
 	}
 	if name != "" {
 		parts = append(parts, name)
-	}
-	if len(parts) == 0 {
-		return "[No Name]"
 	}
 	return strings.Join(parts, " ")
 }

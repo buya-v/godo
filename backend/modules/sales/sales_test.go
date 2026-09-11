@@ -247,3 +247,28 @@ func TestSaleOrderLineNameDefaultsFromProduct(t *testing.T) {
 		t.Errorf("explicit line name = %q, want %q", name, "Custom line description")
 	}
 }
+
+// TestProductDisplayName pins the sale-line name mirror of the product.product
+// display_name compute: a product with neither name nor default_code yields the
+// empty string, not a placeholder, matching the reference.
+func TestProductDisplayName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		label       string
+		name        string
+		defaultCode string
+		want        string
+	}{
+		{"name and code", "Widget", "WDG", "[WDG] Widget"},
+		{"name only", "Widget", "", "Widget"},
+		{"code only", "", "WDG", "[WDG]"},
+		{"neither name nor code", "", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.label, func(t *testing.T) {
+			if got := productDisplayName(tt.name, tt.defaultCode); got != tt.want {
+				t.Errorf("productDisplayName(%q, %q) = %q, want %q", tt.name, tt.defaultCode, got, tt.want)
+			}
+		})
+	}
+}
