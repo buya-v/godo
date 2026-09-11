@@ -51,6 +51,11 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			return fmt.Errorf("access denied: no write permission on model %s", model)
 		}
 	}
+
+	// A credential is stored hashed whichever API wrote it.
+	if err := hashCredentialValues(model, values, true); err != nil {
+		return err
+	}
 	if hasSecurity && !security.IsSuperuser(ctx) && reg != nil {
 		if err := validateRelationalCompanyConsistency(ctx, dbPool, reg, model, values); err != nil {
 			return err

@@ -19,6 +19,7 @@ import (
 // itself stored. Anything wider would need real join support, which the parser
 // does not have.
 func rewriteComputedSearchFields(model string, domain dom.Domain) dom.Domain {
+	domain = neutralizeCredentialLeaves(model, domain)
 	if len(domain) == 0 {
 		return domain
 	}

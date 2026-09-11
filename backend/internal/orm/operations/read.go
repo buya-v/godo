@@ -438,6 +438,9 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 	}
 
+	// A credential never leaves the ORM: it reads as "" like the reference.
+	maskCredentialFields(model, results)
+
 	// PHASE 5: Post-filtering based on field access permissions
 	if accessibleSet != nil {
 		for _, record := range results {
@@ -632,6 +635,7 @@ func loadOne2manyField(
 			record[col] = val
 		}
 
+		maskCredentialColumns(table, record)
 		results = append(results, record)
 	}
 
@@ -882,6 +886,7 @@ func batchLoadOne2manyFields(
 				}
 			}
 
+			maskCredentialColumns(table, record)
 			if parentID > 0 {
 				fieldResults[parentID] = append(fieldResults[parentID], record)
 			}
@@ -1020,10 +1025,25 @@ func ReadOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model
 // ReadGroup reads and groups records with optional pagination
 // limit and offset are applied at the SQL level for efficient server-side pagination
 func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string, domain interface{}, groupBy []string, aggregates map[string]string, orderBy string, limit int, offset int) ([]map[string]interface{}, int, error) {
+	// A credential can be neither a group key, an aggregate, a sort key nor a
+	// filter; a leaf on one matches everything, as in the reference.
+	if err := checkCredentialGrouping(model, groupBy, aggregates); err != nil {
+		return nil, 0, err
+	}
+	if err := checkCredentialOrder(model, orderBy); err != nil {
+		return nil, 0, err
+	}
 	// Keep the caller's domain before record rules and company scope rewrite
 	// it: Odoo's read_group reports the caller's domain in the "__domain" key
 	// of every result row, not the effective WHERE clause.
 	callerDomain := domainSlice(domain)
+	// The credential leaf is neutralized after the caller's domain is kept, so
+	// "__domain" still reports what the caller sent.
+	if d, ok := domain.(dom.Domain); ok {
+		domain = neutralizeCredentialLeaves(model, d)
+	} else if d, ok := domain.([]interface{}); ok {
+		domain = []interface{}(neutralizeCredentialLeaves(model, dom.Domain(d)))
+	}
 
 	// Grouped reads must enforce the same record rules and company scope as
 	// search/read; otherwise dashboards can disclose restricted aggregates.

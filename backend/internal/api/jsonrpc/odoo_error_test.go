@@ -37,6 +37,23 @@ func TestRPCErrorEnvelopeClassifiesMissingRecords(t *testing.T) {
 	}
 }
 
+func TestRPCErrorEnvelopeReportsClassifiedErrorClass(t *testing.T) {
+	// Wrapped, as the router does, to prove the class survives wrapping.
+	err := fmt.Errorf("search failed: %w", &operations.ClassifiedError{Class: operations.OdooValueError, Message: "not stored"})
+
+	code, message, data := rpcErrorEnvelope(err)
+	if code != 200 || message != "Odoo Server Error" {
+		t.Errorf("expected code 200 / %q, got %d / %q", "Odoo Server Error", code, message)
+	}
+	payload, ok := data.(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected an exception payload object, got %T", data)
+	}
+	if payload["name"] != operations.OdooValueError || payload["message"] != "not stored" {
+		t.Errorf("expected builtins.ValueError / %q, got %v / %v", "not stored", payload["name"], payload["message"])
+	}
+}
+
 func TestRPCErrorEnvelopeKeepsGenericServerError(t *testing.T) {
 	code, message, data := rpcErrorEnvelope(fmt.Errorf("boom"))
 	if code != -32000 {

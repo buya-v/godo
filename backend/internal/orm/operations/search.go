@@ -100,6 +100,9 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	}
 
 	// Add ORDER BY
+	if err := checkCredentialOrder(model, orderBy); err != nil {
+		return nil, err
+	}
 	if orderBy != "" {
 		// Parse orderBy: "field ASC" or "field DESC"
 		parts := splitOrderBy(orderBy)

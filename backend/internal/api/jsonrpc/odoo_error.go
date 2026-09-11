@@ -20,8 +20,8 @@ import (
 // MissingError in the reference. Report that same class here so callers can
 // branch on data.name exactly as they do upstream. The message names only the
 // ids that are actually missing, matching the reference's behaviour for a
-// mixed [existing, missing] batch. Every other error keeps the generic
-// server-error envelope.
+// mixed [existing, missing] batch. An operations.ClassifiedError reports the
+// class it carries. Every other error keeps the generic server-error envelope.
 func rpcErrorEnvelope(err error) (int, string, interface{}) {
 	var missing *operations.MissingRecordsError
 	if errors.As(err, &missing) {
@@ -30,6 +30,15 @@ func rpcErrorEnvelope(err error) (int, string, interface{}) {
 			"name":      "odoo.exceptions.MissingError",
 			"message":   message,
 			"arguments": []string{message},
+			"context":   map[string]interface{}{},
+		}
+	}
+	var classified *operations.ClassifiedError
+	if errors.As(err, &classified) {
+		return 200, "Odoo Server Error", map[string]interface{}{
+			"name":      classified.Class,
+			"message":   classified.Message,
+			"arguments": []string{classified.Message},
 			"context":   map[string]interface{}{},
 		}
 	}

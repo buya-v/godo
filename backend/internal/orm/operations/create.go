@@ -51,6 +51,11 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return 0, err
 	}
 
+	// A credential is stored hashed whichever API created the record.
+	if err := hashCredentialValues(model, values, false); err != nil {
+		return 0, err
+	}
+
 	// Validate constraints before creating
 	if constraintValidator != nil {
 		if err := constraintValidator.Validate(ctx, model, values); err != nil {
