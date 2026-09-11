@@ -24,7 +24,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] RPC-001: cross-company many2one labels resolve like the reference sudo() read (SHA)
+- [x] RPC-001: cross-company many2one labels resolve like the reference sudo() read (f45954a)
 - [x] APP-STOCK-001: receipt confirm/validate/on-hand differential; quants only at internal locations (ad6cc88)
 - [x] APP-PROJ-001: task lifecycle differential; state default and datetime deadline match the reference (8b4e7e9)
 - [x] E2E-001: multi-company race fixed -- middleware fails closed on a failed identity lookup; switcher shows the effective company (72799cb)
