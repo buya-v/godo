@@ -39,6 +39,19 @@ Choose one capability ID, implement the smallest vertical slice, add tests,
 run the required verification commands, and update MATRIX.md with evidence.
 Do not claim full Odoo parity. Do not modify unrelated files. If credentials,
 approval, or external Odoo access is required, stop and report the blocker.
+
+Known facts about this environment (learned from earlier runs):
+- Never run two test suites at once. They share the godo_test database and
+  concurrent runs deadlock with SQLSTATE 40P01, which looks like a real
+  failure and is not. Run scripts/test-backend.sh integration once, alone,
+  and summarise it with scripts/test-summary.py.
+- Run `go test -race` only on the packages you changed, not ./...; the full
+  race run is slow enough to exhaust the session.
+- Frontend unit tests: `CI=true npx vitest run <file>`. If a vitest process
+  seems to hang, do not spend the session on it -- note it and move on.
+- The dev server on :8081 is shared. Do not replace it with your own build.
+- Update the capability's MATRIX.md row with evidence before you finish; a
+  run that changes code without updating the ledger is incomplete.
 PROMPT
 )
 
