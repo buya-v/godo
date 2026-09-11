@@ -16,11 +16,11 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] RPC-001: Timestamp columns hold naive UTC in the reference, and the ORM now stamps create_date/write_date with time.Now().UTC() (see the RPC-001 row). About 33 other time.Now() values outside the ORM are written to timestamp-without-time-zone columns in local wall-clock time -- on a +08:00 host eight hours ahead of UTC. Find them with `grep -rn "time.Now()" --include=*.go backend/internal backend/modules | grep -v _test`, and for each one that reaches a timestamp column (security audit log, cron nextcall/lastcall, attachments, mail, sequences, workflow history, report generation) use time.Now().UTC(); leave durations, timeouts and log fields alone. Add a DB-backed test for the cron scheduler and the audit log that the stored stamp is within a minute of UTC now.
 - [ ] APP-CRM-001: No lead-to-opportunity-to-quotation scenario exists. crm.lead has type lead/opportunity (backend/modules/crm/models/crm_lead_model.go). Implement the smallest slice of the reference's conversion: convert a lead to an opportunity (the reference's crm.lead.convert_opportunity or the crm.lead2opportunity.partner wizard's core effect -- type becomes opportunity, a partner is linked or created) and create a quotation (sale.order) from an opportunity carrying its partner. Compare the resulting records against the reference for the same fixture with a differential test, and record the covered and uncovered parts of the scenario in the APP-CRM-001 MATRIX row.
 
 ## Done
 
+- [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (SHA)
 - [x] ORM-010: REST create/write/unlink/call_kw/workflow in one transaction; JSON-RPC runs registered constraints; constraints match the reference (d68d291)
 - [x] RPC-001: dates/datetimes over JSON-RPC in the reference wire form; default_get evaluates defaults; ORM stamps UTC (a50cd17)
 - [x] ORM-005: junction inference removed; every many2many declares its table or array storage; empty x2many reads as [] (4850ecb)

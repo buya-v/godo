@@ -214,7 +214,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job CronJob) {
 
 // updateJobState updates the job after execution
 func (s *Scheduler) updateJobState(ctx context.Context, job *CronJob) error {
-	now := time.Now()
+	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 	nextCall := s.calculateNextCall(job, now)
 
 	// Decrease numbercall if not unlimited

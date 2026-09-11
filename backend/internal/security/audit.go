@@ -95,7 +95,7 @@ func (al *AuditLogger) storeInDatabase(ctx context.Context, event AuditEvent) {
 			ip_address, user_agent, details, created_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 	`, event.UserID, event.Action, event.Model, event.RecordID, event.Permission,
-		event.Result, event.IPAddress, event.UserAgent, event.Details, time.Now())
+		event.Result, event.IPAddress, event.UserAgent, event.Details, time.Now().UTC())
 
 	if err != nil {
 		log.Warn().Err(err).Msg("Failed to store audit event in database")
@@ -117,7 +117,7 @@ func (al *AuditLogger) LogPermissionCheck(ctx context.Context, userID int64, mod
 		Result:     result,
 		IPAddress:  ipAddress,
 		UserAgent:  userAgent,
-		CreatedAt:  time.Now(),
+		CreatedAt:  time.Now().UTC(),
 	})
 }
 
@@ -132,7 +132,7 @@ func (al *AuditLogger) LogAccessDenied(ctx context.Context, userID int64, model 
 		IPAddress:  ipAddress,
 		UserAgent:  userAgent,
 		Details:    fmt.Sprintf("Access denied: %s on %s", permission, model),
-		CreatedAt:  time.Now(),
+		CreatedAt:  time.Now().UTC(),
 	})
 }
 
@@ -151,7 +151,7 @@ func (al *AuditLogger) LogLogin(ctx context.Context, userID int64, success bool,
 		Result:    result,
 		IPAddress: ipAddress,
 		UserAgent: userAgent,
-		CreatedAt: time.Now(),
+		CreatedAt: time.Now().UTC(),
 	})
 }
 
@@ -163,6 +163,6 @@ func (al *AuditLogger) LogLogout(ctx context.Context, userID int64, ipAddress, u
 		Result:    "allowed",
 		IPAddress: ipAddress,
 		UserAgent: userAgent,
-		CreatedAt: time.Now(),
+		CreatedAt: time.Now().UTC(),
 	})
 }

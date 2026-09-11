@@ -324,3 +324,48 @@ func TestGetScheduler_Panic(t *testing.T) {
 	}()
 	GetScheduler()
 }
+
+// TestIntegration_UpdateJobStateStampsUTC verifies that the cron scheduler
+// writes lastcall in UTC. The test host runs at +08:00, so a local time.Now()
+// would land eight hours ahead of the reference UTC stamp.
+func TestIntegration_UpdateJobStateStampsUTC(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+
+	s := NewScheduler(pool)
+
+	jobName := fmt.Sprintf("test_utc_stamp_%d", time.Now().UnixNano())
+	var jobID int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, 'test.model', 'test_utc_stamp', 1, 'days', NOW(), -1, true)
+		RETURNING id
+	`, jobName).Scan(&jobID)
+	if err != nil {
+		t.Fatalf("Failed to insert test job: %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_cron WHERE id = $1", jobID)
+	}()
+
+	s.RegisterHandler("test.model.test_utc_stamp", func(ctx context.Context, job *CronJob) error {
+		return nil
+	})
+
+	if err := s.TriggerJob(ctx, jobID); err != nil {
+		t.Fatalf("TriggerJob() error = %v", err)
+	}
+
+	var lastCall time.Time
+	if err := pool.QueryRow(ctx, "SELECT lastcall FROM ir_cron WHERE id = $1", jobID).Scan(&lastCall); err != nil {
+		t.Fatalf("read lastcall: %v", err)
+	}
+
+	// The column is naive; read its wall clock as UTC.
+	wall := time.Date(lastCall.Year(), lastCall.Month(), lastCall.Day(), lastCall.Hour(), lastCall.Minute(), lastCall.Second(), lastCall.Nanosecond(), time.UTC)
+	nowUTC := time.Now().UTC()
+	if diff := nowUTC.Sub(wall); diff < -time.Minute || diff > time.Minute {
+		t.Errorf("ir_cron.lastcall = %s, want within a minute of the UTC time %s", wall, nowUTC)
+	}
+}

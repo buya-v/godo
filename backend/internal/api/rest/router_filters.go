@@ -121,7 +121,7 @@ func (r *Router) CreateFilter(c *gin.Context) {
 	uid, _ := userID.(int64)
 
 	ctx := c.Request.Context()
-	now := time.Now()
+	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 
 	// Convert domain and context to strings for storage
 	var domainStr, contextStr *string
@@ -191,7 +191,7 @@ func (r *Router) UpdateFilter(c *gin.Context) {
 	uid, _ := userID.(int64)
 
 	ctx := c.Request.Context()
-	now := time.Now()
+	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 
 	// Check if filter exists and user has access
 	var filterUserID sql.NullInt64

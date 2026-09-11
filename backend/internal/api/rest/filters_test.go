@@ -46,6 +46,27 @@ func TestFilters(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &createResp)
 	filterID := createResp.ID
 
+	// create_date/write_date are timestamp-without-time-zone columns that must
+	// hold UTC. This host runs at +08:00, so a local time.Now() would store a
+	// stamp eight hours ahead of the reference.
+	var createDate, writeDate time.Time
+	if err := pool.QueryRow(ctx,
+		"SELECT create_date, write_date FROM ir_filters WHERE id = $1", filterID,
+	).Scan(&createDate, &writeDate); err != nil {
+		t.Fatalf("read ir_filters timestamps: %v", err)
+	}
+	nowUTC := time.Now().UTC()
+	stamps := []struct {
+		name  string
+		value time.Time
+	}{{"create_date", createDate}, {"write_date", writeDate}}
+	for _, s := range stamps {
+		wall := time.Date(s.value.Year(), s.value.Month(), s.value.Day(), s.value.Hour(), s.value.Minute(), s.value.Second(), s.value.Nanosecond(), time.UTC)
+		if diff := nowUTC.Sub(wall); diff < -time.Minute || diff > time.Minute {
+			t.Errorf("ir_filters.%s = %s, want within a minute of the UTC time %s", s.name, wall, nowUTC)
+		}
+	}
+
 	// Test GetFilters
 	req = httptest.NewRequest("GET", "/api/v1/filters?model_id=res.users", nil)
 	req.Header.Set("Authorization", "Bearer admin")

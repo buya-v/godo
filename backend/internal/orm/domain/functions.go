@@ -116,8 +116,12 @@ var builtinFunctions = map[string]func(*FunctionContext) interface{}{
 	"context_today": func(fc *FunctionContext) interface{} {
 		return fc.Now.In(fc.Timezone).Format("2006-01-02")
 	},
+	// now compares against datetime columns, which hold naive UTC as in the
+	// reference, so it is UTC; formatted in the server's zone it was eight
+	// hours ahead on a +08:00 host. today/context_today stay the user's
+	// calendar date.
 	"now": func(fc *FunctionContext) interface{} {
-		return fc.Now.In(fc.Timezone).Format("2006-01-02 15:04:05")
+		return fc.Now.UTC().Format("2006-01-02 15:04:05")
 	},
 	"current_date": func(fc *FunctionContext) interface{} {
 		return fc.Now.In(fc.Timezone).Format("2006-01-02")
@@ -284,7 +288,7 @@ func evaluateDateExpression(fc *FunctionContext, expr string) interface{} {
 		baseTime = time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, fc.Timezone)
 		remaining = strings.TrimPrefix(lower, "today()")
 	} else if strings.HasPrefix(lower, "now()") {
-		baseTime = fc.Now.In(fc.Timezone)
+		baseTime = fc.Now.UTC() // datetime columns hold UTC; see "now" above
 		remaining = strings.TrimPrefix(lower, "now()")
 	} else {
 		return expr // Not a date expression
