@@ -58,6 +58,8 @@ func TestDifferentialLeadToQuotation(t *testing.T) {
 		defaultPartnerIsCus bool
 		quotationPartner    interface{}
 		quotationState      interface{}
+		quotationOrigin     string
+		quotationIsLead     bool
 	}
 	outcomes := map[string]outcome{}
 
@@ -91,8 +93,9 @@ func TestDifferentialLeadToQuotation(t *testing.T) {
 		// Open the quotation the way the client does: create with the action's
 		// context, whose default_* values the new order applies.
 		quotation = firstID(must(t, s, "sale.order", "create", []interface{}{map[string]interface{}{}}, map[string]interface{}{"context": actionContext}))
-		order := firstRecord(t, s.name+" sale.order", must(t, s, "sale.order", "read", []interface{}{[]interface{}{quotation}}, map[string]interface{}{"fields": []interface{}{"partner_id", "state"}}))
+		order := firstRecord(t, s.name+" sale.order", must(t, s, "sale.order", "read", []interface{}{[]interface{}{quotation}}, map[string]interface{}{"fields": []interface{}{"partner_id", "state", "origin", "opportunity_id"}}))
 		orderPartner := m2oIDOrZero(order["partner_id"])
+		orderOrigin, _ := order["origin"].(string)
 		partnerName := ""
 		if orderPartner != 0 {
 			named := firstRecord(t, s.name+" res.partner", must(t, s, "res.partner", "read", []interface{}{[]interface{}{orderPartner}}, map[string]interface{}{"fields": []interface{}{"name"}}))
@@ -107,6 +110,10 @@ func TestDifferentialLeadToQuotation(t *testing.T) {
 			defaultPartnerIsCus: m2oIDOrZero(actionContext["default_partner_id"]) == partner,
 			quotationPartner:    partnerName,
 			quotationState:      order["state"],
+			// The quotation must record where it came from: its origin is the
+			// opportunity's name and its opportunity_id points at that lead.
+			quotationOrigin: orderOrigin,
+			quotationIsLead: m2oIDOrZero(order["opportunity_id"]) == lead,
 		}
 	}
 
@@ -122,6 +129,8 @@ func TestDifferentialLeadToQuotation(t *testing.T) {
 	compare("crm-quotation-default-partner", godo.defaultPartnerIsCus, ref.defaultPartnerIsCus)
 	compare("crm-quotation-carries-partner", godo.quotationPartner, ref.quotationPartner)
 	compare("crm-quotation-state", godo.quotationState, ref.quotationState)
+	compare("crm-quotation-origin", godo.quotationOrigin, ref.quotationOrigin)
+	compare("crm-quotation-links-opportunity", godo.quotationIsLead, ref.quotationIsLead)
 }
 
 // m2oIDOrZero reads a many2one value in either wire form -- godo's bare id or

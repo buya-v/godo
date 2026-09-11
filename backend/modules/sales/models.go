@@ -10,8 +10,17 @@ func init() {
 	// Sale Order model
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	orderFields := map[string]*registry.Field{
-		"name":           registry.NewField("name", "char", "Order Reference", true, false, true, "", "", "", "", []string{}),
-		"partner_id":     registry.NewField("partner_id", "many2one", "Customer", true, false, true, "res.partner", "", "", "", []string{}),
+		"name":       registry.NewField("name", "char", "Order Reference", true, false, true, "", "", "", "", []string{}),
+		"partner_id": registry.NewField("partner_id", "many2one", "Customer", true, false, true, "res.partner", "", "", "", []string{}),
+		// sale.order.origin comes from core sale and records the document a
+		// quotation was generated from. sale_crm's action_new_quotation passes
+		// the opportunity's name as default_origin.
+		"origin": registry.NewField("origin", "char", "Source Document", false, false, true, "", "", "Reference of the document that generated this sales order request", "", []string{}),
+		// sale_crm adds opportunity_id (many2one crm.lead) to sale.order. It is
+		// declared here rather than in the crm module, which does not depend on
+		// sales; the column and its guarded crm_lead foreign key are added by
+		// migration 000003.
+		"opportunity_id": registry.NewField("opportunity_id", "many2one", "Opportunity", false, false, true, "crm.lead", "", "", "", []string{}),
 		"date_order":     registry.NewField("date_order", "datetime", "Order Date", false, false, true, "", "", "", "", []string{}),
 		"state":          registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}), // draft, sent, sale, done, cancel
 		"amount_untaxed": registry.NewField("amount_untaxed", "float", "Untaxed Amount", false, true, true, "", "", "", "_compute_amounts", []string{}),

@@ -1,6 +1,26 @@
 package models
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
+
+// TestCRMNewQuotationContextRecordsOrigin checks that opening a quotation from
+// an opportunity carries the reference's default_opportunity_id and
+// default_origin, so sale.order can record where the quotation came from.
+func TestCRMNewQuotationContextRecordsOrigin(t *testing.T) {
+	lead := crmLeadConversion{id: 42, name: "Big deal", partnerID: 7}
+	got := newQuotationContext(lead, 3)
+	want := map[string]interface{}{
+		"default_partner_id":     int64(7),
+		"default_company_id":     int64(3),
+		"default_opportunity_id": int64(42),
+		"default_origin":         "Big deal",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("newQuotationContext = %v, want %v", got, want)
+	}
+}
 
 func TestCRMCustomerNameFollowsTheReferenceOrder(t *testing.T) {
 	tests := []struct{ contact, email, lead, want string }{

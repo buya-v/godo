@@ -253,10 +253,10 @@ func convertOpportunities(ctx context.Context, pool *db.Pool, reg *registry.Regi
 
 // newQuotationAction mirrors sale_crm's crm.lead.action_new_quotation: it
 // returns the window action that opens a new quotation pre-filled from the
-// opportunity. godo's sale.order only shares partner_id, company_id and
-// user_id with the reference's context, so only those defaults are returned;
-// opportunity_id, campaign_id, medium_id, origin, source_id and tag_ids have
-// no sale.order column yet.
+// opportunity. godo's sale.order shares partner_id, company_id, opportunity_id
+// and origin with the reference's context, so those defaults are returned;
+// campaign_id, medium_id, source_id and tag_ids still have no sale.order
+// column.
 func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64) (interface{}, error) {
 	if len(ids) != 1 {
 		return nil, fmt.Errorf("action_new_quotation expects exactly one opportunity")
@@ -271,10 +271,7 @@ func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Regist
 			companyID = defaultCompany
 		}
 	}
-	contextValues := map[string]interface{}{
-		"default_partner_id": lead.partnerID,
-		"default_company_id": companyID,
-	}
+	contextValues := newQuotationContext(lead, companyID)
 	return map[string]interface{}{
 		"type":      "ir.actions.act_window",
 		"name":      "New Quotation",
@@ -283,6 +280,18 @@ func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Regist
 		"target":    "current",
 		"context":   contextValues,
 	}, nil
+}
+
+// newQuotationContext builds the default_* keys sale_crm's quotation form
+// applies. It records where the quotation came from: opportunity_id links back
+// to the lead and origin carries the opportunity's name.
+func newQuotationContext(lead crmLeadConversion, companyID int64) map[string]interface{} {
+	return map[string]interface{}{
+		"default_partner_id":     lead.partnerID,
+		"default_company_id":     companyID,
+		"default_opportunity_id": lead.id,
+		"default_origin":         lead.name,
+	}
 }
 
 // defaultCompanyID returns godo's single active company, standing in for the
