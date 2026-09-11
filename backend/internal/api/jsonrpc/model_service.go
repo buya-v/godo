@@ -290,20 +290,38 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if len(call.Args) > 2 {
 			changed = stringSlice(call.Args[2])
 		}
+		var updated map[string]interface{}
+		var warning interface{}
 		if model.Onchange() != nil {
-			updated, domains, warning, err := model.Onchange()(ctx, values, changed, call.Kwargs)
+			var err error
+			// Odoo 18's onchange answers with "value" and, only when a hook
+			// raised one, "warning"; there is no "domain" key (it was removed
+			// after Odoo 16). The handler still returns domains for other
+			// callers, so discard it here instead of widening the JSON-RPC
+			// contract past the reference.
+			updated, _, warning, err = model.Onchange()(ctx, values, changed, call.Kwargs)
 			if err != nil {
 				return nil, err
 			}
-			if updated != nil {
-				values = updated
-			}
-			if domains == nil {
-				domains = map[string]interface{}{}
-			}
-			return map[string]interface{}{"value": values, "domain": domains, "warning": warning}, nil
+		} else {
+			updated = values
 		}
-		return map[string]interface{}{"value": values, "domain": map[string]interface{}{}, "warning": nil}, nil
+		if updated == nil {
+			updated = values
+		}
+		// Odoo's onchange(ids, values, field_names, fields_spec) trims the
+		// answer to the caller's fields_spec: a change to a field the form did
+		// not ask about is not returned. The reference answers {} when the
+		// changed field is outside the spec, which is what res.users' login->
+		// email onchange must reproduce.
+		if spec := onchangeFieldsSpec(call.Args); spec != nil {
+			updated = filterOnchangeFields(model, updated, spec)
+		}
+		envelope := map[string]interface{}{"value": updated}
+		if warning != nil {
+			envelope["warning"] = warning
+		}
+		return envelope, nil
 	case "copy":
 		// Odoo's contract is copy(id) with a bare integer, e.g.
 		// execute_kw(..., "copy", [42]). A single-element list is accepted too
@@ -510,6 +528,44 @@ func mapArgument(args []interface{}, index int) (map[string]interface{}, error) 
 		return nil, fmt.Errorf("values argument must be an object")
 	}
 	return value, nil
+}
+
+// onchangeFieldsSpec reads the fields_spec argument of Odoo's
+// onchange(ids, values, field_names, fields_spec). It returns nil when the
+// caller did not supply one, in which case Odoo returns every field the
+// onchange produced and no filtering happens.
+func onchangeFieldsSpec(args []interface{}) map[string]interface{} {
+	if len(args) <= 3 {
+		return nil
+	}
+	spec, ok := args[3].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	return spec
+}
+
+// filterOnchangeFields trims an onchange result to the caller's fields_spec.
+// Odoo only returns a change for a field the form asked about, so a login->
+// email onchange whose email is outside the spec answers {}. Keys that are not
+// registered fields on the model are kept: they are not part of the model
+// contract and Odoo returns arbitrary keys in `value`.
+func filterOnchangeFields(model *registry.Model, values map[string]interface{}, spec map[string]interface{}) map[string]interface{} {
+	if values == nil {
+		return nil
+	}
+	fields := model.Fields()
+	filtered := make(map[string]interface{}, len(values))
+	for field, value := range values {
+		if _, isRealField := fields[field]; !isRealField {
+			filtered[field] = value
+			continue
+		}
+		if _, requested := spec[field]; requested {
+			filtered[field] = value
+		}
+	}
+	return filtered
 }
 
 // stringSliceArgument reads a positional argument that Odoo passes as a list of

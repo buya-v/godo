@@ -57,8 +57,13 @@ func TestOnchangeReturnsOdooEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	envelope := result.(map[string]interface{})
-	if envelope["domain"] == nil || envelope["warning"] != nil {
-		t.Fatalf("unexpected onchange envelope: %#v", envelope)
+	// The pinned Odoo 18 reference returns only "value" when no warning was
+	// raised, and never carries Odoo 16's removed "domain" key.
+	if _, present := envelope["domain"]; present {
+		t.Fatalf("onchange must not carry a domain key in Odoo 18: %#v", envelope)
+	}
+	if _, present := envelope["warning"]; present {
+		t.Fatalf("onchange must omit an empty warning: %#v", envelope)
 	}
 	if envelope["value"].(map[string]interface{})["name"] != "Acme" {
 		t.Fatalf("values were not preserved: %#v", envelope)
@@ -87,8 +92,11 @@ func TestOnchangeInvokesModelHook(t *testing.T) {
 	if envelope["value"].(map[string]interface{})["display_name"] != "Acme!" {
 		t.Fatalf("hook did not update values: %#v", envelope)
 	}
-	if envelope["warning"] == nil || envelope["domain"].(map[string]interface{})["country_id"] == nil {
-		t.Fatalf("hook response was not preserved: %#v", envelope)
+	if envelope["warning"] == nil {
+		t.Fatalf("hook warning was not preserved: %#v", envelope)
+	}
+	if _, present := envelope["domain"]; present {
+		t.Fatalf("Odoo 18 onchange drops the handler's domain: %#v", envelope)
 	}
 }
 

@@ -315,6 +315,39 @@ func TestDifferentialLifecycle(t *testing.T) {
 			map[string]interface{}{"created": godoCopyID != 0, "distinct_from_source": godoCopyID != godoID},
 			map[string]interface{}{"created": odooCopyID != 0, "distinct_from_source": odooCopyID != odooID})
 	})
+
+	t.Run("onchange runs the model hook and honors fields_spec", func(t *testing.T) {
+		// res.users.on_change_login fills email from a well-formed email login.
+		// This is the live model-specific hook the generic computed-field
+		// handler cannot produce; the first case shows it firing, the second
+		// shows the reference's fields_spec filter (email excluded => no email
+		// key in the returned changes) which godo must apply too.
+		cases := []struct {
+			name       string
+			fieldsSpec map[string]interface{}
+		}{
+			{name: "login-and-email-in-spec", fieldsSpec: map[string]interface{}{"login": map[string]interface{}{}, "email": map[string]interface{}{}}},
+			{name: "login-only-in-spec", fieldsSpec: map[string]interface{}{"login": map[string]interface{}{}}},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				values := map[string]interface{}{"login": "orm007-diff@example.com"}
+				args := []interface{}{[]interface{}{}, values, []interface{}{"login"}, tc.fieldsSpec}
+
+				godoResult, err := h.godoRPC(t, "res.users", "onchange", args, nil)
+				if err != nil {
+					t.Fatalf("godo onchange: %v", err)
+				}
+				var odooResult interface{}
+				if err := h.odoo.ExecuteKW(h.ctx, "res.users", "onchange", args, nil, &odooResult); err != nil {
+					t.Fatalf("odoo onchange: %v", err)
+				}
+
+				compareLifecycle(t, "onchange-"+tc.name, godoResult, odooResult)
+			})
+		}
+	})
 }
 
 // firstID accepts either a bare id or a recordset-shaped list. The reference

@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
@@ -11,6 +12,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
+
+// singleEmailRE is Odoo's tools.single_email_re (odoo/tools/mail.py), the
+// pattern res.users.on_change_login matches a typed login against before
+// treating it as an email address.
+var singleEmailRE = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}$`)
 
 // RegisterComputedFields registers compute methods for computed fields
 func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
@@ -299,15 +305,60 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 // registerOnchangeHandlers attaches the generic onchange hook to every
 // registered model, so the JSON-RPC "onchange" call recomputes dependent
-// computed fields instead of echoing the caller's values back.
+// computed fields instead of echoing the caller's values back. Models that
+// declare Odoo @api.onchange methods get a model-specific layer on top.
 func registerOnchangeHandlers(reg *registry.Registry) {
 	for _, modelName := range reg.List() {
 		model, ok := reg.Get(modelName)
 		if !ok {
 			continue
 		}
-		model.SetOnchange(computed.NewOnchangeHandler(modelName, model))
+		generic := computed.NewOnchangeHandler(modelName, model)
+		if modelName == "res.users" {
+			model.SetOnchange(resUsersOnchange(generic))
+			continue
+		}
+		model.SetOnchange(generic)
 	}
+}
+
+// resUsersOnchange layers res.users' Odoo-declared @api.onchange methods over
+// the generic computed-field hook.
+func resUsersOnchange(generic registry.OnchangeHandler) registry.OnchangeHandler {
+	return func(ctx context.Context, values map[string]interface{}, changed []string, fieldsSpec map[string]interface{}) (map[string]interface{}, map[string]interface{}, interface{}, error) {
+		updated, domains, warning, err := generic(ctx, values, changed, fieldsSpec)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if updated == nil {
+			updated = map[string]interface{}{}
+		}
+		for field, value := range resUsersOnchangeEffects(values, changed) {
+			updated[field] = value
+		}
+		return updated, domains, warning, nil
+	}
+}
+
+// resUsersOnchangeEffects implements res.users.on_change_login: when the login
+// the user typed is a single well-formed email address, it becomes the email.
+// Odoo assigns unconditionally, so an existing email is overwritten.
+func resUsersOnchangeEffects(values map[string]interface{}, changed []string) map[string]interface{} {
+	loginChanged := false
+	for _, field := range changed {
+		if field == "login" {
+			loginChanged = true
+			break
+		}
+	}
+	if !loginChanged {
+		return nil
+	}
+	login, _ := values["login"].(string)
+	if login == "" || !singleEmailRE.MatchString(login) {
+		return nil
+	}
+	return map[string]interface{}{"email": login}
 }
 
 // getFloat64 safely converts interface{} to float64
