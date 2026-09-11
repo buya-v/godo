@@ -39,6 +39,35 @@ async function createPartner(token: string, name: string): Promise<void> {
   }
 }
 
+// Delete every partner this test seeded that still exists. The bulk-delete
+// test removes some of them itself, so look them up rather than assuming.
+// Without this, each run left its partners behind in the shared dev database;
+// hundreds accumulated and pushed other suites' fixtures out of their
+// limit-500 result windows.
+async function deleteScopedPartners(token: string, scopeName: string): Promise<void> {
+  const search = await fetch(`${API_BASE}/api/v1/res.partner/search_read`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ domain: [['name', 'ilike', scopeName]], fields: ['id'] }),
+  });
+  if (!search.ok) {
+    throw new Error(`find scoped partners: ${search.status} ${await search.text()}`);
+  }
+  const { records } = (await search.json()) as { records: { id: number }[] };
+  for (const { id } of records) {
+    const response = await fetch(`${API_BASE}/api/v1/res.partner/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new Error(`delete partner ${id}: ${response.status} ${await response.text()}`);
+    }
+  }
+}
+
 // Narrow the list to this test's own records. The search box filters
 // server-side on name, so afterwards every visible row belongs to this test.
 async function filterToScope(page: Page, expectedRows: number): Promise<void> {
@@ -61,6 +90,12 @@ const SEEDED_PARTNERS = 3;
 const ROW_SELECT = 'tbody td.MuiTableCell-paddingCheckbox input[type="checkbox"]:not(:disabled)';
 
 test.describe('Bulk Operations', () => {
+  test.afterEach(async () => {
+    if (scope) {
+      await deleteScopedPartners(await authenticate(), scope);
+    }
+  });
+
   test.beforeEach(async ({ page }) => {
     scope = `BulkE2E ${Date.now()}${Math.random().toString(36).slice(2, 7)}`;
     const token = await authenticate();

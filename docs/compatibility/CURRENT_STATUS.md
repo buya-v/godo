@@ -291,6 +291,18 @@ test's `nth(1)` was the first row's `is_company` cell rather than the second row
 anything. Both are fixed; the guards are gone and the assertions now check the
 record actually changed.
 
+That fix introduced a leak of its own. Each test seeded three partners and
+never removed them; after a few full runs 438 had built up in the dev database,
+and 618 partners sorted ahead of the differential suite's `ZQ7Diff-*`
+fixtures. Its unscoped `!=` and `<` scenarios fetch with limit 500, so godo
+returned an empty window and reported a divergence from the reference that was
+really only data volume. Every other operator still matched. The spec now
+deletes whatever it seeded in afterEach (partner count identical before and
+after a run), and the 438 were removed in one transaction. Those two
+differential scenarios stay sensitive to any shared-dev-DB bloat; scoping them
+to their own prefix would make them robust, but that is a change to the
+differential suite and has not been made.
+
 **FIXED -- fresh module installs produced tables that could not be written.**
 Migration 000035 added create_uid/write_uid to tables that existed then, and
 the models registered the fields, but the seven module migrations that CREATE
@@ -305,7 +317,27 @@ sale.order.line list silently lost its Quantity column. Migration 000038, each
 statement scoped by model: `quantity` is a real un-renamed field on stock.quant
 and a blanket substitution would have broken working views.
 
-**OPEN -- the view parser is depth-blind and misattributes nested fields.**
+**FIXED -- the view parser was depth-blind and misattributed nested fields.**
+Fixed in OpenHands run 1, verified by hand before commit. parseViewFields now
+keeps a stack of open <field> elements: a field nested inside an x2many is
+resolved against the relation's model and attached to the parent as `fields`,
+and one nested under a non-relational element is dropped rather than
+misattributed. parseFormLayout does the same for list/tree/form editors. The
+sale.order form now returns 12 top-level fields, not 18, with the six
+sale.order.line columns under order_line and typed against sale.order.line.
+ModelView takes its columns from the arch whenever one exists and derives them
+from record keys only when there is none. Both tests below now pass in all
+three browsers. Their header expectation changed from the derived,
+alphabetical set to the arch's own order and labels. That is the contract, not
+a weakening; the old expectation was itself the derived set and is what broke
+when the rename sweep turned "Quantity" into "Product Uom Qty".
+
+STILL OPEN from the same diagnosis: company_id and validity_date are in the
+sale.order arch and not registered on sale.order, and sequence and discount are
+in the order_line editor and not registered on sale.order.line, so all four come
+back with no type. The parser now shows this plainly; it does not fix it.
+
+The original diagnosis, kept for the record:
 First diagnosed here as "the child columns never reach the client, ViewField has
 nowhere to carry them". That was incidental. Reading parseViewFields
 (internal/api/rest/views.go) shows the real shape: it is a FLAT token walk that
@@ -334,9 +366,10 @@ The same walk explains company_id and validity_date appearing with no type:
 they are in the arch and are not registered on sale.order at all -- the silent
 drop, in the view layer rather than the frontend.
 
-Two tests assert the correct behaviour and fail: view-arch.spec.ts:189 and
-relational-widgets.spec.ts:269. They are LEFT FAILING on purpose; editing them
-to expect the derived header would record the gap as intended behaviour.
+Two tests asserted the correct behaviour and failed: view-arch.spec.ts:189 and
+relational-widgets.spec.ts:269. They were LEFT FAILING on purpose until the
+parser was fixed; editing them to expect the derived header would have recorded
+the gap as intended behaviour.
 
 Closing it is NOT the plumbing job it first looked like. It needs the parser to
 track element depth, resolve a child's metadata against the RELATION's model
