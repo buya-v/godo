@@ -213,7 +213,7 @@ missing `ir_model` row there means nothing.
 
 ## Open findings from running the E2E suite
 
-The E2E suite had never been run during this work. Running it found six
+The E2E suite had never been run during this work. Running it found seven
 things that no static check could reach, because each is a case where the
 field names are all correct and the behaviour is still wrong.
 
@@ -250,6 +250,28 @@ This is the silent-drop class again, in a third place: unknown fields are
 dropped from responses and ignored on writes, and now missing records were
 accepted on write and delete. The shape is always the same -- godo answers
 "fine" where the reference refuses.
+
+**FIXED -- every partner write tried to persist display_name.** The server log
+showed `column "display_name" of relation "res_partner" does not exist` on each
+write to a partner, logged as a warning, so nothing surfaced it. The schema was
+right: the pinned reference also has no display_name column and reports the
+field `store: false`. The recompute path was wrong -- it issued an UPDATE for
+every recomputed field regardless of store. Read already computes any field
+with a compute and store=false per record and never selects its column, so
+recompute now skips persisting under exactly that predicate. A test reproduces
+the production error verbatim without the guard, and a counterpart confirms
+stored computed fields (sale.order amounts) are still written.
+
+Tracing it found a second fault in eight production field registrations
+(res.partner and product.product display_name, product.product margin and
+margin_percent, product.category complete_name, crm.lead day_open and
+day_close, crm.activity state). Each passed the compute method name in the
+`help` slot and a comma-joined depends string in the `compute` slot, so
+`Compute()` returned e.g. `"list_price,standard_price"` and the help text was a
+method name. Every test registration and the sales/cooperative ones used the
+correct order. Nothing broke only because the call sites that register compute
+functions pass the method name literally and check `Compute()` for
+non-emptiness alone.
 
 **FIXED -- the bulk-operations E2E suite raced against itself.** The failure
 above was only visible because three browser projects run `fullyParallel`
@@ -338,6 +360,16 @@ declarations:
 res.partner.name is stored in a column and reports store=False; display_name is
 genuinely not stored and reports the same, so the flag carries no information.
 An Odoo-compatible client uses store to decide what it can write.
+
+The recompute fix does rely on `store`, and that is sound only for the subset
+it touches. On computed fields the flag is not merely advisory: read already
+treats `compute != "" && !store` as "compute per record, never select the
+column", so for those fields `store` decides behaviour today whether or not it
+matches the schema. Two computed fields declared store=false still have
+leftover columns (crm_lead.day_open, crm_activity.state); read never uses them,
+so skipping their persistence changes nothing observable. The general finding
+above stands for non-computed fields, where `store` still carries no
+information.
 
 This also blocks a check worth having. A model/column contract check -- every
 stored field must have a column -- would have caught the module-migration bug

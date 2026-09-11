@@ -35,7 +35,7 @@ func init() {
 		"activity_type_id": registry.NewField("activity_type_id", "many2one", "Activity Type", true, false, false, "crm.activity.type", "", "", "", nil),
 		"lead_id":          registry.NewField("lead_id", "many2one", "Lead/Opportunity", false, false, false, "crm.lead", "", "", "", nil),
 		"user_id":          registry.NewField("user_id", "many2one", "Assigned To", true, false, false, "res.users", "", "", "", nil),
-		"state":            registry.NewField("state", "selection", "State", false, true, false, "", "", "_compute_state", "date_deadline", []string{"date_deadline"}),
+		"state":            registry.NewField("state", "selection", "State", false, true, false, "", "", "", "_compute_state", []string{"date_deadline"}),
 		"done":             registry.NewField("done", "boolean", "Done", false, false, false, "", "", "", "", nil),
 		"date_done":        registry.NewField("date_done", "datetime", "Completed Date", false, true, false, "", "", "", "", nil),
 		"feedback":         registry.NewField("feedback", "text", "Feedback", false, false, false, "", "", "", "", nil),

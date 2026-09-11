@@ -36,8 +36,8 @@ func init() {
 		"campaign_id":      registry.NewField("campaign_id", "many2one", "Campaign", false, false, false, "utm.campaign", "", "", "", nil),
 		"referred":         registry.NewField("referred", "char", "Referred By", false, false, false, "", "", "", "", nil),
 		"date_open":        registry.NewField("date_open", "datetime", "Assigned Date", false, true, false, "", "", "", "", nil),
-		"day_open":         registry.NewField("day_open", "float", "Days to Assign", false, true, false, "", "", "_compute_day_open", "date_open,create_date", []string{"date_open", "create_date"}),
-		"day_close":        registry.NewField("day_close", "float", "Days to Close", false, true, false, "", "", "_compute_day_close", "date_closed,create_date", []string{"date_closed", "create_date"}),
+		"day_open":         registry.NewField("day_open", "float", "Days to Assign", false, true, false, "", "", "", "_compute_day_open", []string{"date_open", "create_date"}),
+		"day_close":        registry.NewField("day_close", "float", "Days to Close", false, true, false, "", "", "", "_compute_day_close", []string{"date_closed", "create_date"}),
 		// The reference names this lost_reason_id. No migration is needed: a
 		// many2one is stored in <field>_id, so the column has been lost_reason_id
 		// all along and only the field name was out of step -- the frontend's

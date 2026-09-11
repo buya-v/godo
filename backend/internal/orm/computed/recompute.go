@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/rs/zerolog/log"
 )
@@ -35,7 +36,7 @@ func (rm *RecomputeManager) MarkForRecompute(model, field string, recordIDs []in
 	if rm.pending[key] == nil {
 		rm.pending[key] = make(map[int64]bool)
 	}
-	
+
 	for _, id := range recordIDs {
 		rm.pending[key][id] = true
 	}
@@ -45,12 +46,12 @@ func (rm *RecomputeManager) MarkForRecompute(model, field string, recordIDs []in
 func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs []int64) {
 	// Use model.field format for dependency lookup
 	fullFieldName := fmt.Sprintf("%s.%s", model, changedField)
-	
+
 	// Get all fields that depend on the changed field (check both formats)
 	dependents := rm.graph.GetAllDependents(fullFieldName)
 	// Also check without model prefix for backward compatibility
 	dependents2 := rm.graph.GetAllDependents(changedField)
-	
+
 	// Combine and deduplicate
 	allDependents := make(map[string]bool)
 	for _, dep := range dependents {
@@ -59,7 +60,7 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 	for _, dep := range dependents2 {
 		allDependents[dep] = true
 	}
-	
+
 	// Mark each dependent for recomputation
 	for dep := range allDependents {
 		// Extract model and field name from dependent (e.g., "res.partner.display_name")
@@ -87,14 +88,14 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 		for _, relDep := range relDeps {
 			// Need to find records in relDep.TargetModel where relDep.RelField IN (recordIDs)
 			tableName := strings.ReplaceAll(relDep.TargetModel, ".", "_")
-			
+
 			placeholders := make([]string, len(recordIDs))
 			args := make([]interface{}, len(recordIDs))
 			for i, id := range recordIDs {
 				placeholders[i] = fmt.Sprintf("$%d", i+1)
 				args[i] = id
 			}
-			
+
 			sql := fmt.Sprintf("SELECT id FROM \"%s\" WHERE \"%s\" IN (%s)", tableName, relDep.RelField, strings.Join(placeholders, ","))
 			// Create a background context for DB query
 			ctx := context.Background()
@@ -103,7 +104,7 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 				log.Error().Err(err).Str("model", relDep.TargetModel).Msg("Failed to query related records for recomputation")
 				continue
 			}
-			
+
 			var relatedIDs []int64
 			for rows.Next() {
 				var id int64
@@ -112,7 +113,7 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 				}
 			}
 			rows.Close()
-			
+
 			if len(relatedIDs) > 0 {
 				rm.MarkForRecompute(relDep.TargetModel, relDep.TargetField, relatedIDs)
 				// Cascade to dependents of the newly marked field
@@ -140,6 +141,20 @@ func (rm *RecomputeManager) ClearAllPending() {
 
 // Recompute recomputes a field on records
 func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field string, recordIDs []int64) error {
+	// A non-stored computed field has no column to write, so persisting it is
+	// not merely wasted work -- it fails. res.partner.display_name is declared
+	// store=false and matches the reference, which has no display_name column
+	// either, so every partner write logged
+	// `column "display_name" ... does not exist` as a warning that nothing
+	// surfaced.
+	//
+	// Read applies exactly this predicate in reverse: a field with a compute
+	// and store=false is computed per record on read and its column is never
+	// selected. Skipping it here keeps the two halves consistent.
+	if !storesComputedField(model, field) {
+		return nil
+	}
+
 	// Get compute function
 	computeFunc, ok := rm.methods.Get(model, field)
 	if !ok {
@@ -418,3 +433,27 @@ func tableForModel(model string) string {
 	return strings.ReplaceAll(model, ".", "_")
 }
 
+// storesComputedField reports whether a recomputed value should be persisted.
+//
+// Only a computed field the model declares as stored has a column behind it.
+// A model or field the registry does not know is left alone: this guard exists
+// to skip a write that cannot succeed, not to decide what is computable, and
+// tests register ad-hoc models whose fields are not in the global registry.
+func storesComputedField(model, field string) bool {
+	reg := registry.GetRegistry()
+	if reg == nil {
+		return true
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return true
+	}
+	fieldDef, ok := modelDef.Fields()[field]
+	if !ok {
+		return true
+	}
+	if fieldDef.Compute() == "" {
+		return true
+	}
+	return fieldDef.Store()
+}

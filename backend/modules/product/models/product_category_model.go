@@ -13,7 +13,7 @@ func init() {
 		// put it; no model resolves under that name, so the field silently read
 		// as absent. The inverse is now declared properly.
 		"child_id":      registry.NewField("child_id", "one2many", "Child Categories", false, false, false, "product.category", "", "", "", nil).SetRelationField("parent_id"),
-		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, false, "", "", "_compute_complete_name", "name,parent_id", []string{"name", "parent_id"}),
+		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, false, "", "", "", "_compute_complete_name", []string{"name", "parent_id"}),
 		"active":        registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"description":   registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil).SetTranslate(true),
 		"create_date":   registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
