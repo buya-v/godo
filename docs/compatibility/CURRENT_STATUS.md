@@ -346,15 +346,24 @@ ORM-010 for the regression tests
 (`TestConcurrentRequestsKeepSeparatePendingWork` and the PostgreSQL-backed
 `TestConcurrentRequestsProcessOnlyTheirOwnMarks`).
 
-**OPEN -- count-based E2E assertions race across browser projects.**
-view-arch.spec.ts:151 records a baseline count of sale orders, filters, clears
-the filter and expects the baseline back. The three browser projects run the
-same specs concurrently and each seeds and removes its own sale orders, so the
-count can move mid-test ("Expected: 20, Received: 18"). Seen alongside
-failures in view-arch:253 and relational-widgets:284 on firefox; the same
-specs pass alone and in a clean combined run. It is the same shared-data race
-bulk-operations.spec.ts had, and the fix is the same shape -- assert on the
-test's own scoped records, not a table-wide count. Not yet done.
+**FIXED -- count-based E2E assertions race across browser projects.**
+view-arch.spec.ts:151 used to record a baseline count of sale orders, filter,
+clear the filter and expect the baseline back. The three browser projects run
+the same specs concurrently and each seeds and removes its own sale orders, so
+the count moved mid-test ("Expected: 20, Received: 18"). The test now scopes
+the sale.order list to this worker's own uniquely-prefixed orders before it
+counts: the search box builds a `['name','ilike',value]` domain, so the two
+orders this worker seeded are the only rows that can match. It asserts that
+scoped pair, narrows to the one matching order (asserting the other scoped
+order is absent), then clears the search and asserts its own filtered-out
+order reappears. That is the same shared-data fix bulk-operations.spec.ts got
+(9327580 scoped each test to its own seed, ae2f7ec cleaned the seeds up), and
+the per-worker seed prefix now carries a random suffix so two projects starting
+in the same millisecond cannot share a scope. `npx eslint e2e/view-arch.spec.ts`
+is clean; Playwright is wired to the reviewer's :8081/:4000 and is run during
+review. The other failures the previous note recorded alongside this one
+(view-arch:253, relational-widgets:284) are not count-based assertions and were
+not part of this change.
 
 **FIXED -- fresh module installs produced tables that could not be written.**
 Migration 000035 added create_uid/write_uid to tables that existed then, and

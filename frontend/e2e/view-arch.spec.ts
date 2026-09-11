@@ -25,6 +25,11 @@ import { login } from './helpers/auth';
  * REST API (admin/admin), mutates nothing shared, and removes every row it
  * created in afterAll via psql. Like permissions.spec.ts, it shares one DB
  * seed, so the tests run serially in a single worker.
+ *
+ * The three browser projects still run this file concurrently against one
+ * database, and each seeds/removes its own sale.order rows, so the sale.order
+ * table-wide row count is not stable. Assertions must be scoped to the rows
+ * this worker seeded (its unique `prefix`), never to a table-wide count.
  */
 
 const API_BASE = 'http://localhost:8081';
@@ -81,7 +86,11 @@ test.describe('VIEW-001 view/form arch semantics', () => {
 
   test.beforeAll(async () => {
     const token = await apiLogin();
-    prefix = `VA${Date.now().toString(36)}`;
+    // Per-worker unique scope. The three browser projects run this file
+    // concurrently; a bare Date.now() can collide when two workers start in
+    // the same millisecond, which would make the scoped assertions see the
+    // other worker's records.
+    prefix = `VA${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
     partnerDecoy = `${prefix} Auto ${prefix} Decoy`;
     partnerTarget = `${prefix} Auto ${prefix} Target`;
@@ -155,26 +164,32 @@ test.describe('VIEW-001 view/form arch semantics', () => {
 
     const dataRows = page.locator('table tbody tr');
     const tableBody = page.locator('table tbody');
-    await expect(tableBody.getByText(orderA).first()).toBeVisible({ timeout: 15000 });
+    const searchBox = listSearch(page);
+    await expect(searchBox).toBeVisible({ timeout: 15000 });
+
+    // Scope the list to this test's own orders before counting anything.
+    // Concurrent browser projects (and leftover dev data) move the sale.order
+    // table-wide row count mid-test, so a table-wide baseline is not stable
+    // ("Expected: 20, Received: 18"). The rows carrying our unique prefix are
+    // the only ones this test owns, and the search box filters server-side on
+    // name, so exactly our two orders remain.
+    await searchBox.fill(prefix);
+    await expect(dataRows).toHaveCount(2, { timeout: 15000 });
+    await expect(tableBody.getByText(orderA).first()).toBeVisible();
     await expect(tableBody.getByText(orderB).first()).toBeVisible();
 
-    const baseline = await dataRows.count();
-    expect(baseline).toBeGreaterThanOrEqual(2);
-
-    const searchBox = listSearch(page);
+    // A narrower query leaves only the matching order of the scoped pair.
     await searchBox.fill(orderA);
-
-    // Only the order whose name matches the query remains.
     await expect(dataRows).toHaveCount(1, { timeout: 15000 });
     const row = dataRows.first();
     await expect(row).toContainText(orderA);
     await expect(row).not.toContainText('No records found');
     await expect(tableBody.getByText(orderB)).toHaveCount(0);
 
-    // Clearing the search restores the full row set.
+    // Clearing the search restores the scoped row set: both of this test's
+    // orders are visible again, including the one filtered out above.
     await searchBox.fill('');
-    await expect(dataRows).toHaveCount(baseline, { timeout: 15000 });
-    await expect(tableBody.getByText(orderA).first()).toBeVisible();
+    await expect(tableBody.getByText(orderA).first()).toBeVisible({ timeout: 15000 });
     await expect(tableBody.getByText(orderB).first()).toBeVisible();
   });
 
