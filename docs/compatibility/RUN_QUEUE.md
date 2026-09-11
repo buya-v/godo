@@ -23,10 +23,10 @@ ones needs no new product code.
 
 
 
-- [ ] E2E-001: view-arch.spec.ts:151 races across browser projects. It records a baseline count of sale orders, filters, clears the filter and expects the baseline back; the three browser projects seed and delete their own orders concurrently, so the count moves mid-test (seen as 'Expected: 20, Received: 18'). Assert on the test's own scoped records instead of a table-wide count -- the same fix bulk-operations.spec.ts got in ae2f7ec. Browser specs are run during review.
 
 ## Done
 
+- [x] E2E-001: view-arch search test scoped to its own orders (4b9b3cc)
 - [x] ORM-010: pending recomputes are per request (f1b78c6)
 - [x] ORM-007: partner display_name prefixes resolved in one query per read (40d33f3)
 - [x] MOD-003: upgrade applies unrecorded migrations; a no-op reports "already up to date" (b654d7d)
