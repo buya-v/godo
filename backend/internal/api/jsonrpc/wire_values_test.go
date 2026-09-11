@@ -1,0 +1,280 @@
+package jsonrpc
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
+)
+
+// wireRelationTestRegistry builds two related models so the conversion helpers can be
+// exercised without a database: a parent whose name labels a child's
+// parent_id, and a child carrying a set many2one, a nullable char and a
+// nullable many2many.
+func wireRelationTestRegistry(t *testing.T) *registry.Registry {
+	t.Helper()
+	reg := registry.NewRegistry()
+	parent := registry.NewModel("x.wire.parent", "x_wire_parent", "Wire Parent", "", map[string]*registry.Field{
+		"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"note":      registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil),
+		"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "x.wire.parent", "", "", "", nil),
+		"tags":      registry.NewField("tags", "many2many", "Tags", false, false, false, "x.wire.tag", "", "", "", nil),
+		"children":  registry.NewField("children", "one2many", "Children", false, false, false, "x.wire.child", "", "", "", nil),
+	})
+	child := registry.NewModel("x.wire.child", "x_wire_child", "Wire Child", "", map[string]*registry.Field{
+		"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"note":      registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil),
+		"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "x.wire.parent", "", "", "", nil),
+		"tags":      registry.NewField("tags", "many2many", "Tags", false, false, false, "x.wire.tag", "", "", "", nil),
+	})
+	for _, model := range []*registry.Model{parent, child} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+	return reg
+}
+
+func TestApplyRelationalFieldsConvertsPairsAndNulls(t *testing.T) {
+	reg := wireRelationTestRegistry(t)
+	parentDef, _ := reg.Get("x.wire.parent")
+
+	record := map[string]interface{}{
+		"name":      "Child",
+		"parent_id": int64(7),
+		"note":      nil,
+		"tags":      nil,
+		"children": []map[string]interface{}{
+			{"parent_id": int64(9), "note": nil},
+		},
+	}
+	labels := map[string]map[int64]string{"x.wire.parent": {7: "Seven", 9: "Nine"}}
+
+	applyRelationalFields(reg, parentDef, record, labels)
+
+	if got := record["parent_id"]; fmt.Sprint(got) != fmt.Sprint([]interface{}{int64(7), "Seven"}) {
+		t.Errorf("parent_id = %#v, want [7 Seven]", got)
+	}
+	if record["note"] != false {
+		t.Errorf("null char note = %#v, want false", record["note"])
+	}
+	if got, ok := record["tags"].([]interface{}); !ok || len(got) != 0 {
+		t.Errorf("null many2many tags = %#v, want []", record["tags"])
+	}
+	children := record["children"].([]map[string]interface{})
+	if got := children[0]["parent_id"]; fmt.Sprint(got) != fmt.Sprint([]interface{}{int64(9), "Nine"}) {
+		t.Errorf("nested parent_id = %#v, want [9 Nine]", got)
+	}
+	if children[0]["note"] != false {
+		t.Errorf("nested null char = %#v, want false", children[0]["note"])
+	}
+}
+
+func TestApplyRelationalFieldsEmptyMany2oneIsFalse(t *testing.T) {
+	reg := wireRelationTestRegistry(t)
+	childDef, _ := reg.Get("x.wire.child")
+
+	record := map[string]interface{}{"parent_id": nil}
+	applyRelationalFields(reg, childDef, record, nil)
+	if record["parent_id"] != false {
+		t.Fatalf("empty many2one = %#v, want false", record["parent_id"])
+	}
+}
+
+func TestApplyRelationalFieldsIsIdempotent(t *testing.T) {
+	reg := wireRelationTestRegistry(t)
+	childDef, _ := reg.Get("x.wire.child")
+
+	record := map[string]interface{}{"parent_id": int64(7), "note": nil}
+	labels := map[string]map[int64]string{"x.wire.parent": {7: "Seven"}}
+	applyRelationalFields(reg, childDef, record, labels)
+	first := fmt.Sprint(record)
+	applyRelationalFields(reg, childDef, record, labels)
+	if fmt.Sprint(record) != first {
+		t.Fatalf("second pass changed the record: %v -> %v", first, record)
+	}
+}
+
+func TestCollectRelationalIDsRecordsEveryRelation(t *testing.T) {
+	reg := wireRelationTestRegistry(t)
+	parentDef, _ := reg.Get("x.wire.parent")
+
+	ids := map[string][]int64{}
+	collectRelationalIDs(reg, parentDef, map[string]interface{}{
+		"parent_id": int64(3),
+		"children": []map[string]interface{}{
+			{"parent_id": int64(4)},
+			{"parent_id": int64(4)},
+		},
+	}, ids)
+
+	if len(ids["x.wire.parent"]) != 3 {
+		t.Fatalf("collected %v, want three ids before dedup", ids["x.wire.parent"])
+	}
+	if got := uniqueIDs(ids["x.wire.parent"]); len(got) != 2 {
+		t.Fatalf("uniqueIDs = %v, want two ids", got)
+	}
+}
+
+func TestEmptyWireValue(t *testing.T) {
+	cases := map[string]string{
+		"one2many":  "[]",
+		"many2many": "[]",
+		"integer":   "0",
+		"float":     "0",
+		"char":      "false",
+		"many2one":  "false",
+		"date":      "false",
+		"datetime":  "false",
+		"selection": "false",
+	}
+	for fieldType, want := range cases {
+		if got := fmt.Sprint(emptyWireValue(fieldType)); got != want {
+			t.Errorf("emptyWireValue(%q) = %s, want %s", fieldType, got, want)
+		}
+	}
+}
+
+func TestNormalizeMany2oneWriteValuesUnwrapsPair(t *testing.T) {
+	reg := wireRelationTestRegistry(t)
+	childDef, _ := reg.Get("x.wire.child")
+
+	values := map[string]interface{}{
+		"name":      "Child",
+		"parent_id": []interface{}{int64(7), "Seven"},
+		"note":      []interface{}{int64(7), "Seven"},
+	}
+	normalizeMany2oneWriteValues(childDef, values)
+
+	if got, ok := values["parent_id"].(int64); !ok || got != 7 {
+		t.Errorf("pair parent_id = %#v, want int64 7", values["parent_id"])
+	}
+	if _, ok := values["note"].([]interface{}); !ok {
+		t.Errorf("non-many2one note was rewritten: %#v", values["note"])
+	}
+
+	values = map[string]interface{}{
+		"parent_id": int64(8),
+		"name":      "Bare",
+	}
+	normalizeMany2oneWriteValues(childDef, values)
+	if got, ok := values["parent_id"].(int64); !ok || got != 8 {
+		t.Errorf("bare id parent_id = %#v, want int64 8", values["parent_id"])
+	}
+
+	values = map[string]interface{}{"parent_id": false}
+	normalizeMany2oneWriteValues(childDef, values)
+	if values["parent_id"] != false {
+		t.Errorf("false parent_id = %#v, want false", values["parent_id"])
+	}
+}
+
+// uniqueWireTableName avoids collisions between concurrent test binaries while
+// keeping the identifier SQL-safe.
+func uniqueWireTableName(prefix string) string {
+	return fmt.Sprintf("%s_%d", prefix, time.Now().UnixNano())
+}
+
+// TestFormatRelationalFieldsBatchesLabelReads proves the many2one conversion is
+// driven by one read per relation rather than one per row: two children sharing
+// a parent must resolve their label with a single query against the parent
+// table. It also pins the set/empty many2one and null char wire values.
+func TestFormatRelationalFieldsBatchesLabelReads(t *testing.T) {
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var queries []string
+	pool := testutil.SharedTestDBWithQueryObserver(t, func(sql string) {
+		mu.Lock()
+		queries = append(queries, sql)
+		mu.Unlock()
+	})
+
+	parentTable := uniqueWireTableName("wire_it_parent")
+	childTable := uniqueWireTableName("wire_it_child")
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s (id serial PRIMARY KEY, name text, note text, parent_id integer)`, parentTable)); err != nil {
+		t.Fatalf("create parent table: %v", err)
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf(
+		`CREATE TABLE %s (id serial PRIMARY KEY, name text, note text, parent_id integer)`, childTable)); err != nil {
+		t.Fatalf("create child table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), fmt.Sprintf(`DROP TABLE IF EXISTS %s`, childTable))
+		_, _ = pool.Exec(context.Background(), fmt.Sprintf(`DROP TABLE IF EXISTS %s`, parentTable))
+	})
+
+	reg := registry.NewRegistry()
+	parentModel := registry.NewModel("x.wire.itparent", parentTable, "Parent", "", map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"note": registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil),
+	})
+	childModel := registry.NewModel("x.wire.itchild", childTable, "Child", "", map[string]*registry.Field{
+		"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"note":      registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil),
+		"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "x.wire.itparent", "", "", "", nil),
+	})
+	for _, model := range []*registry.Model{parentModel, childModel} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+
+	var parentID int64
+	if err := pool.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s (name) VALUES ('Root') RETURNING id`, parentTable)).Scan(&parentID); err != nil {
+		t.Fatalf("insert parent: %v", err)
+	}
+	var childIDs []int64
+	for _, name := range []string{"One", "Two"} {
+		var id int64
+		if err := pool.QueryRow(ctx, fmt.Sprintf(`INSERT INTO %s (name, parent_id) VALUES ($1, $2) RETURNING id`, childTable), name, parentID).Scan(&id); err != nil {
+			t.Fatalf("insert child %s: %v", name, err)
+		}
+		childIDs = append(childIDs, id)
+	}
+
+	records, err := operations.Read(ctx, pool, reg, "x.wire.itchild", childTable, childIDs, []string{"id", "name", "parent_id", "note"})
+	if err != nil {
+		t.Fatalf("read children: %v", err)
+	}
+
+	mu.Lock()
+	queries = nil
+	mu.Unlock()
+
+	if err := formatRelationalFields(ctx, pool, reg, childModel, records); err != nil {
+		t.Fatalf("formatRelationalFields: %v", err)
+	}
+
+	mu.Lock()
+	captured := append([]string(nil), queries...)
+	mu.Unlock()
+
+	parentReads := 0
+	for _, q := range captured {
+		if strings.Contains(q, parentTable) {
+			parentReads++
+		}
+	}
+	if parentReads != 1 {
+		t.Fatalf("expected 1 batched parent label read for 2 rows, got %d\n--- queries ---\n%s",
+			parentReads, strings.Join(captured, "\n"))
+	}
+
+	want := fmt.Sprint([]interface{}{parentID, "Root"})
+	for _, record := range records {
+		if got := fmt.Sprint(record["parent_id"]); got != want {
+			t.Errorf("parent_id = %s, want %s", got, want)
+		}
+		if record["note"] != false {
+			t.Errorf("null char note = %#v, want false", record["note"])
+		}
+	}
+}

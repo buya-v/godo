@@ -76,6 +76,11 @@ Known facts about this environment (learned from earlier runs):
   reviewer decides promotion against the unchanged criterion.
 - Do not git commit or push. Leave every change in the working tree; it is
   reviewed and re-verified before anything is committed.
+- The pinned reference (godo_ref, godo_ref_apps) is shared by every run and by
+  the reviewer. Name every record you create there with a "ZQ7" prefix and
+  delete all of them before you finish -- orders before their partners, users
+  and companies before their partners. Runs 29, 35 and 36 left probe
+  partners, leads and an order behind that the reviewer had to remove.
 PROMPT
 )
 

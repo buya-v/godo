@@ -241,6 +241,9 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			return nil, err
 		}
 		formatWireFields(reg, model, records)
+		if err := formatRelationalFields(ctx, dbPool, reg, model, records); err != nil {
+			return nil, err
+		}
 		return records, nil
 	case "read", "web_read":
 		ids, err := idsArgument(call.Args, 0)
@@ -255,6 +258,9 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			return nil, err
 		}
 		formatWireFields(reg, model, records)
+		if err := formatRelationalFields(ctx, dbPool, reg, model, records); err != nil {
+			return nil, err
+		}
 		return records, nil
 	case "create":
 		values, err := mapArgument(call.Args, 0)
@@ -263,6 +269,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		applyContextDefaults(model, contextDefaults(call.Kwargs), values)
 		normalizeWireWriteValues(model, values)
+		normalizeMany2oneWriteValues(model, values)
 		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 	case "write":
 		ids, err := idsArgument(call.Args, 0)
@@ -274,6 +281,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			return nil, err
 		}
 		normalizeWireWriteValues(model, values)
+		normalizeMany2oneWriteValues(model, values)
 		if err := operations.Write(ctx, dbPool, reg, recompute, constraints, call.Model, table, ids, values); err != nil {
 			return nil, err
 		}
