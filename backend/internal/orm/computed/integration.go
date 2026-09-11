@@ -26,6 +26,14 @@ func RegisterComputedField(model *registry.Model, fieldName string, computeMetho
 	return nil
 }
 
+// RegisterPrepare attaches a read-wide preparation function to a computed
+// field. Read runs it once for all records and hands the context it returns to
+// the field's per-record compute function, letting a compute batch the query
+// its values come from.
+func RegisterPrepare(model *registry.Model, fieldName string, fn PrepareFunc) {
+	GetMethodRegistry().RegisterPrepare(model.Name(), fieldName, fn)
+}
+
 // GetComputedFields returns all computed fields for a model
 func GetComputedFields(model *registry.Model) []string {
 	var computed []string

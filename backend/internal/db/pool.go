@@ -21,17 +21,22 @@ type Pool struct {
 
 // Config holds database pool configuration
 type Config struct {
-	Host               string
-	Port               int
-	User               string
-	Password           string
-	Name               string
-	SSLMode            string
-	MaxConnections     int
-	MaxIdleConns       int
-	ConnMaxLifetime    time.Duration
-	ReadReplica        *Config
-	LogQueries         bool          // Log all SQL queries (debug mode)
+	Host            string
+	Port            int
+	User            string
+	Password        string
+	Name            string
+	SSLMode         string
+	MaxConnections  int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ReadReplica     *Config
+	LogQueries      bool // Log all SQL queries (debug mode)
+	// QueryObserver, when set, is called with the SQL text of every statement
+	// the pool executes. It is a test seam for asserting query counts (for
+	// example, that a batched read does not issue one query per record);
+	// production leaves it nil.
+	QueryObserver      func(sql string)
 	SlowQueryThreshold time.Duration // Log queries slower than this
 }
 
@@ -159,6 +164,9 @@ func (p *Pool) QueryRow(ctx context.Context, sql string, arguments ...interface{
 
 // logQuery logs SQL queries based on configuration
 func (p *Pool) logQuery(operation, sql string, args []interface{}, duration time.Duration, err error) {
+	if p.config.QueryObserver != nil {
+		p.config.QueryObserver(sql)
+	}
 	// Always log if query logging is enabled
 	if p.config.LogQueries {
 		event := log.Debug().

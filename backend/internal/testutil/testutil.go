@@ -38,6 +38,11 @@ func handleTestDBUnavailable(t *testing.T, err error) {
 // methods so it is safe to use from sync.Once initialization shared by
 // parallel tests.
 func newTestDBPool(maxConns int) (*db.Pool, error) {
+	return newTestDBPoolWithObserver(maxConns, nil)
+}
+
+// newTestDBPoolWithObserver is newTestDBPool with a query observer attached.
+func newTestDBPoolWithObserver(maxConns int, observer func(sql string)) (*db.Pool, error) {
 	ctx := context.Background()
 
 	// Get test database config from environment or use defaults
@@ -76,6 +81,7 @@ func newTestDBPool(maxConns int) (*db.Pool, error) {
 		MaxConnections:  maxConns,
 		MaxIdleConns:    maxConns / 2,
 		ConnMaxLifetime: 5 * time.Minute,
+		QueryObserver:   observer,
 	}
 
 	pool, err := db.NewPool(ctx, config)
@@ -98,6 +104,25 @@ func newTestDBPool(maxConns int) (*db.Pool, error) {
 func SharedTestDB(t *testing.T) *db.Pool {
 	t.Helper()
 	return getSharedPool(t)
+}
+
+// SharedTestDBWithQueryObserver returns a pool against the test database,
+// migrated like SharedTestDB, that reports every executed SQL statement to
+// observer. Unlike SharedTestDB it opens a fresh pool per call (closed at test
+// cleanup), so use it only in the test that needs to assert query counts.
+func SharedTestDBWithQueryObserver(t *testing.T, observer func(sql string)) *db.Pool {
+	t.Helper()
+
+	pool, err := newTestDBPoolWithObserver(10, observer)
+	if err != nil {
+		handleTestDBUnavailable(t, fmt.Errorf("create test database pool: %w", err))
+	}
+	if err := runMigrations(context.Background(), pool); err != nil {
+		pool.Close()
+		t.Fatalf("run test database migrations: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }
 
 // SetupTestDB sets up a test database with schema

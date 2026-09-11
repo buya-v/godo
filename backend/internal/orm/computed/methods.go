@@ -9,10 +9,20 @@ import (
 // ComputeFunc is a function that computes a field value for a record
 type ComputeFunc func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error)
 
+// PrepareFunc runs once per Read, before the per-record ComputeFunc for a
+// field. It receives every record in the read and may return a derived context
+// carrying read-wide data -- a batched relational lookup for example -- so a
+// compute whose backing data is naturally list-shaped pays one query for the
+// whole read instead of one per record. The ComputeFunc reads that data from
+// the context it is handed. A nil context or an error means the per-record
+// compute still runs with the caller's context.
+type PrepareFunc func(ctx context.Context, records []map[string]interface{}) (context.Context, error)
+
 // MethodRegistry stores compute methods for fields
 type MethodRegistry struct {
-	methods map[string]ComputeFunc // "model.field" -> compute function
-	mu      sync.RWMutex
+	methods  map[string]ComputeFunc // "model.field" -> compute function
+	prepares map[string]PrepareFunc // "model.field" -> read-wide preparation
+	mu       sync.RWMutex
 }
 
 var globalMethodRegistry *MethodRegistry
@@ -22,7 +32,8 @@ var methodOnce sync.Once
 func GetMethodRegistry() *MethodRegistry {
 	methodOnce.Do(func() {
 		globalMethodRegistry = &MethodRegistry{
-			methods: make(map[string]ComputeFunc),
+			methods:  make(map[string]ComputeFunc),
+			prepares: make(map[string]PrepareFunc),
 		}
 	})
 	return globalMethodRegistry
@@ -34,6 +45,25 @@ func (mr *MethodRegistry) Register(model, field string, fn ComputeFunc) {
 	defer mr.mu.Unlock()
 	key := fmt.Sprintf("%s.%s", model, field)
 	mr.methods[key] = fn
+}
+
+// RegisterPrepare registers the read-wide preparation for a model field. It is
+// separate from Register so a field can keep its per-record ComputeFunc as the
+// fallback (onchange, recompute) while a Read batches the shared lookup.
+func (mr *MethodRegistry) RegisterPrepare(model, field string, fn PrepareFunc) {
+	mr.mu.Lock()
+	defer mr.mu.Unlock()
+	key := fmt.Sprintf("%s.%s", model, field)
+	mr.prepares[key] = fn
+}
+
+// GetPrepare retrieves the preparation function for a model field, if any.
+func (mr *MethodRegistry) GetPrepare(model, field string) (PrepareFunc, bool) {
+	mr.mu.RLock()
+	defer mr.mu.RUnlock()
+	key := fmt.Sprintf("%s.%s", model, field)
+	fn, ok := mr.prepares[key]
+	return fn, ok
 }
 
 // Get retrieves a compute method for a model field

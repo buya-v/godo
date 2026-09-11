@@ -108,6 +108,123 @@ func partnerParentPrefix(ctx context.Context, dbPool *db.Pool, record map[string
 	return directParent, true
 }
 
+// partnerPrefix is the resolved prefix for one partner plus whether a parent
+// row exists at all; it is partnerParentPrefix's two return values grouped so
+// a whole Read's worth can travel through a context.
+type partnerPrefix struct {
+	prefix    string
+	hasParent bool
+}
+
+// partnerPrefixCtxKey keys the read-wide prefix map that Read's prepare hook
+// installs. The per-record display_name compute looks a record up in it instead
+// of walking the parent chain itself.
+type partnerPrefixCtxKey struct{}
+
+func withPartnerPrefixes(ctx context.Context, prefixes map[int64]partnerPrefix) context.Context {
+	return context.WithValue(ctx, partnerPrefixCtxKey{}, prefixes)
+}
+
+// partnerPrefixFromContext returns the batched prefix for a record when the
+// current Read prepared one. A missing key means the compute was invoked
+// outside Read (onchange, a direct compute call) and must fall back to its own
+// query.
+func partnerPrefixFromContext(ctx context.Context, recordID int64) (partnerPrefix, bool) {
+	if ctx == nil {
+		return partnerPrefix{}, false
+	}
+	prefixes, ok := ctx.Value(partnerPrefixCtxKey{}).(map[int64]partnerPrefix)
+	if !ok {
+		return partnerPrefix{}, false
+	}
+	prefix, ok := prefixes[recordID]
+	return prefix, ok
+}
+
+// batchedPartnerPrefixes resolves partnerParentPrefix for every record of one
+// Read in a single recursive query, keyed by the starting record id. For each
+// record the chain CTE walks from its direct parent to the top (depth-bounded
+// against a malformed cycle); the prefix is the nearest is_company ancestor's
+// name, falling back to the direct parent's name, and an entry with
+// hasParent=false means no parent row exists (or the record is a company / has
+// no parent_id), matching the single-record resolver exactly. Records that need
+// no chain walk are answered without a query.
+func batchedPartnerPrefixes(ctx context.Context, dbPool *db.Pool, records []map[string]interface{}) map[int64]partnerPrefix {
+	prefixes := make(map[int64]partnerPrefix, len(records))
+	startIDs := make([]int64, 0, len(records))
+	for _, record := range records {
+		recordID := relationID(record["id"])
+		if recordID <= 0 {
+			continue
+		}
+		if isCompany, _ := record["is_company"].(bool); isCompany || relationID(record["parent_id"]) <= 0 {
+			prefixes[recordID] = partnerPrefix{}
+			continue
+		}
+		startIDs = append(startIDs, recordID)
+	}
+	if dbPool == nil || len(startIDs) == 0 {
+		return prefixes
+	}
+
+	// The seed row is each starting record's direct parent, and the recursive
+	// term climbs the parent_id chain from there. Joining the CTE back to
+	// res_partner emits one row per ancestor with its depth, so the first row
+	// per root is the direct parent and the first is_company row is the nearest
+	// company ancestor.
+	const sql = `WITH RECURSIVE chain AS (
+		SELECT r.id AS root_id, r.parent_id AS ancestor_id, 1 AS depth
+		FROM res_partner r WHERE r.id = ANY($1)
+		UNION ALL
+		SELECT c.root_id, p.parent_id, c.depth + 1
+		FROM res_partner p JOIN chain c ON p.id = c.ancestor_id
+		WHERE c.depth < 32
+	)
+	SELECT c.root_id, p.name, p.is_company
+	FROM chain c JOIN res_partner p ON p.id = c.ancestor_id
+	ORDER BY c.root_id, c.depth`
+	rows, err := dbPool.Query(ctx, sql, startIDs)
+	if err != nil {
+		return prefixes
+	}
+	defer rows.Close()
+
+	directParent := make(map[int64]string, len(startIDs))
+	companyName := make(map[int64]string, len(startIDs))
+	for rows.Next() {
+		var rootID int64
+		var name *string
+		var isCompany *bool
+		if err := rows.Scan(&rootID, &name, &isCompany); err != nil {
+			return prefixes
+		}
+		current := ""
+		if name != nil {
+			current = *name
+		}
+		if _, seen := directParent[rootID]; !seen {
+			directParent[rootID] = current
+		}
+		if _, seen := companyName[rootID]; !seen && isCompany != nil && *isCompany {
+			companyName[rootID] = current
+		}
+	}
+	for _, recordID := range startIDs {
+		parent, found := directParent[recordID]
+		if !found {
+			// parent_id points at a row that does not exist.
+			prefixes[recordID] = partnerPrefix{}
+			continue
+		}
+		if name, ok := companyName[recordID]; ok {
+			prefixes[recordID] = partnerPrefix{prefix: name, hasParent: true}
+			continue
+		}
+		prefixes[recordID] = partnerPrefix{prefix: parent, hasParent: true}
+	}
+	return prefixes
+}
+
 // relationID reads the record id out of a many2one value. Reads yield the raw
 // driver type (INTEGER columns surface as int32), in-flight onchange values
 // arrive as JSON numbers (float64), and some callers pass the [id, label] pair.
@@ -197,8 +314,14 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		return nil
 	}
 
-	// Register compute method
+	// Register compute method. A Read prepares the whole id set at once (see
+	// batchedPartnerPrefixes) and the per-record compute looks its prefix up;
+	// outside a Read -- onchange, a direct compute call -- the context carries
+	// no entry and it falls back to the single-record resolver.
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		if prepared, ok := partnerPrefixFromContext(ctx, recordID); ok {
+			return partnerDisplayName(record, prepared.prefix, prepared.hasParent), nil
+		}
 		prefix, hasParent := partnerParentPrefix(ctx, dbPool, record)
 		return partnerDisplayName(record, prefix, hasParent), nil
 	}
@@ -214,6 +337,21 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	if err != nil {
 		return fmt.Errorf("failed to register display_name compute: %w", err)
 	}
+
+	// Batch the parent-chain walk for a whole Read. Reading n partners
+	// requesting display_name used to run n recursive CTEs; the prepare hook
+	// resolves every prefix in one query and the compute above looks each
+	// record up.
+	computed.RegisterPrepare(partnerModel, "display_name", func(ctx context.Context, records []map[string]interface{}) (context.Context, error) {
+		if dbPool == nil {
+			return ctx, nil
+		}
+		prefixes := batchedPartnerPrefixes(ctx, dbPool, records)
+		if len(prefixes) == 0 {
+			return ctx, nil
+		}
+		return withPartnerPrefixes(ctx, prefixes), nil
+	})
 
 	// Register full_name computed field if it exists
 	if field, ok := partnerModel.Fields()["full_name"]; ok && field.Compute() != "" {

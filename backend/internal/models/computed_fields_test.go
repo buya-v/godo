@@ -4,10 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math/big"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -1031,5 +1035,184 @@ func TestComputedFields_ComplexHierarchy_CompanyPartnerOrder(t *testing.T) {
 	partnerCountryDependents := graph.GetDependents("partner_id.country_id")
 	if len(partnerCountryDependents) != 1 || partnerCountryDependents[0] != "sale.order.partner_country_id" {
 		t.Errorf("expected [sale.order.partner_country_id], got %v", partnerCountryDependents)
+	}
+}
+
+// insertORMPartnerRow creates a res_partner row for the ORM-007 tests and
+// registers a cleanup that deletes it (LIFO, so children go before parents).
+func insertORMPartnerRow(t *testing.T, ctx context.Context, pool *db.Pool, name string, isCompany bool, parentID int64) int64 {
+	t.Helper()
+	var parent interface{}
+	if parentID > 0 {
+		parent = parentID
+	}
+	var id int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO res_partner (name, is_company, parent_id, active) VALUES ($1, $2, $3, true) RETURNING id`,
+		name, isCompany, parent).Scan(&id); err != nil {
+		t.Fatalf("insert partner %q: %v", name, err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(ctx, `DELETE FROM res_partner WHERE id = $1`, id); err != nil {
+			t.Errorf("cleanup partner %d: %v", id, err)
+		}
+	})
+	return id
+}
+
+// newPartnerRegistry builds the minimal res.partner model Read needs to
+// classify display_name as a computed field.
+func newPartnerRegistry(t *testing.T) *registry.Registry {
+	t.Helper()
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"is_company":   registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
+		"parent_id":    registry.NewField("parent_id", "many2one", "Parent", false, false, false, "res.partner", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, false, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
+	}
+	if err := reg.Register(registry.NewModel("res.partner", "res_partner", "Partner", "", fields)); err != nil {
+		t.Fatalf("register res.partner: %v", err)
+	}
+	return reg
+}
+
+// TestBatchedPartnerPrefixesIntegration pins that the read-wide resolver
+// returns exactly what the per-record resolver returns across the
+// live-verified cases: a company has no prefix, a child of a company does, a
+// grandchild through a contact takes the nearest company, a child of a
+// non-company takes its direct parent, and a nameless child of a company gives
+// "Acme,".
+func TestBatchedPartnerPrefixesIntegration(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	tag := fmt.Sprintf("ORM007Batch-%d", time.Now().UnixNano())
+
+	acme := insertORMPartnerRow(t, ctx, pool, tag+"-Acme", true, 0)
+	john := insertORMPartnerRow(t, ctx, pool, tag+"-John", false, acme)
+	noname := insertORMPartnerRow(t, ctx, pool, "", false, acme)
+	contact := insertORMPartnerRow(t, ctx, pool, tag+"-Contact", false, 0)
+	kid := insertORMPartnerRow(t, ctx, pool, tag+"-Kid", false, contact)
+	holding := insertORMPartnerRow(t, ctx, pool, tag+"-Holding", true, 0)
+	mid := insertORMPartnerRow(t, ctx, pool, tag+"-Mid", false, holding)
+	kid2 := insertORMPartnerRow(t, ctx, pool, tag+"-Kid2", false, mid)
+
+	records := []map[string]interface{}{
+		{"id": acme, "name": tag + "-Acme", "is_company": true},
+		{"id": john, "name": tag + "-John", "is_company": false, "parent_id": acme},
+		{"id": noname, "name": "", "is_company": false, "parent_id": acme},
+		{"id": contact, "name": tag + "-Contact", "is_company": false},
+		{"id": kid, "name": tag + "-Kid", "is_company": false, "parent_id": contact},
+		{"id": mid, "name": tag + "-Mid", "is_company": false, "parent_id": holding},
+		{"id": kid2, "name": tag + "-Kid2", "is_company": false, "parent_id": mid},
+	}
+	want := map[int64]string{
+		acme:    tag + "-Acme",
+		john:    tag + "-Acme, " + tag + "-John",
+		noname:  tag + "-Acme,",
+		contact: tag + "-Contact",
+		kid:     tag + "-Contact, " + tag + "-Kid",
+		mid:     tag + "-Holding, " + tag + "-Mid",
+		kid2:    tag + "-Holding, " + tag + "-Kid2",
+	}
+
+	prefixes := batchedPartnerPrefixes(ctx, pool, records)
+	if len(prefixes) != len(records) {
+		t.Fatalf("batchedPartnerPrefixes returned %d entries, want %d", len(prefixes), len(records))
+	}
+	for _, record := range records {
+		id := relationID(record["id"])
+		resolved, ok := prefixes[id]
+		if !ok {
+			t.Errorf("no batched prefix for partner %d", id)
+			continue
+		}
+		// The batch must agree with the single-record resolver it replaces.
+		wantPrefix, wantHasParent := partnerParentPrefix(ctx, pool, record)
+		if resolved.prefix != wantPrefix || resolved.hasParent != wantHasParent {
+			t.Errorf("partner %d batch = (%q, %v), want (%q, %v)",
+				id, resolved.prefix, resolved.hasParent, wantPrefix, wantHasParent)
+		}
+		if got := partnerDisplayName(record, resolved.prefix, resolved.hasParent); got != want[id] {
+			t.Errorf("partner %d display_name = %q, want %q", id, got, want[id])
+		}
+	}
+}
+
+// TestPartnerDisplayNameReadIsBatched pins ORM-007: reading several partners
+// that request display_name issues one parent-chain query for the whole read,
+// not one per record. Before the batch it was n+1; the observer must see a
+// single recursive CTE plus the row select.
+func TestPartnerDisplayNameReadIsBatched(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	var mu sync.Mutex
+	var queries []string
+	pool := testutil.SharedTestDBWithQueryObserver(t, func(sql string) {
+		mu.Lock()
+		queries = append(queries, sql)
+		mu.Unlock()
+	})
+
+	reg := newPartnerRegistry(t)
+	if err := RegisterComputedFields(pool, reg); err != nil {
+		t.Fatalf("RegisterComputedFields: %v", err)
+	}
+
+	tag := fmt.Sprintf("ORM007Query-%d", time.Now().UnixNano())
+	acme := insertORMPartnerRow(t, ctx, pool, tag+"-Acme", true, 0)
+	c1 := insertORMPartnerRow(t, ctx, pool, tag+"-One", false, acme)
+	c2 := insertORMPartnerRow(t, ctx, pool, tag+"-Two", false, acme)
+	c3 := insertORMPartnerRow(t, ctx, pool, tag+"-Three", false, acme)
+	ids := []int64{acme, c1, c2, c3}
+
+	mu.Lock()
+	queries = nil
+	mu.Unlock()
+
+	records, err := operations.Read(ctx, pool, reg, "res.partner", "res_partner", ids, []string{"id", "name", "display_name"})
+	if err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+
+	mu.Lock()
+	captured := append([]string(nil), queries...)
+	mu.Unlock()
+
+	recursive, total := 0, 0
+	for _, q := range captured {
+		total++
+		if strings.Contains(strings.ToUpper(q), "WITH RECURSIVE") {
+			recursive++
+		}
+	}
+	if recursive != 1 {
+		t.Fatalf("expected 1 parent-chain query for a %d-partner read, got %d (total %d)\n--- queries ---\n%s",
+			len(records), recursive, total, strings.Join(captured, "\n"))
+	}
+	if total != 2 {
+		t.Errorf("expected 2 queries for a batched display_name read (row select + chain), got %d\n--- queries ---\n%s",
+			total, strings.Join(captured, "\n"))
+	}
+
+	got := make(map[int64]string, len(records))
+	for _, record := range records {
+		id := relationID(record["id"])
+		label, _ := record["display_name"].(string)
+		got[id] = label
+	}
+	want := map[int64]string{
+		acme: tag + "-Acme",
+		c1:   tag + "-Acme, " + tag + "-One",
+		c2:   tag + "-Acme, " + tag + "-Two",
+		c3:   tag + "-Acme, " + tag + "-Three",
+	}
+	for id, label := range want {
+		if got[id] != label {
+			t.Errorf("partner %d display_name = %q, want %q", id, got[id], label)
+		}
 	}
 }

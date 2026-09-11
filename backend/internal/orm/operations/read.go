@@ -361,6 +361,29 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	// PHASE 3: Compute non-stored computed fields
 	if modelDefFound && len(results) > 0 && len(computedFields) > 0 {
 		methodRegistry := computed.GetMethodRegistry()
+
+		// Resolve read-wide preparation once per field before the per-record
+		// loop. A field whose backing data is list-shaped (res.partner's
+		// parent-chain display_name prefix, for example) can then run one
+		// query for the whole read instead of one per record; the context it
+		// returns carries the batched result the compute function looks up.
+		preparedCtx := make(map[string]context.Context, len(computedFields))
+		for _, fieldName := range computedFields {
+			field, ok := modelDef.Fields()[fieldName]
+			if !ok || field.Compute() == "" || field.Store() {
+				continue
+			}
+			if _, ok := methodRegistry.Get(model, fieldName); !ok {
+				continue
+			}
+			preparedCtx[fieldName] = ctx
+			if prepare, ok := methodRegistry.GetPrepare(model, fieldName); ok {
+				if fieldCtx, err := prepare(ctx, results); err == nil && fieldCtx != nil {
+					preparedCtx[fieldName] = fieldCtx
+				}
+			}
+		}
+
 		for i, record := range results {
 			recordID := extractRecordID(record["id"])
 			if recordID == 0 {
@@ -377,7 +400,7 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 					if !ok {
 						continue
 					}
-					if value, err := computeFunc(ctx, recordID, record); err == nil {
+					if value, err := computeFunc(preparedCtx[fieldName], recordID, record); err == nil {
 						results[i][fieldName] = value
 					}
 				}
