@@ -192,6 +192,110 @@ func many2oneID(value interface{}) (int64, bool) {
 	return 0, false
 }
 
+// formatOnchangeValues renders an onchange result in the pinned reference's
+// value shape. It deliberately does NOT use formatRelationalFields: Odoo 18
+// answers a set many2one as a bare id over onchange, not the read-side
+// [id, display_name] pair, and answers an empty field as False/0/[] rather than
+// JSON null. The one exception is a many2one whose fields_spec entry carries a
+// "fields" sub-spec, e.g. {"company_id": {"fields": {"display_name": {}}}},
+// which the reference answers as {"id": ..., <subfields>}; a plain {} spec
+// stays a bare id.
+func formatOnchangeValues(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model *registry.Model, values, spec map[string]interface{}) {
+	if model == nil || values == nil {
+		return
+	}
+	formatOnchangeWireFields(reg, model, values)
+	fields := model.Fields()
+	for name, value := range values {
+		field, ok := fields[name]
+		if !ok {
+			continue
+		}
+		switch field.Type() {
+		case "many2one":
+			id, isID := many2oneID(value)
+			if !isID {
+				if value == nil {
+					values[name] = false
+				}
+				continue
+			}
+			if subfields, wantsObject := onchangeMany2oneSubfields(spec, name); wantsObject {
+				values[name] = onchangeMany2oneObject(ctx, dbPool, reg, field.Relation(), id, subfields)
+			}
+		case "one2many", "many2many":
+			if value == nil {
+				values[name] = []interface{}{}
+			}
+		default:
+			if value == nil {
+				values[name] = emptyWireValue(field.Type())
+			}
+		}
+	}
+}
+
+// onchangeMany2oneSubfields reports whether a many2one's fields_spec entry asks
+// for subfields. The reference switches to an object answer whenever the entry
+// carries a "fields" key, even an empty one.
+func onchangeMany2oneSubfields(spec map[string]interface{}, name string) (map[string]interface{}, bool) {
+	if spec == nil {
+		return nil, false
+	}
+	entry, ok := spec[name].(map[string]interface{})
+	if !ok {
+		return nil, false
+	}
+	subfields, ok := entry["fields"].(map[string]interface{})
+	return subfields, ok
+}
+
+// onchangeMany2oneObject builds the {"id": ..., <subfields>} answer the
+// reference uses when a many2one's spec asks for subfields. It reads the
+// relation's requested fields as superuser, as the reference's read path does,
+// so a related record the caller may not read still labels the object.
+func onchangeMany2oneObject(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, relation string, id int64, subfields map[string]interface{}) map[string]interface{} {
+	object := map[string]interface{}{"id": id}
+	if len(subfields) == 0 || dbPool == nil || reg == nil {
+		return object
+	}
+	modelDef, ok := reg.Get(relation)
+	if !ok || modelDef.Table() == "" {
+		return object
+	}
+	requested := make([]string, 0, len(subfields))
+	for name := range subfields {
+		requested = append(requested, name)
+	}
+	// display_name is computed from the record's name, and Read only resolves
+	// it when name is in the projection; read name too and fall back to it, as
+	// the read-side relation labeller does. name is not added to the answer
+	// unless the caller asked for it.
+	readFields := append([]string{}, requested...)
+	_, hasNameField := modelDef.Fields()["name"]
+	if hasNameField && !containsString(readFields, "name") {
+		readFields = append(readFields, "name")
+	}
+	rows, err := operations.Read(security.WithSuperuser(ctx, true), dbPool, reg, relation, modelDef.Table(), []int64{id}, readFields)
+	if err != nil || len(rows) != 1 {
+		return object
+	}
+	for _, name := range requested {
+		if value, present := rows[0][name]; present {
+			object[name] = value
+		}
+	}
+	if containsString(requested, "display_name") {
+		if label, _ := object["display_name"].(string); label == "" {
+			if name, _ := rows[0]["name"].(string); name != "" {
+				object["display_name"] = name
+			}
+		}
+	}
+	formatWireRecord(reg, modelDef.Fields(), object)
+	return object
+}
+
 // uniqueIDs preserves order while dropping ids that appeared in more than one
 // record, so the batched label read binds each id once.
 func uniqueIDs(ids []int64) []int64 {

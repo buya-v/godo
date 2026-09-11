@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 )
@@ -276,5 +278,193 @@ func TestNameCreateIntegration(t *testing.T) {
 	}
 	if stored != name {
 		t.Fatalf("stored name = %q, want %q", stored, name)
+	}
+}
+
+func TestOnchangeFirstCallFillsFieldsSpecDefaults(t *testing.T) {
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"count":      registry.NewField("count", "integer", "Count", false, false, false, "", "", "", "", nil),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		"line_ids":   registry.NewField("line_ids", "one2many", "Lines", false, false, false, "x.line", "x_test_id", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("x.test", "x_test", "Test", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.test", Method: "onchange",
+		Args: []interface{}{
+			[]interface{}{},
+			map[string]interface{}{},
+			[]interface{}{},
+			map[string]interface{}{
+				"name":       map[string]interface{}{},
+				"count":      map[string]interface{}{},
+				"company_id": map[string]interface{}{},
+				"line_ids":   map[string]interface{}{},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onchange first_call failed: %v", err)
+	}
+	value := result.(map[string]interface{})["value"].(map[string]interface{})
+	for field, want := range map[string]interface{}{"name": false, "count": 0, "company_id": false} {
+		got, present := value[field]
+		if !present || got != want {
+			t.Errorf("first_call %s = %#v (present=%v), want %#v", field, got, present, want)
+		}
+	}
+	if list, ok := value["line_ids"].([]interface{}); !ok || len(list) != 0 {
+		t.Errorf("first_call line_ids = %#v, want []", value["line_ids"])
+	}
+}
+
+// A model's default hook answers a first_call field the schema cannot, the way
+// res.users.company_id falls back to env.company. The hook is model-scoped, so
+// a model without one still answers the empty form.
+func TestOnchangeFirstCallUsesModelDefaultsHook(t *testing.T) {
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("x.zq7defaults", "x_zq7_defaults", "Defaults", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	operations.RegisterModelDefaults("x.zq7defaults", func(_ context.Context, _ *db.Pool, requested []string) map[string]interface{} {
+		for _, name := range requested {
+			if name == "company_id" {
+				return map[string]interface{}{"company_id": int64(9)}
+			}
+		}
+		return nil
+	})
+
+	result, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.zq7defaults", Method: "onchange",
+		Args: []interface{}{
+			[]interface{}{},
+			map[string]interface{}{},
+			[]interface{}{},
+			map[string]interface{}{"company_id": map[string]interface{}{}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onchange first_call failed: %v", err)
+	}
+	value := result.(map[string]interface{})["value"].(map[string]interface{})
+	if got := value["company_id"]; got != int64(9) {
+		t.Errorf("first_call company_id = %#v, want the model default 9", got)
+	}
+}
+
+// A fields_spec field the model does not register still gets the reference's
+// empty form (False) rather than being omitted: res.partner.country_id is not
+// modelled by godo, but onchange([], {}, [], {"country_id": {}}) answers
+// country_id: False in the reference.
+func TestOnchangeFirstCallAnswersUnmodeledSpecFieldAsFalse(t *testing.T) {
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("x.zq7unmodeled", "x_zq7_unmodeled", "Unmodeled", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := executeModelCall(context.Background(), nil, reg, nil, nil, modelCall{
+		Model: "x.zq7unmodeled", Method: "onchange",
+		Args: []interface{}{
+			[]interface{}{},
+			map[string]interface{}{},
+			[]interface{}{},
+			map[string]interface{}{"name": map[string]interface{}{}, "country_id": map[string]interface{}{}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("onchange first_call failed: %v", err)
+	}
+	value := result.(map[string]interface{})["value"].(map[string]interface{})
+	if got, present := value["country_id"]; !present || got != false {
+		t.Errorf("first_call country_id = %#v (present=%v), want False", got, present)
+	}
+}
+
+// A plain {} many2one spec must stay a bare id: turning it into an [id, name]
+// pair is the read-side shape, not onchange's. An unset field answers False/0,
+// never JSON null.
+func TestFormatOnchangeValuesKeepsPlainMany2oneBare(t *testing.T) {
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"count":      registry.NewField("count", "integer", "Count", false, false, false, "", "", "", "", nil),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("x.test", "x_test", "Test", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	model, _ := reg.Get("x.test")
+	values := map[string]interface{}{"company_id": int64(7), "name": nil, "count": nil}
+	formatOnchangeValues(context.Background(), nil, reg, model, values, map[string]interface{}{
+		"company_id": map[string]interface{}{},
+		"name":       map[string]interface{}{},
+		"count":      map[string]interface{}{},
+	})
+	if values["company_id"] != int64(7) {
+		t.Errorf("plain {} spec turned company_id into %#v, want the bare id 7", values["company_id"])
+	}
+	if values["name"] != false {
+		t.Errorf("unset char rendered as %#v, want False", values["name"])
+	}
+	if values["count"] != 0 {
+		t.Errorf("unset integer rendered as %#v, want 0", values["count"])
+	}
+}
+
+// A fields_spec entry with a "fields" sub-spec answers the many2one as an
+// object carrying the requested subfields, matched against the pinned
+// reference's {id, display_name} answer.
+func TestOnchangeMany2oneSubfieldsObjectIntegration(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.NewRegistry()
+	testutil.RegisterTestModels(t, reg)
+	fields := map[string]*registry.Field{
+		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, false, "res.partner", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("x.test", "x_test", "Test", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	model, _ := reg.Get("x.test")
+
+	name := testutil.UniqueName("OnchangeSub")
+	created, err := executeModelCall(ctx, pool, reg, nil, nil, modelCall{
+		Model: "res.partner", Method: "name_create", Args: []interface{}{name},
+	})
+	if err != nil {
+		t.Fatalf("name_create failed: %v", err)
+	}
+	pair := created.([]interface{})
+	id := pair[0].(int64)
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM res_partner WHERE id = $1", id); err != nil {
+			t.Logf("cleanup of onchange subfield row %d failed: %v", id, err)
+		}
+	})
+
+	values := map[string]interface{}{"partner_id": id}
+	formatOnchangeValues(ctx, pool, reg, model, values, map[string]interface{}{
+		"partner_id": map[string]interface{}{
+			"fields": map[string]interface{}{"display_name": map[string]interface{}{}},
+		},
+	})
+	object, ok := values["partner_id"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("subfield spec answered %#v, want an object", values["partner_id"])
+	}
+	if object["id"] != id {
+		t.Errorf("object id = %#v, want %d", object["id"], id)
+	}
+	if object["display_name"] != name {
+		t.Errorf("object display_name = %#v, want %q", object["display_name"], name)
 	}
 }

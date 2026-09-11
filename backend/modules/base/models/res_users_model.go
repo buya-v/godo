@@ -55,6 +55,26 @@ func init() {
 	// write the empty credential the reference exposes; otherwise the INSERT
 	// hits the column's NOT NULL constraint.
 	operations.RegisterCreateDefaults("res.users", defaultUserPassword)
+	// res.users.company_id defaults to env.company in the reference, so a new
+	// user form arrives with the current company already selected. The column
+	// has no PostgreSQL default, so the JSON-RPC onchange first_call needs the
+	// model hook to answer it instead of False.
+	operations.RegisterModelDefaults("res.users", resUsersDefaults)
+}
+
+// resUsersDefaults mirrors the res.users _default_* methods godo's schema can
+// stand in for. Only company_id has a reachable stand-in: env.company, or
+// godo's single company when the request carries no company context.
+func resUsersDefaults(ctx context.Context, dbPool *db.Pool, requested []string) map[string]interface{} {
+	for _, name := range requested {
+		if name == "company_id" {
+			if companyID := operations.CurrentCompanyID(ctx, dbPool); companyID > 0 {
+				return map[string]interface{}{"company_id": companyID}
+			}
+			break
+		}
+	}
+	return nil
 }
 
 // defaultUserPassword gives a user created without a password the empty

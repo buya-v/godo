@@ -418,19 +418,13 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if len(requested) == 0 {
 			return map[string]interface{}{}, nil
 		}
-		defaults := make(map[string]interface{})
-		for _, fieldName := range requested {
-			var raw *string
-			err := dbPool.QueryRow(ctx, `SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, table, fieldName).Scan(&raw)
-			if err != nil || raw == nil {
-				continue
-			}
-			defaults[fieldName] = normalizeColumnDefault(*raw, time.Now())
-		}
-		// A default_<field> in the context wins over the column default.
-		for fieldName, value := range contextDefaults(call.Kwargs) {
-			if containsString(requested, fieldName) {
-				defaults[fieldName] = value
+		defaults := defaultGetValues(ctx, dbPool, table, requested, call.Kwargs)
+		// The model's _default_* stand-ins (res.users.company_id ->
+		// env.company) answer default_get too, not only an onchange
+		// first_call; a column or context default still wins.
+		for name, value := range operations.ModelDefaultValues(ctx, dbPool, call.Model, requested) {
+			if _, set := defaults[name]; !set && containsString(requested, name) {
+				defaults[name] = value
 			}
 		}
 		return defaults, nil
@@ -448,6 +442,16 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		var changed []string
 		if len(call.Args) > 2 {
 			changed = stringSlice(call.Args[2])
+		}
+		spec := onchangeFieldsSpec(call.Args)
+		// Odoo's first_call -- onchange(ids=[], values={}, field_names=[],
+		// fields_spec) -- answers every field in fields_spec, filling the ones
+		// the caller did not set from default_get's values (or the field's
+		// empty form). The reference's field_names is empty here yet its answer
+		// is not: a new form arrives with the field's default already in it.
+		firstCall := len(changed) == 0
+		if firstCall && spec != nil {
+			fillOnchangeDefaults(ctx, dbPool, reg, model, table, values, spec, call.Kwargs)
 		}
 		var updated map[string]interface{}
 		var warning interface{}
@@ -473,10 +477,23 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		// not ask about is not returned. The reference answers {} when the
 		// changed field is outside the spec, which is what res.users' login->
 		// email onchange must reproduce.
-		if spec := onchangeFieldsSpec(call.Args); spec != nil {
+		if spec != nil {
 			updated = filterOnchangeFields(model, updated, spec)
 		}
-		formatOnchangeWireFields(reg, model, updated)
+		if firstCall && spec != nil {
+			// The model hook only returns what it computed. The reference's
+			// first_call answer carries every requested field, so re-add the
+			// defaults the caller left out.
+			for field := range spec {
+				if _, present := updated[field]; present {
+					continue
+				}
+				if value, ok := values[field]; ok {
+					updated[field] = value
+				}
+			}
+		}
+		formatOnchangeValues(ctx, dbPool, reg, model, updated, spec)
 		envelope := map[string]interface{}{"value": updated}
 		if warning != nil {
 			envelope["warning"] = warning
@@ -923,6 +940,76 @@ func contextDefaults(kwargs map[string]interface{}) map[string]interface{} {
 		}
 	}
 	return defaults
+}
+
+// defaultGetValues resolves default_get for one model: each requested field's
+// PostgreSQL column default, with a default_<field> context entry winning over
+// it. Odoo's onchange first_call fills a missing fields_spec field from the
+// same values, so the two handlers share this.
+func defaultGetValues(ctx context.Context, dbPool *db.Pool, table string, requested []string, kwargs map[string]interface{}) map[string]interface{} {
+	defaults := make(map[string]interface{})
+	if dbPool != nil {
+		for _, fieldName := range requested {
+			var raw *string
+			err := dbPool.QueryRow(ctx, `SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, table, fieldName).Scan(&raw)
+			if err != nil || raw == nil {
+				continue
+			}
+			defaults[fieldName] = normalizeColumnDefault(*raw, time.Now())
+		}
+	}
+	for fieldName, value := range contextDefaults(kwargs) {
+		if containsString(requested, fieldName) {
+			defaults[fieldName] = value
+		}
+	}
+	return defaults
+}
+
+// fillOnchangeDefaults answers the fields of an onchange first_call the caller
+// did not set. The reference fills them from default_get; and a model's
+// _default_* methods add fields with no column default (res.users.company_id ->
+// env.company). When nothing defaults a field it stores False, which the wire
+// formatter later renders per field type (False, 0 or []).
+func fillOnchangeDefaults(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model *registry.Model, table string, values, spec, kwargs map[string]interface{}) {
+	if model == nil {
+		return
+	}
+	fields := model.Fields()
+	requested := make([]string, 0, len(spec))
+	for name := range spec {
+		requested = append(requested, name)
+	}
+	defaults := defaultGetValues(ctx, dbPool, table, requested, kwargs)
+	// A model default never overrides a default_get value: an explicit
+	// default_<field> context entry and a column default both win, as they do
+	// in the reference.
+	for name, value := range operations.ModelDefaultValues(ctx, dbPool, model.Name(), requested) {
+		if !containsString(requested, name) {
+			continue
+		}
+		if _, set := defaults[name]; !set {
+			defaults[name] = value
+		}
+	}
+	for name := range spec {
+		if _, given := values[name]; given {
+			continue
+		}
+		if value, ok := defaults[name]; ok {
+			values[name] = value
+			continue
+		}
+		if field, ok := fields[name]; ok {
+			values[name] = emptyWireValue(field.Type())
+			continue
+		}
+		// The reference answers a fields_spec field it defaults to nothing as
+		// False even when godo does not model the field at all (res.partner
+		// country_id). godo cannot know an unregistered field's type, so it
+		// answers the wire's empty many2one form.
+		values[name] = false
+	}
 }
 
 // applyContextDefaults fills values from context defaults for registered

@@ -538,6 +538,128 @@ func TestDifferentialLifecycle(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("onchange first_call fills fields_spec defaults and subfield specs", func(t *testing.T) {
+		// Odoo's first_call -- onchange([], {}, [], fields_spec) -- answers
+		// every field in fields_spec, filling the ones the caller did not set
+		// from default_get: res.users.company_id -> env.company (1 in the
+		// reference), res.partner.name/country_id -> False. A many2one whose
+		// spec entry carries a "fields" sub-spec answers an object; a plain {}
+		// spec stays a bare id. Ids and labels differ between the two
+		// databases, so the scenarios compare the answer's shape.
+		empty := map[string]interface{}{}
+		cases := []struct {
+			name   string
+			model  string
+			values map[string]interface{}
+			spec   map[string]interface{}
+		}{
+			{
+				name:   "res-users-fills-company-id",
+				model:  "res.users",
+				values: empty,
+				spec:   map[string]interface{}{"company_id": map[string]interface{}{}, "login": map[string]interface{}{}},
+			},
+			{
+				name:   "res-partner-empty-defaults",
+				model:  "res.partner",
+				values: empty,
+				spec:   map[string]interface{}{"name": map[string]interface{}{}, "country_id": map[string]interface{}{}},
+			},
+			{
+				name:   "many2one-subfield-spec-answers-object",
+				model:  "res.users",
+				values: empty,
+				spec: map[string]interface{}{
+					"company_id": map[string]interface{}{
+						"fields": map[string]interface{}{"display_name": map[string]interface{}{}},
+					},
+				},
+			},
+			{
+				name:   "plain-many2one-spec-stays-bare-id",
+				model:  "res.users",
+				values: empty,
+				spec:   map[string]interface{}{"company_id": map[string]interface{}{}},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				args := []interface{}{[]interface{}{}, tc.values, []interface{}{}, tc.spec}
+				godoResult, err := h.godoRPC(t, tc.model, "onchange", args, nil)
+				if err != nil {
+					t.Fatalf("godo onchange: %v", err)
+				}
+				var odooResult interface{}
+				if err := h.odoo.ExecuteKW(h.ctx, tc.model, "onchange", args, nil, &odooResult); err != nil {
+					t.Fatalf("odoo onchange: %v", err)
+				}
+				compareLifecycle(t, "onchange-first-call-"+tc.name,
+					onchangeShape(godoResult), onchangeShape(odooResult))
+			})
+		}
+	})
+}
+
+// onchangeShape reduces an onchange result to what is comparable across two
+// databases with unrelated id sequences: which fields came back and, for each,
+// what kind of answer it is. A bare many2one id, a false, and a subfield object
+// are three distinct classes; the id and label themselves are not compared.
+func onchangeShape(result interface{}) map[string]interface{} {
+	mapping, ok := result.(map[string]interface{})
+	if !ok {
+		return map[string]interface{}{"raw": fmt.Sprintf("%T", result)}
+	}
+	value, _ := mapping["value"].(map[string]interface{})
+	keys := make([]string, 0, len(value))
+	for key := range value {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	fields := make([]interface{}, 0, len(keys))
+	for _, key := range keys {
+		fields = append(fields, []interface{}{key, onchangeWireClass(value[key])})
+	}
+	return map[string]interface{}{"fields": fields}
+}
+
+// onchangeWireClass classifies one onchange value so the two systems can be
+// compared without their ids or labels.
+func onchangeWireClass(value interface{}) interface{} {
+	switch v := value.(type) {
+	case nil:
+		return "nil"
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	case float64, int64, int:
+		if asInt64(value) > 0 {
+			return "id"
+		}
+		return "id-zero"
+	case []interface{}:
+		if len(v) == 0 {
+			return "empty-list"
+		}
+		return "list"
+	case map[string]interface{}:
+		keys := make([]string, 0, len(v))
+		for key := range v {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		label, _ := v["display_name"].(string)
+		return map[string]interface{}{
+			"keys":          keys,
+			"id_set":        asInt64(v["id"]) > 0,
+			"label_present": label != "",
+		}
+	default:
+		return fmt.Sprintf("%T", value)
+	}
 }
 
 // firstID accepts either a bare id or a recordset-shaped list. The reference
@@ -990,4 +1112,28 @@ func TestDifferentialRecordAPIMissingRecords(t *testing.T) {
 		}
 		t.Logf("equivalent: godo exists() filters to the surviving id like the pinned reference")
 	})
+}
+
+// TestDifferentialDefaultGetModelDefaults compares default_get for a field
+// whose default comes from the model rather than a column: res.users
+// company_id defaults to the current company in the reference. The ids differ
+// between the systems, so the comparison is whether each side answers a
+// company at all.
+func TestDifferentialDefaultGetModelDefaults(t *testing.T) {
+	h := setupRecordAPIHarness(t)
+	args := []interface{}{[]interface{}{"company_id", "active"}}
+	godoResult, godoClass, err := h.godoExecuteKW(t, "res.users", "default_get", args, nil)
+	if err != nil || godoClass != nil {
+		t.Fatalf("godo default_get: %v %+v", err, godoClass)
+	}
+	odooResult, odooClass, err := h.odooExecuteKW(t, "res.users", "default_get", args, nil)
+	if err != nil || odooClass != nil {
+		t.Fatalf("reference default_get: %v %+v", err, odooClass)
+	}
+	shape := func(result interface{}) map[string]interface{} {
+		values, _ := result.(map[string]interface{})
+		company := asInt64(values["company_id"]) > 0
+		return map[string]interface{}{"company_id_set": company, "active": values["active"]}
+	}
+	h.compareRecordResult(t, "default-get-res-users-company", shape(godoResult), shape(odooResult))
 }
