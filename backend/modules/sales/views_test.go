@@ -50,6 +50,66 @@ func TestSaleArchFieldsAreRegistered(t *testing.T) {
 	}
 }
 
+// TestSaleOrderLineOrderIdLabelMatchesReference pins the sale.order.line
+// order_id label to the pinned Odoo 18 reference, which reports "Order
+// Reference" for that many2one (not "Order"). The line list arch declares the
+// field with no string override, so the label is resolved from the registry
+// description through the same parser path the API uses.
+func TestSaleOrderLineOrderIdLabelMatchesReference(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	const wantLabel = "Order Reference"
+
+	reg := registry.GetRegistry()
+	modelDef, ok := reg.Get("sale.order.line")
+	if !ok {
+		t.Fatal("sale.order.line is not registered")
+	}
+	field, ok := modelDef.Fields()["order_id"]
+	if !ok {
+		t.Fatal("sale.order.line.order_id is not registered")
+	}
+	if got := field.Description(); got != wantLabel {
+		t.Errorf("registry label = %q, want %q", got, wantLabel)
+	}
+
+	pool := testutil.SharedTestDB(t)
+	arch := `<list string="Order Lines" editable="bottom">
+		<field name="order_id"/>
+	</list>`
+
+	var viewID int
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_ui_view (name, model, type, arch, active)
+		VALUES ('sale.order.line.list.label-test', 'sale.order.line', 'list', $1, true)
+		RETURNING id
+	`, arch).Scan(&viewID)
+	if err != nil {
+		t.Fatalf("insert ir_ui_view: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM ir_ui_view WHERE id = $1`, viewID)
+	})
+
+	def, err := rest.GetViewDefinitionByID(ctx, pool, viewID, 0)
+	if err != nil {
+		t.Fatalf("GetViewDefinitionByID: %v", err)
+	}
+	if def == nil {
+		t.Fatal("GetViewDefinitionByID returned nil for the seeded view")
+	}
+	for _, f := range def.Fields {
+		if f.Name == "order_id" {
+			if f.Label != wantLabel {
+				t.Errorf("parsed order_id label = %q, want %q", f.Label, wantLabel)
+			}
+			return
+		}
+	}
+	t.Fatal("parsed list is missing order_id")
+}
+
 // TestSaleOrderArchResolvesFieldTypes drives the real view parser against the
 // registry fallback, which is the path the API uses when a field has no
 // ir_model_fields row. Before the registry entries were added the fields below

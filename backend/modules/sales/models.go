@@ -37,7 +37,10 @@ func init() {
 	// Sale Order Line model
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	lineFields := map[string]*registry.Field{
-		"order_id":   registry.NewField("order_id", "many2one", "Order", true, false, true, "sale.order", "", "", "", []string{}),
+		// Odoo 18 labels this many2one "Order Reference" (fields_get on the
+		// pinned reference), not "Order". The list arch declares the field
+		// without a string override, so the label comes from here.
+		"order_id":   registry.NewField("order_id", "many2one", "Order Reference", true, false, true, "sale.order", "", "", "", []string{}),
 		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
 		"name":       registry.NewField("name", "char", "Description", true, false, true, "", "", "", "", []string{}),
 		// The reference calls the ordered quantity product_uom_qty.

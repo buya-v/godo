@@ -229,7 +229,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     // (Order Id / Product Id / Price Unit / ...) was the defect.
     expect(headers).toEqual([
       'Sequence',
-      'Order',
+      'Order Reference',
       'Product',
       'Description',
       'Quantity',

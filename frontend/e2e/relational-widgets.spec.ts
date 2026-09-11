@@ -325,7 +325,7 @@ test.describe('WEB-002 relational widgets/onchange', () => {
     // that used to appear here was the defect.
     expect(headers).toEqual([
       'Sequence',
-      'Order',
+      'Order Reference',
       'Product',
       'Description',
       'Quantity',
