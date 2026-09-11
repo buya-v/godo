@@ -23,7 +23,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] APP-CRM-001: convert_opportunity + action_new_quotation; context defaults on create; 7-step differential (SHA)
+- [x] APP-CRM-001: convert_opportunity + action_new_quotation; context defaults on create; 7-step differential (0e0cfa3)
 - [x] RPC-001: UTC stamps for audit log, cron, filters; domain now() in UTC (5fdb44b)
 - [x] ORM-010: REST create/write/unlink/call_kw/workflow in one transaction; JSON-RPC runs registered constraints; constraints match the reference (d68d291)
 - [x] RPC-001: dates/datetimes over JSON-RPC in the reference wire form; default_get evaluates defaults; ORM stamps UTC (a50cd17)
