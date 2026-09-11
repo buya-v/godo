@@ -22,7 +22,6 @@ ones needs no new product code.
 
 
 
-- [ ] MOD-003: Guard against the two module-upgrade traps found verifying run 22. (1) backend/internal/modules/installer.go Upgrade returns nil when the installed version equals the manifest version, and cmd/godo prints "upgraded successfully" for that no-op; report "already up to date" instead, and log or fail loudly when the module has migration files not recorded in ir_module_migration (a migration added without a version bump). (2) Add a check (a Go test over every module directory) that fails when a module's migrations/ directory gains a file while its __manifest__.json version is unchanged relative to the last recorded migration -- or simpler and sufficient: Upgrade applies unrecorded migrations even when the version is unchanged. Choose the second if it keeps upgrade semantics otherwise intact, and cover it with an installer test.
 
 - [ ] ORM-007: res.partner display_name costs one query per record. partnerParentPrefix (backend/internal/models/computed_fields.go, cd689ef) runs a recursive parent-chain CTE for each partner read, so reading n partners issues n extra queries -- every partner list and many2one label pays it. Batch it: resolve the prefixes for all records of one Read in a single recursive query keyed by the starting ids, and have the per-record compute look them up (the compute already runs inside operations.Read, which holds the whole id set). Keep the five live-verified cases identical (company; child; grandchild through a contact takes the nearest company; child of a non-company takes its direct parent; nameless child gives "Acme,"), and add a test asserting one query for a multi-partner read.
 - [ ] ORM-010: Pending recomputes are shared across requests. One RecomputeManager serves every REST and JSON-RPC request (e6b531f made its map thread-safe), so one request's ProcessPending can recompute records another request marked, under the first request's context. Make pending work per request -- a manager (or a pending set) scoped to the request/transaction, created where the routers call Create/Write/Unlink -- while the dependency graph and method registry stay shared. Keep TestRecomputeManagerConcurrentMarkAndProcess and add a test that two concurrent requests each process only their own marks.
@@ -30,6 +29,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] MOD-003: upgrade applies unrecorded migrations; a no-op reports "already up to date" (b654d7d)
 - [x] TECH-004: PDF reports render non-ASCII text with an embedded DejaVu Sans (no CJK) (c93a168)
 - [x] APP-SALE-001: description_sale on products and in the sale line name (d869426)
 - [x] VIEW-001: sale.order.line order_id labelled "Order Reference"; all nine list columns match (621b419)
