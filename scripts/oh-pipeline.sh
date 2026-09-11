@@ -72,6 +72,18 @@ check_setup() {
       "select 1 from pg_database where datname='${db##*:}'" 2>/dev/null | grep -q 1 \
       || die "database ${db##*:} missing in ${db%%:*}"
   done
+  # DeepSeek must be the primary model for godo runs. The OpenHands settings
+  # in ~/.openhands are shared with another project's OpenHands, which has
+  # switched the primary to Kimi and back (2026-09-11 16:55-17:14); a run
+  # launched in such a window would silently use the other model.
+  local model
+  model="$(primary_model)"
+  [[ "$model" == deepseek/* ]] \
+    || die "OpenHands primary model is '${model:-unknown}', not DeepSeek (~/.openhands/agent_settings.json llm.model)"
+}
+
+primary_model() {
+  python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.openhands/agent_settings.json")))["llm"]["model"])' 2>/dev/null
 }
 
 cmd_status() {
@@ -134,6 +146,7 @@ cmd_launch() {
   printf '%s\n' "$item" >"$runs/task-$n"
   date +%s >"$runs/start-$n"
   git -C "$main_root" rev-parse HEAD >"$runs/base-$n"
+  primary_model >"$runs/model-$n"
 
   "$wt/scripts/oh-dev-server.sh"
 
@@ -144,7 +157,7 @@ cmd_launch() {
     >"$runs/run-$n.log" 2>&1 </dev/null &
   sleep 3
   if pid="$(active_pid)"; then
-    echo "run $n launched (pid $pid) on: $item"
+    echo "run $n launched (pid $pid, model $(cat "$runs/model-$n")) on: $item"
   else
     die "run $n did not start; see $runs/run-$n.log"
   fi
