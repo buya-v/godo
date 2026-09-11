@@ -22,7 +22,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] ORM-005: junction inference removed; every many2many declares its table or array storage; empty x2many reads as [] (SHA)
+- [x] ORM-005: junction inference removed; every many2many declares its table or array storage; empty x2many reads as [] (4850ecb)
 - [x] ORM-010: each JSON-RPC call is one transaction; env pool, savepoint nesting, after-commit cache effects (ab1a01f)
 - [x] VIEW-001: validity_date computed from company quotation_validity_days; explicit value kept; discount stays a scalar (ee6bd25)
 - [x] SEC-004: two-company differential vs the reference; shared records, AccessError on read/create/write/unlink, id kept (c1f12cb)
