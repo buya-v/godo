@@ -237,3 +237,225 @@ func (h *diffHarness) odooLineName(t *testing.T, id int64) string {
 	name, _ := rows[0]["name"].(string)
 	return name
 }
+
+// Differential check for VIEW-001: sale.order.validity_date is a stored,
+// writable computed Date derived from the company's quotation_validity_days.
+// The reference (_compute_validity_date) sets it to today + days when days > 0
+// and False otherwise; the compute fires whenever company_id is set.
+//
+// godo has no create-time default for sale.order.company_id (the reference
+// defaults it to env.company), so the test supplies an explicit company with
+// the same quotation_validity_days value the reference's default company has.
+// That isolates the compute rule under comparison from the missing default,
+// which is recorded as a gap in the MATRIX row rather than papered over.
+func TestSaleOrderValidityDateDifferential(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping validity_date differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	odooUID, err := h.odoo.Authenticate(ctx, "admin", "admin")
+	if err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v; "+
+			"set ODOO_REFERENCE_APPS_DB to a database with the sales module installed", refDB, err)
+	}
+	var fieldInfo map[string]interface{}
+	if err := h.odoo.ExecuteKW(ctx, "sale.order", "fields_get",
+		[]interface{}{[]interface{}{"validity_date"}}, nil, &fieldInfo); err != nil {
+		t.Skipf("Odoo reference database %q has no sale.order model (%v); "+
+			"set ODOO_REFERENCE_APPS_DB to a database with the sales module installed", refDB, err)
+	}
+
+	// The reference company the default create would pick.
+	odooCompanyID := h.odooUserCompanyID(t, odooUID)
+	odooDays := h.odooCompanyValidityDays(t, odooCompanyID)
+	if odooDays <= 0 {
+		t.Skipf("reference default company %d quotation_validity_days = %d; "+
+			"the compute yields False when non-positive, which nothing to compare", odooCompanyID, odooDays)
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	customer := "ZQ7Validity-Customer-" + suffix
+
+	var gCompany, gPartner, gOrder int64
+	var oPartner, oOrder int64
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancelCleanup()
+		h.ctx = cleanupCtx
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{
+			{"sale.order", gOrder}, {"res.partner", gPartner}, {"res.company", gCompany},
+		} {
+			if record.id != 0 {
+				h.godoDeleteModel(t, record.model, record.id)
+			}
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{
+			{"sale.order", oOrder}, {"res.partner", oPartner},
+		} {
+			if record.id != 0 {
+				h.odooUnlinkModel(t, record.model, record.id)
+			}
+		}
+	})
+
+	// Give godo the same company configuration the reference gets by default.
+	gCompany = h.godoCreateModel(t, "res.company", map[string]interface{}{
+		"name": "ZQ7Validity-Co-" + suffix, "quotation_validity_days": odooDays,
+	})
+	gPartner = h.godoCreate(t, map[string]interface{}{"name": customer})
+	oPartner = h.odooCreate(t, map[string]interface{}{"name": customer})
+
+	// No validity_date in either payload: the company-driven compute must fill
+	// it in.
+	gOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{
+		"name": "SO-" + suffix, "partner_id": gPartner, "company_id": gCompany,
+	})
+	oOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+
+	godoDate := dateOnly(h.godoReadDate(t, "sale.order", gOrder, "validity_date"))
+	odooDate := dateOnly(h.odooReadDate(t, "sale.order", oOrder, "validity_date"))
+
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	want := today.AddDate(0, 0, odooDays).Format("2006-01-02")
+
+	if godoDate == "" {
+		t.Errorf("godo sale.order %d validity_date is NULL; expected today + %d days", gOrder, odooDays)
+	} else if godoDate != want {
+		t.Errorf("godo validity_date = %q, want %q (today + odoo company days %d)", godoDate, want, odooDays)
+	}
+	if odooDate == "" {
+		t.Errorf("reference sale.order %d validity_date is False; expected %q", oOrder, want)
+	} else if odooDate != want {
+		t.Errorf("reference validity_date = %q, want %q", odooDate, want)
+	}
+	if godoDate != odooDate {
+		t.Errorf("validity_date diverges: godo %q != reference %q", godoDate, odooDate)
+	}
+}
+
+func (h *diffHarness) odooUserCompanyID(t *testing.T, uid int64) int64 {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "res.users", "read",
+		[]interface{}{[]interface{}{uid}, []interface{}{"company_id"}}, nil, &rows); err != nil {
+		t.Fatalf("odoo read res.users %d failed: %v", uid, err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("odoo read res.users %d returned %d rows, want 1", uid, len(rows))
+	}
+	return many2oneID(t, rows[0]["company_id"])
+}
+
+func (h *diffHarness) odooCompanyValidityDays(t *testing.T, companyID int64) int {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "res.company", "read",
+		[]interface{}{[]interface{}{companyID}, []interface{}{"quotation_validity_days"}}, nil, &rows); err != nil {
+		t.Fatalf("odoo read res.company %d failed: %v", companyID, err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("odoo read res.company %d returned %d rows, want 1", companyID, len(rows))
+	}
+	switch v := rows[0]["quotation_validity_days"].(type) {
+	case float64:
+		return int(v)
+	case int64:
+		return int(v)
+	case int:
+		return v
+	default:
+		t.Fatalf("odoo res.company.quotation_validity_days has unexpected type %T", rows[0]["quotation_validity_days"])
+		return 0
+	}
+}
+
+// dateOnly reduces a serialized date/timestamp to its calendar day. godo
+// serializes a DATE column as an RFC3339 UTC timestamp while the reference
+// returns a bare "YYYY-MM-DD"; the stored calendar day is what this check
+// compares.
+func dateOnly(value string) string {
+	if len(value) >= len("2006-01-02") {
+		return value[:len("2006-01-02")]
+	}
+	return value
+}
+
+func many2oneID(t *testing.T, value interface{}) int64 {
+	t.Helper()
+	switch v := value.(type) {
+	case []interface{}:
+		if len(v) == 0 {
+			t.Fatalf("empty many2one value")
+		}
+		switch id := v[0].(type) {
+		case float64:
+			return int64(id)
+		case int64:
+			return id
+		case int:
+			return int64(id)
+		}
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	}
+	t.Fatalf("unexpected many2one value %v (%T)", value, value)
+	return 0
+}
+
+func (h *diffHarness) godoReadDate(t *testing.T, model string, id int64, field string) string {
+	t.Helper()
+	var envelope struct {
+		Records []map[string]interface{} `json:"records"`
+	}
+	body := map[string]interface{}{
+		"domain": []interface{}{[]interface{}{"id", "=", id}},
+		"fields": []interface{}{field},
+		"limit":  1,
+	}
+	if err := h.godo.ModelRequest(h.ctx, http.MethodPost, "/api/v1/"+model+"/search_read", body, &envelope); err != nil {
+		t.Fatalf("godo search_read %s %d failed: %v", model, id, err)
+	}
+	if len(envelope.Records) != 1 {
+		t.Fatalf("godo search_read %s %d returned %d rows, want 1", model, id, len(envelope.Records))
+	}
+	value, _ := envelope.Records[0][field].(string)
+	return value
+}
+
+func (h *diffHarness) odooReadDate(t *testing.T, model string, id int64, field string) string {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, model, "read",
+		[]interface{}{[]interface{}{id}, []interface{}{field}}, nil, &rows); err != nil {
+		t.Fatalf("odoo read %s %d failed: %v", model, id, err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("odoo read %s %d returned %d rows, want 1", model, id, len(rows))
+	}
+	value, _ := rows[0][field].(string)
+	return value
+}

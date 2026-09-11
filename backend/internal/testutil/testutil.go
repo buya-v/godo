@@ -342,6 +342,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		phone VARCHAR(255),
 		website VARCHAR(255),
 		currency_id INTEGER,
+		-- VIEW-001: sale.order.validity_date is computed from the company's
+		-- quotation validity. The reference defaults this to 30.
+		quotation_validity_days INTEGER NOT NULL DEFAULT 30,
 		active BOOLEAN DEFAULT true,
 		create_date TIMESTAMP DEFAULT NOW(),
 		write_date TIMESTAMP DEFAULT NOW(),
@@ -356,6 +359,16 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
 			WHERE table_name = 'res_company' AND column_name = 'currency_id') THEN
 			ALTER TABLE res_company ADD COLUMN currency_id INTEGER;
+		END IF;
+	END $$;
+
+	-- Same story for quotation_validity_days: existing shared test databases
+	-- already carry the old res_company shape.
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_company' AND column_name = 'quotation_validity_days') THEN
+			ALTER TABLE res_company ADD COLUMN quotation_validity_days INTEGER NOT NULL DEFAULT 30;
 		END IF;
 	END $$;
 

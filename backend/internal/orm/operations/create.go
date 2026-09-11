@@ -259,6 +259,14 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		if modelDef, ok := reg.Get(model); ok {
 			for fieldName, field := range modelDef.Fields() {
 				if field.Compute() != "" && field.Store() {
+					// A writable computed field the caller gave a value for
+					// keeps that value, as in the reference, where the value
+					// passed to create protects the field from its compute.
+					// sale.order.validity_date is one: an explicit expiration
+					// was replaced by today + the company's validity days.
+					if _, given := values[fieldName]; given && !field.Readonly() {
+						continue
+					}
 					recomputeMgr.MarkForRecompute(model, fieldName, []int64{id})
 				}
 			}

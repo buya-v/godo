@@ -30,6 +30,8 @@ func createTables(t *testing.T, pool *db.Pool) {
 			user_id INTEGER,
 			note TEXT,
 			company_id INTEGER,
+			-- Computed from the company's quotation_validity_days.
+			validity_date DATE,
 			create_date TIMESTAMP DEFAULT NOW(),
 			write_date TIMESTAMP DEFAULT NOW()
 		);

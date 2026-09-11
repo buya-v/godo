@@ -50,6 +50,36 @@ func TestSaleArchFieldsAreRegistered(t *testing.T) {
 	}
 }
 
+// TestSaleOrderLineDiscountStaysEditableScalar pins the VIEW-001 discount
+// decision. The reference computes discount from product.pricelist rules
+// (sale_order_line._compute_discount), but godo has no product.pricelist model,
+// so discount is deliberately left a plain stored, writable scalar the user
+// edits directly rather than a computed field. If a pricelist model is ever
+// added, this test fails to force the compute to be revisited.
+func TestSaleOrderLineDiscountStaysEditableScalar(t *testing.T) {
+	reg := registry.GetRegistry()
+	if _, ok := reg.Get("product.pricelist"); ok {
+		t.Error("product.pricelist is registered; sale.order.line.discount should now be computed from it")
+	}
+	line, ok := reg.Get("sale.order.line")
+	if !ok {
+		t.Fatal("sale.order.line is not registered")
+	}
+	field, ok := line.Fields()["discount"]
+	if !ok {
+		t.Fatal("sale.order.line.discount is not registered")
+	}
+	if got := field.Compute(); got != "" {
+		t.Errorf("discount compute = %q, want empty (no pricelist in godo)", got)
+	}
+	if field.Readonly() {
+		t.Error("discount must stay editable (reference readonly=False)")
+	}
+	if !field.Store() {
+		t.Error("discount must be stored; it is a persisted scalar column")
+	}
+}
+
 // TestSaleOrderLineOrderIdLabelMatchesReference pins the sale.order.line
 // order_id label to the pinned Odoo 18 reference, which reports "Order
 // Reference" for that many2one (not "Order"). The line list arch declares the

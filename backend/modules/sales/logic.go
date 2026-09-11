@@ -2,11 +2,14 @@ package sales
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -18,6 +21,37 @@ func init() {
 	reg.Register("sale.order", "amount_untaxed", computeOrderAmountUntaxed)
 	reg.Register("sale.order", "amount_tax", computeOrderAmountTax)
 	reg.Register("sale.order", "amount_total", computeOrderAmountTotal)
+	reg.Register("sale.order", "validity_date", computeOrderValidityDate)
+}
+
+// computeOrderValidityDate mirrors sale.order._compute_validity_date: the
+// expiration is the current date plus the company's quotation_validity_days,
+// and NULL when the company configures no positive validity. The reference
+// leaves the field writable (readonly=False) so a user can override the
+// computed default; godo's recompute only runs when company_id changes, so an
+// explicit write survives. `fields.Date.context_today` is the user's date in
+// the reference; godo has no request timezone context, so UTC stands in.
+func computeOrderValidityDate(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	companyID := int64(recordFloat(record, "company_id"))
+	if companyID == 0 {
+		return nil, nil
+	}
+	pool, err := orderPool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var days int
+	err = pool.QueryRow(ctx, "SELECT quotation_validity_days FROM res_company WHERE id = $1", companyID).Scan(&days)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if days <= 0 {
+		return nil, nil
+	}
+	return time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, days), nil
 }
 
 // recordFloat reads a numeric field out of a recompute record. Postgres NUMERIC

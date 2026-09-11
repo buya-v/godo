@@ -23,8 +23,12 @@ func init() {
 		// (data/views.xml) and the table already has the columns. Without a
 		// registry entry the view parser cannot resolve either field's type,
 		// so they were rendered as untyped placeholders in the UI.
-		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
-		"validity_date": registry.NewField("validity_date", "date", "Expiration", false, false, true, "", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// The reference computes and stores validity_date from the company's
+		// quotation_validity_days, but leaves it writable (readonly=False) so
+		// a user can override the computed expiration. The compute falls back
+		// to NULL when the company has no positive validity configured.
+		"validity_date": registry.NewField("validity_date", "date", "Expiration", false, false, true, "", "", "", "_compute_validity_date", []string{"company_id"}),
 		// An order had no way to reach its own lines: the field was simply
 		// absent. The reference calls it order_line, not line_ids. Its inverse
 		// is sale_order_line.order_id, which no name-based guess produces, so
