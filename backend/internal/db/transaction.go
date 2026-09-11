@@ -25,7 +25,20 @@ func (p *Pool) BeginTx(ctx context.Context) (*Transaction, error) {
 }
 
 // BeginTxWithOptions starts a new transaction with the supplied options.
+//
+// On a transaction-bound pool (see WithTx) it starts a nested transaction -- a
+// savepoint -- on the bound transaction instead, and opts cannot apply. Opening
+// an independent transaction there would run on a second connection: it could
+// not see the outer transaction's uncommitted rows, and waiting on a row the
+// outer transaction had written would deadlock the call against itself.
 func (p *Pool) BeginTxWithOptions(ctx context.Context, opts pgx.TxOptions) (*Transaction, error) {
+	if p.tx != nil {
+		nested, err := p.tx.Begin(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to begin nested transaction: %w", err)
+		}
+		return &Transaction{tx: nested, ctx: ctx, pool: p, savepoints: make([]*Savepoint, 0)}, nil
+	}
 	tx, err := p.pool.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)

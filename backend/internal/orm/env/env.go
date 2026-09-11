@@ -96,6 +96,17 @@ func (e *Environment) WithCompany(companyID int64) *Environment {
 	return newEnv
 }
 
+// WithDB returns a new environment whose DB() is db. A caller that runs a
+// unit of work in a transaction passes the transaction-bound pool, so code that
+// reaches the database through the environment -- computed-field functions and
+// model methods, which receive only a context -- sees the rows the unit of work
+// has written and joins its transaction instead of using another connection.
+func (e *Environment) WithDB(db interface{}) *Environment {
+	newEnv := e.clone()
+	newEnv.db = db
+	return newEnv
+}
+
 // WithLang returns a new environment with a specific language
 func (e *Environment) WithLang(lang string) *Environment {
 	newEnv := e.clone()

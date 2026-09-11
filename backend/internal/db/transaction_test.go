@@ -690,3 +690,62 @@ func TestRunInTransactionSerializable(t *testing.T) {
 		t.Errorf("Expected committed row, got count %d", count)
 	}
 }
+
+// BeginTx on a transaction-bound pool must nest inside the bound transaction.
+// Opening an independent transaction there ran on a second connection: it
+// could not see the outer transaction's rows, and waiting on one of them
+// deadlocked the call against itself.
+func TestBeginTxOnTransactionBoundPoolNests(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	login := uniqueLogin("nested_begintx")
+	var id int64
+	if err := pool.QueryRow(ctx, `INSERT INTO res_users (name, login, active) VALUES ('Committed', $1, TRUE) RETURNING id`, login).Scan(&id); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM res_users WHERE id = $1`, id) })
+
+	outer, err := pool.BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("begin outer: %v", err)
+	}
+	defer outer.Rollback()
+	// The outer transaction now holds the row lock and an uncommitted value.
+	if _, err := outer.Exec(`UPDATE res_users SET name = 'Outer' WHERE id = $1`, id); err != nil {
+		t.Fatalf("update in outer: %v", err)
+	}
+
+	inner, err := outer.Pool().BeginTx(ctx)
+	if err != nil {
+		t.Fatalf("begin nested: %v", err)
+	}
+	// A nested transaction sees the outer transaction's uncommitted value...
+	var seen string
+	if err := inner.QueryRow(`SELECT name FROM res_users WHERE id = $1`, id).Scan(&seen); err != nil {
+		t.Fatalf("read in nested: %v", err)
+	}
+	if seen != "Outer" {
+		t.Fatalf("the nested transaction reads %q, want the outer transaction's %q", seen, "Outer")
+	}
+	// ...and can update the locked row without waiting; the lock timeout turns
+	// a self-deadlock into a failure instead of a hang.
+	if _, err := inner.Exec(`SET LOCAL lock_timeout = '2s'`); err != nil {
+		t.Fatalf("set lock_timeout: %v", err)
+	}
+	if _, err := inner.Exec(`UPDATE res_users SET name = 'Inner' WHERE id = $1`, id); err != nil {
+		t.Fatalf("nested update of the row the outer transaction holds: %v", err)
+	}
+	if err := inner.Rollback(); err != nil {
+		t.Fatalf("rollback nested: %v", err)
+	}
+
+	// Rolling back the nested transaction undoes only its own work.
+	var name string
+	if err := outer.QueryRow(`SELECT name FROM res_users WHERE id = $1`, id).Scan(&name); err != nil {
+		t.Fatalf("read after nested rollback: %v", err)
+	}
+	if name != "Outer" {
+		t.Fatalf("after the nested rollback the row reads %q, want %q", name, "Outer")
+	}
+}

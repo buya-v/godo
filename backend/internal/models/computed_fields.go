@@ -322,7 +322,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		if prepared, ok := partnerPrefixFromContext(ctx, recordID); ok {
 			return partnerDisplayName(record, prepared.prefix, prepared.hasParent), nil
 		}
-		prefix, hasParent := partnerParentPrefix(ctx, dbPool, record)
+		prefix, hasParent := partnerParentPrefix(ctx, poolFor(ctx, dbPool), record)
 		return partnerDisplayName(record, prefix, hasParent), nil
 	}
 
@@ -346,7 +346,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		if dbPool == nil {
 			return ctx, nil
 		}
-		prefixes := batchedPartnerPrefixes(ctx, dbPool, records)
+		prefixes := batchedPartnerPrefixes(ctx, poolFor(ctx, dbPool), records)
 		if len(prefixes) == 0 {
 			return ctx, nil
 		}
@@ -519,7 +519,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 				// This requires a database query to get the lines
 				sql := "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1"
 				var total float64
-				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&total)
+				err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&total)
 				if err != nil {
 					return 0.0, fmt.Errorf("failed to compute amount_untaxed: %w", err)
 				}
@@ -539,7 +539,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				sql := "SELECT COALESCE(SUM(price_tax), 0) FROM sale_order_line WHERE order_id = $1"
 				var tax float64
-				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&tax)
+				err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&tax)
 				if err != nil {
 					return 0.0, fmt.Errorf("failed to compute amount_tax: %w", err)
 				}
@@ -557,7 +557,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				sql := "SELECT COALESCE(SUM(price_subtotal), 0), COALESCE(SUM(price_tax), 0) FROM sale_order_line WHERE order_id = $1"
 				var untaxed, tax float64
-				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&untaxed, &tax)
+				err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&untaxed, &tax)
 				if err != nil {
 					return 0.0, fmt.Errorf("failed to compute amount_total: %w", err)
 				}

@@ -23,6 +23,13 @@ func invalidateCache(ctx context.Context, model string, ids []int64) {
 	if model == "" {
 		return
 	}
+	// Inside a unit of work the eviction and the security reload wait for the
+	// commit; see AfterCommit.
+	evicted := append([]int64(nil), ids...)
+	afterCommit(ctx, func(ctx context.Context) { evictCaches(ctx, model, evicted) })
+}
+
+func evictCaches(ctx context.Context, model string, ids []int64) {
 
 	// The security service caches record rules and access rights in memory and
 	// reloads them only at startup, so a write to one of those models has to

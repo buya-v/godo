@@ -11,6 +11,7 @@ import (
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/constraint"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
@@ -67,19 +68,60 @@ func recordNameField(model *registry.Model) string {
 }
 
 func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry) {
-	constraints := constraint.NewValidator(dbPool)
 	server.RegisterContextMethod("call", func(ctx context.Context, params json.RawMessage) (interface{}, error) {
 		call, err := parseModelCall(params)
 		if err != nil {
 			return nil, err
 		}
-		// Pending recomputations are per call: a process-wide manager let one
-		// call's ProcessPending drain another call's marks and recompute them
-		// under the wrong context (ORM-010). The dependency graph and method
-		// registry stay shared.
-		recompute := computed.NewRecomputeManager(dbPool)
-		return executeModelCall(ctx, dbPool, reg, recompute, constraints, call)
+		return executeInTransaction(ctx, dbPool, reg, call)
 	})
+}
+
+// executeInTransaction runs one call as one transaction, as every Odoo RPC
+// call is: a call that fails part-way leaves nothing behind. Without it a
+// create whose many2many link failed kept its parent row, and a write over
+// several ids that failed on the third kept the first two.
+//
+// Everything the call touches uses the transaction: the ORM operations get
+// the transaction-bound pool, the recompute manager and constraint validator
+// are built on it, and the environment's DB() returns it, so computed-field
+// functions and model methods -- which reach the database through the
+// environment -- see the call's own uncommitted rows. Cache evictions and the
+// security reload are collected and run only after the commit.
+func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, call modelCall) (interface{}, error) {
+	tx, err := dbPool.BeginTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			// Also reached on panic, so the connection is never leaked.
+			_ = tx.Rollback()
+		}
+	}()
+
+	txPool := tx.Pool()
+	callCtx, effects := operations.WithAfterCommit(ctx)
+	if envObj, ok := env.FromContext(callCtx); ok && envObj != nil {
+		callCtx = env.WithEnv(callCtx, envObj.WithDB(txPool))
+	}
+
+	// Pending recomputations are per call: a process-wide manager let one
+	// call's ProcessPending drain another call's marks and recompute them
+	// under the wrong context. The dependency graph and method registry stay
+	// shared.
+	recompute := computed.NewRecomputeManager(txPool)
+	result, err := executeModelCall(callCtx, txPool, reg, recompute, constraint.NewValidator(txPool), call)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	committed = true
+	effects.Run(ctx)
+	return result, nil
 }
 
 func parseModelCall(raw json.RawMessage) (modelCall, error) {

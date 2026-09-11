@@ -27,7 +27,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 				"state": "sale",
 			}
 
-			err := operations.Write(ctx, dbPool, reg, nil, nil, "sale.order", "sale_order", ids, values)
+			err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids, values)
 			if err != nil {
 				return nil, fmt.Errorf("failed to confirm sale orders: %w", err)
 			}
@@ -45,7 +45,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 				"state": "cancel",
 			}
 
-			err := operations.Write(ctx, dbPool, reg, nil, nil, "sale.order", "sale_order", ids, values)
+			err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids, values)
 			if err != nil {
 				return nil, fmt.Errorf("failed to cancel sale orders: %w", err)
 			}
