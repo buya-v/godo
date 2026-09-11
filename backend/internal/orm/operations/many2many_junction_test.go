@@ -47,7 +47,9 @@ func TestIntegration_DeclaredMany2manyJunction(t *testing.T) {
 			t.Fatalf("seed group: %v", err)
 		}
 	}
-	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM res_groups WHERE id IN ($1, $2)", groupA, groupB) })
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_groups WHERE id IN ($1, $2)", groupA, groupB)
+	})
 
 	userID, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", map[string]interface{}{
 		"name": "Junction User", "login": fmt.Sprintf("junction_%d", stamp), "active": true,

@@ -61,7 +61,7 @@ type Field struct {
 	// calls it inverse_name. Without it the inverse is guessed from the field
 	// name, which only holds when the child column is named after the parent
 	// field -- sale_order_line stores order_id, not line_id.
-	relationField    string
+	relationField string
 	// relationTable, column1 and column2 name a many2many field's junction
 	// table and its two columns, as Odoo's relation/column1/column2 do:
 	// column1 references this model's record and column2 the related one.
