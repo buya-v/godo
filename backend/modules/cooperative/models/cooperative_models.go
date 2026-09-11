@@ -62,7 +62,7 @@ func init() {
 		"state":          registry.NewField("state", "selection", "Status", true, false, false, "", "", "draft=Draft,scheduled=Scheduled,in_progress=In Progress,completed=Completed,cancelled=Cancelled", "", nil),
 		"agenda":         registry.NewField("agenda", "text", "Agenda", false, false, false, "", "", "Meeting agenda", "", nil),
 		"minutes":        registry.NewField("minutes", "text", "Minutes", false, false, false, "", "", "Meeting minutes", "", nil),
-		"attendee_ids":   registry.NewField("attendee_ids", "many2many", "Attendees", false, false, false, "coop.member", "", "Meeting attendees", "", nil),
+		"attendee_ids":   registry.NewField("attendee_ids", "many2many", "Attendees", false, false, false, "coop.member", "", "Meeting attendees", "", nil).SetRelationTable("coop_meeting_coop_member_attendee_ids_rel", "meeting_id", "member_id"),
 		"resolution_ids": registry.NewField("resolution_ids", "one2many", "Resolutions", false, false, false, "coop.resolution,meeting_id", "", "Meeting resolutions", "", nil),
 	}
 	reg.Register(registry.NewModel("coop.meeting", "coop_meeting", "Meetings", "", meetingFields))
@@ -108,7 +108,7 @@ func init() {
 		"date":           registry.NewField("date", "date", "Election Date", true, false, false, "", "", "Election date", "", nil),
 		"state":          registry.NewField("state", "selection", "Status", true, false, false, "", "", "draft=Draft,nominations=Nominations Open,voting=Voting,completed=Completed,cancelled=Cancelled", "", nil),
 		"winner_id":      registry.NewField("winner_id", "many2one", "Winner", false, false, false, "coop.member", "", "Elected member", "", nil),
-		"candidate_ids":  registry.NewField("candidate_ids", "many2many", "Candidates", false, false, false, "coop.member", "", "Nominated candidates", "", nil),
+		"candidate_ids":  registry.NewField("candidate_ids", "many2many", "Candidates", false, false, false, "coop.member", "", "Nominated candidates", "", nil).SetRelationTable("coop_election_coop_member_candidate_ids_rel", "election_id", "member_id"),
 	}
 	reg.Register(registry.NewModel("coop.election", "coop_election", "Elections", "", electionFields))
 

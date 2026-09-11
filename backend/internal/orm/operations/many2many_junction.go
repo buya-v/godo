@@ -93,28 +93,22 @@ func (j declaredJunction) load(ctx context.Context, dbPool *db.Pool, recordIDs [
 	return result, rows.Err()
 }
 
-// inferredJunction is the pre-declaration behaviour, kept for many2many fields
-// that do not declare their table: the name is inferred and several column
-// layouts are tried in turn.
-type inferredJunction struct {
-	table, model, relationModel string
-}
-
-func (j inferredJunction) add(ctx context.Context, dbPool *db.Pool, recordID, relatedID int64) error {
-	return addMany2manyRelation(ctx, dbPool, j.table, j.model, j.relationModel, recordID, relatedID)
-}
-
-func (j inferredJunction) remove(ctx context.Context, dbPool *db.Pool, recordID, relatedID int64) error {
-	return removeMany2manyRelation(ctx, dbPool, j.table, recordID, relatedID)
-}
-
-func (j inferredJunction) replace(ctx context.Context, dbPool *db.Pool, recordID int64, relatedIDs []int64) error {
-	return replaceMany2manyRelations(ctx, dbPool, j.table, j.model, j.relationModel, recordID, relatedIDs)
-}
-
-func many2manyStoreFor(model, relationModel, fieldName string, field *registry.Field) many2manyStore {
+// many2manyStoreFor returns the store that links and unlinks a many2many
+// field's records. A field must declare its junction with
+// registry.Field.SetRelationTable, or declare itself array-stored
+// (ir.ui.menu.groups_id); anything else is a registration error. The former
+// inference -- <model>_<relation>_<field>_rel with several guessed column
+// layouts -- silently dropped links when the name or columns did not match, so
+// it is gone.
+func many2manyStoreFor(field *registry.Field) (many2manyStore, error) {
 	if j, ok := junctionFor(field); ok {
-		return j
+		return j, nil
 	}
-	return inferredJunction{table: getJunctionTableName(model, relationModel, fieldName), model: model, relationModel: relationModel}
+	if field != nil && field.ArrayStored() {
+		return nil, fmt.Errorf("many2many field %s is stored as an array column, not a junction table", field.Name())
+	}
+	if field == nil {
+		return nil, fmt.Errorf("many2many field has no declared junction table")
+	}
+	return nil, fmt.Errorf("many2many field %s has no declared junction table", field.Name())
 }

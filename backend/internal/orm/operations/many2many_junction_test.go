@@ -115,11 +115,32 @@ func TestIntegration_DeclaredMany2manyJunction(t *testing.T) {
 	if got := linked(); !reflect.DeepEqual(got, both) {
 		t.Fatalf("after (4, A) links are %v, want %v", got, both)
 	}
+	// Linking an already linked group is a no-op, and unlinking a group that
+	// is not linked is not an error.
+	if err := write([]interface{}{4, groupA}); err != nil {
+		t.Fatalf("repeated link command: %v", err)
+	}
+	if got := linked(); !reflect.DeepEqual(got, both) {
+		t.Fatalf("after a repeated (4, A) links are %v, want %v", got, both)
+	}
+	if err := write([]interface{}{3, int64(2147483000)}); err != nil {
+		t.Fatalf("unlinking a group that is not linked: %v", err)
+	}
 	if err := write([]interface{}{5}); err != nil {
 		t.Fatalf("clear command: %v", err)
 	}
 	if got := linked(); len(got) != 0 {
 		t.Fatalf("after (5,) links are %v, want none", got)
+	}
+	// An empty many2many reads as [] in the reference, not as a missing key.
+	records, err := Read(ctx, pool, reg, "res.users", "res_users", []int64{userID}, []string{"groups_id"})
+	if err != nil || len(records) != 1 {
+		t.Fatalf("read after clear: %v (%d records)", err, len(records))
+	}
+	if value, present := records[0]["groups_id"]; !present {
+		t.Fatal("an empty groups_id is missing from the read")
+	} else if ids, ok := value.([]int64); !ok || len(ids) != 0 {
+		t.Fatalf("an empty groups_id reads as %#v, want []", value)
 	}
 
 	// A link to a group that does not exist fails the write instead of being

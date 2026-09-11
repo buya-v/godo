@@ -2,6 +2,7 @@ package registry
 
 import (
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -295,12 +296,62 @@ func TestRegistryRebuildAllowsValidRelations(t *testing.T) {
 			Table: "x_lead",
 			Fields: map[string]*Field{
 				"country_id": NewField("country_id", "many2one", "Country", false, false, false, "res.country", "", "", "", nil),
-				"tag_ids":    NewField("tag_ids", "many2many", "Tags", false, false, false, "x.category", "", "", "", nil),
+				"tag_ids":    NewField("tag_ids", "many2many", "Tags", false, false, false, "x.category", "", "", "", nil).SetRelationTable("x_lead_x_category_rel", "x_lead_id", "x_category_id"),
 			},
 		},
 	}
 	if err := reg.Rebuild(defs); err != nil {
 		t.Fatalf("expected valid relations to rebuild, got %v", err)
+	}
+}
+
+func TestRegistryRebuildRejectsUndeclaredMany2manyJunction(t *testing.T) {
+	reg := NewRegistry()
+	defs := []Definition{
+		{
+			Name:  "x.category",
+			Table: "x_category",
+			Fields: map[string]*Field{
+				"id": NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			},
+		},
+		{
+			Name:  "x.lead",
+			Table: "x_lead",
+			Fields: map[string]*Field{
+				"tag_ids": NewField("tag_ids", "many2many", "Tags", false, false, false, "x.category", "", "", "", nil),
+			},
+		},
+	}
+	err := reg.Rebuild(defs)
+	if err == nil {
+		t.Fatal("expected error for many2many without a declared junction table")
+	}
+	if !strings.Contains(err.Error(), "declared junction table") {
+		t.Fatalf("error = %v, want one naming the missing junction declaration", err)
+	}
+}
+
+func TestRegistryRebuildAllowsArrayStoredMany2many(t *testing.T) {
+	reg := NewRegistry()
+	defs := []Definition{
+		{
+			Name:  "x.category",
+			Table: "x_category",
+			Fields: map[string]*Field{
+				"id": NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			},
+		},
+		{
+			Name:  "ir.ui.menu",
+			Table: "ir_ui_menu",
+			Fields: map[string]*Field{
+				"groups_id": NewField("groups_id", "many2many", "Groups", false, false, false, "x.category", "", "", "", nil).SetArrayStored(),
+			},
+		},
+	}
+	if err := reg.Rebuild(defs); err != nil {
+		t.Fatalf("expected array-stored many2many to rebuild, got %v", err)
 	}
 }
 

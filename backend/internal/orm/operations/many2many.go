@@ -3,7 +3,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
@@ -86,7 +85,10 @@ func processMany2manyField(
 		return fmt.Errorf("relation model %s not found", relationModel)
 	}
 
-	store := many2manyStoreFor(model, relationModel, fieldName, field)
+	store, err := many2manyStoreFor(field)
+	if err != nil {
+		return err
+	}
 
 	// Parse value - should be array of commands
 	commands, ok := parseMany2manyCommands(value)
@@ -255,17 +257,6 @@ func validateMany2manyClearCompanyIsolation(
 	return nil
 }
 
-// getJunctionTableName generates junction table name for many2many relationship
-// Convention: model1_model2_rel or model1_fieldname_rel
-func getJunctionTableName(model1, model2, fieldName string) string {
-	// Use field name to make it unique: model_field_rel
-	// e.g., res_users_groups_id_rel
-	table1 := strings.ReplaceAll(model1, ".", "_")
-	table2 := strings.ReplaceAll(model2, ".", "_")
-	fieldNameClean := strings.ReplaceAll(fieldName, ".", "_")
-	return fmt.Sprintf("%s_%s_%s_rel", table1, table2, fieldNameClean)
-}
-
 // parseMany2manyCommands parses many2many value into command array
 func parseMany2manyCommands(value interface{}) ([][]interface{}, bool) {
 	arr, ok := value.([]interface{})
@@ -297,109 +288,4 @@ func parseMany2manyCommands(value interface{}) ([][]interface{}, bool) {
 		ids[i] = id
 	}
 	return [][]interface{}{{6, 0, ids}}, true
-}
-
-// addMany2manyRelation adds a relationship in junction table
-func addMany2manyRelation(
-	ctx context.Context,
-	dbPool *db.Pool,
-	junctionTable string,
-	model1 string,
-	model2 string,
-	id1 int64,
-	id2 int64,
-) error {
-	// Try to insert with ON CONFLICT DO NOTHING (handles duplicates gracefully)
-	// Use generic column names that should work for most junction tables
-	// Pattern 1: first_id, second_id
-	insertQuery1 := fmt.Sprintf("INSERT INTO \"%s\" (\"first_id\", \"second_id\") VALUES ($1, $2) ON CONFLICT DO NOTHING",
-		junctionTable)
-	_, err := dbPool.Exec(ctx, insertQuery1, id1, id2)
-	if err == nil {
-		return nil
-	}
-
-	// Pattern 2: id1, id2 (generic)
-	insertQuery2 := fmt.Sprintf("INSERT INTO \"%s\" (id1, id2) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-		junctionTable)
-	_, err = dbPool.Exec(ctx, insertQuery2, id1, id2)
-	if err == nil {
-		return nil
-	}
-
-	// Pattern 3: Try with model-based names (fallback)
-	insertQuery3 := fmt.Sprintf("INSERT INTO \"%s\" (\"%s_id\", \"%s_id\") VALUES ($1, $2) ON CONFLICT DO NOTHING",
-		junctionTable, model1, model2)
-	_, err = dbPool.Exec(ctx, insertQuery3, id1, id2)
-	if err != nil {
-		return fmt.Errorf("failed to insert many2many relation (tried multiple patterns): %w", err)
-	}
-
-	return nil
-}
-
-// removeMany2manyRelation removes a relationship from junction table
-func removeMany2manyRelation(
-	ctx context.Context,
-	dbPool *db.Pool,
-	junctionTable string,
-	id1 int64,
-	id2 int64,
-) error {
-	// Try both possible column orderings (junction tables can have different naming)
-	// Pattern 1: first_id, second_id
-	deleteQuery1 := fmt.Sprintf("DELETE FROM \"%s\" WHERE \"first_id\" = $1 AND \"second_id\" = $2", junctionTable)
-	_, err := dbPool.Exec(ctx, deleteQuery1, id1, id2)
-	if err == nil {
-		return nil
-	}
-
-	// Pattern 2: second_id, first_id (reverse)
-	deleteQuery2 := fmt.Sprintf("DELETE FROM \"%s\" WHERE \"second_id\" = $1 AND \"first_id\" = $2", junctionTable)
-	_, err = dbPool.Exec(ctx, deleteQuery2, id1, id2)
-	if err == nil {
-		return nil
-	}
-
-	// Pattern 3: Try with generic id1, id2 (fallback)
-	deleteQuery3 := fmt.Sprintf("DELETE FROM \"%s\" WHERE (id1 = $1 AND id2 = $2) OR (id2 = $1 AND id1 = $2)", junctionTable)
-	_, err = dbPool.Exec(ctx, deleteQuery3, id1, id2)
-	if err != nil {
-		return fmt.Errorf("failed to delete many2many relation: %w", err)
-	}
-
-	return nil
-}
-
-// replaceMany2manyRelations replaces all relationships (deletes all, then adds new ones)
-func replaceMany2manyRelations(
-	ctx context.Context,
-	dbPool *db.Pool,
-	junctionTable string,
-	model1 string,
-	model2 string,
-	id1 int64,
-	relatedIDs []int64,
-) error {
-	// Delete all existing relations for this record
-	// Try multiple patterns to handle different junction table structures
-	deleteQuery1 := fmt.Sprintf("DELETE FROM \"%s\" WHERE \"first_id\" = $1", junctionTable)
-	_, err := dbPool.Exec(ctx, deleteQuery1, id1)
-	if err != nil {
-		deleteQuery2 := fmt.Sprintf("DELETE FROM \"%s\" WHERE id1 = $1 OR id2 = $1", junctionTable)
-		_, err = dbPool.Exec(ctx, deleteQuery2, id1)
-		if err != nil {
-			return fmt.Errorf("failed to delete existing many2many relations: %w", err)
-		}
-	}
-
-	// Add new relations
-	for _, id2 := range relatedIDs {
-		if err := addMany2manyRelation(ctx, dbPool, junctionTable, model1, model2, id1, id2); err != nil {
-			// Log but continue with other relations
-			_ = err
-		}
-	}
-
-	return nil
 }

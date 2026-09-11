@@ -6,52 +6,26 @@ import (
 	"github.com/buya-v/godo/internal/orm/registry"
 )
 
-func TestGetJunctionTableName(t *testing.T) {
-	tests := []struct {
-		name      string
-		model1    string
-		model2    string
-		fieldName string
-		expected  string
-	}{
-		{
-			name:      "basic models",
-			model1:    "res.users",
-			model2:    "res.groups",
-			fieldName: "groups_id",
-			expected:  "res_users_res_groups_groups_id_rel",
-		},
-		{
-			name:      "simple model names",
-			model1:    "product.product",
-			model2:    "product.category",
-			fieldName: "category_ids",
-			expected:  "product_product_product_category_category_ids_rel",
-		},
-		{
-			name:      "single word models",
-			model1:    "users",
-			model2:    "groups",
-			fieldName: "tags",
-			expected:  "users_groups_tags_rel",
-		},
-		{
-			name:      "complex field name",
-			model1:    "sale.order",
-			model2:    "account.tax",
-			fieldName: "tax_line_ids",
-			expected:  "sale_order_account_tax_tax_line_ids_rel",
-		},
+func TestMany2manyStoreForRequiresDeclaration(t *testing.T) {
+	declared := registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "account.tax", "", "", "", nil).
+		SetRelationTable("account_tax_rel", "account_id", "tag_id")
+	store, err := many2manyStoreFor(declared)
+	if err != nil {
+		t.Fatalf("declared junction should be usable: %v", err)
+	}
+	j, ok := store.(declaredJunction)
+	if !ok || j.table != "account_tax_rel" || j.own != "account_id" || j.other != "tag_id" {
+		t.Fatalf("unexpected store for declared junction: %#v", store)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := getJunctionTableName(tt.model1, tt.model2, tt.fieldName)
-			if result != tt.expected {
-				t.Errorf("getJunctionTableName(%q, %q, %q) = %q, want %q",
-					tt.model1, tt.model2, tt.fieldName, result, tt.expected)
-			}
-		})
+	undeclared := registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "account.tax", "", "", "", nil)
+	if _, err := many2manyStoreFor(undeclared); err == nil {
+		t.Fatal("undeclared many2many should be a registration error")
+	}
+
+	arrayStored := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored()
+	if _, err := many2manyStoreFor(arrayStored); err == nil {
+		t.Fatal("array-stored many2many has no junction store")
 	}
 }
 
@@ -285,48 +259,6 @@ func TestParseMany2manyCommandsClearAll(t *testing.T) {
 	}
 }
 
-func TestGetJunctionTableNameEdgeCases(t *testing.T) {
-	tests := []struct {
-		name      string
-		model1    string
-		model2    string
-		fieldName string
-		expected  string
-	}{
-		{
-			name:      "dotted model names",
-			model1:    "module.model",
-			model2:    "other.model",
-			fieldName: "relation_ids",
-			expected:  "module_model_other_model_relation_ids_rel",
-		},
-		{
-			name:      "underscored field name",
-			model1:    "sale.order",
-			model2:    "product.product",
-			fieldName: "product_variant_ids",
-			expected:  "sale_order_product_product_product_variant_ids_rel",
-		},
-		{
-			name:      "simple names",
-			model1:    "users",
-			model2:    "roles",
-			fieldName: "role_ids",
-			expected:  "users_roles_role_ids_rel",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := getJunctionTableName(tt.model1, tt.model2, tt.fieldName)
-			if result != tt.expected {
-				t.Errorf("getJunctionTableName(%q, %q, %q) = %q, want %q",
-					tt.model1, tt.model2, tt.fieldName, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestHandleMany2manyFieldsModelNotFound(t *testing.T) {
 	reg := newTestRegistry()
 
@@ -390,7 +322,7 @@ func newTestRegistryWithM2M() *registry.Registry {
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
 		"email":     registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	userModel := registry.NewModel("res.users", "res_users", "Users", "base", userFields)
 	reg.Register(userModel)
@@ -425,41 +357,6 @@ func TestProcessMany2manyFieldNoRelation(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for field with no relation")
 	}
-}
-
-func TestAddMany2manyRelationNilPool(t *testing.T) {
-	// Test the addMany2manyRelation with nil dbPool - should panic or error
-	defer func() {
-		if r := recover(); r != nil {
-			// Expected - nil pointer dereference
-			t.Logf("Recovered from panic (expected): %v", r)
-		}
-	}()
-
-	// This will likely panic due to nil pool
-	_ = addMany2manyRelation(nil, nil, "test_table", "model1", "model2", 1, 2)
-}
-
-func TestRemoveMany2manyRelationNilPool(t *testing.T) {
-	// Test the removeMany2manyRelation with nil dbPool
-	defer func() {
-		if r := recover(); r != nil {
-			t.Logf("Recovered from panic (expected): %v", r)
-		}
-	}()
-
-	_ = removeMany2manyRelation(nil, nil, "test_table", 1, 2)
-}
-
-func TestReplaceMany2manyRelationsNilPool(t *testing.T) {
-	// Test the replaceMany2manyRelations with nil dbPool
-	defer func() {
-		if r := recover(); r != nil {
-			t.Logf("Recovered from panic (expected): %v", r)
-		}
-	}()
-
-	_ = replaceMany2manyRelations(nil, nil, "test_table", "model1", "model2", 1, []int64{1, 2, 3})
 }
 
 func TestParseMany2manyCommandsFlatIDs(t *testing.T) {

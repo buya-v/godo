@@ -250,17 +250,14 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		values := make([]interface{}, len(columns))
 		valuePtrs := make([]interface{}, len(columns))
 		for i, col := range columns {
-			// Special handling for PostgreSQL array columns (like groups_id in ir.ui.menu)
-			// Check if this is a many2many field stored as array
+			// A many2many field declared array-stored (ir.ui.menu.groups_id) is
+			// a PostgreSQL array column, not a junction: scan it directly.
 			if modelDefFound {
-				if field, ok := modelDef.Fields()[col]; ok && field.Type() == "many2many" {
-					// For ir.ui.menu.groups_id, use []int64 to scan PostgreSQL INTEGER[] array
-					if model == "ir.ui.menu" && col == "groups_id" {
-						var arr []int64
-						valuePtrs[i] = &arr
-						values[i] = &arr
-						continue
-					}
+				if field, ok := modelDef.Fields()[col]; ok && field.Type() == "many2many" && field.ArrayStored() {
+					var arr []int64
+					valuePtrs[i] = &arr
+					values[i] = &arr
+					continue
 				}
 			}
 			// Default: use interface{} pointer
@@ -324,12 +321,14 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 
 	// PHASE 2: Batch load relational fields (N+1 optimization)
 	if modelDefFound && len(results) > 0 {
-		// Filter out ir.ui.menu.groups_id (stored as array, already loaded)
+		// Array-stored many2many fields are already loaded from their column.
 		var actualM2MFields []string
 		for _, f := range many2manyFields {
-			if !(model == "ir.ui.menu" && f == "groups_id") {
-				actualM2MFields = append(actualM2MFields, f)
+			field := modelDef.Fields()[f]
+			if field != nil && field.ArrayStored() {
+				continue
 			}
+			actualM2MFields = append(actualM2MFields, f)
 		}
 
 		// Batch load one2many fields
@@ -340,8 +339,12 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 				recordID := extractRecordID(record["id"])
 				if recordID > 0 {
 					for fieldName, fieldData := range one2manyData {
-						if relatedRecords, ok := fieldData[recordID]; ok && len(relatedRecords) > 0 {
+						// An empty x2many reads as [] in the reference; it
+						// used to be left out of the record entirely.
+						if relatedRecords := fieldData[recordID]; len(relatedRecords) > 0 {
 							results[i][fieldName] = relatedRecords
+						} else {
+							results[i][fieldName] = []map[string]interface{}{}
 						}
 					}
 				}
@@ -356,8 +359,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 				recordID := extractRecordID(record["id"])
 				if recordID > 0 {
 					for fieldName, fieldData := range many2manyData {
-						if relatedIDs, ok := fieldData[recordID]; ok && len(relatedIDs) > 0 {
+						if relatedIDs := fieldData[recordID]; len(relatedIDs) > 0 {
 							results[i][fieldName] = relatedIDs
+						} else {
+							results[i][fieldName] = []int64{}
 						}
 					}
 				}
@@ -679,64 +684,21 @@ func loadMany2manyField(
 		return nil, fmt.Errorf("many2many field %s has no relation", fieldName)
 	}
 
-	if j, ok := junctionFor(field); ok {
-		loaded, err := j.load(ctx, dbPool, []int64{recordID})
-		if err != nil {
-			return nil, err
-		}
-		return loaded[recordID], nil
+	if field.ArrayStored() {
+		// An array-stored many2many has no junction table: the ids arrive in
+		// the record's own column and the read scan already put them there.
+		return []int64{}, nil
 	}
 
-	// Get junction table name
-	junctionTable := getJunctionTableNameForRead(model, relationModel, fieldName)
-
-	// Query related IDs from junction table
-	// Try multiple patterns to handle different junction table structures
-	query1 := fmt.Sprintf(`SELECT "second_id" FROM "%s" WHERE "first_id" = $1`, junctionTable)
-	rows, err := dbPool.Query(ctx, query1, recordID)
+	j, ok := junctionFor(field)
+	if !ok {
+		return nil, fmt.Errorf("many2many field %s has no declared junction table", fieldName)
+	}
+	loaded, err := j.load(ctx, dbPool, []int64{recordID})
 	if err != nil {
-		// Try alternative pattern
-		query2 := fmt.Sprintf(`SELECT id2 FROM "%s" WHERE id1 = $1`, junctionTable)
-		rows, err = dbPool.Query(ctx, query2, recordID)
-		if err != nil {
-			// Try reverse pattern
-			query3 := fmt.Sprintf(`SELECT "first_id" FROM "%s" WHERE "second_id" = $1`, junctionTable)
-			rows, err = dbPool.Query(ctx, query3, recordID)
-			if err != nil {
-				query4 := fmt.Sprintf(`SELECT id1 FROM "%s" WHERE id2 = $1`, junctionTable)
-				rows, err = dbPool.Query(ctx, query4, recordID)
-				if err != nil {
-					return nil, fmt.Errorf("failed to query many2many records: %w", err)
-				}
-			}
-		}
+		return nil, err
 	}
-	defer rows.Close()
-
-	var relatedIDs []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("failed to scan many2many record ID: %w", err)
-		}
-		relatedIDs = append(relatedIDs, id)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("error iterating many2many rows: %w", err)
-	}
-
-	return relatedIDs, nil
-}
-
-// getJunctionTableNameForRead generates junction table name for many2many relationship
-func getJunctionTableNameForRead(model1, model2, fieldName string) string {
-	// Use field name to make it unique: model_field_rel
-	// e.g., res_users_groups_id_rel
-	table1 := strings.ReplaceAll(model1, ".", "_")
-	table2 := strings.ReplaceAll(model2, ".", "_")
-	fieldNameClean := strings.ReplaceAll(fieldName, ".", "_")
-	return fmt.Sprintf("%s_%s_%s_rel", table1, table2, fieldNameClean)
+	return loaded[recordID], nil
 }
 
 // buildInClause builds an IN clause with numbered placeholders starting at startIdx
@@ -932,8 +894,9 @@ func batchLoadMany2manyFields(
 			continue
 		}
 
-		// Skip PostgreSQL array-stored fields (like ir.ui.menu.groups_id)
-		if model == "ir.ui.menu" && fieldName == "groups_id" {
+		// An array-stored many2many (ir.ui.menu.groups_id) is read from its own
+		// column, not a junction table.
+		if field.ArrayStored() {
 			continue
 		}
 
@@ -945,57 +908,15 @@ func batchLoadMany2manyFields(
 
 		// A declared junction is read exactly; res.users.groups_id, which used
 		// to be special-cased here, declares res_groups_users_rel(uid, gid).
-		if j, ok := junctionFor(field); ok {
-			loaded, err := j.load(ctx, dbPool, recordIDs)
-			if err != nil {
-				return nil, err
-			}
-			result[fieldName] = loaded
-			continue
+		j, ok := junctionFor(field)
+		if !ok {
+			return nil, fmt.Errorf("many2many field %s has no declared junction table", fieldName)
 		}
-
-		// Generic junction table lookup
-		junctionTable := getJunctionTableNameForRead(model, relationModel, fieldName)
-		inClause, args := buildInClause(recordIDs, 1)
-		if inClause == "" {
-			continue
+		loaded, err := j.load(ctx, dbPool, recordIDs)
+		if err != nil {
+			return nil, err
 		}
-
-		// Try different column naming patterns
-		columnPatterns := []struct{ parentCol, relatedCol string }{
-			{"first_id", "second_id"},
-			{"id1", "id2"},
-			{"second_id", "first_id"}, // reverse
-			{"id2", "id1"},            // reverse
-		}
-
-		var fieldResults map[int64][]int64
-		for _, pattern := range columnPatterns {
-			query := fmt.Sprintf(`SELECT "%s", "%s" FROM "%s" WHERE "%s" IN (%s)`,
-				pattern.parentCol, pattern.relatedCol, junctionTable, pattern.parentCol, inClause)
-
-			rows, err := dbPool.Query(ctx, query, args...)
-			if err != nil {
-				continue
-			}
-
-			fieldResults = make(map[int64][]int64)
-			for rows.Next() {
-				var parentID, relatedID int64
-				if err := rows.Scan(&parentID, &relatedID); err == nil {
-					fieldResults[parentID] = append(fieldResults[parentID], relatedID)
-				}
-			}
-			rows.Close()
-
-			if len(fieldResults) > 0 {
-				break
-			}
-		}
-
-		if fieldResults != nil {
-			result[fieldName] = fieldResults
-		}
+		result[fieldName] = loaded
 	}
 
 	return result, nil

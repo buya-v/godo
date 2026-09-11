@@ -230,6 +230,18 @@ func validateDefinitions(defs []Definition) error {
 			if _, ok := byName[target]; !ok {
 				return fmt.Errorf("model %s field %s references unknown model %s", def.Name, fieldName, target)
 			}
+			// A many2many field is backed either by a declared junction table
+			// or, rarely, by a PostgreSQL array column. Before declarations
+			// existed the junction was inferred as <model>_<relation>_<field>_rel
+			// with guessed columns, which matched some tables and silently
+			// dropped links for others. That inference is gone, so a field with
+			// neither declaration is a registration error rather than a guess.
+			if field.typ == "many2many" && !field.arrayStored {
+				table, column1, column2 := field.RelationTable()
+				if table == "" || column1 == "" || column2 == "" {
+					return fmt.Errorf("model %s field %s is a many2many without a declared junction table", def.Name, fieldName)
+				}
+			}
 		}
 	}
 

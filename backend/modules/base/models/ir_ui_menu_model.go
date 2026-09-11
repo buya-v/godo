@@ -10,7 +10,7 @@ func init() {
 		// Odoo 18 models the menu's action as a single `reference` field
 		// holding "<model>,<id>", replacing godo's action_id/action_type pair.
 		"action":      registry.NewField("action", "reference", "Action", false, false, false, "", "", "", "", nil),
-		"groups_id":   registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id":   registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored(),
 		"sequence":    registry.NewField("sequence", "integer", "Sequence", false, false, false, "", "", "", "", nil),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),

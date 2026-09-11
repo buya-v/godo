@@ -65,9 +65,13 @@ type Field struct {
 	// relationTable, column1 and column2 name a many2many field's junction
 	// table and its two columns, as Odoo's relation/column1/column2 do:
 	// column1 references this model's record and column2 the related one.
-	relationTable    string
-	column1          string
-	column2          string
+	relationTable string
+	column1       string
+	column2       string
+	// arrayStored marks a many2many field that godo stores in a PostgreSQL
+	// array column instead of a junction table (ir.ui.menu.groups_id). Such a
+	// field is read as a plain column and must not be treated as a junction.
+	arrayStored      bool
 	index            string
 	help             string
 	compute          string
@@ -260,7 +264,8 @@ func (f *Field) SetRelationField(name string) *Field {
 
 // RelationTable returns a many2many field's declared junction table and its
 // columns (this model's, then the related model's), or three empty strings
-// when none was declared and the junction must be inferred.
+// when none was declared. An undeclared many2many is a registration error;
+// there is no inferred fallback.
 func (f *Field) RelationTable() (table, column1, column2 string) {
 	return f.relationTable, f.column1, f.column2
 }
@@ -270,6 +275,18 @@ func (f *Field) RelationTable() (table, column1, column2 string) {
 // this model's record and column2 the related record.
 func (f *Field) SetRelationTable(table, column1, column2 string) *Field {
 	f.relationTable, f.column1, f.column2 = table, column1, column2
+	return f
+}
+
+// ArrayStored reports whether a many2many field is stored in a PostgreSQL
+// array column rather than a junction table.
+func (f *Field) ArrayStored() bool { return f.arrayStored }
+
+// SetArrayStored marks a many2many field as stored in a PostgreSQL array
+// column (ir.ui.menu.groups_id). Such a field is read as a plain column, so it
+// is exempt from the declared-junction requirement.
+func (f *Field) SetArrayStored() *Field {
+	f.arrayStored = true
 	return f
 }
 

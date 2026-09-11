@@ -8,180 +8,6 @@ import (
 	"github.com/buya-v/godo/internal/testutil"
 )
 
-// TestMany2manyIntegration tests many2many operations with real database
-func TestMany2manyIntegration(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	pool := testutil.SharedTestDB(t)
-
-	// Create junction table for testing
-	_, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS test_m2m_rel (
-			first_id INTEGER NOT NULL,
-			second_id INTEGER NOT NULL,
-			PRIMARY KEY (first_id, second_id)
-		)
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create junction table: %v", err)
-	}
-
-	// Test addMany2manyRelation
-	t.Run("addMany2manyRelation", func(t *testing.T) {
-		err := addMany2manyRelation(ctx, pool, "test_m2m_rel", "model1", "model2", 1, 10)
-		if err != nil {
-			t.Errorf("addMany2manyRelation failed: %v", err)
-		}
-
-		// Verify insertion
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 1 AND second_id = 10`).Scan(&count)
-		if count != 1 {
-			t.Errorf("Expected 1 relation, got %d", count)
-		}
-	})
-
-	// Test duplicate handling (ON CONFLICT DO NOTHING)
-	t.Run("addMany2manyRelation duplicate", func(t *testing.T) {
-		// Adding same relation again should not error
-		err := addMany2manyRelation(ctx, pool, "test_m2m_rel", "model1", "model2", 1, 10)
-		if err != nil {
-			t.Errorf("addMany2manyRelation duplicate should not error: %v", err)
-		}
-
-		// Should still be only 1 record
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 1 AND second_id = 10`).Scan(&count)
-		if count != 1 {
-			t.Errorf("Expected 1 relation after duplicate, got %d", count)
-		}
-	})
-
-	// Test removeMany2manyRelation
-	t.Run("removeMany2manyRelation", func(t *testing.T) {
-		// First add a relation to remove
-		_, err := pool.Exec(ctx, `INSERT INTO test_m2m_rel (first_id, second_id) VALUES (2, 20) ON CONFLICT DO NOTHING`)
-		if err != nil {
-			t.Fatalf("Failed to insert test data: %v", err)
-		}
-
-		err = removeMany2manyRelation(ctx, pool, "test_m2m_rel", 2, 20)
-		if err != nil {
-			t.Errorf("removeMany2manyRelation failed: %v", err)
-		}
-
-		// Verify removal
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 2 AND second_id = 20`).Scan(&count)
-		if count != 0 {
-			t.Errorf("Expected 0 relations after removal, got %d", count)
-		}
-	})
-
-	// Test removeMany2manyRelation on non-existent (should not error)
-	t.Run("removeMany2manyRelation non-existent", func(t *testing.T) {
-		err := removeMany2manyRelation(ctx, pool, "test_m2m_rel", 999, 999)
-		if err != nil {
-			t.Errorf("removeMany2manyRelation on non-existent should not error: %v", err)
-		}
-	})
-
-	// Test replaceMany2manyRelations
-	t.Run("replaceMany2manyRelations", func(t *testing.T) {
-		// Add some initial relations
-		_, err := pool.Exec(ctx, `INSERT INTO test_m2m_rel (first_id, second_id) VALUES (3, 30), (3, 31), (3, 32) ON CONFLICT DO NOTHING`)
-		if err != nil {
-			t.Fatalf("Failed to insert test data: %v", err)
-		}
-
-		// Replace with new set
-		err = replaceMany2manyRelations(ctx, pool, "test_m2m_rel", "model1", "model2", 3, []int64{40, 41})
-		if err != nil {
-			t.Errorf("replaceMany2manyRelations failed: %v", err)
-		}
-
-		// Verify old relations removed
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 3 AND second_id IN (30, 31, 32)`).Scan(&count)
-		if count != 0 {
-			t.Errorf("Expected 0 old relations, got %d", count)
-		}
-
-		// Verify new relations added
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 3 AND second_id IN (40, 41)`).Scan(&count)
-		if count != 2 {
-			t.Errorf("Expected 2 new relations, got %d", count)
-		}
-	})
-
-	// Test replaceMany2manyRelations with empty list (clear all)
-	t.Run("replaceMany2manyRelations clear all", func(t *testing.T) {
-		// Add some relations first
-		_, err := pool.Exec(ctx, `INSERT INTO test_m2m_rel (first_id, second_id) VALUES (4, 40), (4, 41) ON CONFLICT DO NOTHING`)
-		if err != nil {
-			t.Fatalf("Failed to insert test data: %v", err)
-		}
-
-		// Replace with empty list
-		err = replaceMany2manyRelations(ctx, pool, "test_m2m_rel", "model1", "model2", 4, []int64{})
-		if err != nil {
-			t.Errorf("replaceMany2manyRelations clear all failed: %v", err)
-		}
-
-		// Verify all relations removed
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_rel WHERE first_id = 4`).Scan(&count)
-		if count != 0 {
-			t.Errorf("Expected 0 relations after clear, got %d", count)
-		}
-	})
-}
-
-// TestMany2manyWithAlternateColumns tests junction tables with id1/id2 columns
-func TestMany2manyWithAlternateColumns(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	pool := testutil.SharedTestDB(t)
-
-	// Create junction table with alternate column names
-	_, err := pool.Exec(ctx, `
-		CREATE TABLE IF NOT EXISTS test_m2m_alt_rel (
-			id1 INTEGER NOT NULL,
-			id2 INTEGER NOT NULL,
-			PRIMARY KEY (id1, id2)
-		)
-	`)
-	if err != nil {
-		t.Fatalf("Failed to create junction table: %v", err)
-	}
-
-	t.Run("operations with id1/id2 columns", func(t *testing.T) {
-		// Add relation
-		err := addMany2manyRelation(ctx, pool, "test_m2m_alt_rel", "model1", "model2", 1, 10)
-		if err != nil {
-			t.Errorf("addMany2manyRelation with id1/id2 failed: %v", err)
-		}
-
-		// Verify
-		var count int
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_alt_rel WHERE id1 = 1 AND id2 = 10`).Scan(&count)
-		if count != 1 {
-			t.Errorf("Expected 1 relation, got %d", count)
-		}
-
-		// Remove relation
-		err = removeMany2manyRelation(ctx, pool, "test_m2m_alt_rel", 1, 10)
-		if err != nil {
-			t.Errorf("removeMany2manyRelation with id1/id2 failed: %v", err)
-		}
-
-		pool.QueryRow(ctx, `SELECT COUNT(*) FROM test_m2m_alt_rel WHERE id1 = 1 AND id2 = 10`).Scan(&count)
-		if count != 0 {
-			t.Errorf("Expected 0 relations after removal, got %d", count)
-		}
-	})
-}
-
 // TestLoadMany2manyField tests loading many2many relations
 func TestLoadMany2manyField(t *testing.T) {
 	ctx := context.Background()
@@ -211,7 +37,8 @@ func TestLoadMany2manyField(t *testing.T) {
 	}
 
 	// Create field definition (name, typ, description, required, readonly, store, relation, index, help, compute, depends)
-	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
+	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+		SetRelationTable("res_users_res_groups_groups_id_rel", "first_id", "second_id")
 
 	// Test loadMany2manyField
 	relatedIDs, err := loadMany2manyField(ctx, pool, "res.users", "groups_id", field, 1)
@@ -266,9 +93,10 @@ func TestHandleMany2manyFieldsIntegration(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":      registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+			SetRelationTable("res_users_res_groups_groups_id_rel", "first_id", "second_id"),
 	}
 	if err := reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields)); err != nil {
 		t.Fatalf("Failed to register res.users: %v", err)
@@ -367,8 +195,9 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+			SetRelationTable("groups_id_error_rel", "user_id", "group_id"),
 	}
 	reg.Register(registry.NewModel("res.users", "res_users", "Users", "", userFields))
 
@@ -609,8 +438,9 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 	// NewField params: name, typ, description, required, readonly, store, relation, index, help, compute, depends
 	reg.Clear()
 	userFields := map[string]*registry.Field{
-		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+			SetRelationTable("type_test_res_groups_groups_id_rel", "first_id", "second_id"),
 	}
 	reg.Register(registry.NewModel("type_test", "type_test", "Type Test", "", userFields))
 

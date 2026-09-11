@@ -409,7 +409,7 @@ func TestWriteWithMany2manyExtraction(t *testing.T) {
 	fields := map[string]*registry.Field{
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)

@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -167,7 +168,7 @@ func TestBatchLoadMany2manyFields_WithRegisteredModel(t *testing.T) {
 	fields := map[string]*registry.Field{
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -260,7 +261,7 @@ func TestBatchLoadMany2manyFields_MultipleUsers(t *testing.T) {
 	fields := map[string]*registry.Field{
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -581,7 +582,7 @@ func TestBatchLoadMany2manyFieldsWithData(t *testing.T) {
 	userFields := map[string]*registry.Field{
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	userModel := registry.NewModel("res.users", "res_users", "Users", "base", userFields)
 	reg.Register(userModel)
@@ -691,7 +692,7 @@ func TestBatchLoadMany2manyFieldsWithJunctionTable(t *testing.T) {
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
 		"id":      registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"tag_ids": registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "test.tag", "", "", "", nil),
+		"tag_ids": registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "test.tag", "", "", "", nil).SetRelationTable(junctionTable, "first_id", "second_id"),
 	}
 	model := registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
 	reg.Register(model)
@@ -756,7 +757,7 @@ func TestBatchLoadMany2manyFieldsWithId1Id2Pattern(t *testing.T) {
 	reg := registry.NewRegistry()
 	fields := map[string]*registry.Field{
 		"id":    registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
-		"items": registry.NewField("items", "many2many", "Items", false, false, false, "test.child", "", "", "", nil),
+		"items": registry.NewField("items", "many2many", "Items", false, false, false, "test.child", "", "", "", nil).SetRelationTable(junctionTable, "id1", "id2"),
 	}
 	model := registry.NewModel("test.parent", "test_parent", "Test Parent", "base", fields)
 	reg.Register(model)
@@ -780,21 +781,57 @@ func TestBatchLoadMany2manyFieldsWithId1Id2Pattern(t *testing.T) {
 	pool.Exec(ctx, `DROP TABLE IF EXISTS `+junctionTable+` CASCADE`)
 }
 
-func TestLoadMany2manyFieldQueryPatternFallthrough(t *testing.T) {
+func TestLoadMany2manyFieldRejectsUndeclaredJunction(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
 
-	// Test the loadMany2manyField function with a table that doesn't exist
-	// This will test the fallthrough of query patterns
+	// An undeclared junction is no longer guessed from a table name and column
+	// layout: the field must declare its table with SetRelationTable.
 	field := registry.NewField("tags", "many2many", "Tags", false, false, false, "nonexistent.model", "", "", "", nil)
 
-	// Should error because no junction table exists with any pattern
 	_, err := loadMany2manyField(ctx, pool, "test.model", "tags", field, 1)
-	if err == nil {
-		t.Log("loadMany2manyField returned nil error - junction table may have been found")
-	} else {
-		t.Logf("loadMany2manyField correctly errored: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "no declared junction table") {
+		t.Fatalf("loadMany2manyField error = %v, want a missing-junction error", err)
+	}
+}
+
+// TestReadArrayStoredMany2manyColumn verifies that a many2many declared with
+// SetArrayStored (ir.ui.menu.groups_id) is read straight from its PostgreSQL
+// array column instead of a junction table.
+func TestReadArrayStoredMany2manyColumn(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	table := fmt.Sprintf("test_menu_array_%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`CREATE TABLE %s (id SERIAL PRIMARY KEY, groups_id INTEGER[])`, table)); err != nil {
+		t.Fatalf("create array table: %v", err)
+	}
+	t.Cleanup(func() { pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+table) })
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`INSERT INTO %s (groups_id) VALUES ('{11,22}')`, table)); err != nil {
+		t.Fatalf("seed array table: %v", err)
+	}
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored(),
+	}
+	if err := reg.Register(registry.NewModel("test.menu", table, "Test Menu", "base", fields)); err != nil {
+		t.Fatalf("register test.menu: %v", err)
+	}
+
+	record, err := ReadOne(ctx, pool, reg, "test.menu", table, 1, []string{"id", "groups_id"})
+	if err != nil {
+		t.Fatalf("ReadOne: %v", err)
+	}
+	ids, ok := record["groups_id"].([]int64)
+	if !ok {
+		t.Fatalf("groups_id = %#v, want []int64", record["groups_id"])
+	}
+	if len(ids) != 2 || ids[0] != 11 || ids[1] != 22 {
+		t.Fatalf("groups_id = %v, want [11 22]", ids)
 	}
 }
 

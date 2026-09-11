@@ -654,42 +654,6 @@ func TestInferInverseFieldNameForRead(t *testing.T) {
 	}
 }
 
-func TestGetJunctionTableNameForRead(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name      string
-		model1    string
-		model2    string
-		fieldName string
-		expected  string
-	}{
-		{
-			name:      "basic models",
-			model1:    "res.users",
-			model2:    "res.groups",
-			fieldName: "groups_id",
-			expected:  "res_users_res_groups_groups_id_rel",
-		},
-		{
-			name:      "simple model names",
-			model1:    "product.product",
-			model2:    "product.category",
-			fieldName: "category_ids",
-			expected:  "product_product_product_category_category_ids_rel",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := getJunctionTableNameForRead(tt.model1, tt.model2, tt.fieldName)
-			if result != tt.expected {
-				t.Errorf("getJunctionTableNameForRead(%q, %q, %q) = %q, want %q",
-					tt.model1, tt.model2, tt.fieldName, result, tt.expected)
-			}
-		})
-	}
-}
-
 func TestReadNilRegistry(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -77,7 +77,7 @@ func setupRelationCompanyTest(t *testing.T) (ctx context.Context, pool *db.Pool,
 	if err := reg.Register(registry.NewModel(orderModel, orderTable, "Order", "", map[string]*registry.Field{
 		"name":       registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
 		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
-		"tag_ids":    registry.NewField("tag_ids", "many2many", "Tags", false, false, false, tagModel, "", "", "", nil),
+		"tag_ids":    registry.NewField("tag_ids", "many2many", "Tags", false, false, false, tagModel, "", "", "", nil).SetRelationTable(junctionTable, "first_id", "second_id"),
 		"line_ids":   registry.NewField("line_ids", "one2many", "Lines", false, false, false, lineModel, "", "", "", nil),
 	})); err != nil {
 		t.Fatal(err)

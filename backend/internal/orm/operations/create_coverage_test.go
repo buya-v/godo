@@ -355,7 +355,7 @@ func TestCreateWithMany2manyFieldExtraction(t *testing.T) {
 	fields := map[string]*registry.Field{
 		"id":        registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 		"name":      registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
-		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
 	}
 	model := registry.NewModel("res.users", "res_users", "Users", "base", fields)
 	reg.Register(model)
@@ -445,9 +445,10 @@ func TestLoadMany2manyFieldResUsers(t *testing.T) {
 	}
 
 	// Create field for groups_id
-	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil)
+	field := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+		SetRelationTable("res_groups_users_rel", "uid", "gid")
 
-	// Load many2many for res.users.groups_id (special case)
+	// Load many2many for res.users.groups_id
 	ids, err := loadMany2manyField(ctx, pool, "res.users", "groups_id", field, userID)
 	if err != nil {
 		t.Fatalf("loadMany2manyField failed: %v", err)
@@ -457,27 +458,5 @@ func TestLoadMany2manyFieldResUsers(t *testing.T) {
 	t.Logf("Loaded %d groups for user %d", len(ids), userID)
 	if len(ids) > 0 && ids[0] == groupID {
 		t.Logf("Successfully found linked group")
-	}
-}
-
-func TestGetJunctionTableNameForReadVariants(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		model1    string
-		model2    string
-		fieldName string
-		expected  string
-	}{
-		{"res.users", "res.groups", "groups_id", "res_users_res_groups_groups_id_rel"},
-		{"sale.order", "product.product", "product_ids", "sale_order_product_product_product_ids_rel"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.fieldName, func(t *testing.T) {
-			result := getJunctionTableNameForRead(tt.model1, tt.model2, tt.fieldName)
-			if result != tt.expected {
-				t.Errorf("expected %q, got %q", tt.expected, result)
-			}
-		})
 	}
 }
