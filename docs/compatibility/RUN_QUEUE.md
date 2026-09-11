@@ -19,7 +19,6 @@ ones needs no new product code.
 
 
 
-- [ ] WEB-002: Two follow-ups to the FormView onchange dispatch. (1) It fires on every keystroke with no ordering guard: frontend/src/components/FormView.tsx handleChange calls dispatchOnchange per change and merges each answer into state, so a slow earlier response can overwrite a later one. Odoo's form client sends onchange when a text input commits (change/blur), not per keypress, and ignores stale answers. Dispatch on commit for text inputs (immediate for selects, checkboxes and many2one picks) and drop any response older than the latest request; add vitest coverage for an out-of-order response. (2) No browser test shows a server onchange value landing in a form -- relational-widgets.spec.ts only observes the request, because the generic res.users form renders no fields (no arch) and sale.order has no onchange with a visible result. Add an arch-backed form path where a real server onchange changes another field (res.users login -> email is the simplest: give res.users a form arch with login and email) and an E2E asserting the value appears.
 
 - [ ] ORM-007: A child contact's display_name differs from the reference. The reference's res.partner._get_complete_name (odoo/odoo/addons/base/models/res_partner.py) prefixes a contact that is not a company with its company -- a partner "DNP John" with parent "DNP Acme" displays as "DNP Acme, DNP John" -- and names a nameless contact of a displayed type after that type; godo's partnerDisplayName (backend/internal/models/computed_fields.go) returns only the stripped name, so it shows "DNP John". Checked live against godo_ref_apps. Implement the parent prefix (commercial_company_name, falling back to the parent's name) and add the child-contact case to the display_name differential scenario in lifecycle_differential_test.go.
 
@@ -30,6 +29,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] WEB-002: onchange on commit with stale answers dropped; a server value landing is proven in a browser (43a4a19)
 - [x] APP-SALE-001: a new product's list_price defaults to 1.0 like the reference (09a3fff)
 - [x] RPC-001: read_group matches the reference shape incl. many2one keys; GroupedListView renders it (ebeeec4)
 - [x] ORM-007: no "[No Name]" placeholder in partner/product display_name (2fb5b08)
