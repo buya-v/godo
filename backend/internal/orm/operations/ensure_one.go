@@ -22,7 +22,7 @@ func EnsureOne(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, mod
 			return 0, fmt.Errorf("failed to check access: %w", err)
 		}
 		if !hasAccess {
-			return 0, fmt.Errorf("access denied: no read permission on model %s", model)
+			return 0, accessDenied("no read permission on model %s", model)
 		}
 	}
 

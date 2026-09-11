@@ -61,7 +61,7 @@ func validateTargetRecordsCompanyMembership(ctx context.Context, dbPool *db.Pool
 			return fmt.Errorf("failed to check company access: %w", err)
 		}
 		if !allowed {
-			return fmt.Errorf("access denied: company %d is not allowed for user", companyID)
+			return accessDenied("company %d is not allowed for user", companyID)
 		}
 	}
 	return nil

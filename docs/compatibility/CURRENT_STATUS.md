@@ -476,6 +476,21 @@ Fixing `store` first would make that check possible, but it means auditing the
 argument at over a thousand call sites and changes what fields_get reports to
 every client.
 
+## OPEN: multi-company.spec (d) failed once under parallel load (2026-09-11)
+
+`e2e/multi-company.spec.ts:222` ("an out-of-membership company_id falls back
+to the default and leaks nothing") failed once when run with
+`companies.spec.ts` at two workers: with `?company_id=<CoC>` the restricted
+user's list showed Partner A **and Partner B** (a CoB record, not a shared
+one), and the company switcher displayed an unrelated company. It passed in
+the next three runs (twice alone, once again alongside `companies.spec.ts`).
+The SEC-004 change being verified at the time only admits records with no
+company and adds AccessError to JSON-RPC read, neither of which can surface
+a CoB record in a REST list, so this looks like an existing race in how the
+list picks up the company context -- but that is not proven. Next step: make
+the spec wait for the switcher to show the default company before asserting
+the rows, and log which `company_id` the list request carried.
+
 ## Check the instrument, especially when the answer is convenient
 
 Four separate tools in this repo reported results that were better than the

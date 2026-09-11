@@ -29,7 +29,7 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 			return fmt.Errorf("failed to check access: %w", err)
 		}
 		if !hasAccess {
-			return fmt.Errorf("access denied: no unlink permission on model %s", model)
+			return accessDenied("no unlink permission on model %s", model)
 		}
 	}
 
@@ -254,7 +254,7 @@ func CanUnlink(ctx context.Context, dbPool *db.Pool, model string, table string,
 			return false, fmt.Errorf("failed to check access: %w", err)
 		}
 		if !hasAccess {
-			return false, fmt.Errorf("access denied: no unlink permission on model %s", model)
+			return false, accessDenied("no unlink permission on model %s", model)
 		}
 	}
 

@@ -1,6 +1,7 @@
 package company
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -28,22 +29,38 @@ func TestAddCompanyDomain_EmptyDomain(t *testing.T) {
 		t.Errorf("expected 1 element, got %d", len(result))
 	}
 
-	// Check that it's the company filter
-	filter, ok := result[0].([]interface{})
-	if !ok {
-		t.Fatal("expected filter to be []interface{}")
+	// The company filter admits the company's records and shared ones:
+	// ["|", [company_id, =, False], [company_id, =, 5]], the reference's
+	// ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)].
+	assertCompanyFilter(t, result[0], "company_id", 5)
+}
+
+func assertCompanyFilter(t *testing.T, item interface{}, field string, companyID int64) {
+	t.Helper()
+	want := []interface{}{"|", []interface{}{field, "=", false}, []interface{}{field, "=", companyID}}
+	if !reflect.DeepEqual(item, want) {
+		t.Errorf("company filter = %#v, want %#v", item, want)
 	}
-	if len(filter) != 3 {
-		t.Errorf("expected 3 parts in filter, got %d", len(filter))
+}
+
+// A record with no company is shared: the scoped SQL must match it, not only
+// the scoped company's records.
+func TestAddCompanyDomain_AdmitsSharedRecords(t *testing.T) {
+	sql, args := mustParse(t, AddCompanyDomain(dom.Domain{[]interface{}{"name", "=", "P"}}, 5, ""))
+	if !strings.Contains(sql, "t.company_id IS NULL") {
+		t.Errorf("shared (NULL company) records are excluded by %q", sql)
 	}
-	if filter[0] != "company_id" {
-		t.Errorf("expected 'company_id', got %v", filter[0])
+	if !strings.Contains(sql, " OR ") || !strings.Contains(sql, "t.name") {
+		t.Errorf("expected the company alternatives ORed and the caller leaf kept, got %q", sql)
 	}
-	if filter[1] != "=" {
-		t.Errorf("expected '=', got %v", filter[1])
+	found := false
+	for _, arg := range args {
+		if arg == int64(5) {
+			found = true
+		}
 	}
-	if filter[2] != int64(5) {
-		t.Errorf("expected 5, got %v", filter[2])
+	if !found {
+		t.Errorf("company id 5 is not bound in %v", args)
 	}
 }
 
@@ -52,13 +69,7 @@ func TestAddCompanyDomain_CustomCompanyField(t *testing.T) {
 
 	result := AddCompanyDomain(domain, 10, "custom_company_id")
 
-	filter, ok := result[0].([]interface{})
-	if !ok {
-		t.Fatal("expected filter to be []interface{}")
-	}
-	if filter[0] != "custom_company_id" {
-		t.Errorf("expected 'custom_company_id', got %v", filter[0])
-	}
+	assertCompanyFilter(t, result[0], "custom_company_id", 10)
 }
 
 func TestAddCompanyDomain_WithExistingDomain(t *testing.T) {
@@ -109,13 +120,7 @@ func TestAddCompanyDomain_DefaultField(t *testing.T) {
 	// Empty string should default to "company_id"
 	result := AddCompanyDomain(domain, 7, "")
 
-	filter, ok := result[0].([]interface{})
-	if !ok {
-		t.Fatal("expected filter to be []interface{}")
-	}
-	if filter[0] != "company_id" {
-		t.Errorf("expected default 'company_id', got %v", filter[0])
-	}
+	assertCompanyFilter(t, result[0], "company_id", 7)
 }
 
 // --- Regression: company scoping must not discard the caller's domain ---

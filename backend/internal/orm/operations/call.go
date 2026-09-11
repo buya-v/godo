@@ -54,7 +54,7 @@ func Call(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			return nil, err
 		}
 		if !hasAccess {
-			return nil, fmt.Errorf("access denied: user does not have permission to execute methods on model %s", model)
+			return nil, accessDenied("user does not have permission to execute methods on model %s", model)
 		}
 	}
 

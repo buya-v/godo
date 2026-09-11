@@ -41,8 +41,15 @@ func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) d
 		companyField = "company_id"
 	}
 
-	// Add company filter: [('company_id', '=', companyID)]
-	companyFilter := []interface{}{companyField, "=", companyID}
+	// A record with no company is shared by every company. The reference's
+	// multi-company record rules say so explicitly -- res.partner's is
+	// ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)] --
+	// and a restricted user of the pinned reference sees such a contact next
+	// to their own company's. Filtering on company_id = X alone hid them.
+	companyFilter := []interface{}{"|",
+		[]interface{}{companyField, "=", false},
+		[]interface{}{companyField, "=", companyID},
+	}
 
 	// If domain is empty, return just the company filter
 	if len(domain) == 0 {

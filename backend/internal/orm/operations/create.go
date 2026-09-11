@@ -37,7 +37,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 			return 0, fmt.Errorf("failed to check access: %w", err)
 		}
 		if !hasAccess {
-			return 0, fmt.Errorf("access denied: no create permission on model %s", model)
+			return 0, accessDenied("no create permission on model %s", model)
 		}
 	}
 
@@ -83,7 +83,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 		// Return error if user tried to create with restricted fields
 		if len(restrictedFields) > 0 {
-			return 0, fmt.Errorf("access denied: no create permission on field(s): %s", strings.Join(restrictedFields, ", "))
+			return 0, accessDenied("no create permission on field(s): %s", strings.Join(restrictedFields, ", "))
 		}
 	}
 
@@ -102,7 +102,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 				return 0, fmt.Errorf("failed to check company access: %w", err)
 			}
 			if !allowed {
-				return 0, fmt.Errorf("access denied: company %d is not allowed for user", companyID)
+				return 0, accessDenied("company %d is not allowed for user", companyID)
 			}
 		}
 	}

@@ -193,7 +193,14 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
-		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
+		records, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
+		if err != nil {
+			return nil, err
+		}
+		if err := operations.RequireReadable(ctx, dbPool, call.Model, table, ids, records); err != nil {
+			return nil, err
+		}
+		return records, nil
 	case "create":
 		values, err := mapArgument(call.Args, 0)
 		if err != nil {

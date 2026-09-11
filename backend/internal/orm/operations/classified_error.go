@@ -1,5 +1,7 @@
 package operations
 
+import "fmt"
+
 // ClassifiedError is an ORM error that names the Odoo exception class the
 // reference raises for the same failure (for example "builtins.ValueError" or
 // "odoo.exceptions.AccessError"). The JSON-RPC layer reports the class in
@@ -17,3 +19,11 @@ const (
 	OdooValueError  = "builtins.ValueError"
 	OdooAccessError = "odoo.exceptions.AccessError"
 )
+
+// accessDenied is the ORM's refusal of an operation the caller may not
+// perform: a model ACL, a field ACL, or a company outside their memberships.
+// The reference raises AccessError for each. The message keeps the
+// "access denied: " prefix the REST layer maps to HTTP 403.
+func accessDenied(format string, args ...interface{}) error {
+	return &ClassifiedError{Class: OdooAccessError, Message: "access denied: " + fmt.Sprintf(format, args...)}
+}

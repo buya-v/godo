@@ -98,10 +98,15 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			return nil, fmt.Errorf("failed to check field access: %w", err)
 		}
 
-		accessibleSet = make(map[string]bool, len(accessibleFields))
+		accessibleSet = make(map[string]bool, len(accessibleFields)+1)
 		for _, f := range accessibleFields {
 			accessibleSet[f] = true
 		}
+		// id identifies the row and is always returned, as in the reference.
+		// It is rarely in the requested list, so the filter below used to
+		// strip it from every non-superuser read: search_read(fields=["name"])
+		// answered [{"name": ...}] with no way to tell the rows apart.
+		accessibleSet["id"] = true
 	}
 
 	// Separate fields into dbFields, computedFields, one2manyFields, many2manyFields
@@ -214,7 +219,9 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		idCondition = fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
 	}
 	if companyScopeID > 0 {
-		idCondition += fmt.Sprintf(" AND \"company_id\" = $%d", len(args)+1)
+		// A record with no company is shared, as in the reference's
+		// multi-company rules; see company.AddCompanyDomain.
+		idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = $%d)", len(args)+1)
 		args = append(args, companyScopeID)
 	}
 	builder.Where(idCondition, args...)

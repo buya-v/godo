@@ -48,7 +48,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			return fmt.Errorf("failed to check access: %w", err)
 		}
 		if !hasAccess {
-			return fmt.Errorf("access denied: no write permission on model %s", model)
+			return accessDenied("no write permission on model %s", model)
 		}
 	}
 
@@ -77,7 +77,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 				return fmt.Errorf("failed to check company access: %w", err)
 			}
 			if !allowed {
-				return fmt.Errorf("access denied: company %d is not allowed for user", companyID)
+				return accessDenied("company %d is not allowed for user", companyID)
 			}
 		}
 	}
@@ -142,7 +142,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 		// Return error if user tried to write to restricted fields
 		if len(restrictedFields) > 0 {
-			return fmt.Errorf("access denied: no write permission on field(s): %s", strings.Join(restrictedFields, ", "))
+			return accessDenied("no write permission on field(s): %s", strings.Join(restrictedFields, ", "))
 		}
 	}
 

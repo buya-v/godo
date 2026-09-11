@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -101,4 +103,70 @@ func companyReadScopeContains(ids []int64, want int64) bool {
 		}
 	}
 	return false
+}
+
+// The reference's multi-company rules admit a record with no company next to
+// the caller's own company's records; a restricted user reads a shared
+// contact. Search and a direct read must both surface it.
+func TestSharedRecordVisibleToScopedSearchAndRead(t *testing.T) {
+	ctx, pool, _, reg, _, _, partnerModel, partnerTable, _, _, _, partnerA, partnerB := setupCompanyIsolationTest(t)
+
+	var shared int64
+	if err := pool.QueryRow(ctx, "INSERT INTO "+partnerTable+" (name, company_id) VALUES ('Shared', NULL) RETURNING id").Scan(&shared); err != nil {
+		t.Fatalf("seed shared partner: %v", err)
+	}
+
+	visible, err := Search(ctx, pool, partnerModel, partnerTable, dom.Domain{}, 0, 0, "")
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if !companyReadScopeContains(visible, partnerA) || !companyReadScopeContains(visible, shared) || companyReadScopeContains(visible, partnerB) {
+		t.Fatalf("scoped search = %v, want partner A (%d) and the shared partner (%d) but not B (%d)", visible, partnerA, shared, partnerB)
+	}
+	if _, err := ReadOne(ctx, pool, reg, partnerModel, partnerTable, shared, nil); err != nil {
+		t.Fatalf("read of the shared partner: %v", err)
+	}
+}
+
+// A non-superuser's read always carries id, even when the requested field list
+// does not name it; the field-access filter used to strip it.
+func TestNonSuperuserReadKeepsID(t *testing.T) {
+	ctx, pool, _, reg, _, _, partnerModel, partnerTable, _, _, _, partnerA, _ := setupCompanyIsolationTest(t)
+
+	records, err := Read(ctx, pool, reg, partnerModel, partnerTable, []int64{partnerA}, []string{"name"})
+	if err != nil || len(records) != 1 {
+		t.Fatalf("read: %v (%d records)", err, len(records))
+	}
+	if id, ok := recordID(records[0]); !ok || id != partnerA {
+		t.Fatalf("read with fields [name] returned %v, want id %d present", records[0], partnerA)
+	}
+}
+
+// RequireReadable turns a withheld-but-existing record into the reference's
+// AccessError, and leaves a fully returned read alone.
+func TestRequireReadableReportsWithheldRecords(t *testing.T) {
+	ctx, pool, _, reg, _, _, partnerModel, partnerTable, _, _, _, partnerA, partnerB := setupCompanyIsolationTest(t)
+
+	ids := []int64{partnerA, partnerB}
+	records, err := Read(ctx, pool, reg, partnerModel, partnerTable, ids, []string{"name"})
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	err = RequireReadable(ctx, pool, partnerModel, partnerTable, ids, records)
+	var classified *ClassifiedError
+	if !errors.As(err, &classified) || classified.Class != OdooAccessError || !strings.Contains(err.Error(), fmt.Sprint(partnerB)) {
+		t.Fatalf("got %v, want an AccessError naming partner B (%d)", err, partnerB)
+	}
+
+	own, err := Read(ctx, pool, reg, partnerModel, partnerTable, []int64{partnerA}, []string{"name"})
+	if err != nil {
+		t.Fatalf("read own: %v", err)
+	}
+	if err := RequireReadable(ctx, pool, partnerModel, partnerTable, []int64{partnerA}, own); err != nil {
+		t.Fatalf("a fully returned read was refused: %v", err)
+	}
+	// An id that does not exist is not an access problem.
+	if err := RequireReadable(ctx, pool, partnerModel, partnerTable, []int64{2147483000}, nil); err != nil {
+		t.Fatalf("a missing id was reported as an access error: %v", err)
+	}
 }
