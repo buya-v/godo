@@ -672,6 +672,14 @@ func loadMany2manyField(
 		return nil, fmt.Errorf("many2many field %s has no relation", fieldName)
 	}
 
+	if j, ok := junctionFor(field); ok {
+		loaded, err := j.load(ctx, dbPool, []int64{recordID})
+		if err != nil {
+			return nil, err
+		}
+		return loaded[recordID], nil
+	}
+
 	// Get junction table name
 	junctionTable := getJunctionTableNameForRead(model, relationModel, fieldName)
 
@@ -691,16 +699,7 @@ func loadMany2manyField(
 				query4 := fmt.Sprintf(`SELECT id1 FROM "%s" WHERE id2 = $1`, junctionTable)
 				rows, err = dbPool.Query(ctx, query4, recordID)
 				if err != nil {
-					// Special case: res.users groups_id uses res_groups_users_rel
-					if model == "res.users" && fieldName == "groups_id" {
-						query5 := "SELECT gid FROM res_groups_users_rel WHERE uid = $1"
-						rows, err = dbPool.Query(ctx, query5, recordID)
-						if err != nil {
-							return nil, fmt.Errorf("failed to query many2many records: %w", err)
-						}
-					} else {
-						return nil, fmt.Errorf("failed to query many2many records: %w", err)
-					}
+					return nil, fmt.Errorf("failed to query many2many records: %w", err)
 				}
 			}
 		}
@@ -937,29 +936,14 @@ func batchLoadMany2manyFields(
 			continue
 		}
 
-		// Special case for res.users.groups_id
-		if model == "res.users" && fieldName == "groups_id" {
-			inClause, args := buildInClause(recordIDs, 1)
-			if inClause == "" {
-				continue
-			}
-
-			query := fmt.Sprintf("SELECT uid, gid FROM res_groups_users_rel WHERE uid IN (%s)", inClause)
-			rows, err := dbPool.Query(ctx, query, args...)
+		// A declared junction is read exactly; res.users.groups_id, which used
+		// to be special-cased here, declares res_groups_users_rel(uid, gid).
+		if j, ok := junctionFor(field); ok {
+			loaded, err := j.load(ctx, dbPool, recordIDs)
 			if err != nil {
-				continue
+				return nil, err
 			}
-
-			fieldResults := make(map[int64][]int64)
-			for rows.Next() {
-				var uid, gid int64
-				if err := rows.Scan(&uid, &gid); err == nil {
-					fieldResults[uid] = append(fieldResults[uid], gid)
-				}
-			}
-			rows.Close()
-
-			result[fieldName] = fieldResults
+			result[fieldName] = loaded
 			continue
 		}
 

@@ -30,7 +30,7 @@ func init() {
 		"website":          registry.NewField("website", "char", "Website", false, false, false, "", "", "", "", nil),
 		"description":      registry.NewField("description", "text", "Notes", false, false, false, "", "", "", "", nil),
 		"color":            registry.NewField("color", "integer", "Color Index", false, false, false, "", "", "", "", nil),
-		"tag_ids":          registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "crm.tag", "", "", "", nil),
+		"tag_ids":          registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "crm.tag", "", "", "", nil).SetRelationTable("crm_lead_tag_rel", "lead_id", "tag_id"),
 		"source_id":        registry.NewField("source_id", "many2one", "Source", false, false, false, "utm.source", "", "", "", nil),
 		"medium_id":        registry.NewField("medium_id", "many2one", "Medium", false, false, false, "utm.medium", "", "", "", nil),
 		"campaign_id":      registry.NewField("campaign_id", "many2one", "Campaign", false, false, false, "utm.campaign", "", "", "", nil),

@@ -10,7 +10,7 @@ func init() {
 		"active":          registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
 		"user_id":         registry.NewField("user_id", "many2one", "Team Leader", false, false, false, "res.users", "", "", "", nil),
-		"member_ids":      registry.NewField("member_ids", "many2many", "Team Members", false, false, false, "res.users", "", "", "", nil),
+		"member_ids":      registry.NewField("member_ids", "many2many", "Team Members", false, false, false, "res.users", "", "", "", nil).SetRelationTable("crm_team_member_rel", "team_id", "user_id"),
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, false, "", "", "", "", nil),
 		"alias_email":     registry.NewField("alias_email", "char", "Email Alias", false, false, false, "", "", "", "", nil),
 		"invoiced_target": registry.NewField("invoiced_target", "float", "Invoicing Target", false, false, false, "", "", "", "", nil),

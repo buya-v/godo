@@ -252,9 +252,9 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	}
 	if len(many2manyValues) > 0 {
 		for _, id := range ids {
-			_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
-			if err != nil {
-				log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process many2many fields during write")
+			// As on create: a link that cannot be stored fails the write.
+			if _, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues); err != nil {
+				return err
 			}
 		}
 	}

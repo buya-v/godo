@@ -56,7 +56,7 @@ func init() {
 		"condition":     registry.NewField("condition", "text", "Condition", false, false, true, "", "", "Domain condition as JSON", "", []string{}),
 		"action_type":   registry.NewField("action_type", "selection", "Action Type", false, false, true, "", "", "", "", []string{}).SetSelection("update_fields", "Update Fields", "call_method", "Call Method", "send_email", "Send Email"),
 		"action_data":   registry.NewField("action_data", "text", "Action Data", false, false, true, "", "", "JSON with action parameters", "", []string{}),
-		"group_ids":     registry.NewField("group_ids", "many2many", "Allowed Groups", false, false, true, "res.groups", "ir_workflow_transition_group_rel", "transition_id", "group_id", []string{}),
+		"group_ids":     registry.NewField("group_ids", "many2many", "Allowed Groups", false, false, true, "res.groups", "", "", "", []string{}).SetRelationTable("ir_workflow_transition_group_rel", "transition_id", "group_id"),
 		"sequence":      registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
 		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"create_date":   registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),

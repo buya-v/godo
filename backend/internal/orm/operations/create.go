@@ -246,10 +246,11 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 
 	// Process many2many fields after parent record is created
 	if len(many2manyValues) > 0 {
-		_, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues)
-		if err != nil {
-			// Log error - parent record is already created
-			log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process many2many fields after create")
+		// A link that cannot be stored is an error, as in the reference. It
+		// used to be logged and the create reported success with the links
+		// silently dropped.
+		if _, err := HandleMany2manyFields(ctx, dbPool, reg, model, id, many2manyValues); err != nil {
+			return 0, err
 		}
 	}
 

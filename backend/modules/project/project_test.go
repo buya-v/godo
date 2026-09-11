@@ -106,7 +106,10 @@ func TestProjectTaskDependencies(t *testing.T) {
 	if f.Relation() != "project.task" {
 		t.Errorf("project.task field depend_on_ids relation should be project.task, got %q", f.Relation())
 	}
-	if f.Index() != "project_task_dependency_rel" {
-		t.Errorf("project.task field depend_on_ids join table should be project_task_dependency_rel, got %q", f.Index())
+	if table, own, other := f.RelationTable(); table != "project_task_dependency_rel" || own != "task_id" || other != "depend_on_id" {
+		t.Errorf("project.task field depend_on_ids junction should be project_task_dependency_rel(task_id, depend_on_id), got %q(%q, %q)", table, own, other)
+	}
+	if f.Index() != "" || f.Compute() != "" {
+		t.Errorf("project.task field depend_on_ids must not carry its junction in index/compute, got index %q compute %q", f.Index(), f.Compute())
 	}
 }

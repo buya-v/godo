@@ -86,8 +86,7 @@ func processMany2manyField(
 		return fmt.Errorf("relation model %s not found", relationModel)
 	}
 
-	// Get or create junction table name
-	junctionTable := getJunctionTableName(model, relationModel, fieldName)
+	store := many2manyStoreFor(model, relationModel, fieldName, field)
 
 	// Parse value - should be array of commands
 	commands, ok := parseMany2manyCommands(value)
@@ -114,7 +113,7 @@ func processMany2manyField(
 			if err != nil {
 				return fmt.Errorf("failed to create related record: %w", err)
 			}
-			if err := addMany2manyRelation(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedID); err != nil {
+			if err := store.add(ctx, dbPool, recordID, relatedID); err != nil {
 				return fmt.Errorf("failed to link created relation: %w", err)
 			}
 
@@ -157,7 +156,7 @@ func processMany2manyField(
 			if err := validateRelationCompanyMatch(ctx, dbPool, reg, model, recordID, relationModel, relatedID); err != nil {
 				return fmt.Errorf("failed to add many2many relation: %w", err)
 			}
-			if err := addMany2manyRelation(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedID); err != nil {
+			if err := store.add(ctx, dbPool, recordID, relatedID); err != nil {
 				return fmt.Errorf("failed to add many2many relation: %w", err)
 			}
 
@@ -169,7 +168,7 @@ func processMany2manyField(
 			if !validID || relatedID <= 0 {
 				return fmt.Errorf("unlink command requires a valid id")
 			}
-			if err := removeMany2manyRelation(ctx, dbPool, junctionTable, recordID, relatedID); err != nil {
+			if err := store.remove(ctx, dbPool, recordID, relatedID); err != nil {
 				return fmt.Errorf("failed to unlink many2many relation: %w", err)
 			}
 
@@ -177,7 +176,7 @@ func processMany2manyField(
 			if err := validateMany2manyClearCompanyIsolation(ctx, dbPool, reg, model, fieldName, field, relationModel, recordID); err != nil {
 				return err
 			}
-			if err := replaceMany2manyRelations(ctx, dbPool, junctionTable, model, relationModel, recordID, []int64{}); err != nil {
+			if err := store.replace(ctx, dbPool, recordID, []int64{}); err != nil {
 				return fmt.Errorf("failed to clear many2many relations: %w", err)
 			}
 
@@ -209,7 +208,7 @@ func processMany2manyField(
 					return fmt.Errorf("failed to replace many2many relations: %w", err)
 				}
 			}
-			if err := replaceMany2manyRelations(ctx, dbPool, junctionTable, model, relationModel, recordID, relatedIDs); err != nil {
+			if err := store.replace(ctx, dbPool, recordID, relatedIDs); err != nil {
 				return fmt.Errorf("failed to replace many2many relations: %w", err)
 			}
 

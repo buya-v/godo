@@ -62,6 +62,12 @@ type Field struct {
 	// name, which only holds when the child column is named after the parent
 	// field -- sale_order_line stores order_id, not line_id.
 	relationField    string
+	// relationTable, column1 and column2 name a many2many field's junction
+	// table and its two columns, as Odoo's relation/column1/column2 do:
+	// column1 references this model's record and column2 the related one.
+	relationTable    string
+	column1          string
+	column2          string
 	index            string
 	help             string
 	compute          string
@@ -249,6 +255,21 @@ func (f *Field) RelationField() string { return f.relationField }
 // this record, for a one2many whose inverse is not named after this field.
 func (f *Field) SetRelationField(name string) *Field {
 	f.relationField = name
+	return f
+}
+
+// RelationTable returns a many2many field's declared junction table and its
+// columns (this model's, then the related model's), or three empty strings
+// when none was declared and the junction must be inferred.
+func (f *Field) RelationTable() (table, column1, column2 string) {
+	return f.relationTable, f.column1, f.column2
+}
+
+// SetRelationTable declares the junction table of a many2many field whose
+// table or columns do not follow godo's generated naming. column1 references
+// this model's record and column2 the related record.
+func (f *Field) SetRelationTable(table, column1, column2 string) *Field {
+	f.relationTable, f.column1, f.column2 = table, column1, column2
 	return f
 }
 
