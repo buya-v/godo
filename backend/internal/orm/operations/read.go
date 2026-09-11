@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/db/query"
 	"github.com/buya-v/godo/internal/orm/company"
@@ -22,6 +24,24 @@ import (
 // array parameter rather than one placeholder per id, mirroring the same
 // threshold in the domain parser.
 const inlineIDListLimit = 100
+
+// numericJSONValue converts a pgtype.Numeric scan value to float64 so float and
+// monetary fields marshal as JSON numbers, matching Odoo. pgtype.Numeric
+// implements driver.Valuer, whose Value() renders decimal text; without this
+// conversion that text reaches json.Marshal as a Go string ("18.00") and breaks
+// Odoo clients doing arithmetic on the result. Every NUMERIC column in godo
+// maps to an Odoo float/monetary field, so the conversion is unambiguous.
+func numericJSONValue(val interface{}) (interface{}, bool) {
+	numeric, ok := val.(pgtype.Numeric)
+	if !ok || !numeric.Valid {
+		return nil, false
+	}
+	f, err := numeric.Float64Value()
+	if err != nil || !f.Valid {
+		return nil, false
+	}
+	return f.Float64, true
+}
 
 // Read reads records by IDs
 func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, table string, ids []int64, fields []string) ([]map[string]interface{}, error) {
@@ -259,6 +279,11 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			// Handle array pointers (for PostgreSQL arrays)
 			if arrPtr, ok := val.(*[]int64); ok && arrPtr != nil {
 				record[fieldName] = *arrPtr
+				continue
+			}
+			// NUMERIC columns must surface as JSON numbers, not decimal strings.
+			if num, ok := numericJSONValue(val); ok {
+				record[fieldName] = num
 				continue
 			}
 			// Handle pgx specific types
@@ -569,6 +594,11 @@ func loadOne2manyField(
 		record := make(map[string]interface{})
 		for i, col := range columns {
 			val := values[i]
+			// NUMERIC columns must surface as JSON numbers, not decimal strings.
+			if num, ok := numericJSONValue(val); ok {
+				record[col] = num
+				continue
+			}
 			// Handle pgx specific types
 			if v, ok := val.(driver.Valuer); ok {
 				if val, err := v.Value(); err == nil {
@@ -805,6 +835,14 @@ func batchLoadOne2manyFields(
 			var parentID int64
 			for i, col := range columns {
 				val := values[i]
+				// NUMERIC columns must surface as JSON numbers, not decimal strings.
+				if num, ok := numericJSONValue(val); ok {
+					record[col] = num
+					if col == inverseFieldName {
+						parentID = extractRecordID(num)
+					}
+					continue
+				}
 				// Handle pgx specific types
 				if v, ok := val.(driver.Valuer); ok {
 					if val, err := v.Value(); err == nil {

@@ -2,9 +2,12 @@ package operations
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
@@ -47,6 +50,67 @@ func TestRead(t *testing.T) {
 		}
 		// Note: Current implementation returns all fields regardless of requested fields
 		// Field filtering is not yet implemented in the Read operation
+	}
+}
+
+// TestNumericJSONValueSerializesAsJSONNumber pins the RPC-001 fix: a Postgres
+// NUMERIC column scanned into pgtype.Numeric must reach encoding/json as a JSON
+// number, not as the decimal text its driver.Valuer renders ("18.00"). Odoo
+// clients do arithmetic on these values over JSON-RPC, so a quoted string breaks
+// them even though the digits are right.
+func TestNumericJSONValueSerializesAsJSONNumber(t *testing.T) {
+	t.Parallel()
+
+	var amount pgtype.Numeric
+	if err := amount.Scan("18.00"); err != nil {
+		t.Fatalf("scan NUMERIC: %v", err)
+	}
+
+	converted, ok := numericJSONValue(amount)
+	if !ok {
+		t.Fatalf("numericJSONValue rejected a valid NUMERIC value")
+	}
+	number, isFloat := converted.(float64)
+	if !isFloat {
+		t.Fatalf("numericJSONValue returned %#v (%T), want float64", converted, converted)
+	}
+	if number != 18.0 {
+		t.Fatalf("numericJSONValue returned %v, want 18", number)
+	}
+
+	encoded, err := json.Marshal(map[string]interface{}{"price_subtotal": converted})
+	if err != nil {
+		t.Fatalf("marshal converted value: %v", err)
+	}
+	if got, want := string(encoded), `{"price_subtotal":18}`; got != want {
+		t.Fatalf("NUMERIC marshaled as %s, want %s (a JSON number)", got, want)
+	}
+}
+
+// TestNumericJSONValueRejectsNonNumericValues keeps the conversion from
+// swallowing column types it does not own: a NULL/invalid NUMERIC, a string, a
+// nil and a plain float must all pass through untouched.
+func TestNumericJSONValueRejectsNonNumericValues(t *testing.T) {
+	t.Parallel()
+
+	var invalid pgtype.Numeric // Valid is false, the SQL NULL case.
+	cases := []struct {
+		name  string
+		value interface{}
+	}{
+		{"invalid numeric", invalid},
+		{"string", "18.00"},
+		{"nil", nil},
+		{"float", 18.0},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if converted, ok := numericJSONValue(tc.value); ok {
+				t.Fatalf("numericJSONValue(%#v) = %#v, want no conversion", tc.value, converted)
+			}
+		})
 	}
 }
 
