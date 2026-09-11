@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
@@ -17,6 +18,12 @@ type RecomputeManager struct {
 	graph   *DependencyGraph
 	methods *MethodRegistry
 	dbPool  *db.Pool
+
+	// mu guards pending. One manager is shared by every request the REST and
+	// JSON-RPC routers serve, so concurrent writes reach the same map; without
+	// the lock two simultaneous creates crashed the whole server with
+	// "fatal error: concurrent map writes", which recover() cannot catch.
+	mu      sync.Mutex
 	pending map[string]map[int64]bool // model.field -> record IDs set
 }
 
@@ -32,6 +39,8 @@ func NewRecomputeManager(dbPool *db.Pool) *RecomputeManager {
 
 // MarkForRecompute marks fields for recomputation
 func (rm *RecomputeManager) MarkForRecompute(model, field string, recordIDs []int64) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	key := fmt.Sprintf("%s.%s", model, field)
 	if rm.pending[key] == nil {
 		rm.pending[key] = make(map[int64]bool)
@@ -124,19 +133,53 @@ func (rm *RecomputeManager) MarkDependents(model, changedField string, recordIDs
 }
 
 // GetPending returns pending recomputations
+// It returns a copy: handing out the live map would let a caller read it while
+// another request writes it.
 func (rm *RecomputeManager) GetPending() map[string]map[int64]bool {
-	return rm.pending
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	copied := make(map[string]map[int64]bool, len(rm.pending))
+	for key, ids := range rm.pending {
+		set := make(map[int64]bool, len(ids))
+		for id := range ids {
+			set[id] = true
+		}
+		copied[key] = set
+	}
+	return copied
 }
 
 // ClearPending clears pending recomputations for a field
 func (rm *RecomputeManager) ClearPending(model, field string) {
 	key := fmt.Sprintf("%s.%s", model, field)
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	delete(rm.pending, key)
 }
 
 // ClearAllPending clears all pending recomputations
 func (rm *RecomputeManager) ClearAllPending() {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	rm.pending = make(map[string]map[int64]bool)
+}
+
+// takePending atomically snapshots the pending work -- keys in dependency
+// order and each key's ids -- and clears it, so work marked concurrently lands
+// in a fresh map for a later pass instead of being lost or double-counted.
+func (rm *RecomputeManager) takePending() ([]string, map[string][]int64) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if len(rm.pending) == 0 {
+		return nil, nil
+	}
+	keys := rm.orderedPendingKeys()
+	toProcess := make(map[string][]int64, len(keys))
+	for _, key := range keys {
+		toProcess[key] = rm.snapshotIDs(key)
+	}
+	rm.pending = make(map[string]map[int64]bool)
+	return keys, toProcess
 }
 
 // Recompute recomputes a field on records
@@ -249,22 +292,14 @@ func (rm *RecomputeManager) Recompute(ctx context.Context, model, table, field s
 // compatibility; the per-model table is derived from the pending key's model.
 func (rm *RecomputeManager) ProcessPending(ctx context.Context, model, table string, maxIterations int) error {
 	for iteration := 0; iteration < maxIterations; iteration++ {
-		if len(rm.pending) == 0 {
+		// Snapshot and clear the pending work in one locked step (keys in
+		// dependency order, ids captured first), then recompute outside the
+		// lock so requests do not serialize on each other's queries. Work
+		// marked meanwhile is handled by a subsequent iteration.
+		keys, toProcess := rm.takePending()
+		if len(keys) == 0 {
 			break
 		}
-
-		// Snapshot the pending work (keys in dependency order, IDs captured
-		// before clearing). Recompute does not mutate pending, so a single
-		// snapshot is sufficient per iteration.
-		keys := rm.orderedPendingKeys()
-		toProcess := make(map[string][]int64, len(keys))
-		for _, key := range keys {
-			toProcess[key] = rm.snapshotIDs(key)
-		}
-
-		// Clear pending before processing so newly marked work (if any) is
-		// handled by a subsequent iteration.
-		rm.ClearAllPending()
 
 		// Process each pending field in topological order.
 		for _, key := range keys {
@@ -293,6 +328,7 @@ func (rm *RecomputeManager) ProcessPending(ctx context.Context, model, table str
 }
 
 // orderedPendingKeys returns the pending keys sorted into dependency order.
+// The caller must hold rm.mu.
 // Within the same model, a field that depends on another is emitted after its
 // dependency; ties are broken lexically for determinism.
 func (rm *RecomputeManager) orderedPendingKeys() []string {
@@ -389,7 +425,7 @@ func (rm *RecomputeManager) depsOf(model, field string) []string {
 }
 
 // snapshotIDs returns the record IDs pending for the given key, in sorted
-// order, without disturbing the pending map.
+// order, without disturbing the pending map. The caller must hold rm.mu.
 func (rm *RecomputeManager) snapshotIDs(key string) []int64 {
 	idSet := rm.pending[key]
 	ids := make([]int64, 0, len(idSet))

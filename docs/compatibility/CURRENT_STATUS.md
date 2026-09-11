@@ -303,6 +303,18 @@ differential scenarios stay sensitive to any shared-dev-DB bloat; scoping them
 to their own prefix would make them robust, but that is a change to the
 differential suite and has not been made.
 
+**FIXED -- concurrent requests could crash the whole server.** One
+RecomputeManager is shared by every REST and JSON-RPC request, and its map
+of pending recomputations had no lock. Two creates landing at once crashed
+the process with `fatal error: concurrent map writes` -- a Go runtime fatal
+error, which gin's recovery middleware cannot catch, so every connection
+dropped. It surfaced only when the view browser specs were stress-run for
+three browsers in parallel, and some earlier "flaky" browser failures
+("fetch failed: other side closed") were probably this. In production it
+is any two users saving at the same moment. The map is now mutex-guarded;
+see ORM-010 for the regression test and the remaining design gap (pending
+work is shared across requests).
+
 **OPEN -- count-based E2E assertions race across browser projects.**
 view-arch.spec.ts:151 records a baseline count of sale orders, filters, clears
 the filter and expects the baseline back. The three browser projects run the
