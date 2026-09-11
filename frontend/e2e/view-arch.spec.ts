@@ -234,9 +234,9 @@ test.describe('VIEW-001 view/form arch semantics', () => {
       'Description',
       'Quantity',
       'Unit Price',
-      'Discount',
+      'Discount (%)',
       'Subtotal',
-      'Price Total',
+      'Total',
       'Actions',
     ]);
 

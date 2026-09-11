@@ -304,9 +304,9 @@ test.describe('WEB-002 relational widgets/onchange', () => {
       'Description',
       'Quantity',
       'Unit Price',
-      'Discount',
+      'Discount (%)',
       'Subtotal',
-      'Price Total',
+      'Total',
       'Actions',
     ]);
 

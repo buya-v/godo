@@ -303,6 +303,16 @@ differential scenarios stay sensitive to any shared-dev-DB bloat; scoping them
 to their own prefix would make them robust, but that is a change to the
 differential suite and has not been made.
 
+**OPEN -- count-based E2E assertions race across browser projects.**
+view-arch.spec.ts:151 records a baseline count of sale orders, filters, clears
+the filter and expects the baseline back. The three browser projects run the
+same specs concurrently and each seeds and removes its own sale orders, so the
+count can move mid-test ("Expected: 20, Received: 18"). Seen alongside
+failures in view-arch:253 and relational-widgets:284 on firefox; the same
+specs pass alone and in a clean combined run. It is the same shared-data race
+bulk-operations.spec.ts had, and the fix is the same shape -- assert on the
+test's own scoped records, not a table-wide count. Not yet done.
+
 **FIXED -- fresh module installs produced tables that could not be written.**
 Migration 000035 added create_uid/write_uid to tables that existed then, and
 the models registered the fields, but the seven module migrations that CREATE
