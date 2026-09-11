@@ -21,7 +21,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] WEB-002: onchange first_call defaults, empty values as False, subfield-spec objects; default_get uses model defaults (SHA)
+- [x] WEB-002: onchange first_call defaults, empty values as False, subfield-spec objects; default_get uses model defaults (d829a6b)
 - [x] APP-CRM-001: quotation carries origin and opportunity_id from the lead (6e60975)
 - [x] WEB-002: onchange many2one stays a bare id with a plain spec, as in the reference; no pairing (finding recorded, follow-up queued) (0208650)
 - [x] APP-SALE-001: quotation lifecycle differential; confirm resets date_order; confirmed orders cannot be unlinked (4609885)
