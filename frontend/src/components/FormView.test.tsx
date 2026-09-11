@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 // Mock the api module to avoid localStorage issues at import time
+const { onchangeMock } = vi.hoisted(() => ({ onchangeMock: vi.fn() }));
+
 vi.mock('../services/api', () => ({
   default: {
     get: vi.fn(),
@@ -9,6 +11,7 @@ vi.mock('../services/api', () => ({
     put: vi.fn(),
     delete: vi.fn(),
     searchRead: vi.fn(),
+    onchange: onchangeMock,
   },
 }));
 
@@ -47,6 +50,7 @@ describe('FormView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    onchangeMock.mockReset();
   });
 
   it('should render form with title and fields', () => {
@@ -313,5 +317,71 @@ describe('FormView', () => {
     // to have.
     expect(screen.getByRole('columnheader', { name: 'Product' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Quantity' })).toBeInTheDocument();
+  });
+
+  it('dispatches onchange when a field changes and applies the returned value map', async () => {
+    onchangeMock.mockResolvedValue({ value: { amount_total: 42 } });
+
+    render(
+      <FormView
+        title="Sales Order"
+        fields={[
+          { name: 'name', label: 'Order Reference', type: 'text' as const },
+          {
+            name: 'partner_id',
+            label: 'Customer',
+            type: 'many2one' as const,
+            relation: 'res.partner',
+          },
+          { name: 'amount_total', label: 'Total', type: 'float' as const, computed: true },
+        ]}
+        onCancel={mockOnCancel}
+        onchangeModel="sale.order"
+        onchangeRecordId={7}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Order Reference'), { target: { value: 'SO001' } });
+
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
+
+    // The RPC carries the in-flight values, the edited field, and a
+    // fields_spec covering every field on the form.
+    expect(onchangeMock).toHaveBeenCalledWith(
+      'sale.order',
+      [7],
+      { name: 'SO001', partner_id: '', amount_total: '' },
+      ['name'],
+      { name: {}, partner_id: {}, amount_total: {} },
+    );
+
+    // The value map returned by the server lands back on the form.
+    await waitFor(() => expect(screen.getByLabelText('Total')).toHaveValue(42));
+  });
+
+  it('does not dispatch onchange when no onchange model is provided', () => {
+    render(<FormView {...defaultProps} />);
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+
+    expect(onchangeMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps the typed value when onchange rejects', async () => {
+    onchangeMock.mockRejectedValue(new Error('onchange unavailable'));
+
+    render(
+      <FormView
+        title="Sales Order"
+        fields={[{ name: 'name', label: 'Order Reference', type: 'text' as const }]}
+        onCancel={mockOnCancel}
+        onchangeModel="sale.order"
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Order Reference'), { target: { value: 'SO002' } });
+
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('Order Reference')).toHaveValue('SO002');
   });
 });

@@ -36,6 +36,13 @@ export interface ApiError {
   message?: string;
 }
 
+// Odoo-shaped answer to a transient onchange. `value` holds only the fields
+// whose value moved; `warning` appears only when a model hook raised one.
+export interface OnchangeResponse {
+  value?: Record<string, unknown>;
+  warning?: unknown;
+}
+
 class ApiClient {
   private baseURL: string;
   private token: string | null = null;
@@ -253,6 +260,40 @@ class ApiClient {
 
   async read<T = ModelRecord>(model: string, id: number): Promise<{ model: string; id: number; record: T }> {
     return this.request(`/${model}/${id}`);
+  }
+
+  // Odoo-style transient onchange over JSON-RPC. The form sends the in-flight
+  // values, the field the user just edited, and a fields_spec for every field
+  // it renders; the server recomputes dependant fields and answers with the
+  // value map that should land back on the form. Unsaved forms pass no ids.
+  async onchange(
+    model: string,
+    ids: number[],
+    values: Record<string, unknown>,
+    changedFields: string[],
+    fieldsSpec: Record<string, unknown>,
+  ): Promise<OnchangeResponse> {
+    const response = await this.request<{
+      result?: OnchangeResponse;
+      error?: { message?: string };
+    }>('/jsonrpc', {
+      method: 'POST',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'call',
+        id: 1,
+        params: {
+          model,
+          method: 'onchange',
+          args: [ids, values, changedFields, fieldsSpec],
+          kwargs: {},
+        },
+      }),
+    });
+    if (response?.error) {
+      throw new Error(response.error.message || 'onchange failed');
+    }
+    return response?.result ?? {};
   }
 
   async create<T = ModelRecord>(model: string, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {

@@ -24,6 +24,7 @@ import One2manyField from './One2manyField';
 import Many2manyField from './Many2manyField';
 import Many2oneSelect from './Many2oneSelect';
 import FavoriteButton from './FavoriteButton';
+import apiClient from '../services/api';
 import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from '../services/api';
 
 export interface Field {
@@ -62,6 +63,10 @@ interface FormViewProps {
   // Favorites support
   model?: string; // Model name for favorites
   recordId?: number; // Record ID for favorites
+  // Transient onchange dispatch. Kept separate from the favorites props above
+  // so wiring onchange does not also change the header's star button.
+  onchangeModel?: string; // Model name sent with the onchange RPC
+  onchangeRecordId?: number; // Record ID sent with the onchange RPC
   // Structured layout support (for Odoo-style grouped/tabbed forms)
   layout?: FormLayout;
 }
@@ -124,6 +129,8 @@ const FormView: React.FC<FormViewProps> = ({
   onEdit,
   model,
   recordId,
+  onchangeModel,
+  onchangeRecordId,
   layout,
 }) => {
   const [values, setValues] = useState<Record<string, any>>({});
@@ -145,8 +152,47 @@ const FormView: React.FC<FormViewProps> = ({
     }
   }, [serverErrors]);
 
+  // The server trims its onchange answer to fields_spec, so send every field
+  // the form knows about. Building the spec from the full `fields` list (not
+  // just the visible layout) keeps fields the server marks changed in the
+  // answer even when they are not currently rendered.
+  const buildOnchangeFieldsSpec = (): Record<string, Record<string, never>> => {
+    const spec: Record<string, Record<string, never>> = {};
+    fields.forEach((field) => {
+      spec[field.name] = {};
+    });
+    return spec;
+  };
+
+  // Odoo's form client asks the server what else should change whenever an
+  // editable field moves; the model hook decides whether the edited field has
+  // dependants and returns only the values that actually moved. Dispatching on
+  // every change keeps that dependency graph on the server rather than
+  // duplicating it in the browser.
+  const dispatchOnchange = async (changedField: string, nextValues: Record<string, any>) => {
+    if (!onchangeModel || readOnly) {
+      return;
+    }
+    try {
+      const result = await apiClient.onchange(
+        onchangeModel,
+        onchangeRecordId !== undefined ? [onchangeRecordId] : [],
+        nextValues,
+        [changedField],
+        buildOnchangeFieldsSpec(),
+      );
+      if (result?.value && Object.keys(result.value).length > 0) {
+        setValues((prev) => ({ ...prev, ...result.value }));
+      }
+    } catch (error) {
+      // A failed onchange must not block the form; the typed values remain.
+      console.error('onchange dispatch failed:', error);
+    }
+  };
+
   const handleChange = (name: string, value: any) => {
-    setValues((prev) => ({ ...prev, [name]: value }));
+    const nextValues = { ...values, [name]: value };
+    setValues(nextValues);
     // Clear error when user starts typing
     if (errors[name]) {
       setErrors((prev) => {
@@ -155,6 +201,7 @@ const FormView: React.FC<FormViewProps> = ({
         return newErrors;
       });
     }
+    void dispatchOnchange(name, nextValues);
   };
 
   // Validation patterns

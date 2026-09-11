@@ -275,6 +275,8 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
           loading={loading}
           readOnly={readOnly}
           onEdit={readOnly ? handleEdit : undefined}
+          onchangeModel={model}
+          onchangeRecordId={recordId}
           layout={formLayout}
         />
       </Paper>

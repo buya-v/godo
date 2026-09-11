@@ -15,14 +15,10 @@ import { login } from './helpers/auth';
  *   2. a create form populates server-style defaults (res.partner default_get
  *      now returns {"active": true, "is_company": false}) and the created row
  *      persists those defaults.
- *   3. editing a field dispatches a server onchange RPC whose returned
- *      {value, domain, warning} envelope lands back in the form. The backend
- *      `onchange` JSON-RPC dispatch exists and returns the Odoo-shaped
- *      envelope; the UI wiring that fires it on a field edit is NOT
- *      implemented, so this test is marked `test.fail()`: it asserts the
- *      missing contract (a request must be sent on a field edit), fails today,
- *      stays green under test.fail(), and turns red the moment the wiring is
- *      added (when it starts passing and the marker must be removed).
+ *   3. editing a field dispatches a server onchange RPC. FormView sends the
+ *      in-flight values, the edited field and a fields_spec over JSON-RPC and
+ *      applies the returned value map; this test observes the dispatch, and
+ *      FormView.test.tsx covers applying the answer with a mocked API.
  *   4. discard/cancel on an edit form abandons the pending edit; the stored
  *      record is re-read from Postgres, not just trusted from the form.
  *   5. a one2many/x2many child area renders structured rows rather than a raw
@@ -228,8 +224,12 @@ test.describe('WEB-002 relational widgets/onchange', () => {
     expect(stored).toBe('true,false');
   });
 
-  test('editing a field triggers server onchange whose return value lands in the form (KNOWN GAP)', async ({ page }) => {
-    test.fail(); // The UI has no onchange dispatch yet; remove this marker when the wiring lands.
+  // Asserts the dispatch half of the onchange contract: a field edit sends an
+  // onchange RPC. The other half -- the returned value map landing in the form
+  // -- is covered by FormView.test.tsx with a mocked API; no browser path shows
+  // it yet, because no arch-backed form edits a field whose server onchange
+  // returns a visible value (queued in RUN_QUEUE.md as WEB-002).
+  test('editing a field dispatches a server onchange RPC', async ({ page }) => {
     await login(page);
     await page.goto('/sale/order/new');
     await page.waitForLoadState('networkidle');
@@ -254,10 +254,9 @@ test.describe('WEB-002 relational widgets/onchange', () => {
     await customer.fill(partnerTarget);
     await page.getByRole('option', { name: partnerTarget, exact: true }).click();
 
-    // Today no onchange RPC is fired, so awaiting the request resolves to null
-    // and the assertion fails as expected (test.fail keeps the suite green
-    // while the gap stands). The moment field edits dispatch onchange, the
-    // request resolves, this passes, and the test.fail marker turns red.
+    // FormView dispatches onchange on every field edit (WEB-002), so the
+    // request must be observed. This was pinned with test.fail() while the
+    // wiring was missing; the marker turned red when it landed and was removed.
     expect(await onchangeSeen).not.toBeNull();
   });
 
