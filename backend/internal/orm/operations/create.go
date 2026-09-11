@@ -41,6 +41,16 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Fill values the model derives from other records (for example a sale
+	// order line's name from its product). The reference computes these on
+	// create, so a column that is NOT NULL there has a value by INSERT time.
+	// It runs after the create-permission check -- a caller who may not create
+	// the record must not trigger lookups on its behalf -- and before
+	// constraint validation, which has to see the derived values.
+	if err := applyCreateDefaults(ctx, dbPool, reg, model, values); err != nil {
+		return 0, err
+	}
+
 	// Validate constraints before creating
 	if constraintValidator != nil {
 		if err := constraintValidator.Validate(ctx, model, values); err != nil {

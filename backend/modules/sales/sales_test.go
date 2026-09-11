@@ -37,7 +37,9 @@ func createTables(t *testing.T, pool *db.Pool) {
 			id SERIAL PRIMARY KEY,
 			order_id INTEGER REFERENCES sale_order(id),
 			product_id INTEGER,
-			name VARCHAR(255),
+			-- name is NOT NULL in the module migration; keeping the test schema
+			-- identical is what makes the missing-default regression visible.
+			name VARCHAR(255) NOT NULL,
 			product_uom_qty FLOAT,
 			price_unit FLOAT,
 			discount FLOAT,
@@ -51,6 +53,37 @@ func createTables(t *testing.T, pool *db.Pool) {
 	`
 	if _, err := pool.Exec(ctx, setup); err != nil {
 		t.Fatalf("Failed to create tables: %v", err)
+	}
+}
+
+// ensureProductTable returns a cleanup function for the minimal
+// product.product table the create-defaults hook reads. The shared test
+// database is not owned by this package: another package may already have
+// created the real (module) table, and creating a reduced one unconditionally
+// would shadow it for every later package. So create only when absent, and
+// drop only what this test created.
+func ensureProductTable(t *testing.T, pool *db.Pool) func() {
+	t.Helper()
+	ctx := context.Background()
+
+	var exists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT to_regclass('public.product_product') IS NOT NULL`).Scan(&exists); err != nil {
+		t.Fatalf("check product_product: %v", err)
+	}
+	if exists {
+		return func() {}
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TABLE product_product (
+			id SERIAL PRIMARY KEY,
+			name VARCHAR(255) NOT NULL,
+			default_code VARCHAR(255)
+		)`); err != nil {
+		t.Fatalf("create product_product: %v", err)
+	}
+	return func() {
+		_, _ = pool.Exec(context.Background(), `DROP TABLE IF EXISTS product_product CASCADE`)
 	}
 }
 
@@ -142,5 +175,75 @@ func TestSalesOrderLineComputation(t *testing.T) {
 	}
 	if orderTotal != 200.0 {
 		t.Errorf("Expected amount_total to be 200.0, got %f", orderTotal)
+	}
+}
+
+// TestSaleOrderLineNameDefaultsFromProduct covers APP-SALE-001: a line created
+// with only order_id/product_id/qty/price_unit must succeed and carry the
+// product's display name, as the reference's _compute_name does. Before the
+// create-defaults hook this failed with SQLSTATE 23502 because
+// sale_order_line.name is NOT NULL.
+func TestSaleOrderLineNameDefaultsFromProduct(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	createTables(t, pool)
+	dropProductTable := ensureProductTable(t, pool)
+	t.Cleanup(dropProductTable)
+
+	ctx := context.Background()
+	reg := registry.GetRegistry()
+	recomputeMgr := computed.NewRecomputeManager(pool)
+	ctx = env.WithEnv(ctx, env.New(ctx, pool, 1))
+
+	var productID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO product_product (name, default_code) VALUES ($1, $2) RETURNING id`,
+		"ZQ7Name-Product", "ZQ7NAME").Scan(&productID); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM product_product WHERE id = $1`, productID)
+	})
+
+	orderID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order", "sale_order",
+		map[string]interface{}{"name": "SO-NAME-1"})
+	if err != nil {
+		t.Fatalf("create sale order: %v", err)
+	}
+
+	// The exact shape from the task: no name supplied.
+	lineID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line",
+		map[string]interface{}{
+			"order_id":        orderID,
+			"product_id":      productID,
+			"product_uom_qty": 1.0,
+			"price_unit":      5.0,
+		})
+	if err != nil {
+		t.Fatalf("create sale order line without a name: %v", err)
+	}
+
+	var name string
+	if err := pool.QueryRow(ctx, `SELECT name FROM sale_order_line WHERE id = $1`, lineID).Scan(&name); err != nil {
+		t.Fatalf("read line name: %v", err)
+	}
+	if want := "[ZQ7NAME] ZQ7Name-Product"; name != want {
+		t.Errorf("default line name = %q, want %q", name, want)
+	}
+
+	// A name the caller provides is their data and must not be overwritten.
+	explicitID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line",
+		map[string]interface{}{
+			"order_id":   orderID,
+			"product_id": productID,
+			"name":       "Custom line description",
+		})
+	if err != nil {
+		t.Fatalf("create sale order line with an explicit name: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT name FROM sale_order_line WHERE id = $1`, explicitID).Scan(&name); err != nil {
+		t.Fatalf("read explicit line name: %v", err)
+	}
+	if name != "Custom line description" {
+		t.Errorf("explicit line name = %q, want %q", name, "Custom line description")
 	}
 }
