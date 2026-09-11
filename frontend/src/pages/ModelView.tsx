@@ -40,6 +40,7 @@ import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
 import ImportDialog from '../components/ImportDialog';
 import KeyboardShortcutsDialog from '../components/KeyboardShortcutsDialog';
 import { useKeyboardShortcuts, getListViewShortcuts, useCommonShortcuts } from '../hooks/useKeyboardShortcuts';
+import { readListState, usePersistListState } from '../hooks/useListStatePersistence';
 
 // Lazy load heavy view components to reduce initial bundle size
 // These bring in large dependencies: Recharts (~200KB), dnd-kit (~50KB)
@@ -69,7 +70,11 @@ interface ActionState {
   actionName?: string;
 }
 
-const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
+interface ModelViewContentProps extends ModelViewProps {
+  listStatePath: string;
+}
+
+const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPathProp, listStatePath }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const modelPath = modelPathProp || '';
@@ -83,8 +88,13 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const [data, setData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(25);
+  // Re-open the list with the search, filters and page the user left. The
+  // state is read once on mount (browser Back remounts this route) and written
+  // back when the route unmounts, so opening a record and going Back restores
+  // the list.
+  const [restoredListState] = useState(() => readListState(listStatePath));
+  const [page, setPage] = useState(restoredListState?.page ?? 0);
+  const [rowsPerPage, setRowsPerPage] = useState(restoredListState?.rowsPerPage ?? 25);
   const [totalCount, setTotalCount] = useState(0);
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
   const [viewType, setViewType] = useState<ViewType>('list');
@@ -100,10 +110,17 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
 
   // Search state
-  const [searchText, setSearchText] = useState<string>('');
-  const [searchDomain, setSearchDomain] = useState<any[]>([]);
+  const [searchText, setSearchText] = useState<string>(restoredListState?.searchQuery ?? '');
+  const [searchDomain, setSearchDomain] = useState<any[]>(restoredListState?.advancedDomain ?? []);
   const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  usePersistListState(listStatePath, () => ({
+    searchQuery: searchText,
+    advancedDomain: searchDomain,
+    page,
+    rowsPerPage,
+  }));
 
   // Grouping state
   const [groupBy, setGroupBy] = useState<string | null>(null);
@@ -793,6 +810,14 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       />
     </Box>
   );
+};
+
+// Key the list on the route so navigating between two model lists remounts it:
+// the previous list's state is flushed to its own route key on unmount and the
+// new list starts from whatever that route last stored (ACT-002).
+const ModelView: React.FC<ModelViewProps> = ({ modelPath }) => {
+  const { pathname } = useLocation();
+  return <ModelViewContent key={pathname} modelPath={modelPath} listStatePath={pathname} />;
 };
 
 export default ModelView;
