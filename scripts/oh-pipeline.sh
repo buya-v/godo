@@ -172,9 +172,33 @@ cmd_harvest() {
   git -C "$wt" add -A
   git -C "$wt" commit -q --no-verify -m "openhands run $n (unverified)"
   sha="$(git -C "$wt" rev-parse HEAD)"
-  if ! git -C "$main_root" cherry-pick --no-commit "$sha"; then
-    die "run $n does not apply cleanly to main (commit $sha on oh/work); resolve by hand"
+  if ! git -C "$main_root" cherry-pick --no-commit "$sha" >/dev/null 2>&1; then
+    # Every run edits MATRIX.md and its rows are adjacent lines, so two runs
+    # that update neighbouring capabilities conflict textually. Merge that file
+    # row by row; anything else, or both sides changing one row, is left for a
+    # person -- with both checkouts restored exactly as they were.
+    local conflicted matrix="docs/compatibility/MATRIX.md" tmp
+    conflicted="$(git -C "$main_root" diff --name-only --diff-filter=U)"
+    tmp="$(mktemp -d)"
+    if [[ "$conflicted" == "$matrix" ]] \
+      && git -C "$main_root" show ":1:$matrix" >"$tmp/base" 2>/dev/null \
+      && git -C "$main_root" show ":2:$matrix" >"$tmp/ours" \
+      && git -C "$main_root" show ":3:$matrix" >"$tmp/theirs" \
+      && python3 "$main_root/scripts/merge-matrix-rows.py" "$tmp/base" "$tmp/ours" "$tmp/theirs" "$main_root/$matrix"; then
+      git -C "$main_root" add "$matrix"
+      echo "resolved a MATRIX.md conflict row by row"
+    else
+      rm -rf "$tmp"
+      git -C "$main_root" cherry-pick --abort 2>/dev/null || git -C "$main_root" reset -q --merge
+      # Undo the harvest commit so the run's work is back as uncommitted
+      # changes in the worktree; `launch` then refuses until it is dealt with.
+      git -C "$wt" reset -q --soft HEAD~1
+      git -C "$wt" reset -q
+      die "run $n does not apply cleanly to main (conflicts: ${conflicted:-unknown}); both checkouts restored; resolve by hand"
+    fi
+    rm -rf "$tmp"
   fi
+  git -C "$main_root" cherry-pick --quit 2>/dev/null || true
   # Leave the changes unstaged in the main checkout, as a run would have.
   git -C "$main_root" reset -q
   git -C "$wt" reset -q --hard main
