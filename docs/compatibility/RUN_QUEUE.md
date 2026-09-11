@@ -16,7 +16,6 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] ACT-002: List search/filter/page state is restored on browser Back only for the Partners page (frontend/src/hooks/useListStatePersistence.ts, wired in frontend/src/pages/Partners.tsx). Wire the same hook into the generic list view (frontend/src/pages/ModelView.tsx) so every model list restores its state, keyed by route. Add vitest coverage for ModelView restoring state. Browser specs are run during review.
 - [ ] WEB-002: The form UI never dispatches onchange: backend onchange works and matches the reference (JSON-RPC onchange, ecef2a8), but FormView does not call it when a field changes. frontend/e2e/relational-widgets.spec.ts pins this with test.fail() on the KNOWN GAP test. Call onchange from FormView when a field with dependants changes, send the fields_spec for the fields on the form, and apply the returned value map. Add vitest coverage with a mocked API. Leave the test.fail() marker for the reviewer to remove after running the browser spec.
 
 
@@ -26,6 +25,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] ACT-002: every model list restores its search and page on browser Back (fa9a680)
 - [x] VIEW-001: ModelView waits for the list arch before deriving headers (8a5b504)
 - [x] APP-SALE-001: sale line name defaults from the product on create; matches the reference (a8e6293)
 - [x] RPC-001: NUMERIC columns serialize as JSON numbers; differential JSON-type check (6adae83)
