@@ -476,7 +476,7 @@ Fixing `store` first would make that check possible, but it means auditing the
 argument at over a thousand call sites and changes what fields_get reports to
 every client.
 
-## OPEN: multi-company.spec (d) failed once under parallel load (2026-09-11)
+## RESOLVED: multi-company.spec (d) failed once under parallel load (2026-09-11, fixed 2026-09-12)
 
 `e2e/multi-company.spec.ts:222` ("an out-of-membership company_id falls back
 to the default and leaks nothing") failed once when run with
@@ -490,6 +490,31 @@ a CoB record in a REST list, so this looks like an existing race in how the
 list picks up the company context -- but that is not proven. Next step: make
 the spec wait for the switcher to show the default company before asserting
 the rows, and log which `company_id` the list request carried.
+
+Root cause found and fixed (2026-09-12). `SecurityMiddleware`
+(`backend/internal/api/middleware/security.go`) treated a failed `GetUserInfo`
+-- a transient DB/identity error under parallel load -- as non-fatal and
+continued with a zero-value `UserInfo`, so it built an environment with no
+company scope and the list was filtered by no company at all; a malformed
+`company_id` had the same effect because `companyID` stayed 0 and the
+requested value was discarded. Independently, `CompanySwitcher` defaulted its
+selection to the first company in the globally visible list, so it could show
+a company that neither the URL nor the user's memberships identified. The
+middleware now fails closed: a failed identity lookup returns HTTP 503
+`Unable to resolve user context` instead of an unscoped environment, and a
+malformed `company_id` falls back to the caller's default company; the
+frontend `resolveEffectiveCompanyId` (`frontend/src/utils/companyContext.ts`)
+and switcher mirror the same fallback, and login now returns
+`company_id`/`company_ids`. Spec (d) asserts the switcher shows the default
+CoA (and not CoB/CoC) before counting rows and logs the `company_id` each
+`res.partner/search_read` request carries. Verification: middleware race tests
+green, `companyContext.test.ts` 7/7, `scripts/test-backend.sh integration`
+3593 pass / 0 fail / 11 skip, and an HTTP probe on the isolated `:8082`
+server -- out-of-membership `company_id=337` returned only the default-company
+partner and 30 concurrent CoC-scoped reads leaked no cross-company row; all
+probe records removed. Playwright is not run in this environment (browser
+specs are wired to the reviewer's `:8081`/`:4000`); the reviewer runs the
+browser scenario.
 
 ## Check the instrument, especially when the answer is convenient
 

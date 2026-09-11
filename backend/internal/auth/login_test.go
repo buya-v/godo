@@ -300,3 +300,61 @@ VALUES ($1, $2, NULL, $3, $4)
 		t.Errorf("Expected empty claims.Email, got %q", claims.Email)
 	}
 }
+
+// TestAuthenticateIncludesCompanyContext verifies the login response carries
+// the user's default company and explicit memberships so the frontend can show
+// the effective company in the switcher.
+func TestAuthenticateIncludesCompanyContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	login := uniqueLoginName("companyuser")
+	password := "companypass123"
+	hashedPassword, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("Failed to hash password: %v", err)
+	}
+
+	var companyA, companyB int64
+	if err := pool.QueryRow(ctx, "INSERT INTO res_company (name) VALUES ($1) RETURNING id", login+" A").Scan(&companyA); err != nil {
+		t.Fatalf("Failed to create company A: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO res_company (name) VALUES ($1) RETURNING id", login+" B").Scan(&companyB); err != nil {
+		t.Fatalf("Failed to create company B: %v", err)
+	}
+
+	var userID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO res_users (name, login, email, password, active, company_id)
+		VALUES ($1, $2, $3, $4, TRUE, $5) RETURNING id
+	`, "Company User", login, login+"@example.com", hashedPassword, companyA).Scan(&userID); err != nil {
+		t.Fatalf("Failed to create test user: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO res_users_company_rel (user_id, company_id) VALUES ($1, $2), ($1, $3)
+	`, userID, companyA, companyB); err != nil {
+		t.Fatalf("Failed to create memberships: %v", err)
+	}
+	defer func() {
+		pool.Exec(ctx, "DELETE FROM res_users_company_rel WHERE user_id = $1", userID)
+		pool.Exec(ctx, "DELETE FROM res_users WHERE id = $1", userID)
+		pool.Exec(ctx, "DELETE FROM res_company WHERE id IN ($1, $2)", companyA, companyB)
+	}()
+
+	resp, err := auth.Authenticate(ctx, pool, login, password)
+	if err != nil {
+		t.Fatalf("Authenticate failed: %v", err)
+	}
+
+	if got := resp.User["company_id"]; got != companyA {
+		t.Errorf("company_id = %#v, want %d", got, companyA)
+	}
+	ids, ok := resp.User["company_ids"].([]int64)
+	if !ok {
+		t.Fatalf("company_ids = %#v, want []int64", resp.User["company_ids"])
+	}
+	if len(ids) != 2 || ids[0] != companyA || ids[1] != companyB {
+		t.Errorf("company_ids = %v, want [%d %d]", ids, companyA, companyB)
+	}
+}

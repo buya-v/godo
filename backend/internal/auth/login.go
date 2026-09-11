@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -33,15 +34,16 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 	var userID int64
 	var userName, userEmail, userPassword string
 	var userActive bool
+	var userCompanyID sql.NullInt64
 
 	// email is optional in Odoo (related to partner_id.email); a user created
 	// without an email has a NULL row value and must still be able to log in.
 	err := dbPool.QueryRow(ctx, `
-		SELECT id, name, COALESCE(email, ''), password, active
+		SELECT id, name, COALESCE(email, ''), password, active, company_id
 		FROM res_users
 		WHERE login = $1 AND active = true
 		LIMIT 1
-	`, login).Scan(&userID, &userName, &userEmail, &userPassword, &userActive)
+	`, login).Scan(&userID, &userName, &userEmail, &userPassword, &userActive, &userCompanyID)
 
 	if err != nil {
 		return nil, fmt.Errorf("invalid login or password")
@@ -55,6 +57,16 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		"login":  login,
 		"active": userActive,
 	}
+
+	// Company context: the user's default company and explicit memberships let
+	// the frontend display the effective company instead of guessing from the
+	// globally visible company list. A NULL default company is reported as null.
+	if userCompanyID.Valid {
+		user["company_id"] = userCompanyID.Int64
+	} else {
+		user["company_id"] = nil
+	}
+	user["company_ids"] = loadUserCompanyIDs(ctx, dbPool, userID)
 
 	// Check if user is active (already checked in query, but double-check)
 	if !userActive {
@@ -107,4 +119,34 @@ func Authenticate(ctx context.Context, dbPool *db.Pool, login string, password s
 		User:    user,
 		Message: "Login successful",
 	}, nil
+}
+
+// loadUserCompanyIDs returns the explicit company memberships for a user, in a
+// stable order. A lookup failure yields an empty list; the caller only uses
+// this to scope the frontend company switcher, never for authorization.
+func loadUserCompanyIDs(ctx context.Context, dbPool *db.Pool, userID int64) []int64 {
+	ids := make([]int64, 0)
+	rows, err := dbPool.Query(ctx, `
+		SELECT company_id FROM res_users_company_rel
+		WHERE user_id = $1
+		ORDER BY company_id
+	`, userID)
+	if err != nil {
+		log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to load user company memberships")
+		return ids
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var companyID int64
+		if err := rows.Scan(&companyID); err != nil {
+			log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to scan user company membership")
+			return ids
+		}
+		ids = append(ids, companyID)
+	}
+	if err := rows.Err(); err != nil {
+		log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to iterate user company memberships")
+	}
+	return ids
 }

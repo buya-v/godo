@@ -115,6 +115,13 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 		t.Errorf("unauthorized company override should fall back, got %d want %d", deniedEnv.Company(), companyA)
 	}
 
+	// A malformed company_id must not drop the company scope: like a rejected
+	// override, it falls back to the caller's default company.
+	malformedEnv := runSecurityMiddleware(t, service, pool, regularUser, "company_id=not-a-number")
+	if malformedEnv.Company() != companyA {
+		t.Errorf("malformed company override should fall back to default, got %d want %d", malformedEnv.Company(), companyA)
+	}
+
 	// Regular user timezone can be overridden via query parameter.
 	tzOverrideEnv := runSecurityMiddleware(t, service, pool, regularUser, "tz=Europe/Paris")
 	if tzOverrideEnv.Tz() != "Europe/Paris" {
@@ -137,5 +144,59 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 	superOverrideEnv := runSecurityMiddleware(t, service, pool, superUser, fmt.Sprintf("company_id=%d", companyB))
 	if superOverrideEnv.Company() != companyB {
 		t.Errorf("superuser company override = %d, want %d", superOverrideEnv.Company(), companyB)
+	}
+}
+
+// TestSecurityMiddlewareFailsClosedWhenUserInfoUnavailable verifies that a
+// failed identity lookup does not degrade into an unscoped environment. When
+// GetUserInfo errors the middleware cannot know the default company, so it must
+// abort rather than attach an environment that would let the request read every
+// company's records.
+func TestSecurityMiddlewareFailsClosedWhenUserInfoUnavailable(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	service := security.NewService(pool)
+
+	var companyA int64
+	if err := pool.QueryRow(ctx, "INSERT INTO res_company (name, active) VALUES ($1, TRUE) RETURNING id", testUniqueLogin("co_fc")).Scan(&companyA); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(ctx, "DELETE FROM res_company WHERE id = $1", companyA)
+
+	var user int64
+	if err := pool.QueryRow(ctx,
+		"INSERT INTO res_users (name, login, password, active, is_superuser, company_id) VALUES ($1,$2,$3,TRUE,FALSE,$4) RETURNING id",
+		"Fail Closed User", testUniqueLogin("fc_user"), "x", companyA).Scan(&user); err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Exec(ctx, "DELETE FROM res_users WHERE id = $1", user)
+
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set("uid", user)
+		c.Next()
+	})
+	engine.Use(SecurityMiddleware(service, pool))
+
+	reachedHandler := false
+	engine.GET("/_env", func(c *gin.Context) {
+		reachedHandler = true
+		c.Status(http.StatusNoContent)
+	})
+
+	// A canceled request context makes GetUserInfo fail, simulating the
+	// transient database error seen under parallel load.
+	reqCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/_env", nil).WithContext(reqCtx)
+	resp := httptest.NewRecorder()
+	engine.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when identity lookup fails, got %d", resp.Code)
+	}
+	if reachedHandler {
+		t.Error("handler must not run when identity lookup fails")
 	}
 }

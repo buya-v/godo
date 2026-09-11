@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Select,
   MenuItem,
@@ -10,7 +10,10 @@ import {
   CircularProgress,
 } from '@mui/material';
 import { Business as BusinessIcon } from '@mui/icons-material';
+import { useSelector } from 'react-redux';
 import { modelService } from '../services/model/modelService';
+import { RootState } from '../store/store';
+import { resolveEffectiveCompanyId } from '../utils/companyContext';
 
 interface Company {
   id: number;
@@ -32,10 +35,43 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
   size = 'small',
   fullWidth = false,
 }) => {
+  const authUser = useSelector((state: RootState) => state.auth.user);
+
+  // The company_id the page was opened with. Read once at mount: the switcher's
+  // job is to reflect the request the list is making, not to track later
+  // history entries made by unrelated navigation.
+  const urlCompanyId = useMemo(() => {
+    const raw = new URLSearchParams(window.location.search).get('company_id');
+    if (!raw) {
+      return undefined;
+    }
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  }, []);
+
+  // Mirror the middleware's fallback: an out-of-membership company_id is
+  // rejected and the user's default company is used instead. Displaying an
+  // arbitrary company from the global list here is what let the switcher show
+  // one company while the list showed another.
+  const effectiveCompanyId = useMemo(
+    () =>
+      resolveEffectiveCompanyId(
+        currentCompanyId ?? urlCompanyId,
+        authUser?.company_id,
+        authUser?.company_ids
+      ),
+    [currentCompanyId, urlCompanyId, authUser?.company_id, authUser?.company_ids]
+  );
+
+  const effectiveCompanyIdRef = useRef(effectiveCompanyId);
+  useEffect(() => {
+    effectiveCompanyIdRef.current = effectiveCompanyId;
+  }, [effectiveCompanyId]);
+
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | ''>(
-    currentCompanyId || ''
+    effectiveCompanyId ?? ''
   );
 
   useEffect(() => {
@@ -43,10 +79,8 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
   }, []);
 
   useEffect(() => {
-    if (currentCompanyId !== undefined) {
-      setSelectedCompanyId(currentCompanyId);
-    }
-  }, [currentCompanyId]);
+    setSelectedCompanyId(effectiveCompanyId ?? '');
+  }, [effectiveCompanyId]);
 
   const loadCompanies = async () => {
     try {
@@ -62,8 +96,10 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
       }));
       setCompanies(mappedCompanies);
 
-      // If no company is selected and we have companies, select the first one
-      if (!selectedCompanyId && mappedCompanies.length > 0) {
+      // Only guess a company when neither the URL nor the user's default
+      // identifies one. Otherwise the selection stays with the effective
+      // company the backend is using.
+      if (effectiveCompanyIdRef.current === undefined && mappedCompanies.length > 0) {
         const firstCompany = mappedCompanies[0];
         setSelectedCompanyId(firstCompany.id);
         if (onCompanyChange) {

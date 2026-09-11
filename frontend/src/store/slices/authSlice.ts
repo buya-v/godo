@@ -22,6 +22,8 @@ interface User {
   email?: string;
   active: boolean;
   lang?: string;
+  company_id?: number | null;
+  company_ids?: number[];
 }
 
 interface AuthState {
@@ -102,6 +104,8 @@ const authSlice = createSlice({
           email: user.email,
           active: user.active !== false,
           lang: user.lang || 'en_US',
+          company_id: user.company_id ?? null,
+          company_ids: user.company_ids,
         };
         
         state.user = fullUser;

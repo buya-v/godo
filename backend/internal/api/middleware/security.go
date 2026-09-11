@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/buya-v/godo/internal/orm/env"
@@ -39,8 +40,15 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 				// Get cached user info (company, lang, tz, superuser) in single query
 				userInfo, err := securityService.GetUserInfo(ctx, userID)
 				if err != nil {
-					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to get user info")
-					userInfo = &security.UserInfo{Lang: "en_US", Tz: "UTC"}
+					// Fail closed. Without a trustworthy identity the default
+					// company is unknown, and continuing degrades to an
+					// environment with no company scope -- an unscoped read that
+					// leaks every company's records. A transient database error
+					// under load must not silently widen access.
+					log.Error().Err(err).Int64("user_id", userID).Str("path", c.Request.URL.Path).
+						Msg("Failed to resolve user info; refusing to build an unscoped environment")
+					c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to resolve user context"})
+					return
 				}
 
 				// Set superuser context
@@ -53,7 +61,7 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 				companyIDStr := c.Query("company_id")
 				var companyID int64
 				if companyIDStr != "" {
-					if parsedID, err := strconv.ParseInt(companyIDStr, 10, 64); err == nil {
+					if parsedID, parseErr := strconv.ParseInt(companyIDStr, 10, 64); parseErr == nil {
 						companyID = parsedID
 						if !userInfo.IsSuperuser {
 							allowed, membershipErr := securityService.CanAccessCompany(ctx, userID, companyID)
@@ -62,6 +70,12 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 								companyID = userInfo.CompanyID
 							}
 						}
+					} else {
+						// A malformed override is not a reason to drop the
+						// company scope. Fall back to the caller's default
+						// company instead of leaving the environment unscoped.
+						log.Warn().Err(parseErr).Int64("user_id", userID).Str("requested_company", companyIDStr).Int64("default_company", userInfo.CompanyID).Msg("Ignoring malformed company context override")
+						companyID = userInfo.CompanyID
 					}
 				} else {
 					companyID = userInfo.CompanyID

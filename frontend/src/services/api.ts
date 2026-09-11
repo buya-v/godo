@@ -26,6 +26,8 @@ export interface LoginResponse {
     email?: string;
     active: boolean;
     lang?: string;
+    company_id?: number | null;
+    company_ids?: number[];
   };
   message: string;
 }

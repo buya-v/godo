@@ -222,13 +222,39 @@ END $do$;
   test('(d) an out-of-membership company_id falls back to the default and leaks nothing', async ({ page }) => {
     await login(page, restrictedLogin, restrictedPassword);
 
+    // Record the company_id the partners list request actually carries. If this
+    // assertion ever fails, it separates a request-side regression (wrong query
+    // parameter) from a fallback-side one (middleware/scoping).
+    const listCompanyIds: Array<string | null> = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith('/res.partner/search_read')) {
+        listCompanyIds.push(url.searchParams.get('company_id'));
+      }
+    });
+
     // Ask for CoC, which is NOT in the restricted principal's membership set.
     await openPartners(page, `/partners?company_id=${cC}`);
     expect(new URL(page.url()).searchParams.get('company_id')).toBe(String(cC));
 
+    // The switcher must display the company the backend actually resolved to
+    // (the default CoA), not an unrelated company from the global list. This is
+    // asserted before any row count so a mismatch between switcher state and
+    // list scope is reported as such.
+    const switcher = page.locator('#company-switcher');
+    await expect(switcher).toBeVisible({ timeout: 15000 });
+    await expect(switcher).toContainText(coA, { timeout: 15000 });
+    await expect(switcher).not.toContainText(coB);
+    await expect(switcher).not.toContainText(coC);
+
+    // Log which company_id the partners list request carried.
+    console.log(`SEC-004 (d) partners list company_id values: ${JSON.stringify(listCompanyIds)}`);
+    expect(listCompanyIds.length).toBeGreaterThan(0);
+    expect(listCompanyIds.every((id) => id === String(cC))).toBe(true);
+
     await searchPartners(page, prefix);
     // The out-of-membership context must fall back to the default company: the
-    // list resolves to the CoA partner and never surfaces the CoC partner.
+    // list resolves to the CoA partner and never surfaces the CoB or CoC partner.
     await assertVisiblePartners(page, [partnerA], [partnerB, partnerC], 1);
   });
 
