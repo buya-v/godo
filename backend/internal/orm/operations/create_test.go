@@ -710,3 +710,36 @@ func TestAllSameFieldsLastDifferent(t *testing.T) {
 		t.Error("allSameFields should return false when last record has different fields")
 	}
 }
+
+// Timestamp columns hold naive UTC, as in the reference. time.Now() is local,
+// and a timestamp-without-zone column keeps its wall clock, so on a +08:00
+// host create_date and write_date were stored eight hours ahead.
+func TestIntegration_CreateAndWriteStampUTC(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+	testutil.RegisterTestModels(t, reg)
+
+	login := fmt.Sprintf("utc_stamp_%d", time.Now().UnixNano())
+	id, err := Create(ctx, pool, reg, nil, nil, "res.users", "res_users", map[string]interface{}{"name": "UTC Stamp", "login": login, "active": true})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE id = $1", id) })
+	if err := Write(ctx, pool, reg, nil, nil, "res.users", "res_users", []int64{id}, map[string]interface{}{"name": "UTC Stamp 2"}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	var created, written time.Time
+	if err := pool.QueryRow(ctx, "SELECT create_date, write_date FROM res_users WHERE id = $1", id).Scan(&created, &written); err != nil {
+		t.Fatalf("read stamps: %v", err)
+	}
+	nowUTC := time.Now().UTC()
+	for name, stamp := range map[string]time.Time{"create_date": created, "write_date": written} {
+		// The column is naive; read its wall clock as UTC.
+		wall := time.Date(stamp.Year(), stamp.Month(), stamp.Day(), stamp.Hour(), stamp.Minute(), stamp.Second(), stamp.Nanosecond(), time.UTC)
+		if diff := nowUTC.Sub(wall); diff < -time.Minute || diff > time.Minute {
+			t.Errorf("%s = %s, want within a minute of the UTC time %s", name, wall, nowUTC)
+		}
+	}
+}

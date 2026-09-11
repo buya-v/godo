@@ -326,14 +326,27 @@ func TestSaleOrderValidityDateDifferential(t *testing.T) {
 	oPartner = h.odooCreate(t, map[string]interface{}{"name": customer})
 
 	// No validity_date in either payload: the company-driven compute must fill
-	// it in.
+	// it in. date_order is pinned to the reference's zone-less form so the
+	// datetime wire string is deterministic instead of each system's "now".
+	pinnedDateTime := "2026-09-10 13:26:02"
 	gOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{
 		"name": "SO-" + suffix, "partner_id": gPartner, "company_id": gCompany,
+		"date_order": pinnedDateTime,
 	})
-	oOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	oOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{
+		"partner_id": oPartner, "date_order": pinnedDateTime,
+	})
 
-	godoDate := dateOnly(h.godoReadDate(t, "sale.order", gOrder, "validity_date"))
-	odooDate := dateOnly(h.odooReadDate(t, "sale.order", oOrder, "validity_date"))
+	// RPC-001: compare the exact strings JSON-RPC puts on the wire, before any
+	// normalization. The reference answers a date as "YYYY-MM-DD" and a datetime
+	// as a zone-less "YYYY-MM-DD HH:MM:SS" UTC timestamp.
+	godoRecord := h.rpcReadFields(t, true, "sale.order", gOrder, "validity_date", "date_order")
+	odooRecord := h.rpcReadFields(t, false, "sale.order", oOrder, "validity_date", "date_order")
+
+	godoDate, _ := godoRecord["validity_date"].(string)
+	odooDate, _ := odooRecord["validity_date"].(string)
+	godoDateTime, _ := godoRecord["date_order"].(string)
+	odooDateTime, _ := odooRecord["date_order"].(string)
 
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	want := today.AddDate(0, 0, odooDays).Format("2006-01-02")
@@ -350,6 +363,25 @@ func TestSaleOrderValidityDateDifferential(t *testing.T) {
 	}
 	if godoDate != odooDate {
 		t.Errorf("validity_date diverges: godo %q != reference %q", godoDate, odooDate)
+	}
+
+	if godoDateTime != pinnedDateTime {
+		t.Errorf("godo date_order = %q, want the zone-less reference form %q", godoDateTime, pinnedDateTime)
+	}
+	if odooDateTime != pinnedDateTime {
+		t.Errorf("reference date_order = %q, want %q", odooDateTime, pinnedDateTime)
+	}
+	if godoDateTime != odooDateTime {
+		t.Errorf("date_order diverges: godo %q != reference %q", godoDateTime, odooDateTime)
+	}
+
+	// The REST API and the React client parse ISO 8601, so the same fields must
+	// still leave godo over REST as RFC 3339 timestamps.
+	for _, field := range []string{"validity_date", "date_order"} {
+		rest := h.godoReadDate(t, "sale.order", gOrder, field)
+		if _, err := time.Parse(time.RFC3339, rest); err != nil {
+			t.Errorf("REST %s = %q, want an RFC 3339 timestamp (REST must not change): %v", field, rest, err)
+		}
 	}
 }
 
@@ -389,17 +421,6 @@ func (h *diffHarness) odooCompanyValidityDays(t *testing.T, companyID int64) int
 	}
 }
 
-// dateOnly reduces a serialized date/timestamp to its calendar day. godo
-// serializes a DATE column as an RFC3339 UTC timestamp while the reference
-// returns a bare "YYYY-MM-DD"; the stored calendar day is what this check
-// compares.
-func dateOnly(value string) string {
-	if len(value) >= len("2006-01-02") {
-		return value[:len("2006-01-02")]
-	}
-	return value
-}
-
 func many2oneID(t *testing.T, value interface{}) int64 {
 	t.Helper()
 	switch v := value.(type) {
@@ -426,6 +447,9 @@ func many2oneID(t *testing.T, value interface{}) int64 {
 	return 0
 }
 
+// godoReadDate reads one date/datetime field from godo over its REST API. REST
+// intentionally keeps the RFC 3339 form the React client parses, so this helper
+// is used to assert REST did not change, not to compare JSON-RPC wire strings.
 func (h *diffHarness) godoReadDate(t *testing.T, model string, id int64, field string) string {
 	t.Helper()
 	var envelope struct {
@@ -446,16 +470,40 @@ func (h *diffHarness) godoReadDate(t *testing.T, model string, id int64, field s
 	return value
 }
 
-func (h *diffHarness) odooReadDate(t *testing.T, model string, id int64, field string) string {
+// rpcReadFields reads fields over JSON-RPC and returns the raw record so a
+// caller can compare the exact strings each side puts on the wire. When godo is
+// false the record comes from the pinned Odoo reference.
+func (h *diffHarness) rpcReadFields(t *testing.T, godo bool, model string, id int64, fields ...string) map[string]interface{} {
 	t.Helper()
-	var rows []map[string]interface{}
-	if err := h.odoo.ExecuteKW(h.ctx, model, "read",
-		[]interface{}{[]interface{}{id}, []interface{}{field}}, nil, &rows); err != nil {
-		t.Fatalf("odoo read %s %d failed: %v", model, id, err)
+	fieldList := make([]interface{}, len(fields))
+	for i, field := range fields {
+		fieldList[i] = field
 	}
-	if len(rows) != 1 {
-		t.Fatalf("odoo read %s %d returned %d rows, want 1", model, id, len(rows))
+	args := []interface{}{[]interface{}{id}, fieldList}
+
+	var (
+		result interface{}
+		class  *rpcErrorClass
+		err    error
+	)
+	if godo {
+		result, class, err = h.godoExecuteKW(t, model, "read", args, nil)
+	} else {
+		result, class, err = h.odooExecuteKW(t, model, "read", args, nil)
 	}
-	value, _ := rows[0][field].(string)
-	return value
+	if err != nil {
+		t.Fatalf("read %s %d failed: %v", model, id, err)
+	}
+	if class != nil {
+		t.Fatalf("read %s %d raised %s: %s", model, id, class.Name, class.Message)
+	}
+	rows, ok := result.([]interface{})
+	if !ok || len(rows) != 1 {
+		t.Fatalf("read %s %d returned %#v, want one record", model, id, result)
+	}
+	record, ok := rows[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("read %s %d record is %T, want an object", model, id, rows[0])
+	}
+	return record
 }

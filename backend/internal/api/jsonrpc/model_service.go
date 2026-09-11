@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
@@ -229,7 +231,12 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		// second positional argument, and optionally as a `fields` kwarg.
 		// Reading only the kwarg meant the reference's own call shape returned
 		// every column instead of the requested ones.
-		return operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
+		records, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, requestedFields(call, 1))
+		if err != nil {
+			return nil, err
+		}
+		formatWireFields(reg, model, records)
+		return records, nil
 	case "read", "web_read":
 		ids, err := idsArgument(call.Args, 0)
 		if err != nil {
@@ -242,12 +249,14 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err := operations.RequireReadable(ctx, dbPool, call.Model, table, ids, records); err != nil {
 			return nil, err
 		}
+		formatWireFields(reg, model, records)
 		return records, nil
 	case "create":
 		values, err := mapArgument(call.Args, 0)
 		if err != nil {
 			return nil, err
 		}
+		normalizeWireWriteValues(model, values)
 		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 	case "write":
 		ids, err := idsArgument(call.Args, 0)
@@ -258,6 +267,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
+		normalizeWireWriteValues(model, values)
 		if err := operations.Write(ctx, dbPool, reg, recompute, constraints, call.Model, table, ids, values); err != nil {
 			return nil, err
 		}
@@ -401,7 +411,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			if err != nil || raw == nil {
 				continue
 			}
-			defaults[fieldName] = normalizeColumnDefault(*raw)
+			defaults[fieldName] = normalizeColumnDefault(*raw, time.Now())
 		}
 		return defaults, nil
 	case "onchange":
@@ -446,6 +456,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if spec := onchangeFieldsSpec(call.Args); spec != nil {
 			updated = filterOnchangeFields(model, updated, spec)
 		}
+		formatOnchangeWireFields(reg, model, updated)
 		envelope := map[string]interface{}{"value": updated}
 		if warning != nil {
 			envelope["warning"] = warning
@@ -503,7 +514,11 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			}
 		}
 		rows, _, err := operations.ReadGroup(ctx, dbPool, call.Model, table, domain, groupBy, aggregates, stringKeyword(call.Kwargs, "orderby"), intKeyword(call.Kwargs, "limit"), intKeyword(call.Kwargs, "offset"))
-		return rows, err
+		if err != nil {
+			return nil, err
+		}
+		formatReadGroupWireFields(reg, model, rows)
+		return rows, nil
 	case "check_access_rights":
 		operation := "read"
 		if len(call.Args) > 0 {
@@ -596,17 +611,54 @@ func containsString(values []string, target string) bool {
 	return false
 }
 
-func normalizeColumnDefault(raw string) interface{} {
+// normalizeColumnDefault turns a PostgreSQL column default expression into the
+// value default_get answers, as the reference does: a time function becomes the
+// current UTC time in the JSON-RPC wire form, and a cast literal becomes its
+// value. Returning the expression itself handed a client the text
+// "CURRENT_TIMESTAMP" for sale.order.date_order and "'draft'::character
+// varying" for a state. An expression it cannot evaluate is returned as is.
+func normalizeColumnDefault(raw string, now time.Time) interface{} {
 	value := strings.TrimSpace(raw)
 	value = strings.Trim(value, "()")
 	switch strings.ToLower(value) {
 	case "true", "false":
 		return strings.ToLower(value) == "true"
+	case "current_timestamp", "now", "localtimestamp", "statement_timestamp", "transaction_timestamp":
+		return now.UTC().Format(odooDatetimeLayout)
+	case "current_date":
+		return now.UTC().Format(odooDateLayout)
+	}
+	if match := castLiteral.FindStringSubmatch(value); match != nil {
+		literal := strings.ReplaceAll(match[1], "''", "'")
+		if isNumericType(match[2]) {
+			if n, err := strconv.ParseInt(literal, 10, 64); err == nil {
+				return n
+			}
+			if f, err := strconv.ParseFloat(literal, 64); err == nil {
+				return f
+			}
+		}
+		return literal
 	}
 	if n, err := strconv.ParseInt(value, 10, 64); err == nil {
 		return n
 	}
+	if f, err := strconv.ParseFloat(value, 64); err == nil {
+		return f
+	}
 	return value
+}
+
+// castLiteral matches a quoted literal with an optional cast, such as
+// 'draft'::character varying or '-1'::integer.
+var castLiteral = regexp.MustCompile(`^'((?:[^']|'')*)'(?:::([a-z ]+(?:\(\d+(?:,\s*\d+)?\))?))?$`)
+
+func isNumericType(pgType string) bool {
+	switch strings.TrimSpace(strings.SplitN(pgType, "(", 2)[0]) {
+	case "integer", "bigint", "smallint", "numeric", "double precision", "real":
+		return true
+	}
+	return false
 }
 
 func domainArgument(args []interface{}, index int) (dom.Domain, error) {

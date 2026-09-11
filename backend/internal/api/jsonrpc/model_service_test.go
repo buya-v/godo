@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
@@ -102,14 +103,30 @@ func TestOnchangeInvokesModelHook(t *testing.T) {
 }
 
 func TestNormalizeColumnDefault(t *testing.T) {
-	if normalizeColumnDefault("true") != true {
-		t.Fatal("expected boolean true")
+	// The reference's default_get answers a value, never the SQL expression:
+	// sale.order.date_order's default arrives as the current time in the
+	// datetime wire form.
+	now := time.Date(2026, 9, 11, 10, 55, 35, 0, time.FixedZone("UTC+8", 8*3600))
+	tests := []struct {
+		raw  string
+		want interface{}
+	}{
+		{"true", true},
+		{"0", int64(0)},
+		{"0.01", 0.01},
+		{"CURRENT_TIMESTAMP", "2026-09-11 02:55:35"},
+		{"now()", "2026-09-11 02:55:35"},
+		{"CURRENT_DATE", "2026-09-11"},
+		{"'draft'::character varying", "draft"},
+		{"'tree,form'::character varying", "tree,form"},
+		{"'it''s'::text", "it's"},
+		{"'-1'::integer", int64(-1)},
+		{"'0'::character varying", "0"},
 	}
-	if normalizeColumnDefault("0") != int64(0) {
-		t.Fatal("expected numeric zero")
-	}
-	if normalizeColumnDefault("CURRENT_TIMESTAMP") != "CURRENT_TIMESTAMP" {
-		t.Fatal("expected expression to remain visible")
+	for _, tt := range tests {
+		if got := normalizeColumnDefault(tt.raw, now); got != tt.want {
+			t.Errorf("normalizeColumnDefault(%q) = %#v, want %#v", tt.raw, got, tt.want)
+		}
 	}
 }
 

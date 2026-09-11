@@ -120,7 +120,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	}
 
 	// Add timestamps
-	now := time.Now()
+	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 	values["create_date"] = now
 	values["write_date"] = now
 
@@ -341,7 +341,7 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 	}
 
 	// Add timestamps to all records
-	now := time.Now()
+	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 	for _, record := range records {
 		record["create_date"] = now
 		record["write_date"] = now

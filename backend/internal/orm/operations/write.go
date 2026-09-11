@@ -275,7 +275,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	}
 
 	// Add write_date timestamp
-	regularValues["write_date"] = time.Now()
+	regularValues["write_date"] = time.Now().UTC() // timestamp columns hold UTC
 
 	// ... and who made the write, when the model declares the field and the
 	// context names a user.
