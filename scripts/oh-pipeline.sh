@@ -137,8 +137,11 @@ cmd_launch() {
 
   "$wt/scripts/oh-dev-server.sh"
 
-  (cd "$wt" && OH_ISOLATED=1 COMPAT_TASK="$item" \
-    nohup ./scripts/run-next-compat-task.sh >"$runs/run-$n.log" 2>&1 &)
+  # Redirect the whole subshell, not just the runner: a background child that
+  # keeps the caller's stdout open makes `launch` block until the run ends.
+  # exec collapses subshell -> runner -> openhands into a single process.
+  ( cd "$wt" && OH_ISOLATED=1 COMPAT_TASK="$item" exec nohup ./scripts/run-next-compat-task.sh ) \
+    >"$runs/run-$n.log" 2>&1 </dev/null &
   sleep 3
   if pid="$(active_pid)"; then
     echo "run $n launched (pid $pid) on: $item"
