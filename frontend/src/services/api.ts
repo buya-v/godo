@@ -678,6 +678,7 @@ export interface ViewField {
   visible: boolean;
   readonly?: boolean;
   required?: boolean;
+  fields?: ViewField[];      // child fields of an x2many field's editor
 }
 
 // Form layout types (for structured form views like Odoo)

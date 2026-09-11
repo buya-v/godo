@@ -437,3 +437,193 @@ func TestParseFormLayout_RelationFromRegistry(t *testing.T) {
 		t.Errorf("partner_id relation = %q, want res.partner", got["partner_id"])
 	}
 }
+
+// registerNestedRelationTestModel registers a parent model with an x2many
+// field pointing at a registered child model, so nested view fields can be
+// resolved against the child model through the registry fallback.
+func registerNestedRelationTestModel(t *testing.T) (parent, child string) {
+	t.Helper()
+
+	n := time.Now().UnixNano()
+	child = fmt.Sprintf("test.view.child.%d", n)
+	parent = fmt.Sprintf("test.view.parent.%d", n)
+
+	childFields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", nil),
+		"quantity":   registry.NewField("quantity", "float", "Quantity", false, false, false, "", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(registry.NewModel(child, "test_view_child", "Test View Child", "", childFields)); err != nil && !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("register child test model %s: %v", child, err)
+	}
+
+	parentFields := map[string]*registry.Field{
+		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"order_line": registry.NewField("order_line", "one2many", "Order Lines", false, false, true, child, "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(registry.NewModel(parent, "test_view_parent", "Test View Parent", "", parentFields)); err != nil && !strings.Contains(err.Error(), "already registered") {
+		t.Fatalf("register parent test model %s: %v", parent, err)
+	}
+
+	return parent, child
+}
+
+// findViewField returns the top-level field with the given name.
+func findViewField(t *testing.T, fields []ViewField, name string) *ViewField {
+	t.Helper()
+	for i := range fields {
+		if fields[i].Name == name {
+			return &fields[i]
+		}
+	}
+	t.Fatalf("top-level field %q not found in %+v", name, fields)
+	return nil
+}
+
+// Nested columns of an x2many must be attached to that x2many and resolved
+// against the relation's model, not flattened into the parent view's fields.
+func TestParseViewFields_NestedX2ManyFieldsAttachToParent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	parent, child := registerNestedRelationTestModel(t)
+
+	arch := `<list>
+		<field name="name"/>
+		<field name="order_line">
+			<list editable="bottom">
+				<field name="product_id"/>
+				<field name="quantity"/>
+			</list>
+		</field>
+	</list>`
+
+	fields, err := parseViewFields(ctx, pool, parent, arch, "list")
+	if err != nil {
+		t.Fatalf("parseViewFields: %v", err)
+	}
+
+	// Only the two top-level fields may appear; the nested columns must not.
+	if len(fields) != 2 {
+		t.Fatalf("top-level fields = %d (%+v), want 2", len(fields), fields)
+	}
+	for _, name := range []string{"product_id", "quantity"} {
+		for _, f := range fields {
+			if f.Name == name {
+				t.Errorf("nested field %q leaked to top level", name)
+			}
+		}
+	}
+
+	orderLine := findViewField(t, fields, "order_line")
+	if orderLine.Relation != child {
+		t.Fatalf("order_line relation = %q, want %q", orderLine.Relation, child)
+	}
+	if orderLine.Type != "one2many" {
+		t.Errorf("order_line type = %q, want one2many", orderLine.Type)
+	}
+	if len(orderLine.Fields) != 2 {
+		t.Fatalf("order_line fields = %d (%+v), want 2", len(orderLine.Fields), orderLine.Fields)
+	}
+
+	// Resolved against the CHILD model: the parent has no product_id or
+	// quantity, so these would carry no type/relation if misattributed.
+	nested := make(map[string]ViewField, len(orderLine.Fields))
+	for _, f := range orderLine.Fields {
+		nested[f.Name] = f
+	}
+	if got := nested["product_id"].Relation; got != "product.product" {
+		t.Errorf("nested product_id relation = %q, want product.product", got)
+	}
+	if got := nested["product_id"].Type; got != "many2one" {
+		t.Errorf("nested product_id type = %q, want many2one", got)
+	}
+	if got := nested["quantity"].Type; got != "float" {
+		t.Errorf("nested quantity type = %q, want float", got)
+	}
+	if got := nested["quantity"].Label; got != "Quantity" {
+		t.Errorf("nested quantity label = %q, want Quantity", got)
+	}
+}
+
+// A child field that shares a name with a top-level field must survive: the
+// nested dedupe key is scoped to its parent, not the whole view.
+func TestParseViewFields_NestedDedupeIsPerParent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	parent, _ := registerNestedRelationTestModel(t)
+
+	arch := `<form>
+		<group>
+			<field name="name"/>
+		</group>
+		<field name="order_line">
+			<list editable="bottom">
+				<field name="name"/>
+				<field name="quantity"/>
+			</list>
+		</field>
+	</form>`
+
+	fields, err := parseViewFields(ctx, pool, parent, arch, "form")
+	if err != nil {
+		t.Fatalf("parseViewFields: %v", err)
+	}
+
+	orderLine := findViewField(t, fields, "order_line")
+	if len(orderLine.Fields) != 2 {
+		t.Fatalf("order_line fields = %d (%+v), want 2", len(orderLine.Fields), orderLine.Fields)
+	}
+	if orderLine.Fields[0].Name != "name" {
+		t.Errorf("first nested field = %q, want name", orderLine.Fields[0].Name)
+	}
+}
+
+// parseFormLayout must also attach nested editor columns to the x2many.
+func TestParseFormLayout_NestedX2ManyFieldsAttachToParent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	parent, child := registerNestedRelationTestModel(t)
+
+	arch := `<form>
+		<sheet>
+			<notebook>
+				<page string="Order Lines">
+					<field name="order_line">
+						<list editable="bottom">
+							<field name="product_id"/>
+							<field name="quantity"/>
+						</list>
+					</field>
+				</page>
+			</notebook>
+		</sheet>
+	</form>`
+
+	layout, err := parseFormLayout(ctx, pool, parent, arch)
+	if err != nil {
+		t.Fatalf("parseFormLayout: %v", err)
+	}
+	if layout == nil || layout.Notebook == nil || len(layout.Notebook.Pages) != 1 {
+		t.Fatalf("unexpected layout: %+v", layout)
+	}
+
+	page := layout.Notebook.Pages[0]
+	if len(page.Fields) != 1 {
+		t.Fatalf("page fields = %d (%+v), want 1", len(page.Fields), page.Fields)
+	}
+	orderLine := page.Fields[0]
+	if orderLine.Name != "order_line" || orderLine.Relation != child {
+		t.Fatalf("order_line = %+v, want name order_line relation %q", orderLine, child)
+	}
+	if len(orderLine.Fields) != 2 {
+		t.Fatalf("order_line fields = %d (%+v), want 2", len(orderLine.Fields), orderLine.Fields)
+	}
+	if orderLine.Fields[0].Name != "product_id" || orderLine.Fields[0].Relation != "product.product" {
+		t.Errorf("nested product_id = %+v, want relation product.product", orderLine.Fields[0])
+	}
+	if orderLine.Fields[1].Name != "quantity" || orderLine.Fields[1].Type != "float" {
+		t.Errorf("nested quantity = %+v, want type float", orderLine.Fields[1])
+	}
+}

@@ -26,8 +26,8 @@ import { login } from './helpers/auth';
  *   4. discard/cancel on an edit form abandons the pending edit; the stored
  *      record is re-read from Postgres, not just trusted from the form.
  *   5. a one2many/x2many child area renders structured rows rather than a raw
- *      id list: sale.order 1 has exactly one sale_order_line ("Test Product")
- *      and that child row surfaces as a structured, single searchable row.
+ *      id list: the seeded order has exactly one sale_order_line and that child
+ *      row surfaces as a structured, single searchable row.
  *
  * Like view-arch.spec.ts / permissions.spec.ts, the suite seeds uniquely-named
  * records over the REST API, mutates nothing shared, and removes every row it
@@ -88,6 +88,7 @@ test.describe('WEB-002 relational widgets/onchange', () => {
   let orderName = '';
   let orderEditName = '';
   let orderEditId = -1;
+  let lineName = '';
 
   test.beforeAll(async () => {
     const token = await apiLogin();
@@ -110,6 +111,19 @@ test.describe('WEB-002 relational widgets/onchange', () => {
     // Postgres after Cancel to prove the abandoned edit never landed.
     orderEditName = `${prefix} Edit Me`;
     orderEditId = await createRecord(token, 'sale.order', { name: orderEditName });
+
+    // One deterministic child line so the child-model list assertion below does
+    // not depend on leftover dev data.
+    lineName = `${prefix} Line`;
+    await createRecord(token, 'sale.order.line', {
+      order_id: orderEditId,
+      name: lineName,
+      product_uom_qty: 2,
+      price_unit: 5,
+      discount: 0,
+      price_subtotal: 10,
+      price_total: 10,
+    });
   });
 
   test.afterAll(async () => {
@@ -117,6 +131,7 @@ test.describe('WEB-002 relational widgets/onchange', () => {
       return;
     }
     psql(`
+      DELETE FROM sale_order_line WHERE name LIKE '${prefix}%';
       DELETE FROM sale_order WHERE name LIKE '${prefix}%';
       DELETE FROM res_partner WHERE name LIKE '${prefix}%';
     `);
@@ -279,25 +294,31 @@ test.describe('WEB-002 relational widgets/onchange', () => {
       .locator('thead th')
       .allTextContents()
     ).map((t) => t.trim());
+    // Headers are the seeded sale.order.line list arch resolved against the
+    // model's field metadata, in arch order; the derived-from-record-keys set
+    // that used to appear here was the defect.
     expect(headers).toEqual([
-      'Name',
-      'Order Id',
-      'Price Subtotal',
-      'Price Unit',
-      'Product Id',
+      'Sequence',
+      'Order',
+      'Product',
+      'Description',
       'Quantity',
+      'Unit Price',
+      'Discount',
+      'Subtotal',
+      'Price Total',
       'Actions',
     ]);
 
-    // sale.order 1 has exactly one child sale_order_line ("Test Product"): the
-    // filtered list shows a single structured row, and it carries that line's
-    // quantity as its own cell value.
+    // The seeded order has exactly one child sale_order_line: the filtered list
+    // shows a single structured row, and it carries that line's quantity as its
+    // own cell value.
     const dataRows = page.locator('table tbody tr');
-    await listSearch(page).fill('Test Product');
+    await listSearch(page).fill(lineName);
     await expect(dataRows).toHaveCount(1, { timeout: 15000 });
     const row = dataRows.first();
-    await expect(row).toContainText('Test Product');
+    await expect(row).toContainText(lineName);
     await expect(row).not.toContainText('No records found');
-    await expect(row).toContainText('2'); // quantity of sale.order 1's single child line
+    await expect(row).toContainText('2'); // quantity of the seeded single child line
   });
 });

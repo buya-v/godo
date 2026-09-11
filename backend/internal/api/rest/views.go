@@ -16,15 +16,16 @@ import (
 
 // ViewField represents a field in a view definition
 type ViewField struct {
-	Name     string  `json:"name"`
-	Label    string  `json:"label,omitempty"`
-	Type     string  `json:"type,omitempty"`
-	Widget   string  `json:"widget,omitempty"`
-	Relation string  `json:"relation,omitempty"` // target model for many2one/many2many/one2many fields
-	Optional *string `json:"optional,omitempty"` // nil = always show, "show" = optional default visible, "hide" = optional default hidden
-	Visible  bool    `json:"visible"`            // computed based on optional + user preference
-	Readonly bool    `json:"readonly,omitempty"`
-	Required bool    `json:"required,omitempty"`
+	Name     string      `json:"name"`
+	Label    string      `json:"label,omitempty"`
+	Type     string      `json:"type,omitempty"`
+	Widget   string      `json:"widget,omitempty"`
+	Relation string      `json:"relation,omitempty"` // target model for many2one/many2many/one2many fields
+	Optional *string     `json:"optional,omitempty"` // nil = always show, "show" = optional default visible, "hide" = optional default hidden
+	Visible  bool        `json:"visible"`            // computed based on optional + user preference
+	Readonly bool        `json:"readonly,omitempty"`
+	Required bool        `json:"required,omitempty"`
+	Fields   []ViewField `json:"fields,omitempty"` // child fields declared by an x2many field's editor
 }
 
 // FormGroup represents a group of fields in a form view
@@ -305,10 +306,20 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 		archXML = "<root>" + arch + "</root>"
 	}
 
-	// Parse to find all field elements
+	// Parse to find all field elements. openFields is the stack of <field>
+	// elements currently open; a <field> nested inside an x2many belongs to
+	// that relation's model, not to the view's own model, so its children must
+	// be resolved against the relation and attached to the enclosing field
+	// instead of being flattened alongside the parent's fields.
+	type openField struct {
+		field *ViewField
+		seen  map[string]bool // child names already attached to this field
+	}
+
 	decoder := xml.NewDecoder(strings.NewReader(archXML))
 	var fields []ViewField
-	fieldSet := make(map[string]bool) // Track unique fields
+	fieldSet := make(map[string]bool) // Track unique top-level fields
+	var openFields []*openField
 
 	for {
 		token, err := decoder.Token()
@@ -318,66 +329,111 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 
 		switch elem := token.(type) {
 		case xml.StartElement:
-			if elem.Name.Local == "field" {
-				var f xmlField
-				for _, attr := range elem.Attr {
-					switch attr.Name.Local {
-					case "name":
-						f.Name = attr.Value
-					case "widget":
-						f.Widget = attr.Value
-					case "optional":
-						f.Optional = attr.Value
-					case "readonly":
-						f.Readonly = attr.Value
-					case "required":
-						f.Required = attr.Value
-					case "string":
-						f.String = attr.Value
-					}
-				}
+			if elem.Name.Local != "field" {
+				continue
+			}
 
-				// Skip duplicate fields and empty names
-				if f.Name == "" || fieldSet[f.Name] {
+			var f xmlField
+			for _, attr := range elem.Attr {
+				switch attr.Name.Local {
+				case "name":
+					f.Name = attr.Value
+				case "widget":
+					f.Widget = attr.Value
+				case "optional":
+					f.Optional = attr.Value
+				case "readonly":
+					f.Readonly = attr.Value
+				case "required":
+					f.Required = attr.Value
+				case "string":
+					f.String = attr.Value
+				}
+			}
+
+			// Keep the stack balanced for nameless fields too.
+			if f.Name == "" {
+				openFields = append(openFields, &openField{})
+				continue
+			}
+
+			// Resolve a nested field against the enclosing relation's model;
+			// drop it if the enclosing element is not an x2many, rather than
+			// misattributing it to the parent model.
+			targetModel := model
+			if n := len(openFields); n > 0 {
+				parent := openFields[n-1]
+				if parent.field == nil || parent.field.Relation == "" {
+					openFields = append(openFields, &openField{})
 					continue
 				}
-				fieldSet[f.Name] = true
-
-				// Get field metadata from ir_model_fields or registry
-				fieldMeta, _ := getFieldMetadata(ctx, pool, model, f.Name)
-
-				field := ViewField{
-					Name:     f.Name,
-					Label:    f.String,
-					Widget:   f.Widget,
-					Readonly: f.Readonly == "1" || f.Readonly == "true",
-					Required: f.Required == "1" || f.Required == "true",
-				}
-
-				// Set optional attribute
-				if f.Optional != "" {
-					field.Optional = &f.Optional
-				}
-
-				// Use field metadata for label and type if not overridden
-				if fieldMeta != nil {
-					if field.Label == "" {
-						field.Label = fieldMeta.Label
-					}
-					field.Type = fieldMeta.Type
-					field.Relation = fieldMeta.Relation
-					if !field.Required {
-						field.Required = fieldMeta.Required
-					}
-				}
-
-				// Default label to field name if still empty
-				if field.Label == "" {
-					field.Label = formatFieldLabel(f.Name)
-				}
-
-				fields = append(fields, field)
+				targetModel = parent.field.Relation
 			}
+
+			// Get field metadata from ir_model_fields or registry
+			fieldMeta, _ := getFieldMetadata(ctx, pool, targetModel, f.Name)
+
+			field := &ViewField{
+				Name:     f.Name,
+				Label:    f.String,
+				Widget:   f.Widget,
+				Readonly: f.Readonly == "1" || f.Readonly == "true",
+				Required: f.Required == "1" || f.Required == "true",
+			}
+
+			if f.Optional != "" {
+				field.Optional = &f.Optional
+			}
+
+			if fieldMeta != nil {
+				if field.Label == "" {
+					field.Label = fieldMeta.Label
+				}
+				field.Type = fieldMeta.Type
+				field.Relation = fieldMeta.Relation
+				if !field.Required {
+					field.Required = fieldMeta.Required
+				}
+			}
+
+			if field.Label == "" {
+				field.Label = formatFieldLabel(f.Name)
+			}
+
+			openFields = append(openFields, &openField{field: field, seen: make(map[string]bool)})
+
+		case xml.EndElement:
+			if elem.Name.Local != "field" || len(openFields) == 0 {
+				continue
+			}
+
+			current := openFields[len(openFields)-1]
+			openFields = openFields[:len(openFields)-1]
+			if current.field == nil {
+				continue
+			}
+
+			// Top-level fields are deduplicated globally; nested fields are
+			// deduplicated within their parent so the same child name may
+			// appear under different x2many fields.
+			if len(openFields) == 0 {
+				if fieldSet[current.field.Name] {
+					continue
+				}
+				fieldSet[current.field.Name] = true
+				fields = append(fields, *current.field)
+				continue
+			}
+
+			parent := openFields[len(openFields)-1]
+			if parent.field == nil || parent.field.Relation == "" {
+				continue
+			}
+			if parent.seen[current.field.Name] {
+				continue
+			}
+			parent.seen[current.field.Name] = true
+			parent.field.Fields = append(parent.field.Fields, *current.field)
 		}
 	}
 
@@ -397,6 +453,10 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 		Readonly string `xml:"readonly,attr"`
 		Required string `xml:"required,attr"`
 		String   string `xml:"string,attr"`
+		// Child fields declared by an x2many field's editor.
+		List []xmlField `xml:"list>field"`
+		Tree []xmlField `xml:"tree>field"`
+		Form []xmlField `xml:"form>field"`
 	}
 
 	type xmlGroup struct {
@@ -452,16 +512,20 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 
 	form := root.Form
 	layout := &FormLayout{}
-	fieldSet := make(map[string]bool) // Track unique fields across the form
+	fieldSet := make(map[string]bool) // Track unique top-level fields across the form
 
-	// Helper to convert xmlField to ViewField
-	convertField := func(f xmlField) *ViewField {
-		if f.Name == "" || fieldSet[f.Name] {
+	// Helper to convert xmlField to ViewField. parentModel is the model the
+	// field belongs to, so an x2many field's children resolve against its
+	// relation rather than the form's own model. seen guards deduplication
+	// within one parent, not across the whole form.
+	var convertField func(f xmlField, parentModel string, seen map[string]bool) *ViewField
+	convertField = func(f xmlField, parentModel string, seen map[string]bool) *ViewField {
+		if f.Name == "" || seen[f.Name] {
 			return nil
 		}
-		fieldSet[f.Name] = true
+		seen[f.Name] = true
 
-		fieldMeta, _ := getFieldMetadata(ctx, pool, model, f.Name)
+		fieldMeta, _ := getFieldMetadata(ctx, pool, parentModel, f.Name)
 
 		field := ViewField{
 			Name:     f.Name,
@@ -491,6 +555,23 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 			field.Label = formatFieldLabel(f.Name)
 		}
 
+		// Attach the editor's child fields to the x2many so the client can
+		// render them without deriving columns from record keys.
+		if field.Relation != "" {
+			children := make([]xmlField, 0, len(f.List)+len(f.Tree)+len(f.Form))
+			children = append(children, f.List...)
+			children = append(children, f.Tree...)
+			children = append(children, f.Form...)
+			if len(children) > 0 {
+				childSeen := make(map[string]bool)
+				for _, child := range children {
+					if vf := convertField(child, field.Relation, childSeen); vf != nil {
+						field.Fields = append(field.Fields, *vf)
+					}
+				}
+			}
+		}
+
 		return &field
 	}
 
@@ -511,7 +592,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 
 			// Add fields directly in this group
 			for _, f := range g.Fields {
-				if vf := convertField(f); vf != nil {
+				if vf := convertField(f, model, fieldSet); vf != nil {
 					group.Fields = append(group.Fields, *vf)
 				}
 			}
@@ -530,7 +611,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 
 	// Parse header fields
 	for _, f := range form.Header.Fields {
-		if vf := convertField(f); vf != nil {
+		if vf := convertField(f, model, fieldSet); vf != nil {
 			layout.Header = append(layout.Header, *vf)
 		}
 	}
@@ -549,7 +630,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 	if len(form.Sheet.Fields) > 0 {
 		sheetFields := FormGroup{Label: ""}
 		for _, f := range form.Sheet.Fields {
-			if vf := convertField(f); vf != nil {
+			if vf := convertField(f, model, fieldSet); vf != nil {
 				sheetFields.Fields = append(sheetFields.Fields, *vf)
 			}
 		}
@@ -568,7 +649,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 
 			// Add fields directly in page
 			for _, f := range p.Fields {
-				if vf := convertField(f); vf != nil {
+				if vf := convertField(f, model, fieldSet); vf != nil {
 					page.Fields = append(page.Fields, *vf)
 				}
 			}
@@ -603,7 +684,7 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 	if len(form.Fields) > 0 {
 		formFields := FormGroup{Label: ""}
 		for _, f := range form.Fields {
-			if vf := convertField(f); vf != nil {
+			if vf := convertField(f, model, fieldSet); vf != nil {
 				formFields.Fields = append(formFields.Fields, *vf)
 			}
 		}

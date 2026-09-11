@@ -15,7 +15,7 @@ import { login } from './helpers/auth';
  *      from the related model (res.partner) via the layout relation;
  *   4. an arch one2many child area is never faked as a raw id list: the new
  *      record form renders the declared child page empty and never leaks an
- *      existing parent's children, while the child rows of sale.order 1
+ *      existing parent's children, while the rows of a seeded sale.order
  *      surface in the UI as a structured, searchable child-model list;
  *   5. the account.move form renders its arch-declared fields;
  *   6. required-field modifiers from the arch are reflected in the rendered
@@ -67,6 +67,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
   let prefix = '';
   let orderA = '';
   let orderB = '';
+  let lineName = '';
   let partnerDecoy = '';
   let partnerTarget = '';
 
@@ -97,8 +98,21 @@ test.describe('VIEW-001 view/form arch semantics', () => {
 
     orderA = `${prefix} Order A`;
     orderB = `${prefix} Order B`;
-    await createRecord(token, 'sale.order', { name: orderA });
+    const orderAId = await createRecord(token, 'sale.order', { name: orderA });
     await createRecord(token, 'sale.order', { name: orderB });
+
+    // Seed one child line under orderA here so the child-model list assertion
+    // below has a deterministic row instead of depending on leftover dev data.
+    lineName = `${prefix} Line`;
+    await createRecord(token, 'sale.order.line', {
+      order_id: orderAId,
+      name: lineName,
+      product_uom_qty: 2,
+      price_unit: 5,
+      discount: 0,
+      price_subtotal: 10,
+      price_total: 10,
+    });
   });
 
   test.afterAll(async () => {
@@ -106,6 +120,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
       return;
     }
     psql(`
+      DELETE FROM sale_order_line WHERE name LIKE '${prefix}%';
       DELETE FROM res_partner WHERE name LIKE '${prefix} %';
       DELETE FROM sale_order WHERE name LIKE '${prefix} %';
     `);
@@ -117,15 +132,16 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     await page.waitForLoadState('networkidle');
     await expect(page.locator('table tbody tr').first()).toBeVisible({ timeout: 15000 });
 
-    // sale.order list view columns (arch order as rendered).
+    // sale.order list arch-declared columns, in arch order. The labels come
+    // from the arch (Odoo render semantics), not from the field names.
     const headers = (await listHeaders(page).allTextContents()).map((t) => t.trim());
     expect(headers).toEqual([
-      'Amount Total',
-      'Date Order',
-      'Name',
-      'Partner Id',
-      'State',
-      'User Id',
+      'Order Reference',
+      'Customer',
+      'Order Date',
+      'Salesperson',
+      'Total',
+      'Status',
       'Actions',
     ]);
     // The generic toolbar carries exactly one model search box.
@@ -186,7 +202,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     await expect(page.locator('[role="option"]')).toHaveCount(0);
   });
 
-  test('one2many child area is never a raw id list (create form + child rows of sale.order 1)', async ({ page }) => {
+  test('one2many child area is never a raw id list (create form + child rows of a seeded order)', async ({ page }) => {
     // The sale.order form arch declares its one2many (order_lines) on a
     // notebook page. On the create form that editor starts empty for the
     // unsaved record and must not fabricate rows or leak an existing
@@ -198,33 +214,40 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     await expect(page.getByRole('tab')).toHaveText(['Order Lines', 'Other Info']);
     await expect(page.locator('[role="tabpanel"]')).toHaveCount(2);
     await expect(page.locator('[role="tabpanel"] table tbody tr')).toHaveCount(0);
-    await expect(page.getByText('Test Product')).toHaveCount(0);
+    await expect(page.getByText(lineName)).toHaveCount(0);
     await expect(page.getByText(partnerDecoy)).toHaveCount(0);
 
-    // sale.order id 1 has one child sale_order_line ("Test Product"). Its
-    // child rows surface in the UI through the child-model list as a
-    // structured, searchable row set — not as a concatenated id list.
+    // The seeded orderA has one child sale_order_line (lineName). Its child
+    // rows surface in the UI through the child-model list as a structured,
+    // searchable row set — not as a concatenated id list.
     await page.goto('/sale/order/line');
     await page.waitForLoadState('networkidle');
     const headers = (await listHeaders(page).allTextContents()).map((t) => t.trim());
+    // Headers are the seeded sale.order.line list arch
+    // (backend/modules/sales/data/views.xml) resolved against the model's field
+    // metadata, in arch order. The previous derived-from-record-keys set
+    // (Order Id / Product Id / Price Unit / ...) was the defect.
     expect(headers).toEqual([
-      'Name',
-      'Order Id',
-      'Price Subtotal',
-      'Price Unit',
-      'Product Id',
+      'Sequence',
+      'Order',
+      'Product',
+      'Description',
       'Quantity',
+      'Unit Price',
+      'Discount',
+      'Subtotal',
+      'Price Total',
       'Actions',
     ]);
 
     const dataRows = page.locator('table tbody tr');
     const searchBox = listSearch(page);
-    await searchBox.fill('Test Product');
+    await searchBox.fill(lineName);
     await expect(dataRows).toHaveCount(1, { timeout: 15000 });
     const row = dataRows.first();
-    await expect(row).toContainText('Test Product');
+    await expect(row).toContainText(lineName);
     await expect(row).not.toContainText('No records found');
-    await expect(row).toContainText('2'); // quantity of the sale.order 1 child line
+    await expect(row).toContainText('2'); // quantity of the seeded child line
   });
 
   test('account.move form renders its arch-declared fields', async ({ page }) => {

@@ -200,18 +200,15 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
         });
         setVisibleColumnNames(visible);
 
-        // If no columns yet (no data records), generate columns from view definition
-        // This ensures columns are shown even when there are no records
-        setColumns((prevColumns) => {
-          if (prevColumns.length === 0 && viewDef.fields.length > 0) {
-            return viewDef.fields.map(field => ({
-              id: field.name,
-              label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
-              minWidth: 150,
-            }));
-          }
-          return prevColumns;
-        });
+        // The arch is authoritative for columns whenever it is available, even
+        // if records already produced a fallback set (VIEW-001).
+        if (viewDef.fields.length > 0) {
+          setColumns(viewDef.fields.map(field => ({
+            id: field.name,
+            label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+            minWidth: 150,
+          })));
+        }
       } catch (err) {
         // View definition not available - use all columns
         console.log('View definition not available, using default columns');
@@ -219,6 +216,23 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
     };
     loadViewDefinition();
   }, [model]);
+
+  // Fall back to deriving columns from the first record only when the model has
+  // no list view definition. With an arch present it is authoritative: deriving
+  // headers from record keys drops arch-only fields and relabels columns to the
+  // response shape (VIEW-001).
+  useEffect(() => {
+    if (viewFields.length > 0 || data.length === 0) {
+      return;
+    }
+    const fieldNames = Object.keys(data[0]).filter((key) => key !== 'id');
+    setColumns(fieldNames.map((field) => ({
+      id: field,
+      label: field.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
+      minWidth: 150,
+    })));
+    setVisibleColumnNames(new Set(fieldNames));
+  }, [viewFields, data]);
 
   // Handle column visibility changes from ColumnPicker
   const handleColumnsChange = useCallback((visibleFields: string[]) => {
@@ -251,31 +265,6 @@ const ModelView: React.FC<ModelViewProps> = ({ modelPath: modelPathProp }) => {
       
       setData(response.records || []);
       setTotalCount(response.count || response.records?.length || 0);
-
-      // Generate columns from first record if available
-      if (response.records && response.records.length > 0) {
-        const firstRecord = response.records[0];
-        const fieldNames = Object.keys(firstRecord).filter(key => key !== 'id');
-        const generatedColumns = fieldNames.map(field => ({
-          id: field,
-          label: field.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
-          minWidth: 150,
-        }));
-        setColumns(generatedColumns);
-
-        // If no view definition, initialize visibleColumnNames with all fields
-        if (viewFields.length === 0) {
-          setVisibleColumnNames(new Set(fieldNames));
-        }
-      } else if (columns.length === 0 && viewFields.length > 0) {
-        // No records but we have view definition - generate columns from view fields
-        const generatedColumns = viewFields.map(field => ({
-          id: field.name,
-          label: field.label || field.name.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()),
-          minWidth: 150,
-        }));
-        setColumns(generatedColumns);
-      }
     } catch (err: any) {
       const errorMessage = err?.message || 'Failed to load records';
       setError(errorMessage);

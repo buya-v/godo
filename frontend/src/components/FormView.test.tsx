@@ -256,4 +256,62 @@ describe('FormView', () => {
     const widget = screen.getByTestId('many2one-select');
     expect(widget.getAttribute('data-model')).toBe('res.partner');
   });
+
+  it('should attach nested x2many columns from the view layout', () => {
+    render(
+      <FormView
+        {...defaultProps}
+        fields={[
+          { name: 'name', label: 'Name', type: 'text' as const, required: true },
+          {
+            name: 'order_line',
+            label: 'Order Lines',
+            type: 'one2many' as const,
+            relation: 'sale.order.line',
+            fields: [
+              { name: 'product_id', label: 'Product', type: 'many2one' },
+              { name: 'quantity', label: 'Quantity', type: 'float' },
+            ],
+          },
+        ]}
+        initialValues={{
+          order_line: [{ id: 1, product_id: 'Test Product', quantity: 3 }],
+        }}
+        layout={{
+          notebook: {
+            pages: [
+              {
+                label: 'Order Lines',
+                fields: [
+                  {
+                    name: 'order_line',
+                    label: 'Order Lines',
+                    type: 'one2many',
+                    relation: 'sale.order.line',
+                    visible: true,
+                    fields: [
+                      {
+                        name: 'product_id',
+                        label: 'Product',
+                        type: 'many2one',
+                        relation: 'product.product',
+                        visible: true,
+                      },
+                      { name: 'quantity', label: 'Quantity', type: 'float', visible: true },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    // Column headers come from the child field metadata carried on the
+    // one2many's `fields`, not from whatever keys the child records happen
+    // to have.
+    expect(screen.getByRole('columnheader', { name: 'Product' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Quantity' })).toBeInTheDocument();
+  });
 });

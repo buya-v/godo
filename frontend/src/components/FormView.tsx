@@ -473,7 +473,7 @@ const FormView: React.FC<FormViewProps> = ({
   };
 
   // Convert ViewField from API to Field type used by renderField
-  const viewFieldToField = (vf: ViewField): Field => {
+  function viewFieldToField(vf: ViewField): Field {
     // Map backend field types to form field types
     let fieldType: Field['type'] = 'text';
 
@@ -534,8 +534,9 @@ const FormView: React.FC<FormViewProps> = ({
       required: vf.required,
       readonly: vf.readonly,
       relation: vf.relation,
+      fields: vf.fields?.map(viewFieldToField),
     };
-  };
+  }
 
   // Render a group of fields with optional header
   const renderGroup = (group: FormGroupType, index: number) => {
