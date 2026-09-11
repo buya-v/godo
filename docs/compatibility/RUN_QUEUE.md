@@ -20,7 +20,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (SHA)
+- [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (5199bd0)
 - [x] WEB-002: onchange first_call defaults, empty values as False, subfield-spec objects; default_get uses model defaults (d829a6b)
 - [x] APP-CRM-001: quotation carries origin and opportunity_id from the lead (6e60975)
 - [x] WEB-002: onchange many2one stays a bare id with a plain spec, as in the reference; no pairing (finding recorded, follow-up queued) (0208650)
