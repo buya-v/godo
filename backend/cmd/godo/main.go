@@ -10,6 +10,22 @@ import (
 	"github.com/buya-v/godo/internal/logger"
 
 	"github.com/rs/zerolog/log"
+
+	// Register every module's models, exactly as cmd/server does. The module
+	// commands (install, upgrade) load XML data through the registry: without
+	// these imports it held no models, so the data loader could not see that
+	// ir.ui.menu.action is a reference field, passed a bare id into that text
+	// column, and every module upgrade with a menu failed ("unable to encode
+	// (*int) into text format for varchar"). The upgrade was also rolled back,
+	// so new module migrations never reached an existing database.
+	_ "github.com/buya-v/godo/modules/accounting"
+	_ "github.com/buya-v/godo/modules/base"
+	_ "github.com/buya-v/godo/modules/cooperative"
+	_ "github.com/buya-v/godo/modules/crm"
+	_ "github.com/buya-v/godo/modules/inventory"
+	_ "github.com/buya-v/godo/modules/product"
+	_ "github.com/buya-v/godo/modules/project"
+	_ "github.com/buya-v/godo/modules/sales"
 )
 
 const (

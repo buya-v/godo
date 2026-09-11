@@ -303,6 +303,25 @@ differential scenarios stay sensitive to any shared-dev-DB bloat; scoping them
 to their own prefix would make them robust, but that is a change to the
 differential suite and has not been made.
 
+**FIXED -- module upgrades failed for every module with a menu.** Upgrades
+run only through the CLI (`godo module upgrade <name>`), and the CLI never
+imported the module packages whose init() registers their models. With an
+empty registry the XML data loader could not tell that ir.ui.menu.action is a
+reference field (000033 made it one), passed a bare id into that text column
+and failed: "unable to encode (*int) into text format for varchar". The
+upgrade then rolled back, so a new module migration never reached an
+existing database. Found when a run added product migration 000002: on the
+dev database the column never appeared and creating a product returned an
+error while the row was still inserted. The CLI now blank-imports the same
+module packages as cmd/server.
+
+Two related traps, both still true: Upgrade returns early when the installed
+version equals the manifest version, so a new migration needs a manifest
+version bump or it is never applied; and the CLI prints "upgraded
+successfully" for that no-op. The server does not apply pending module
+migrations at start either -- as in Odoo, an existing install needs an
+explicit upgrade.
+
 **FIXED -- concurrent requests could crash the whole server.** One
 RecomputeManager is shared by every REST and JSON-RPC request, and its map
 of pending recomputations had no lock. Two creates landing at once crashed
