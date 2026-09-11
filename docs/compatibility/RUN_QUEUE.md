@@ -18,7 +18,6 @@ ones needs no new product code.
 
 
 
-- [ ] RPC-001: read_group returns a different shape from the reference. godo answers sale.order read_group([], ['amount_total:sum'], []) with [{"sum_amount_total": 0}]; the pinned reference (godo_ref_apps) answers [{"__count": 2, "amount_total": 360.0, "__domain": []}] -- the aggregate is keyed by the field name, and __count and __domain are present. Find godo's read_group (JSON-RPC model service and operations), match the reference envelope for aggregates, groupby keys and __count/__domain, and add a differential scenario in backend/internal/compatdiff with and without a groupby.
 - [ ] APP-SALE-001: a new product.product's list_price defaults to 0 in godo and 1.0 in the pinned reference (create with only a name, then read list_price). Check the reference's default for list_price and standard_price and match it.
 
 - [ ] WEB-002: Two follow-ups to the FormView onchange dispatch. (1) It fires on every keystroke with no ordering guard: frontend/src/components/FormView.tsx handleChange calls dispatchOnchange per change and merges each answer into state, so a slow earlier response can overwrite a later one. Odoo's form client sends onchange when a text input commits (change/blur), not per keypress, and ignores stale answers. Dispatch on commit for text inputs (immediate for selects, checkboxes and many2one picks) and drop any response older than the latest request; add vitest coverage for an out-of-order response. (2) No browser test shows a server onchange value landing in a form -- relational-widgets.spec.ts only observes the request, because the generic res.users form renders no fields (no arch) and sale.order has no onchange with a visible result. Add an arch-backed form path where a real server onchange changes another field (res.users login -> email is the simplest: give res.users a form arch with login and email) and an E2E asserting the value appears.
@@ -27,6 +26,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] RPC-001: read_group matches the reference shape incl. many2one keys; GroupedListView renders it (ebeeec4)
 - [x] ORM-007: no "[No Name]" placeholder in partner/product display_name (2fb5b08)
 - [x] WEB-002: the form UI dispatches onchange; the pinned KNOWN GAP test flipped and was removed (d356496)
 - [x] ACT-002: every model list restores its search and page on browser Back (fa9a680)
