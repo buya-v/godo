@@ -82,7 +82,8 @@ func (s *Server) HandleRequest(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		s.sendError(c, req.ID, -32000, "Server error", err.Error())
+		code, message, data := rpcErrorEnvelope(err)
+		s.sendError(c, req.ID, code, message, data)
 		return
 	}
 
@@ -127,12 +128,13 @@ func (s *Server) HandleBatch(c *gin.Context) {
 		}
 
 		if err != nil {
+			code, message, data := rpcErrorEnvelope(err)
 			responses = append(responses, Response{
 				JSONRPC: "2.0",
 				Error: &Error{
-					Code:    -32000,
-					Message: "Server error",
-					Data:    err.Error(),
+					Code:    code,
+					Message: message,
+					Data:    data,
 				},
 				ID: req.ID,
 			})

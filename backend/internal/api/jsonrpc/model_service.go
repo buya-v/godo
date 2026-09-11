@@ -155,6 +155,15 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			return nil, err
 		}
 		return operations.Search(ctx, dbPool, call.Model, table, domain, intKeyword(call.Kwargs, "limit"), intKeyword(call.Kwargs, "offset"), stringKeyword(call.Kwargs, "order"))
+	case "exists":
+		// Odoo's exists(ids) filters the ids down to those whose records are
+		// still there, preserving the caller's order: exists([live, deleted])
+		// answers [live], and an all-missing or empty list answers [].
+		ids, err := idsArgument(call.Args, 0)
+		if err != nil {
+			return nil, err
+		}
+		return operations.ExistingIDs(ctx, dbPool, table, ids)
 	case "search_count":
 		domain, err := domainArgument(call.Args, 0)
 		if err != nil {

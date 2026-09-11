@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -466,4 +469,351 @@ func compareLifecycle(t *testing.T, scenario string, godoValue, odooValue interf
 		return
 	}
 	t.Logf("equivalent: godo matches the pinned Odoo reference for %q", scenario)
+}
+
+// missingErrorClass is the reference's exception class for an operation that
+// targets a record id which no longer exists. godo reports the same class over
+// JSON-RPC now; the differential scenarios below pin that.
+const missingErrorClass = "odoo.exceptions.MissingError"
+
+// missingRecordID is an id far above any sequence the test database will reach,
+// so it is guaranteed not to exist on either side for the duration of a run.
+const missingRecordID int64 = 2147483000
+
+// rpcErrorClass is the subset of a JSON-RPC error envelope the record-API
+// scenarios compare. When error.data is an object, its name field carries the
+// serialized Python exception class on both endpoints.
+type rpcErrorClass struct {
+	Code    int
+	Message string
+	Name    string
+}
+
+type rpcErrorEnvelope struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// rawJSONRPC posts a single call and returns the decoded result, or the error
+// envelope as an rpcErrorClass when the endpoint reported a domain error. It
+// deliberately does NOT collapse the error into a Go error, because the class
+// (error.data.name) is exactly what these scenarios compare.
+func (h *diffHarness) rawJSONRPC(t *testing.T, url, token string, payload interface{}) (interface{}, *rpcErrorClass, error) {
+	t.Helper()
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	request, err := http.NewRequestWithContext(h.ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	var envelope struct {
+		Result interface{}       `json:"result"`
+		Error  *rpcErrorEnvelope `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return nil, nil, fmt.Errorf("decode rpc response: %w (%s)", err, string(raw))
+	}
+	if envelope.Error != nil {
+		return nil, decodeRPCErrorClass(envelope.Error), nil
+	}
+	return envelope.Result, nil, nil
+}
+
+func decodeRPCErrorClass(envelope *rpcErrorEnvelope) *rpcErrorClass {
+	class := &rpcErrorClass{Code: envelope.Code, Message: envelope.Message}
+	var detail struct {
+		Name    string `json:"name"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(envelope.Data, &detail); err == nil && detail.Name != "" {
+		class.Name = detail.Name
+		class.Message = detail.Message
+		return class
+	}
+	var text string
+	if err := json.Unmarshal(envelope.Data, &text); err == nil {
+		class.Message = text
+	}
+	return class
+}
+
+func (h *diffHarness) godoExecuteKW(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error) {
+	t.Helper()
+	if kwargs == nil {
+		kwargs = map[string]interface{}{}
+	}
+	return h.rawJSONRPC(t, h.godo.BaseURL+"/jsonrpc", h.godo.Token, map[string]interface{}{
+		"jsonrpc": "2.0", "method": "call", "id": 1,
+		"params": map[string]interface{}{
+			"service": "object", "method": "execute_kw",
+			"args": []interface{}{"godo", 2, "admin", model, method, args, kwargs},
+		},
+	})
+}
+
+func (h *diffHarness) odooExecuteKW(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error) {
+	t.Helper()
+	if kwargs == nil {
+		kwargs = map[string]interface{}{}
+	}
+	return h.rawJSONRPC(t, strings.TrimRight(h.odoo.BaseURL, "/")+"/jsonrpc", "", map[string]interface{}{
+		"jsonrpc": "2.0", "method": "call", "id": 1,
+		"params": map[string]interface{}{
+			"service": "object", "method": "execute_kw",
+			"args": []interface{}{h.odoo.DB, h.odoo.UID, h.odoo.APIKey, model, method, args, kwargs},
+		},
+	})
+}
+
+func recordErrorObservation(scenario string, class *rpcErrorClass) Observation {
+	if class == nil {
+		return Observation{Scenario: scenario, Capability: "ORM-004", Operation: "execute_kw", Result: "no-error"}
+	}
+	return Observation{Scenario: scenario, Capability: "ORM-004", Operation: "execute_kw",
+		Error: &ObservedError{Category: "missing_error", Code: class.Name}}
+}
+
+// compareMissingError asserts both sides raised the reference's MissingError
+// class. The message text is intentionally ignored -- the reference's
+// user-supplied formatting is not a compatibility contract -- but the class,
+// error.code and the ids the message names are.
+func (h *diffHarness) compareMissingError(t *testing.T, scenario string, godoClass, odooClass *rpcErrorClass) {
+	t.Helper()
+	if godoClass == nil || odooClass == nil {
+		t.Fatalf("%s: expected both sides to raise an error, got godo=%+v reference=%+v", scenario, godoClass, odooClass)
+	}
+	if odooClass.Name != missingErrorClass {
+		t.Fatalf("%s: the pinned reference no longer raises %s: %+v", scenario, missingErrorClass, odooClass)
+	}
+	if err := Compare(recordErrorObservation(scenario, odooClass), recordErrorObservation(scenario, godoClass), Options{IgnoreErrorMessage: true}); err != nil {
+		t.Errorf("%s diverges from the pinned reference:\n%v", scenario, err)
+		return
+	}
+	if godoClass.Code != odooClass.Code {
+		t.Errorf("%s: error.code differs: godo=%d reference=%d", scenario, godoClass.Code, odooClass.Code)
+	}
+	t.Logf("equivalent: godo raises %s (error.code %d) for %q like the pinned reference", godoClass.Name, godoClass.Code, scenario)
+}
+
+func (h *diffHarness) compareRecordResult(t *testing.T, scenario string, godoValue, odooValue interface{}) {
+	t.Helper()
+	reference := Observation{Scenario: scenario, Capability: "ORM-004", Operation: "execute_kw", Result: odooValue}
+	candidate := Observation{Scenario: scenario, Capability: "ORM-004", Operation: "execute_kw", Result: godoValue}
+	if err := Compare(reference, candidate, Options{IgnoreErrorMessage: true}); err != nil {
+		t.Errorf("%s diverges from the pinned reference:\n%v", scenario, err)
+		return
+	}
+	t.Logf("equivalent: godo matches the pinned Odoo reference for %q", scenario)
+}
+
+// decimalRun matches one or more decimal digits so an error message can be
+// reduced to the record ids it names.
+var decimalRun = regexp.MustCompile(`[0-9]+`)
+
+func idsNamedIn(message string) map[int64]bool {
+	ids := map[int64]bool{}
+	for _, token := range decimalRun.FindAllString(message, -1) {
+		if id, err := strconv.ParseInt(token, 10, 64); err == nil {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// setupRecordAPIHarness connects both sides and returns a harness that cleans
+// up whatever the scenarios create. The pinned-reference and godo reachability
+// checks match the domain differential suite so the same environment skips
+// apply.
+func setupRecordAPIHarness(t *testing.T) *diffHarness {
+	t.Helper()
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_DB", "godo_ref")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	version, err := pinnedReferenceVersion(refURL)
+	if err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	t.Logf("pinned Odoo reference reachable at %s (server_version=%q)", refURL, version)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	t.Logf("godo backend reachable at %s (admin login ok)", godoURL)
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+	t.Cleanup(h.cleanup)
+	return h
+}
+
+// TestDifferentialRecordAPIMissingRecords drives the record-API calls that
+// target an id which does not exist on both the pinned reference and godo.
+// godo gained MissingError-equivalent behaviour in e3ccdd3 for the REST path;
+// these scenarios require the same class over JSON-RPC, where the reference
+// answers code 200 / "Odoo Server Error" / data.name
+// odoo.exceptions.MissingError.
+func TestDifferentialRecordAPIMissingRecords(t *testing.T) {
+	h := setupRecordAPIHarness(t)
+
+	// A surviving record for the mixed-batch unlink: the reference must name
+	// only the missing id and delete nothing, so this row must still be readable
+	// afterwards.
+	mixedName := seedPrefix + "-ORM004-Mixed"
+	mixedValues := map[string]interface{}{"name": mixedName, "is_company": true}
+	godoExisting := h.godoCreate(t, mixedValues)
+	odooExisting := h.odooCreate(t, mixedValues)
+	h.godoIDs = append(h.godoIDs, godoExisting)
+	h.odooIDs = append(h.odooIDs, odooExisting)
+
+	t.Run("write on a missing id", func(t *testing.T) {
+		values := map[string]interface{}{"name": seedPrefix + "-ORM004-Ghost"}
+		_, godoClass, err := h.godoExecuteKW(t, partnerModel, "write", []interface{}{[]interface{}{missingRecordID}, values}, nil)
+		if err != nil {
+			t.Fatalf("godo write transport failure: %v", err)
+		}
+		_, odooClass, err := h.odooExecuteKW(t, partnerModel, "write", []interface{}{[]interface{}{missingRecordID}, values}, nil)
+		if err != nil {
+			t.Fatalf("reference write transport failure: %v", err)
+		}
+		h.compareMissingError(t, "write-missing-id", godoClass, odooClass)
+
+		// A rejected write must not fabricate the record.
+		domain := []interface{}{[]interface{}{"name", "=", values["name"]}}
+		if found := h.godoSearchIDs(t, domain); len(found) != 0 {
+			t.Errorf("godo write to a missing id created a record: %v", found)
+		}
+		if found := h.odooSearchIDs(t, domain); len(found) != 0 {
+			t.Errorf("reference write to a missing id created a record: %v", found)
+		}
+	})
+
+	t.Run("unlink on a missing id", func(t *testing.T) {
+		_, godoClass, err := h.godoExecuteKW(t, partnerModel, "unlink", []interface{}{[]interface{}{missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("godo unlink transport failure: %v", err)
+		}
+		_, odooClass, err := h.odooExecuteKW(t, partnerModel, "unlink", []interface{}{[]interface{}{missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("reference unlink transport failure: %v", err)
+		}
+		h.compareMissingError(t, "unlink-missing-id", godoClass, odooClass)
+	})
+
+	t.Run("unlink of a mixed existing+missing batch", func(t *testing.T) {
+		_, godoClass, err := h.godoExecuteKW(t, partnerModel, "unlink", []interface{}{[]interface{}{godoExisting, missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("godo mixed unlink transport failure: %v", err)
+		}
+		_, odooClass, err := h.odooExecuteKW(t, partnerModel, "unlink", []interface{}{[]interface{}{odooExisting, missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("reference mixed unlink transport failure: %v", err)
+		}
+		h.compareMissingError(t, "unlink-mixed-batch", godoClass, odooClass)
+
+		// The reference names only the missing id; a message that also claims
+		// the existing id is missing would be a real behavioural divergence.
+		assertNamesOnlyMissing := func(side, message string, missingID, existingID int64) {
+			named := idsNamedIn(message)
+			if !named[missingID] {
+				t.Errorf("%s mixed-unlink error does not name the missing id %d: %q", side, missingID, message)
+			}
+			if named[existingID] {
+				t.Errorf("%s mixed-unlink error names the surviving id %d as missing: %q", side, existingID, message)
+			}
+		}
+		assertNamesOnlyMissing("godo", godoClass.Message, missingRecordID, godoExisting)
+		assertNamesOnlyMissing("reference", odooClass.Message, missingRecordID, odooExisting)
+
+		// And it deletes nothing: both existing records must still be readable.
+		if survivors := h.godoSearchIDs(t, []interface{}{[]interface{}{"id", "=", godoExisting}}); len(survivors) != 1 {
+			t.Errorf("godo mixed unlink deleted the existing record: survivors=%v", survivors)
+		}
+		if survivors := h.odooSearchIDs(t, []interface{}{[]interface{}{"id", "=", odooExisting}}); len(survivors) != 1 {
+			t.Errorf("reference mixed unlink deleted the existing record: survivors=%v", survivors)
+		}
+	})
+
+	t.Run("read on a missing id", func(t *testing.T) {
+		godoResult, godoClass, err := h.godoExecuteKW(t, partnerModel, "read",
+			[]interface{}{[]interface{}{missingRecordID}, []interface{}{"name"}}, nil)
+		if err != nil {
+			t.Fatalf("godo read transport failure: %v", err)
+		}
+		odooResult, odooClass, err := h.odooExecuteKW(t, partnerModel, "read",
+			[]interface{}{[]interface{}{missingRecordID}, []interface{}{"name"}}, nil)
+		if err != nil {
+			t.Fatalf("reference read transport failure: %v", err)
+		}
+		if godoClass != nil || odooClass != nil {
+			t.Fatalf("read of a missing id must be an empty result, not an error: godo=%+v reference=%+v", godoClass, odooClass)
+		}
+		h.compareRecordResult(t, "read-missing-id", godoResult, odooResult)
+	})
+
+	t.Run("exists()", func(t *testing.T) {
+		godoResult, godoClass, err := h.godoExecuteKW(t, partnerModel, "exists",
+			[]interface{}{[]interface{}{godoExisting, missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("godo exists transport failure: %v", err)
+		}
+		odooResult, odooClass, err := h.odooExecuteKW(t, partnerModel, "exists",
+			[]interface{}{[]interface{}{odooExisting, missingRecordID}}, nil)
+		if err != nil {
+			t.Fatalf("reference exists transport failure: %v", err)
+		}
+		if odooClass != nil {
+			t.Fatalf("reference exists() unexpectedly failed: %+v", odooClass)
+		}
+
+		// The comparable property is "returns exactly the ids that exist",
+		// independent of the two id sequences.
+		var odooExistingIDs []int64
+		if list, ok := odooResult.([]interface{}); ok {
+			for _, value := range list {
+				odooExistingIDs = append(odooExistingIDs, asInt64(value))
+			}
+		}
+		if len(odooExistingIDs) != 1 || odooExistingIDs[0] != odooExisting {
+			t.Fatalf("reference exists() returned %v, want only the existing id %d", odooResult, odooExisting)
+		}
+
+		if godoClass != nil {
+			t.Fatalf("godo exists() failed: %+v", godoClass)
+		}
+
+		godoExistingIDs := []int64{}
+		if list, ok := godoResult.([]interface{}); ok {
+			for _, value := range list {
+				godoExistingIDs = append(godoExistingIDs, asInt64(value))
+			}
+		}
+		if len(godoExistingIDs) != 1 || godoExistingIDs[0] != godoExisting {
+			t.Fatalf("godo exists() returned %v, want only the existing id %d", godoResult, godoExisting)
+		}
+		t.Logf("equivalent: godo exists() filters to the surviving id like the pinned reference")
+	})
 }

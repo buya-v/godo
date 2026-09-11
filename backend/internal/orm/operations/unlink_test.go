@@ -356,3 +356,34 @@ func TestUnlinkTwiceReportsMissingOnSecondCall(t *testing.T) {
 		t.Fatalf("expected the second unlink to report the record missing, got %T: %v", err, err)
 	}
 }
+
+// ExistingIDs is Odoo's exists(): it filters ids down to the records that are
+// still there, in the caller's order, and answers an empty (non-nil) list when
+// none survive -- nil would serialize as null over JSON-RPC, not [].
+func TestExistingIDsKeepsOrderAndDropsMissing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	first := testutil.GetTestUserID(ctx, pool, t)
+	second := testutil.GetTestUserID(ctx, pool, t)
+	const missing int64 = 2147483003
+
+	got, err := ExistingIDs(ctx, pool, "res_users", []int64{second, missing, first})
+	if err != nil {
+		t.Fatalf("ExistingIDs failed: %v", err)
+	}
+	if len(got) != 2 || got[0] != second || got[1] != first {
+		t.Errorf("got %v, want [%d %d] in the caller's order without the missing id", got, second, first)
+	}
+
+	for name, ids := range map[string][]int64{"all missing": {missing}, "empty": {}} {
+		got, err := ExistingIDs(ctx, pool, "res_users", ids)
+		if err != nil {
+			t.Fatalf("%s: ExistingIDs failed: %v", name, err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Errorf("%s: got %#v, want an empty non-nil slice", name, got)
+		}
+	}
+}
