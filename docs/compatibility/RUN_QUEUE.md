@@ -23,7 +23,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] SEC-004: two-company differential vs the reference; shared records, AccessError on read/create/write/unlink, id kept (SHA)
+- [x] SEC-004: two-company differential vs the reference; shared records, AccessError on read/create/write/unlink, id kept (c1f12cb)
 - [x] TECH-005: a transition whose effect fails rolls back state, effect and history (criterion still open) (8e725b1)
 - [x] E2E-001: view-arch search test scoped to its own orders (4b9b3cc)
 - [x] ORM-010: pending recomputes are per request (f1b78c6)
