@@ -1044,6 +1044,125 @@ func TestDomainSubstringOperatorsWrapBareValue(t *testing.T) {
 	}
 }
 
+// Odoo's _condition_to_sql casts the left side of a LIKE-style comparison to
+// text when the column type is not char/text/html, because PostgreSQL has no
+// `integer ~~* text` operator: `id ilike '5'` is SQLSTATE 42883 without it.
+// The cast must not appear for text columns, for unknown fields, or when no
+// field-type metadata is supplied (the legacy Parse call sites).
+func TestDomainLikeCastsNonTextFieldToText(t *testing.T) {
+	types := func(m map[string]string) FieldTypeFunc {
+		return func(field string) (string, bool) {
+			typ, ok := m[field]
+			return typ, ok
+		}
+	}
+	tests := []struct {
+		name      string
+		domain    Domain
+		fieldType FieldTypeFunc
+		wantSQL   string
+		wantArg   string
+	}{
+		{
+			name:      "integer ilike is cast",
+			domain:    Domain{[]interface{}{"id", "ilike", "5"}},
+			fieldType: types(map[string]string{"id": "integer"}),
+			wantSQL:   `("id")::text ILIKE $1`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "integer like is cast",
+			domain:    Domain{[]interface{}{"id", "like", "5"}},
+			fieldType: types(map[string]string{"id": "integer"}),
+			wantSQL:   `("id")::text LIKE $1`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "integer not ilike is cast and keeps NULL rule",
+			domain:    Domain{[]interface{}{"id", "not ilike", "5"}},
+			fieldType: types(map[string]string{"id": "integer"}),
+			wantSQL:   `(("id")::text NOT ILIKE $1 OR "id" IS NULL)`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "integer =ilike is cast",
+			domain:    Domain{[]interface{}{"id", "=ilike", "5"}},
+			fieldType: types(map[string]string{"id": "integer"}),
+			wantSQL:   `("id")::text ILIKE $1`,
+			wantArg:   "5",
+		},
+		{
+			name:      "char is not cast",
+			domain:    Domain{[]interface{}{"name", "ilike", "5"}},
+			fieldType: types(map[string]string{"name": "char"}),
+			wantSQL:   `"name" ILIKE $1`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "text is not cast",
+			domain:    Domain{[]interface{}{"name", "ilike", "5"}},
+			fieldType: types(map[string]string{"name": "text"}),
+			wantSQL:   `"name" ILIKE $1`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "unknown field is not cast",
+			domain:    Domain{[]interface{}{"mystery", "ilike", "5"}},
+			fieldType: types(map[string]string{"id": "integer"}),
+			wantSQL:   `"mystery" ILIKE $1`,
+			wantArg:   "%5%",
+		},
+		{
+			name:      "no metadata keeps legacy SQL",
+			domain:    Domain{[]interface{}{"id", "ilike", "5"}},
+			fieldType: nil,
+			wantSQL:   `"id" ILIKE $1`,
+			wantArg:   "%5%",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sql, args, err := ParseWithFields(tt.domain, "", tt.fieldType)
+			if err != nil {
+				t.Fatalf("ParseWithFields() error = %v", err)
+			}
+			if !strings.Contains(sql, tt.wantSQL) {
+				t.Fatalf("rendered %q, want it to contain %q", sql, tt.wantSQL)
+			}
+			if len(args) != 1 || args[0] != tt.wantArg {
+				t.Fatalf("bound %#v, want [%q]", args, tt.wantArg)
+			}
+		})
+	}
+}
+
+// An empty operand on a non-text column stays the constant TRUE/FALSE and must
+// not try to build a cast it never uses.
+func TestDomainLikeEmptyValueOnNonTextField(t *testing.T) {
+	fieldType := func(field string) (string, bool) { return "integer", true }
+	for _, tt := range []struct {
+		operator string
+		want     string
+	}{
+		{"ilike", "TRUE"},
+		{"not ilike", "FALSE"},
+	} {
+		sql, args, err := ParseWithFields(Domain{[]interface{}{"id", tt.operator, ""}}, "", fieldType)
+		if err != nil {
+			t.Fatalf("%s: ParseWithFields() error = %v", tt.operator, err)
+		}
+		if len(args) != 0 {
+			t.Fatalf("%s: bound %#v, want nothing", tt.operator, args)
+		}
+		if strings.Contains(sql, "::text") {
+			t.Fatalf("%s: rendered %q, want no cast for a constant", tt.operator, sql)
+		}
+		if sql != tt.want {
+			t.Fatalf("%s: rendered %q, want %q", tt.operator, sql, tt.want)
+		}
+	}
+}
+
 // An empty operand makes a substring term constant, as in the reference:
 // TRUE for like/ilike, FALSE for not like/not ilike. Nothing is bound.
 func TestDomainSubstringOperatorsEmptyValue(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"github.com/buya-v/godo/internal/orm/company"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 )
 
@@ -22,6 +23,25 @@ func isGlobalModel(model string) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// fieldTypeResolver exposes a model's registered field types to the domain
+// parser so LIKE-style operators can cast non-text columns to text the way Odoo
+// does. It returns nil for an unregistered model, leaving the parser's SQL
+// uncast.
+func fieldTypeResolver(model string) dom.FieldTypeFunc {
+	registered, found := registry.GetRegistry().Get(model)
+	if !found {
+		return nil
+	}
+	fields := registered.Fields()
+	return func(field string) (string, bool) {
+		definition, ok := fields[field]
+		if !ok {
+			return "", false
+		}
+		return definition.Type(), true
 	}
 }
 
@@ -70,7 +90,7 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	if len(domain) > 0 {
 		// Qualify fields with the model table so hierarchical operators such as
 		// child_of can generate a valid self-reference query.
-		where, args, err := dom.ParseWithContext(ctx, domain, table)
+		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -162,7 +182,7 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 
 	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContext(ctx, domain, table)
+		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse domain: %w", err)
 		}
@@ -226,7 +246,7 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 
 	// Parse domain to WHERE clause (with function evaluation)
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContext(ctx, domain, table)
+		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return false, fmt.Errorf("failed to parse domain: %w", err)
 		}

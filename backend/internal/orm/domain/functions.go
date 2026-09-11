@@ -379,16 +379,26 @@ func evaluateDomainRecursive(fc *FunctionContext, domain Domain) Domain {
 
 // ParseWithContext parses a domain expression with function evaluation
 func ParseWithContext(ctx context.Context, domain Domain, tableAlias string) (string, []interface{}, error) {
+	return ParseWithContextAndFields(ctx, domain, tableAlias, nil)
+}
+
+// ParseWithContextAndFields parses a domain with function evaluation and
+// LIKE-style field-type awareness.
+func ParseWithContextAndFields(ctx context.Context, domain Domain, tableAlias string, fieldType FieldTypeFunc) (string, []interface{}, error) {
 	// First evaluate any domain functions
 	evaluatedDomain := EvaluateDomain(ctx, domain)
 	// Then parse the evaluated domain
-	return Parse(evaluatedDomain, tableAlias)
+	return ParseWithFields(evaluatedDomain, tableAlias, fieldType)
 }
 
 // ParseSimpleWithContext parses a simple domain with function evaluation
 func ParseSimpleWithContext(ctx context.Context, domain Domain, tableAlias string) (string, []interface{}, error) {
-	// First evaluate any domain functions
+	return ParseSimpleWithContextAndFields(ctx, domain, tableAlias, nil)
+}
+
+// ParseSimpleWithContextAndFields parses a simple domain with function
+// evaluation and LIKE-style field-type awareness.
+func ParseSimpleWithContextAndFields(ctx context.Context, domain Domain, tableAlias string, fieldType FieldTypeFunc) (string, []interface{}, error) {
 	evaluatedDomain := EvaluateDomain(ctx, domain)
-	// Then parse the evaluated domain
-	return ParseSimple(evaluatedDomain, tableAlias)
+	return ParseSimpleWithFields(evaluatedDomain, tableAlias, fieldType)
 }

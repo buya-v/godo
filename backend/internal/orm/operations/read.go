@@ -1046,7 +1046,7 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 
 		if len(domDomain) > 0 {
-			where, args, err := dom.Parse(domDomain, table)
+			where, args, err := dom.ParseWithFields(domDomain, table, fieldTypeResolver(model))
 			if err != nil {
 				return nil, 0, fmt.Errorf("failed to parse domain: %w", err)
 			}
@@ -1118,7 +1118,7 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 			domDomain = dom.Domain(d)
 		}
 		if len(domDomain) > 0 {
-			where, args, err := dom.Parse(domDomain, table)
+			where, args, err := dom.ParseWithFields(domDomain, table, fieldTypeResolver(model))
 			if err == nil && where != "" {
 				countBuilder.Where(where, args...)
 			}

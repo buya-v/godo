@@ -142,6 +142,14 @@ func searchScenarios() []diffScenario {
 		// website, so it is NULL on both systems and isolates the NULL rule.
 		{name: "not-ilike-includes-null", domain: scopedToSeedPrefix([]interface{}{"website", "not ilike", "example"}), order: "name asc", limit: 500},
 		{name: "ilike-empty-value-null", domain: scopedToSeedPrefix([]interface{}{"website", "ilike", ""}), order: "name asc", limit: 500},
+		// LIKE-family operators on a non-text column. Odoo's _condition_to_sql
+		// casts the left side to text when the field type is not char/text/html,
+		// so `id ilike ...` is legal there; without the same cast godo returned
+		// SQLSTATE 42883 ("operator does not exist: integer ~~* unknown") and a
+		// -32000 envelope. `id` is the integer column every fixture has, and `%`
+		// matches every non-null id on both systems, so the matched set stays the
+		// guarded population while still exercising the cast.
+		{name: "ilike-integer-field", domain: scopedToSeedPrefix([]interface{}{"id", "ilike", "%"}), order: "name asc", limit: 500},
 		// An empty `in` matches nothing; an empty `not in` matches the whole
 		// guarded population. Both are Odoo-defined sentinels rather than errors.
 		{name: "in-empty-list", domain: scopedToSeedPrefix([]interface{}{"city", "in", []interface{}{}}), order: "name asc", limit: 500},

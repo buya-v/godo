@@ -47,8 +47,31 @@ type Condition struct {
 	Value    interface{}
 }
 
+// FieldTypeFunc reports the ORM type of a field by name. It returns false when
+// the field is not known to the caller, in which case the parser leaves the
+// column uncast. Operations build one from the model's registry entries.
+type FieldTypeFunc func(field string) (string, bool)
+
+// isTextField reports whether an ORM field type stores character data, the set
+// Odoo leaves uncast for LIKE-style operators (models.py _condition_to_sql).
+func isTextField(fieldType string) bool {
+	switch fieldType {
+	case "char", "text", "html":
+		return true
+	default:
+		return false
+	}
+}
+
 // Parse parses a domain expression into SQL WHERE clause
 func Parse(domain Domain, tableAlias string) (string, []interface{}, error) {
+	return ParseWithFields(domain, tableAlias, nil)
+}
+
+// ParseWithFields parses a domain like Parse, using fieldType to reproduce
+// Odoo's text cast for LIKE-style operators on non-text columns. A nil fieldType
+// keeps the previous, uncast SQL.
+func ParseWithFields(domain Domain, tableAlias string, fieldType FieldTypeFunc) (string, []interface{}, error) {
 	if len(domain) == 0 {
 		return "", nil, nil
 	}
@@ -58,7 +81,7 @@ func Parse(domain Domain, tableAlias string) (string, []interface{}, error) {
 	var err error
 
 	// Process domain recursively
-	sqlParts, args, _, err = processDomain(domain, tableAlias, 0)
+	sqlParts, args, _, err = processDomain(domain, tableAlias, 0, fieldType)
 	if err != nil {
 		return "", nil, err
 	}
@@ -112,7 +135,7 @@ func Operand(d Domain) []interface{} {
 	return operand
 }
 
-func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []interface{}, int, error) {
+func processDomain(domain Domain, tableAlias string, argIndex int, fieldType FieldTypeFunc) ([]string, []interface{}, int, error) {
 	var sqlParts []string
 	var args []interface{}
 	currentArgIndex := argIndex
@@ -129,7 +152,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 			if !ok {
 				return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
 			}
-			parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex)
+			parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex, fieldType)
 			if err != nil {
 				return nil, nil, argIndex, err
 			}
@@ -142,13 +165,13 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 		if firstSlice, ok := domain[0].([]interface{}); ok && len(firstSlice) > 0 {
 			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&" || op == "!") {
 				// This is a grouped condition like ["|", cond1, cond2]
-				return processLogicalGroup(firstSlice, tableAlias, currentArgIndex, op)
+				return processLogicalGroup(firstSlice, tableAlias, currentArgIndex, op, fieldType)
 			}
 		}
 
 		// Direct OR format: ["|", cond1, cond2]
 		if op, ok := domain[0].(string); ok && (op == "|" || op == "&") {
-			return processLogicalGroup(domain, tableAlias, currentArgIndex, op)
+			return processLogicalGroup(domain, tableAlias, currentArgIndex, op, fieldType)
 		}
 	}
 
@@ -165,7 +188,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 				if i+1 < len(domain) {
 					nextItem := domain[i+1]
 					if cond, ok := nextItem.([]interface{}); ok {
-						nextParts, nextArgs, newIndex, err := processDomain(cond, tableAlias, currentArgIndex)
+						nextParts, nextArgs, newIndex, err := processDomain(cond, tableAlias, currentArgIndex, fieldType)
 						if err != nil {
 							return nil, nil, 0, err
 						}
@@ -206,7 +229,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 					sqlParts = append(sqlParts, "AND")
 				}
 
-				sql, condArgs, err := buildCondition(cond, tableAlias, currentArgIndex)
+				sql, condArgs, err := buildCondition(cond, tableAlias, currentArgIndex, fieldType)
 				if err != nil {
 					return nil, nil, 0, err
 				}
@@ -224,7 +247,7 @@ func processDomain(domain Domain, tableAlias string, argIndex int) ([]string, []
 }
 
 // processLogicalGroup processes a logical group like ["|", cond1, cond2] or ["&", cond1, cond2]
-func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, logicalOp string) ([]string, []interface{}, int, error) {
+func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, logicalOp string, fieldType FieldTypeFunc) ([]string, []interface{}, int, error) {
 	if len(group) < 2 {
 		return nil, nil, argIndex, nil
 	}
@@ -236,7 +259,7 @@ func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, l
 		if !ok {
 			return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
 		}
-		parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex)
+		parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex, fieldType)
 		if err != nil {
 			return nil, nil, argIndex, err
 		}
@@ -258,7 +281,7 @@ func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, l
 			if len(cond) > 0 {
 				if nestedOp, isString := cond[0].(string); isString && (nestedOp == "|" || nestedOp == "&" || nestedOp == "!") {
 					// Recursively process nested group
-					nestedParts, nestedArgs, newIndex, err := processLogicalGroup(cond, tableAlias, currentArgIndex, nestedOp)
+					nestedParts, nestedArgs, newIndex, err := processLogicalGroup(cond, tableAlias, currentArgIndex, nestedOp, fieldType)
 					if err != nil {
 						return nil, nil, 0, err
 					}
@@ -279,7 +302,7 @@ func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, l
 						Value:    value,
 					}
 
-					sql, condArgs, err := buildCondition(condition, tableAlias, currentArgIndex)
+					sql, condArgs, err := buildCondition(condition, tableAlias, currentArgIndex, fieldType)
 					if err != nil {
 						return nil, nil, 0, err
 					}
@@ -380,22 +403,39 @@ func likeValueIsEmpty(value interface{}) bool {
 	return false
 }
 
+// likeLeftOperand renders the left side of a LIKE-style comparison. Odoo's
+// _condition_to_sql casts the column to text when the field type is not
+// char/text/html because PostgreSQL has no ~~ operator between text and an
+// integer; without it `id ilike '5'` fails with SQLSTATE 42883. A nil or
+// unknown field type keeps the column uncast, which preserves the SQL callers
+// that have no registry metadata.
+func likeLeftOperand(field, fieldName string, fieldType FieldTypeFunc) string {
+	if fieldType == nil {
+		return field
+	}
+	typ, known := fieldType(fieldName)
+	if !known || isTextField(typ) {
+		return field
+	}
+	return fmt.Sprintf("(%s)::text", field)
+}
+
 // buildLikeCondition renders like/ilike/not like/not ilike per the rules above.
-func buildLikeCondition(field, sqlOperator string, negative bool, value interface{}, argIndex int) (string, []interface{}) {
+func buildLikeCondition(left, field, sqlOperator string, negative bool, value interface{}, argIndex int) (string, []interface{}) {
 	if likeValueIsEmpty(value) {
 		if negative {
 			return "FALSE", nil
 		}
 		return "TRUE", nil
 	}
-	condition := fmt.Sprintf("%s %s $%d", field, sqlOperator, argIndex+1)
+	condition := fmt.Sprintf("%s %s $%d", left, sqlOperator, argIndex+1)
 	if negative {
 		condition = fmt.Sprintf("(%s OR %s IS NULL)", condition, field)
 	}
 	return condition, []interface{}{wildcardPattern(value)}
 }
 
-func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}, error) {
+func buildCondition(cond Condition, tableAlias string, argIndex int, fieldType FieldTypeFunc) (string, []interface{}, error) {
 	field := cond.Field
 	if tableAlias != "" {
 		field = fmt.Sprintf("%s.%s", tableAlias, field)
@@ -405,6 +445,10 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 
 	var sql string
 	var args []interface{}
+
+	// Odoo casts a non-text column before a substring match; compute the left
+	// operand once so every LIKE-style operator shares the rule.
+	likeLeft := likeLeftOperand(field, cond.Field, fieldType)
 
 	switch cond.Operator {
 	case OpEqual:
@@ -461,30 +505,30 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 
 	case OpLike:
 		var likeArgs []interface{}
-		sql, likeArgs = buildLikeCondition(field, "LIKE", false, cond.Value, argIndex)
+		sql, likeArgs = buildLikeCondition(likeLeft, field, "LIKE", false, cond.Value, argIndex)
 		args = append(args, likeArgs...)
 
 	case OpEqualLike:
-		sql = fmt.Sprintf("%s LIKE $%d", field, argIndex+1)
+		sql = fmt.Sprintf("%s LIKE $%d", likeLeft, argIndex+1)
 		args = append(args, cond.Value)
 
 	case OpILike:
 		var likeArgs []interface{}
-		sql, likeArgs = buildLikeCondition(field, "ILIKE", false, cond.Value, argIndex)
+		sql, likeArgs = buildLikeCondition(likeLeft, field, "ILIKE", false, cond.Value, argIndex)
 		args = append(args, likeArgs...)
 
 	case OpEqualILike:
-		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
+		sql = fmt.Sprintf("%s ILIKE $%d", likeLeft, argIndex+1)
 		args = append(args, cond.Value)
 
 	case OpNotLike:
 		var likeArgs []interface{}
-		sql, likeArgs = buildLikeCondition(field, "NOT LIKE", true, cond.Value, argIndex)
+		sql, likeArgs = buildLikeCondition(likeLeft, field, "NOT LIKE", true, cond.Value, argIndex)
 		args = append(args, likeArgs...)
 
 	case OpNotILike:
 		var likeArgs []interface{}
-		sql, likeArgs = buildLikeCondition(field, "NOT ILIKE", true, cond.Value, argIndex)
+		sql, likeArgs = buildLikeCondition(likeLeft, field, "NOT ILIKE", true, cond.Value, argIndex)
 		args = append(args, likeArgs...)
 
 	case OpIn:
@@ -581,6 +625,11 @@ func getTableName(field string) string {
 
 // ParseSimple parses a simple domain (no logical operators)
 func ParseSimple(domain Domain, tableAlias string) (string, []interface{}, error) {
+	return ParseSimpleWithFields(domain, tableAlias, nil)
+}
+
+// ParseSimpleWithFields parses a simple domain with LIKE-style type awareness.
+func ParseSimpleWithFields(domain Domain, tableAlias string, fieldType FieldTypeFunc) (string, []interface{}, error) {
 	var conditions []string
 	var args []interface{}
 	argIndex := 0
@@ -598,7 +647,7 @@ func ParseSimple(domain Domain, tableAlias string) (string, []interface{}, error
 				Value:    value,
 			}
 
-			sql, condArgs, err := buildCondition(condition, tableAlias, argIndex)
+			sql, condArgs, err := buildCondition(condition, tableAlias, argIndex, fieldType)
 			if err != nil {
 				return "", nil, err
 			}
