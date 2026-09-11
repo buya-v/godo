@@ -21,7 +21,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] APP-STOCK-001: receipt confirm/validate/on-hand differential; quants only at internal locations (SHA)
+- [x] APP-STOCK-001: receipt confirm/validate/on-hand differential; quants only at internal locations (ad6cc88)
 - [x] APP-PROJ-001: task lifecycle differential; state default and datetime deadline match the reference (8b4e7e9)
 - [x] E2E-001: multi-company race fixed -- middleware fails closed on a failed identity lookup; switcher shows the effective company (72799cb)
 - [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (5199bd0)
