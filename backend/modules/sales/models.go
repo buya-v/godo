@@ -19,6 +19,12 @@ func init() {
 		"amount_total":   registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		"user_id":        registry.NewField("user_id", "many2one", "Salesperson", false, false, true, "res.users", "", "", "", []string{}),
 		"note":           registry.NewField("note", "text", "Terms and Conditions", false, false, true, "", "", "", "", []string{}),
+		// company_id and validity_date are declared in the form/list arch
+		// (data/views.xml) and the table already has the columns. Without a
+		// registry entry the view parser cannot resolve either field's type,
+		// so they were rendered as untyped placeholders in the UI.
+		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"validity_date": registry.NewField("validity_date", "date", "Expiration", false, false, true, "", "", "", "", []string{}),
 		// An order had no way to reach its own lines: the field was simply
 		// absent. The reference calls it order_line, not line_ids. Its inverse
 		// is sale_order_line.order_id, which no name-based guess produces, so
@@ -37,7 +43,17 @@ func init() {
 		// The reference calls the ordered quantity product_uom_qty.
 		"product_uom_qty": registry.NewField("product_uom_qty", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
 		"price_unit":      registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
-		"price_subtotal":  registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit"}),
+		// sequence, discount and price_total are declared by the order-line
+		// list arch and already exist as columns. Registering them lets the
+		// view parser attach their types instead of leaving them untyped.
+		"sequence": registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"discount": registry.NewField("discount", "float", "Discount (%)", false, false, true, "", "", "", "", []string{}),
+		// readonly, as in the reference, where price_total is a computed stored
+		// monetary field. godo does not compute it yet (see MATRIX VIEW-001), so
+		// it holds the column default; readonly stops clients writing a value
+		// the reference would reject.
+		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "", []string{}),
+		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit"}),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)
