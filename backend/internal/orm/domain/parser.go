@@ -347,6 +347,54 @@ func toInt64Slice(values []interface{}) ([]int64, bool) {
 	return out, true
 }
 
+// Odoo's substring-match operators (`like`, `ilike`, `not like`, `not ilike`)
+// follow three rules from models.py _condition_to_sql, all checked against the
+// pinned reference by the differential suite:
+//
+//   - the value is always wrapped as %value%. A `%` or `_` inside it stays a
+//     wildcard; it does not switch the wrapping off (godo used to skip the
+//     wrapping for such values, so `ilike "_labs@"` matched only a whole
+//     five-character-plus string);
+//   - an empty value makes the term TRUE for like/ilike and FALSE for
+//     not like/not ilike;
+//   - a negative operator with a non-empty value also matches NULL, as
+//     `(field NOT ILIKE ... OR field IS NULL)`. Without it `website not ilike
+//     "x"` dropped every record that has no website.
+//
+// `=like`/`=ilike` are different operators and take the value as an exact
+// pattern; they do not go through here.
+func wildcardPattern(value interface{}) string {
+	return "%" + fmt.Sprintf("%v", value) + "%"
+}
+
+// likeValueIsEmpty reports Odoo's `not value` for a substring-match operand.
+func likeValueIsEmpty(value interface{}) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case bool:
+		return !v
+	case string:
+		return v == ""
+	}
+	return false
+}
+
+// buildLikeCondition renders like/ilike/not like/not ilike per the rules above.
+func buildLikeCondition(field, sqlOperator string, negative bool, value interface{}, argIndex int) (string, []interface{}) {
+	if likeValueIsEmpty(value) {
+		if negative {
+			return "FALSE", nil
+		}
+		return "TRUE", nil
+	}
+	condition := fmt.Sprintf("%s %s $%d", field, sqlOperator, argIndex+1)
+	if negative {
+		condition = fmt.Sprintf("(%s OR %s IS NULL)", condition, field)
+	}
+	return condition, []interface{}{wildcardPattern(value)}
+}
+
 func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []interface{}, error) {
 	field := cond.Field
 	if tableAlias != "" {
@@ -412,38 +460,32 @@ func buildCondition(cond Condition, tableAlias string, argIndex int) (string, []
 		args = append(args, cond.Value)
 
 	case OpLike:
-		sql = fmt.Sprintf("%s LIKE $%d", field, argIndex+1)
-		// Wrap value with % for pattern matching if it doesn't already have wildcards
-		valueStr := fmt.Sprintf("%v", cond.Value)
-		if !strings.Contains(valueStr, "%") && !strings.Contains(valueStr, "_") {
-			valueStr = "%" + valueStr + "%"
-		}
-		args = append(args, valueStr)
+		var likeArgs []interface{}
+		sql, likeArgs = buildLikeCondition(field, "LIKE", false, cond.Value, argIndex)
+		args = append(args, likeArgs...)
 
 	case OpEqualLike:
 		sql = fmt.Sprintf("%s LIKE $%d", field, argIndex+1)
 		args = append(args, cond.Value)
 
 	case OpILike:
-		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
-		// Wrap value with % for pattern matching if it doesn't already have wildcards
-		valueStr := fmt.Sprintf("%v", cond.Value)
-		if !strings.Contains(valueStr, "%") && !strings.Contains(valueStr, "_") {
-			valueStr = "%" + valueStr + "%"
-		}
-		args = append(args, valueStr)
+		var likeArgs []interface{}
+		sql, likeArgs = buildLikeCondition(field, "ILIKE", false, cond.Value, argIndex)
+		args = append(args, likeArgs...)
 
 	case OpEqualILike:
 		sql = fmt.Sprintf("%s ILIKE $%d", field, argIndex+1)
 		args = append(args, cond.Value)
 
 	case OpNotLike:
-		sql = fmt.Sprintf("%s NOT LIKE $%d", field, argIndex+1)
-		args = append(args, cond.Value)
+		var likeArgs []interface{}
+		sql, likeArgs = buildLikeCondition(field, "NOT LIKE", true, cond.Value, argIndex)
+		args = append(args, likeArgs...)
 
 	case OpNotILike:
-		sql = fmt.Sprintf("%s NOT ILIKE $%d", field, argIndex+1)
-		args = append(args, cond.Value)
+		var likeArgs []interface{}
+		sql, likeArgs = buildLikeCondition(field, "NOT ILIKE", true, cond.Value, argIndex)
+		args = append(args, likeArgs...)
 
 	case OpIn:
 		if values, ok := toInterfaceSlice(cond.Value); ok && len(values) > 0 {

@@ -86,16 +86,30 @@ type diffScenario struct {
 // nil and the scenario passes without reaching the skip.
 var knownDivergences = map[string]string{}
 
+// scopedToSeedPrefix guards a scenario's condition with the fixture prefix.
+//
+// Scenarios that match broadly (a `!=` against one fixture, a `<` before the
+// fixture block) would otherwise return a window of unrelated partners, and on
+// a shared dev database holding more than the scenario's limit ahead of the
+// fixtures the ascending window contains no seeded row at all. That is not a
+// behavioural difference between the systems, but it used to be reported as one
+// (the 438 leaked browser-test partners pushed the window past the fixtures).
+// The guard narrows the population under test to the seeded rows without
+// changing which operator semantics each scenario exercises.
+func scopedToSeedPrefix(condition []interface{}) []interface{} {
+	return []interface{}{"&", []interface{}{"name", "ilike", seedPrefix + "-"}, condition}
+}
+
 func searchScenarios() []diffScenario {
 	return []diffScenario{
 		{name: "empty-domain", domain: []interface{}{}, order: "name asc", limit: 5000},
 		{name: "equal", domain: []interface{}{[]interface{}{"city", "=", "ZQ7City-Alpha"}}, order: "name asc", limit: 500},
-		{name: "not-equal", domain: []interface{}{[]interface{}{"name", "!=", "ZQ7Diff-Gamma-GmbH"}}, order: "name asc", limit: 500},
+		{name: "not-equal", domain: scopedToSeedPrefix([]interface{}{"name", "!=", "ZQ7Diff-Gamma-GmbH"}), order: "name asc", limit: 500},
 		{name: "in", domain: []interface{}{[]interface{}{"city", "in", []interface{}{"ZQ7City-Alpha", "ZQ7City-Delta"}}}, order: "name asc", limit: 500},
 		{name: "not-in", domain: []interface{}{[]interface{}{"city", "not in", []interface{}{"ZQ7City-Alpha", "ZQ7City-Delta"}}}, order: "name asc", limit: 500},
 		{name: "ilike", domain: []interface{}{[]interface{}{"email", "ilike", "@zq7.example"}}, order: "name asc", limit: 500},
 		{name: "greater-than", domain: []interface{}{[]interface{}{"name", ">", "ZQ7Diff-Epsilon"}}, order: "name asc", limit: 500},
-		{name: "less-than", domain: []interface{}{[]interface{}{"name", "<", "ZQ7Diff-Delta"}}, order: "name asc", limit: 500},
+		{name: "less-than", domain: scopedToSeedPrefix([]interface{}{"name", "<", "ZQ7Diff-Delta"}), order: "name asc", limit: 500},
 		{name: "and-group", domain: []interface{}{"&", []interface{}{"is_company", "=", true}, []interface{}{"city", "=", "ZQ7City-Alpha"}}, order: "name asc", limit: 500},
 		{name: "or-group", domain: []interface{}{"|", []interface{}{"name", "=", "ZQ7Diff-Gamma-GmbH"}, []interface{}{"name", "=", "ZQ7Diff-Delta-Co"}}, order: "name asc", limit: 500},
 		{name: "order-asc-population", domain: []interface{}{[]interface{}{"name", "ilike", seedPrefix + "-"}}, order: "name asc", limit: 200, ordered: true},
@@ -106,6 +120,42 @@ func searchScenarios() []diffScenario {
 		// a text comparison and the driver rejected it with a 500.
 		{name: "falsy-equals-empty", domain: []interface{}{"&", []interface{}{"name", "ilike", seedPrefix + "-"}, []interface{}{"city", "=", false}}, order: "name asc", limit: 500},
 		{name: "falsy-not-equals-empty", domain: []interface{}{"&", []interface{}{"name", "ilike", seedPrefix + "-"}, []interface{}{"city", "!=", false}}, order: "name asc", limit: 500},
+		// Odoo's string operators. `=like`/`=ilike` take the value as an exact
+		// pattern (case-insensitive for `=ilike`); `like`/`ilike`/`not like`/
+		// `not ilike` treat a bare value as a substring match. Each is guarded by
+		// the fixture prefix so the assertion stays on the seeded population.
+		{name: "eq-like", domain: scopedToSeedPrefix([]interface{}{"name", "=like", seedPrefix + "-%-Corp"}), order: "name asc", limit: 500},
+		{name: "eq-ilike", domain: scopedToSeedPrefix([]interface{}{"name", "=ilike", strings.ToLower(seedPrefix) + "-alpha-%"}), order: "name asc", limit: 500},
+		{name: "not-ilike", domain: scopedToSeedPrefix([]interface{}{"name", "not ilike", seedPrefix + "-Alpha"}), order: "name asc", limit: 500},
+		// Odoo builds these in models.py _condition_to_sql: the value is always
+		// wrapped as %value% (a `_` or `%` inside it stays a wildcard, it does
+		// not switch wrapping off); a negative operator with a non-empty value
+		// also matches NULL (`OR field IS NULL`); and an empty value makes the
+		// term TRUE for like/ilike and FALSE for not like/not ilike. Zeta has no
+		// city, so it is the row that separates NULL handling.
+		{name: "not-ilike-includes-empty", domain: scopedToSeedPrefix([]interface{}{"city", "not ilike", "City-A"}), order: "name asc", limit: 500},
+		{name: "ilike-underscore-is-wildcard", domain: scopedToSeedPrefix([]interface{}{"email", "ilike", "_labs@"}), order: "name asc", limit: 500},
+		{name: "ilike-empty-value", domain: scopedToSeedPrefix([]interface{}{"city", "ilike", ""}), order: "name asc", limit: 500},
+		{name: "not-ilike-empty-value", domain: scopedToSeedPrefix([]interface{}{"city", "not ilike", ""}), order: "name asc", limit: 500},
+		// godo stores an empty city as "" while the reference stores NULL, so the
+		// city scenarios above cannot tell NULL handling apart. No fixture sets a
+		// website, so it is NULL on both systems and isolates the NULL rule.
+		{name: "not-ilike-includes-null", domain: scopedToSeedPrefix([]interface{}{"website", "not ilike", "example"}), order: "name asc", limit: 500},
+		{name: "ilike-empty-value-null", domain: scopedToSeedPrefix([]interface{}{"website", "ilike", ""}), order: "name asc", limit: 500},
+		// An empty `in` matches nothing; an empty `not in` matches the whole
+		// guarded population. Both are Odoo-defined sentinels rather than errors.
+		{name: "in-empty-list", domain: scopedToSeedPrefix([]interface{}{"city", "in", []interface{}{}}), order: "name asc", limit: 500},
+		{name: "not-in-empty-list", domain: scopedToSeedPrefix([]interface{}{"city", "not in", []interface{}{}}), order: "name asc", limit: 500},
+		// `=?` with a falsey value is a no-op restriction: the term is TRUE.
+		{name: "unset-equal-false", domain: scopedToSeedPrefix([]interface{}{"city", "=?", false}), order: "name asc", limit: 500},
+		// `!` negates the leaf below it. The operand is deliberately a `!=`
+		// against one fixture, so the negation resolves to a single seeded row
+		// (name = Gamma) and the matched set stays bounded. Negating an `=`
+		// would match almost the whole table, reintroducing exactly the window
+		// fragility scopedToSeedPrefix removes; nor can the guard be folded in
+		// here, because godo accepts a nested `["!", leaf]` group while Odoo
+		// only accepts a bare `"!"` token, so the two shapes cannot be combined.
+		{name: "negation-not-equal", domain: []interface{}{"!", []interface{}{"name", "!=", seedPrefix + "-Gamma-GmbH"}}, order: "name asc", limit: 500},
 	}
 }
 

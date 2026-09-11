@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -996,5 +997,80 @@ func TestParseDomainWithStringContextKeys(t *testing.T) {
 
 	if len(args) != 2 || args[0] != int64(888) || args[1] != int64(999) {
 		t.Errorf("expected args [888, 999], got %v", args)
+	}
+}
+
+// Odoo's substring-match operators wrap a bare needle in %...%; the negated
+// forms (`not like`/`not ilike`) must do the same, otherwise `not ilike "X"`
+// matches everything that is not exactly "X" instead of everything that does
+// not contain "X". The `=like`/`=ilike` forms are exact patterns and must not
+// be wrapped. A value that already carries a wildcard is left as written.
+// The substring operators follow Odoo's models.py _condition_to_sql: the
+// value is always wrapped as %value% -- a wildcard already inside it does not
+// switch the wrapping off -- and a negative operator also matches NULL.
+// `=like`/`=ilike` take the value as an exact pattern.
+func TestDomainSubstringOperatorsWrapBareValue(t *testing.T) {
+	tests := []struct {
+		operator string
+		value    string
+		wantArg  string
+		wantSQL  string
+	}{
+		{"like", "Alpha", "%Alpha%", `"name" LIKE $1`},
+		{"ilike", "Alpha", "%Alpha%", `"name" ILIKE $1`},
+		{"not like", "Alpha", "%Alpha%", `("name" NOT LIKE $1 OR "name" IS NULL)`},
+		{"not ilike", "Alpha", "%Alpha%", `("name" NOT ILIKE $1 OR "name" IS NULL)`},
+		{"=like", "Alpha", "Alpha", `"name" LIKE $1`},
+		{"=ilike", "Alpha", "Alpha", `"name" ILIKE $1`},
+		// Odoo wraps unconditionally: f"%{value}%". "%%Alpha%%" matches the
+		// same rows as "%Alpha%"; the point is that `_` below stays a wildcard.
+		{"not ilike", "%Alpha%", "%%Alpha%%", `("name" NOT ILIKE $1 OR "name" IS NULL)`},
+		{"ilike", "_labs@", "%_labs@%", `"name" ILIKE $1`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.operator+"_"+tt.value, func(t *testing.T) {
+			domain := Domain{[]interface{}{"name", tt.operator, tt.value}}
+			sql, args, err := Parse(domain, "")
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if len(args) != 1 || args[0] != tt.wantArg {
+				t.Fatalf("%s %q bound %#v, want [%q]", tt.operator, tt.value, args, tt.wantArg)
+			}
+			if !strings.Contains(sql, tt.wantSQL) {
+				t.Fatalf("%s %q rendered %q, want it to contain %q", tt.operator, tt.value, sql, tt.wantSQL)
+			}
+		})
+	}
+}
+
+// An empty operand makes a substring term constant, as in the reference:
+// TRUE for like/ilike, FALSE for not like/not ilike. Nothing is bound.
+func TestDomainSubstringOperatorsEmptyValue(t *testing.T) {
+	tests := []struct {
+		operator string
+		value    interface{}
+		want     string
+	}{
+		{"like", "", "TRUE"},
+		{"ilike", "", "TRUE"},
+		{"ilike", false, "TRUE"},
+		{"not like", "", "FALSE"},
+		{"not ilike", "", "FALSE"},
+		{"not ilike", false, "FALSE"},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s_%v", tt.operator, tt.value), func(t *testing.T) {
+			sql, args, err := Parse(Domain{[]interface{}{"website", tt.operator, tt.value}}, "")
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if len(args) != 0 {
+				t.Fatalf("an empty operand bound %#v, want nothing", args)
+			}
+			if !strings.Contains(sql, tt.want) {
+				t.Fatalf("%s %#v rendered %q, want %s", tt.operator, tt.value, sql, tt.want)
+			}
+		})
 	}
 }
