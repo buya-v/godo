@@ -219,6 +219,100 @@ func TestRegisterComputedFields_SaleOrderLine(t *testing.T) {
 	}
 }
 
+// TestSaleOrderLineAmountsHonourDiscount exercises the compute functions the
+// live server registers for sale.order.line. The reference _compute_amount
+// yields qty * price_unit * (1 - discount/100); price_tax is 0 because godo has
+// no tax model, and price_total is price_subtotal + price_tax. Reference
+// values (Odoo 18, pinned godo_ref_apps): qty 2, price 100, discount 10 gives
+// price_subtotal 180.0, price_tax 0.0, price_total 180.0.
+func TestSaleOrderLineAmountsHonourDiscount(t *testing.T) {
+	t.Parallel()
+	reg := registry.NewRegistry()
+
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	lineFields := map[string]*registry.Field{
+		"id":              registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"product_uom_qty": registry.NewField("product_uom_qty", "float", "Quantity", false, false, false, "", "", "", "", nil),
+		"price_unit":      registry.NewField("price_unit", "float", "Unit Price", false, false, false, "", "", "", "", nil),
+		"discount":        registry.NewField("discount", "float", "Discount (%)", false, false, false, "", "", "", "", nil),
+		"price_subtotal":  registry.NewField("price_subtotal", "float", "Subtotal", false, true, false, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit", "discount"}),
+		"price_tax":       registry.NewField("price_tax", "float", "Total Tax", false, true, false, "", "", "", "_compute_amount", []string{}),
+		"price_total":     registry.NewField("price_total", "float", "Total", false, true, false, "", "", "", "_compute_amount", []string{"price_subtotal", "price_tax"}),
+	}
+	reg.Register(registry.NewModel("sale.order.line", "sale_order_line", "Sale Order Line", "", lineFields))
+
+	if err := RegisterComputedFields(nil, reg); err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+
+	methods := computed.GetMethodRegistry()
+	subtotalFn, ok := methods.Get("sale.order.line", "price_subtotal")
+	if !ok {
+		t.Fatal("sale.order.line price_subtotal compute not registered")
+	}
+	taxFn, ok := methods.Get("sale.order.line", "price_tax")
+	if !ok {
+		t.Fatal("sale.order.line price_tax compute not registered")
+	}
+	totalFn, ok := methods.Get("sale.order.line", "price_total")
+	if !ok {
+		t.Fatal("sale.order.line price_total compute not registered")
+	}
+
+	ctx := context.Background()
+	record := map[string]interface{}{
+		"product_uom_qty": float64(2),
+		"price_unit":      float64(100),
+		"discount":        float64(10),
+	}
+	subtotal, err := subtotalFn(ctx, 1, record)
+	if err != nil {
+		t.Fatalf("price_subtotal compute error = %v", err)
+	}
+	if got := subtotal.(float64); got != 180 {
+		t.Errorf("price_subtotal = %v, want 180 (discount ignored?)", got)
+	}
+
+	tax, err := taxFn(ctx, 1, record)
+	if err != nil {
+		t.Fatalf("price_tax compute error = %v", err)
+	}
+	if got := tax.(float64); got != 0 {
+		t.Errorf("price_tax = %v, want 0 (no tax model in godo)", got)
+	}
+
+	// price_total reads the stored values back, as recompute does.
+	record["price_subtotal"] = subtotal
+	record["price_tax"] = tax
+	total, err := totalFn(ctx, 1, record)
+	if err != nil {
+		t.Fatalf("price_total compute error = %v", err)
+	}
+	if got := total.(float64); got != 180 {
+		t.Errorf("price_total = %v, want 180 (subtotal + 0 tax)", got)
+	}
+
+	// No discount keeps the plain qty * price result.
+	noDiscount := map[string]interface{}{
+		"product_uom_qty": float64(2),
+		"price_unit":      float64(10),
+		"discount":        float64(0),
+	}
+	subtotal, err = subtotalFn(ctx, 2, noDiscount)
+	if err != nil {
+		t.Fatalf("price_subtotal compute error = %v", err)
+	}
+	if got := subtotal.(float64); got != 20 {
+		t.Errorf("price_subtotal without discount = %v, want 20", got)
+	}
+}
+
 func TestRegisterComputedFields_NoPartner(t *testing.T) {
 	t.Parallel()
 	reg := registry.NewRegistry()

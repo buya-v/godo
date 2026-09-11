@@ -40,7 +40,10 @@ func createTables(t *testing.T, pool *db.Pool) {
 			name VARCHAR(255),
 			product_uom_qty FLOAT,
 			price_unit FLOAT,
+			discount FLOAT,
 			price_subtotal FLOAT,
+			price_tax FLOAT,
+			price_total FLOAT,
 			company_id INTEGER,
 			create_date TIMESTAMP DEFAULT NOW(),
 			write_date TIMESTAMP DEFAULT NOW()
@@ -76,39 +79,68 @@ func TestSalesOrderLineComputation(t *testing.T) {
 		t.Fatalf("Failed to create sale order: %v", err)
 	}
 
-	// Create Sale Order Line
-	// product_uom_qty=2, price_unit=10 -> price_subtotal should be 20
-	lineVals := map[string]interface{}{
-		"order_id":        orderID,
-		"name":            "Test Product",
-		"product_uom_qty": 2.0,
-		"price_unit":      10.0,
+	// Create two lines:
+	//   line 1: qty 2 * price_unit 10, no discount   -> subtotal 20
+	//   line 2: qty 2 * price_unit 100, discount 10% -> subtotal 180
+	// The reference (sale.order.line._compute_amount) reports 180 for line 2,
+	// and 0 tax because godo has no tax model.
+	type lineCase struct {
+		qty      float64
+		price    float64
+		discount float64
+		subtotal float64
+	}
+	cases := []lineCase{
+		{qty: 2, price: 10, discount: 0, subtotal: 20},
+		{qty: 2, price: 100, discount: 10, subtotal: 180},
+	}
+	for i, tc := range cases {
+		lineVals := map[string]interface{}{
+			"order_id":        orderID,
+			"name":            "Test Product",
+			"product_uom_qty": tc.qty,
+			"price_unit":      tc.price,
+			"discount":        tc.discount,
+		}
+		lineID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line", lineVals)
+		if err != nil {
+			t.Fatalf("case %d: failed to create sale order line: %v", i, err)
+		}
+
+		var subtotal, tax, total float64
+		err = pool.QueryRow(ctx,
+			"SELECT price_subtotal, price_tax, price_total FROM sale_order_line WHERE id = $1", lineID).
+			Scan(&subtotal, &tax, &total)
+		if err != nil {
+			t.Fatalf("case %d: failed to read line amounts: %v", i, err)
+		}
+		if subtotal != tc.subtotal {
+			t.Errorf("case %d: price_subtotal = %v, want %v", i, subtotal, tc.subtotal)
+		}
+		if tax != 0 {
+			t.Errorf("case %d: price_tax = %v, want 0 (no tax model)", i, tax)
+		}
+		if total != tc.subtotal {
+			t.Errorf("case %d: price_total = %v, want %v (subtotal + 0 tax)", i, total, tc.subtotal)
+		}
 	}
 
-	lineID, err := operations.Create(ctx, pool, reg, recomputeMgr, nil, "sale.order.line", "sale_order_line", lineVals)
+	// Order totals are the sums over both lines: 20 + 180 = 200 untaxed,
+	// 0 tax, 200 total.
+	var untaxed, orderTax, orderTotal float64
+	err = pool.QueryRow(ctx,
+		"SELECT amount_untaxed, amount_tax, amount_total FROM sale_order WHERE id = $1", orderID).
+		Scan(&untaxed, &orderTax, &orderTotal)
 	if err != nil {
-		t.Fatalf("Failed to create sale order line: %v", err)
+		t.Fatalf("Failed to read order amounts: %v", err)
 	}
-
-	// Check line subtotal
-	var subtotal float64
-	err = pool.QueryRow(ctx, "SELECT price_subtotal FROM sale_order_line WHERE id = $1", lineID).Scan(&subtotal)
-	if err != nil {
-		t.Fatalf("Failed to read price_subtotal: %v", err)
+	if untaxed != 200.0 {
+		t.Errorf("Expected amount_untaxed to be 200.0, got %f", untaxed)
 	}
-
-	if subtotal != 20.0 {
-		t.Errorf("Expected price_subtotal to be 20.0, got %f", subtotal)
+	if orderTax != 0.0 {
+		t.Errorf("Expected amount_tax to be 0.0 (no tax model), got %f", orderTax)
 	}
-
-	// Check order untaxed amount
-	var untaxed float64
-	err = pool.QueryRow(ctx, "SELECT amount_untaxed FROM sale_order WHERE id = $1", orderID).Scan(&untaxed)
-	if err != nil {
-		t.Fatalf("Failed to read amount_untaxed: %v", err)
-	}
-
-	if untaxed != 20.0 {
-		t.Errorf("Expected amount_untaxed to be 20.0, got %f", untaxed)
+	if orderTotal != 200.0 {
+		t.Errorf("Expected amount_total to be 200.0, got %f", orderTotal)
 	}
 }

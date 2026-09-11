@@ -193,23 +193,64 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	}
 
 	// Register computed fields for sale.order.line
+	//
+	// The reference _compute_amount yields:
+	//   price_subtotal = qty * price_unit * (1 - discount/100)
+	//   price_tax      = sum of line taxes (0 in godo: no tax model)
+	//   price_total    = price_subtotal + price_tax
+	// godo has no account.tax model, so price_tax is a constant 0 and
+	// price_total equals price_subtotal. That absent tax model is a recorded
+	// gap; no tax is invented. Rounding to the column's NUMERIC(15,2) happens
+	// on store, matching the reference's currency-precision result for these
+	// values.
 	saleLineModel, ok := reg.Get("sale.order.line")
 	if ok {
-		// Register price_subtotal = quantity * price_unit
-		field, fieldOk := saleLineModel.Fields()["price_subtotal"]
-		if fieldOk && field.Compute() != "" {
+		if field, fieldOk := saleLineModel.Fields()["price_subtotal"]; fieldOk && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				quantity, _ := getFloat64(record["product_uom_qty"])
 				priceUnit, _ := getFloat64(record["price_unit"])
-				return quantity * priceUnit, nil
+				discount, _ := getFloat64(record["discount"])
+				return quantity * priceUnit * (1 - discount/100), nil
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {
-				depends = []string{"product_uom_qty", "price_unit"}
+				depends = []string{"product_uom_qty", "price_unit", "discount"}
 			}
 			err := computed.RegisterComputedField(saleLineModel, "price_subtotal", "_compute_amount", depends, computeFunc)
 			if err != nil {
 				return fmt.Errorf("failed to register sale.order.line price_subtotal compute: %w", err)
+			}
+		}
+
+		if field, fieldOk := saleLineModel.Fields()["price_tax"]; fieldOk && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				// No tax model in godo: the reference's price_tax is always 0
+				// for a line without taxes. Follow-up gap, not invented tax.
+				return 0.0, nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "price_tax", "_compute_amount", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line price_tax compute: %w", err)
+			}
+		}
+
+		if field, fieldOk := saleLineModel.Fields()["price_total"]; fieldOk && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				subtotal, _ := getFloat64(record["price_subtotal"])
+				tax, _ := getFloat64(record["price_tax"])
+				return subtotal + tax, nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{"price_subtotal", "price_tax"}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "price_total", "_compute_amount", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line price_total compute: %w", err)
 			}
 		}
 	}
@@ -240,11 +281,19 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 		}
 
-		// Register amount_tax (for now, always 0 - no tax calculation implemented)
+		// Register amount_tax = sum of line price_tax. godo has no tax model,
+		// so every line's price_tax is 0 and this sums to 0; it is expressed as
+		// the reference does (a sum over lines) so it stays correct if a tax
+		// model is added, instead of hardcoding 0.
 		if field, ok := saleOrderModel.Fields()["amount_tax"]; ok && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				// For now, return 0 - tax calculation would need tax configuration
-				return 0.0, nil
+				sql := "SELECT COALESCE(SUM(price_tax), 0) FROM sale_order_line WHERE order_id = $1"
+				var tax float64
+				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&tax)
+				if err != nil {
+					return 0.0, fmt.Errorf("failed to compute amount_tax: %w", err)
+				}
+				return tax, nil
 			}
 			err := computed.RegisterComputedField(saleOrderModel, "amount_tax", "_compute_amounts", []string{}, computeFunc)
 			if err != nil {
@@ -252,18 +301,17 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 		}
 
-		// Register amount_total = amount_untaxed + amount_tax
+		// Register amount_total = amount_untaxed + amount_tax, i.e. the sum of
+		// each line's price_total.
 		if field, ok := saleOrderModel.Fields()["amount_total"]; ok && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				// Sum price_subtotal from all order lines + tax
-				sql := "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1"
-				var untaxed float64
-				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&untaxed)
+				sql := "SELECT COALESCE(SUM(price_subtotal), 0), COALESCE(SUM(price_tax), 0) FROM sale_order_line WHERE order_id = $1"
+				var untaxed, tax float64
+				err := dbPool.QueryRow(ctx, sql, recordID).Scan(&untaxed, &tax)
 				if err != nil {
 					return 0.0, fmt.Errorf("failed to compute amount_total: %w", err)
 				}
-				// Add tax (for now 0)
-				return untaxed, nil
+				return untaxed + tax, nil
 			}
 			err := computed.RegisterComputedField(saleOrderModel, "amount_total", "_compute_amounts", []string{}, computeFunc)
 			if err != nil {

@@ -3,60 +3,98 @@ package sales
 import (
 	"context"
 	"fmt"
+
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func init() {
 	reg := computed.GetMethodRegistry()
 	reg.Register("sale.order.line", "price_subtotal", computeOrderLineSubtotal)
+	reg.Register("sale.order.line", "price_tax", computeOrderLineTax)
+	reg.Register("sale.order.line", "price_total", computeOrderLineTotal)
 	reg.Register("sale.order", "amount_untaxed", computeOrderAmountUntaxed)
 	reg.Register("sale.order", "amount_tax", computeOrderAmountTax)
 	reg.Register("sale.order", "amount_total", computeOrderAmountTotal)
 }
 
-func computeOrderLineSubtotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-	var qty float64
-	if v, ok := record["product_uom_qty"]; ok && v != nil {
-		switch val := v.(type) {
-		case float64:
-			qty = val
-		case int:
-			qty = float64(val)
-		case int64:
-			qty = float64(val)
-		}
+// recordFloat reads a numeric field out of a recompute record. Postgres NUMERIC
+// columns arrive as pgtype.Numeric; test tables declared FLOAT arrive as
+// float64. A missing or nil field reads as 0.
+func recordFloat(record map[string]interface{}, key string) float64 {
+	v, ok := record[key]
+	if !ok || v == nil {
+		return 0
 	}
-
-	var price float64
-	if v, ok := record["price_unit"]; ok && v != nil {
-		switch val := v.(type) {
-		case float64:
-			price = val
-		case int:
-			price = float64(val)
-		case int64:
-			price = float64(val)
+	switch val := v.(type) {
+	case float64:
+		return val
+	case float32:
+		return float64(val)
+	case int:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case pgtype.Numeric:
+		f, err := val.Float64Value()
+		if err != nil {
+			return 0
 		}
+		return f.Float64
+	default:
+		return 0
 	}
-
-	return qty * price, nil
 }
 
-func computeOrderAmountUntaxed(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+// computeOrderLineSubtotal mirrors sale.order.line._compute_amount for a line
+// with no taxes: qty * price_unit * (1 - discount/100).
+func computeOrderLineSubtotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	qty := recordFloat(record, "product_uom_qty")
+	price := recordFloat(record, "price_unit")
+	discount := recordFloat(record, "discount")
+	return qty * price * (1 - discount/100), nil
+}
+
+// computeOrderLineTax is always 0. The reference's price_tax is the sum of the
+// line's taxes, but godo has no account.tax model, so there is nothing to sum.
+// The absent tax model is a recorded gap; returning 0 matches a reference line
+// with no taxes and invents nothing.
+func computeOrderLineTax(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	return 0.0, nil
+}
+
+// computeOrderLineTotal mirrors price_total = price_subtotal + price_tax.
+func computeOrderLineTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	subtotal := recordFloat(record, "price_subtotal")
+	tax := recordFloat(record, "price_tax")
+	return subtotal + tax, nil
+}
+
+// orderPool resolves the database pool from the recompute context's environment.
+func orderPool(ctx context.Context) (*db.Pool, error) {
 	e, ok := env.FromContext(ctx)
 	if !ok {
-		return 0.0, fmt.Errorf("environment not found in context")
+		return nil, fmt.Errorf("environment not found in context")
 	}
 	pool, ok := e.DB().(*db.Pool)
 	if !ok {
-		return 0.0, fmt.Errorf("invalid db pool in environment")
+		return nil, fmt.Errorf("invalid db pool in environment")
 	}
+	return pool, nil
+}
 
-	// Query sum of price_subtotal from lines
+func computeOrderAmountUntaxed(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	pool, err := orderPool(ctx)
+	if err != nil {
+		return 0.0, err
+	}
+	// amount_untaxed is the sum of its lines' untaxed subtotals.
 	var total float64
-	err := pool.QueryRow(ctx, "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1", recordID).Scan(&total)
+	err = pool.QueryRow(ctx, "SELECT COALESCE(SUM(price_subtotal), 0) FROM sale_order_line WHERE order_id = $1", recordID).Scan(&total)
 	if err != nil {
 		return 0.0, err
 	}
@@ -64,12 +102,17 @@ func computeOrderAmountUntaxed(ctx context.Context, recordID int64, record map[s
 }
 
 func computeOrderAmountTax(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-	// Simple placeholder: 10% tax
-	untaxed, err := computeOrderAmountUntaxed(ctx, recordID, record)
+	pool, err := orderPool(ctx)
 	if err != nil {
 		return 0.0, err
 	}
-	return untaxed.(float64) * 0.10, nil
+	// Sum of line taxes; every line is 0 because godo has no tax model.
+	var tax float64
+	err = pool.QueryRow(ctx, "SELECT COALESCE(SUM(price_tax), 0) FROM sale_order_line WHERE order_id = $1", recordID).Scan(&tax)
+	if err != nil {
+		return 0.0, err
+	}
+	return tax, nil
 }
 
 func computeOrderAmountTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {

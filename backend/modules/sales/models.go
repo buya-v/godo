@@ -46,14 +46,16 @@ func init() {
 		// sequence, discount and price_total are declared by the order-line
 		// list arch and already exist as columns. Registering them lets the
 		// view parser attach their types instead of leaving them untyped.
+		// price_tax is not in the arch but is a reference field and a column.
 		"sequence": registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
 		"discount": registry.NewField("discount", "float", "Discount (%)", false, false, true, "", "", "", "", []string{}),
-		// readonly, as in the reference, where price_total is a computed stored
-		// monetary field. godo does not compute it yet (see MATRIX VIEW-001), so
-		// it holds the column default; readonly stops clients writing a value
-		// the reference would reject.
-		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "", []string{}),
-		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit"}),
+		// These three are stored computed monetaries in the reference
+		// (_compute_amount), all readonly to clients for the same reason.
+		// price_tax is "Total Tax" there; godo has no tax model at all, so the
+		// compute returns 0 and is recorded as a gap rather than invented.
+		"price_tax":      registry.NewField("price_tax", "float", "Total Tax", false, true, true, "", "", "", "_compute_amount", []string{}),
+		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"price_subtotal", "price_tax"}),
+		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit", "discount"}),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)
