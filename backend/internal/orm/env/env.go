@@ -13,12 +13,16 @@ type Environment struct {
 	su        bool        // Superuser mode
 	company   int64       // Company ID
 	companies []int64     // Allowed company IDs
-	lang      string      // Language code
-	tz        string      // Timezone code
-	context   map[string]interface{}
-	registry  interface{} // Model registry
-	cache     interface{} // Cache
-	mu        sync.RWMutex
+	// companyScope is an explicit multi-company read scope: the subset of the
+	// allowed set a particular call asked to read (Odoo's
+	// context.allowed_company_ids). When empty, reads fall back to company.
+	companyScope []int64
+	lang         string // Language code
+	tz           string // Timezone code
+	context      map[string]interface{}
+	registry     interface{} // Model registry
+	cache        interface{} // Cache
+	mu           sync.RWMutex
 }
 
 // ContextKey is a type for context keys
@@ -240,6 +244,45 @@ func (e *Environment) HasCompany(companyID int64) bool {
 	return false
 }
 
+// WithCompanyScope returns a new environment whose explicit read scope is the
+// supplied company list. Unlike WithCompanies -- the security ceiling of every
+// company the user may use -- the scope is the subset one call asked to read,
+// mirroring Odoo's context.allowed_company_ids. An empty list clears the
+// explicit scope so reads fall back to Company().
+func (e *Environment) WithCompanyScope(companyIDs []int64) *Environment {
+	newEnv := e.clone()
+	cp := make([]int64, len(companyIDs))
+	copy(cp, companyIDs)
+	newEnv.companyScope = cp
+	return newEnv
+}
+
+// CompanyScope returns a defensive copy of the explicit read scope, or nil
+// when no scope was set.
+func (e *Environment) CompanyScope() []int64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if len(e.companyScope) == 0 {
+		return nil
+	}
+	cp := make([]int64, len(e.companyScope))
+	copy(cp, e.companyScope)
+	return cp
+}
+
+// ReadScope returns the companies a read should be restricted to: the explicit
+// scope when one was set, otherwise the single current company. It returns nil
+// when there is nothing to scope by, leaving the read unscoped.
+func (e *Environment) ReadScope() []int64 {
+	if scope := e.CompanyScope(); len(scope) > 0 {
+		return scope
+	}
+	if e.Company() > 0 {
+		return []int64{e.Company()}
+	}
+	return nil
+}
+
 // Lang returns the language code
 func (e *Environment) Lang() string {
 	return e.lang
@@ -301,18 +344,25 @@ func (e *Environment) clone() *Environment {
 	companies := make([]int64, len(e.companies))
 	copy(companies, e.companies)
 
+	var companyScope []int64
+	if len(e.companyScope) > 0 {
+		companyScope = make([]int64, len(e.companyScope))
+		copy(companyScope, e.companyScope)
+	}
+
 	return &Environment{
-		ctx:       e.ctx,
-		db:        e.db,
-		uid:       e.uid,
-		su:        e.su,
-		company:   e.company,
-		companies: companies,
-		lang:      e.lang,
-		tz:        e.tz,
-		context:   newContext,
-		registry:  e.registry,
-		cache:     e.cache,
+		ctx:          e.ctx,
+		db:           e.db,
+		uid:          e.uid,
+		su:           e.su,
+		company:      e.company,
+		companies:    companies,
+		companyScope: companyScope,
+		lang:         e.lang,
+		tz:           e.tz,
+		context:      newContext,
+		registry:     e.registry,
+		cache:        e.cache,
 	}
 }
 

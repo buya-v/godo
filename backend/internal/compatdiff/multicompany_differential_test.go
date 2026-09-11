@@ -104,6 +104,57 @@ func TestDifferentialMultiCompanyIsolation(t *testing.T) {
 		}
 	})
 
+	// SEC-004: Odoo scopes a read to every company named in the call context's
+	// allowed_company_ids (defaulting to all of the user's companies), where
+	// godo scopes to the one environment company. The two-company user makes
+	// the difference observable. Cases: no context, [A], and [A, B].
+	refA, refB := ref.companyA.(int64), ref.companyB.(int64)
+	godoA, godoB := godo.companyA.(int64), godo.companyB.(int64)
+	searchWithScope := func(t *testing.T, f *multiCompanyFixture, ids []int64) interface{} {
+		t.Helper()
+		kwargs := map[string]interface{}{"fields": []interface{}{"name"}}
+		if ids != nil {
+			kwargs["context"] = map[string]interface{}{"allowed_company_ids": ids}
+		}
+		rows, class := f.allowedCall(t, "search_read", []interface{}{nameDomain}, kwargs)
+		if class != nil {
+			t.Fatalf("search_read allowed_company_ids=%v: %+v", ids, class)
+		}
+		return rows
+	}
+
+	t.Run("SEC-004 allowed_company_ids absent: reference reads all allowed companies, godo one", func(t *testing.T) {
+		godoRows := searchWithScope(t, godo, nil)
+		refRows := searchWithScope(t, ref, nil)
+		if !namesEqual(refRows, prefix+" PA", prefix+" PB", prefix+" PS") {
+			t.Fatalf("the pinned reference no longer defaults allowed_company_ids to both companies: %v", sortedNames(refRows))
+		}
+		if got := sortedNames(godoRows); !namesEqual(godoRows, prefix+" PA", prefix+" PS") {
+			t.Fatalf("godo's default-company read changed: got %v, want [PA PS]", got)
+		}
+		t.Logf("KNOWN DIVERGENCE (recorded in SEC-004): reference reads %v across its allowed companies; godo reads %v for its one environment company", sortedNames(refRows), sortedNames(godoRows))
+	})
+
+	t.Run("SEC-004 allowed_company_ids [A] matches godo's default-company scope", func(t *testing.T) {
+		godoRows := searchWithScope(t, godo, []int64{godoA})
+		refRows := searchWithScope(t, ref, []int64{refA})
+		h.compareRecordResult(t, "allowed_company_ids-a", sortedNames(godoRows), sortedNames(refRows))
+		if !namesEqual(refRows, prefix+" PA", prefix+" PS") {
+			t.Fatalf("reference [A] read = %v", sortedNames(refRows))
+		}
+		t.Logf("equivalent: allowed_company_ids [A] yields %v on both systems", sortedNames(refRows))
+	})
+
+	t.Run("SEC-004 allowed_company_ids [A, B] matches godo's explicit multi-company scope", func(t *testing.T) {
+		godoRows := searchWithScope(t, godo, []int64{godoA, godoB})
+		refRows := searchWithScope(t, ref, []int64{refA, refB})
+		h.compareRecordResult(t, "allowed_company_ids-ab", sortedNames(godoRows), sortedNames(refRows))
+		if !namesEqual(refRows, prefix+" PA", prefix+" PB", prefix+" PS") {
+			t.Fatalf("reference [A, B] read = %v", sortedNames(refRows))
+		}
+		t.Logf("equivalent: allowed_company_ids [A, B] yields %v on both systems", sortedNames(refRows))
+	})
+
 	// KNOWN DIVERGENCE, pinned so a change on either side is noticed: the
 	// reference lets the user move their own company's partner into a company
 	// they are not a member of (res.partner's rule only checks the record as it
@@ -133,6 +184,10 @@ type multiCompanyFixture struct {
 	partnerA, partnerB, shared any
 	call                       func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass)
 	adminCall                  func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass)
+	// allowedCall is a second restricted user whose memberships are both
+	// company A and company B, with A as the default company. It exercises
+	// SEC-004's allowed_company_ids read scope.
+	allowedCall func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass)
 }
 
 func newReferenceMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login, password string) *multiCompanyFixture {
@@ -161,6 +216,10 @@ func newReferenceMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login
 		"name": prefix + " User", "login": login, "password": password,
 		"company_id": companyA, "company_ids": []interface{}{[]interface{}{6, 0, []interface{}{companyA}}},
 	})
+	userAllID := mustCreate("res.users", map[string]interface{}{
+		"name": prefix + " User AB", "login": login + "-ab", "password": password,
+		"company_id": companyA, "company_ids": []interface{}{[]interface{}{6, 0, []interface{}{companyA, companyB}}},
+	})
 	partnerA := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PA", "company_id": companyA})
 	partnerB := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PB", "company_id": companyB})
 	shared := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PS"})
@@ -178,10 +237,11 @@ func newReferenceMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login
 			}
 		}
 		collect("res.users", userID)
+		collect("res.users", userAllID)
 		collect("res.company", companyA)
 		collect("res.company", companyB)
 		admin(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerA, partnerB, shared}}, nil)
-		admin(t, "res.users", "unlink", []interface{}{[]interface{}{userID}}, nil)
+		admin(t, "res.users", "unlink", []interface{}{[]interface{}{userID, userAllID}}, nil)
 		admin(t, "res.company", "unlink", []interface{}{[]interface{}{companyA, companyB}}, nil)
 		admin(t, "res.partner", "unlink", []interface{}{extraPartners}, nil)
 	})
@@ -189,6 +249,10 @@ func newReferenceMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login
 	user := &OdooAdapter{BaseURL: h.odoo.BaseURL, DB: h.odoo.DB}
 	if _, err := user.Authenticate(h.ctx, login, password); err != nil {
 		t.Fatalf("reference login as the restricted user: %v", err)
+	}
+	userAll := &OdooAdapter{BaseURL: h.odoo.BaseURL, DB: h.odoo.DB}
+	if _, err := userAll.Authenticate(h.ctx, login+"-ab", password); err != nil {
+		t.Fatalf("reference login as the two-company user: %v", err)
 	}
 	session := func(adapter *OdooAdapter) func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
 		return func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
@@ -211,6 +275,7 @@ func newReferenceMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login
 	}
 	f.call = session(user)
 	f.adminCall = session(h.odoo)
+	f.allowedCall = session(userAll)
 	return f
 }
 
@@ -257,6 +322,14 @@ func newGodoMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login, pas
 		map[string]interface{}{"company_ids": []int64{companyA}}, nil); err != nil {
 		t.Fatalf("godo set memberships: %v", err)
 	}
+	userAllID := mustCreate("res.users", map[string]interface{}{
+		"name": prefix + " User AB", "login": login + "-ab", "password": password, "active": true,
+		"company_id": companyA, "groups_id": []interface{}{[]interface{}{6, 0, []interface{}{groupID}}},
+	})
+	if err := h.godo.ModelRequest(h.ctx, http.MethodPut, fmt.Sprintf("/api/v1/user-memberships/user/%d", userAllID),
+		map[string]interface{}{"company_ids": []int64{companyA, companyB}}, nil); err != nil {
+		t.Fatalf("godo set two-company memberships: %v", err)
+	}
 	partnerA := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PA", "company_id": companyA})
 	partnerB := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PB", "company_id": companyB})
 	shared := mustCreate("res.partner", map[string]interface{}{"name": prefix + " PS"})
@@ -264,7 +337,7 @@ func newGodoMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login, pas
 
 	t.Cleanup(func() {
 		admin(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerA, partnerB, shared}}, nil)
-		admin(t, "res.users", "unlink", []interface{}{[]interface{}{userID}}, nil)
+		admin(t, "res.users", "unlink", []interface{}{[]interface{}{userID, userAllID}}, nil)
 		admin(t, "ir.model.access", "unlink", []interface{}{[]interface{}{accessID}}, nil)
 		admin(t, "res.groups", "unlink", []interface{}{[]interface{}{groupID}}, nil)
 		admin(t, "res.company", "unlink", []interface{}{[]interface{}{companyA, companyB}}, nil)
@@ -273,6 +346,10 @@ func newGodoMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login, pas
 	user := &GodoAdapter{BaseURL: h.godo.BaseURL}
 	if _, err := user.Login(h.ctx, login, password); err != nil {
 		t.Fatalf("godo login as the restricted user: %v", err)
+	}
+	userAll := &GodoAdapter{BaseURL: h.godo.BaseURL}
+	if _, err := userAll.Login(h.ctx, login+"-ab", password); err != nil {
+		t.Fatalf("godo login as the two-company user: %v", err)
 	}
 	session := func(adapter *GodoAdapter, query string) func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
 		return func(t *testing.T, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
@@ -294,6 +371,9 @@ func newGodoMultiCompanyFixture(t *testing.T, h *diffHarness, prefix, login, pas
 		}
 	}
 	f.call = session(user, "")
+	// The two-company user's default company is A; a JSON-RPC context can widen
+	// or narrow the read scope via allowed_company_ids (SEC-004).
+	f.allowedCall = session(userAll, "")
 	// A godo superuser is scoped to one company at a time, chosen with the
 	// company_id query parameter; the admin checks look at company B's record.
 	f.adminCall = session(h.godo, fmt.Sprintf("?company_id=%d", companyB))
@@ -323,6 +403,23 @@ func sortedNames(rows interface{}) []interface{} {
 		out[i] = name
 	}
 	return out
+}
+
+// namesEqual reports whether the read rows project to exactly the wanted names,
+// ignoring order.
+func namesEqual(rows interface{}, want ...string) bool {
+	got := sortedNames(rows)
+	if len(got) != len(want) {
+		return false
+	}
+	sorted := append([]string(nil), want...)
+	sort.Strings(sorted)
+	for i := range sorted {
+		if got[i] != sorted[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // requireIDs fails when a row lacks its id; the reference always returns it.

@@ -235,3 +235,67 @@ func TestAddCompanyDomain_CompanylessCallerStaysUnscoped(t *testing.T) {
 		t.Errorf("expected caller filter intact, got args %v", args)
 	}
 }
+
+// A JSON-RPC call may name several allowed companies in its context. The scoped
+// SQL must then use one `in` over the whole set, exactly like the reference's
+// ['|', ('company_id','=',False), ('company_id','in',company_ids)] rule, rather
+// than filtering on a single environment company.
+func TestAddCompanyScopeDomain_MultipleCompaniesUseInList(t *testing.T) {
+	caller := dom.Domain{[]interface{}{"name", "=", "P-A2"}}
+
+	scoped := AddCompanyScopeDomain(caller, []int64{59, 60}, "")
+
+	wantLeaf := []interface{}{"company_id", "in", []interface{}{int64(59), int64(60)}}
+	wantFilter := []interface{}{"|",
+		[]interface{}{"company_id", "=", false},
+		wantLeaf,
+	}
+	// The caller leaves live under the second operand of the AND prefix group.
+	want := dom.Domain{[]interface{}{"&", wantFilter, dom.Operand(caller)}}
+	if !reflect.DeepEqual(scoped, want) {
+		t.Errorf("scoped domain = %#v, want %#v", scoped, want)
+	}
+
+	sql, args := mustParse(t, scoped)
+	if !strings.Contains(sql, "t.company_id IS NULL") || !strings.Contains(sql, "t.company_id IN") {
+		t.Errorf("scoped SQL must admit shared and multiple-company records, got %q", sql)
+	}
+	if !strings.Contains(sql, "t.name") {
+		t.Errorf("caller filter was dropped from %q", sql)
+	}
+	for _, wantArg := range []int64{59, 60} {
+		found := false
+		for _, arg := range args {
+			if arg == wantArg {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("company id %d is not bound in %v", wantArg, args)
+		}
+	}
+}
+
+// An empty allowed set is the "no scoping requested" case, not an empty IN.
+func TestAddCompanyScopeDomain_EmptySetStaysUnscoped(t *testing.T) {
+	caller := dom.Domain{[]interface{}{"name", "=", "P-A2"}}
+
+	scoped := AddCompanyScopeDomain(caller, nil, "")
+	if !reflect.DeepEqual(scoped, caller) {
+		t.Errorf("empty company set must leave the domain unchanged, got %#v", scoped)
+	}
+}
+
+// The single-company form is what the REST ?company_id= path and the
+// no-explicit-scope fallback still use; the multi-company refactor must not
+// change its shape.
+func TestAddCompanyScopeDomain_SingleCompanyKeepsEqualityLeaf(t *testing.T) {
+	scoped := AddCompanyScopeDomain(dom.Domain{}, []int64{59}, "")
+	want := []interface{}{"|",
+		[]interface{}{"company_id", "=", false},
+		[]interface{}{"company_id", "=", int64(59)},
+	}
+	if !reflect.DeepEqual(scoped[0], want) {
+		t.Errorf("single-company filter = %#v, want %#v", scoped[0], want)
+	}
+}

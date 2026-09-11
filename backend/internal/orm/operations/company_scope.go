@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 )
@@ -65,4 +66,32 @@ func validateTargetRecordsCompanyMembership(ctx context.Context, dbPool *db.Pool
 		}
 	}
 	return nil
+}
+
+// ApplyAllowedCompanyScope validates an explicit read scope against the
+// caller's allowed companies and, on success, returns a context whose
+// environment carries it (the equivalent of Odoo's
+// context.allowed_company_ids). Reads then answer for every company in the
+// list instead of only the environment's single current company.
+//
+// A non-superuser naming a company outside their memberships is refused with
+// the reference's AccessError wording. An empty list leaves the context
+// unchanged so the single-company fallback still applies; malformed entries are
+// ignored, as the caller's context is free-form.
+func ApplyAllowedCompanyScope(ctx context.Context, companyIDs []int64) (context.Context, error) {
+	if len(companyIDs) == 0 {
+		return ctx, nil
+	}
+	envObj, ok := env.FromContext(ctx)
+	if !ok || envObj == nil {
+		return ctx, nil
+	}
+	if !envObj.IsSuperuser() {
+		for _, id := range companyIDs {
+			if !envObj.HasCompany(id) {
+				return ctx, accessDenied("Access to unauthorized or invalid companies.")
+			}
+		}
+	}
+	return env.WithEnv(ctx, envObj.WithCompanyScope(companyIDs)), nil
 }

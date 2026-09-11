@@ -76,12 +76,12 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		}
 	}
 
-	// Apply company filtering if company is set in environment
-	// Check if model is company-aware (has company_id field)
+	// Apply company filtering. A JSON-RPC call sets an explicit read scope from
+	// context.allowed_company_ids; every other caller falls back to the single
+	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
-		// Add company filter to domain
-		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
+	if hasEnv && !isGlobalModel(model) {
+		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
 	}
 
 	builder := query.NewBuilder(table)
@@ -178,8 +178,8 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 		}
 		domain = modifiedDomain
 	}
-	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
-		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
+	if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) {
+		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
 	}
 	builder := query.NewBuilder(table)
 
@@ -239,10 +239,12 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		}
 	}
 
-	// Apply company filtering if company is set in environment
+	// Apply company filtering. A JSON-RPC call sets an explicit read scope from
+	// context.allowed_company_ids; every other caller falls back to the single
+	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
-		domain = company.AddCompanyDomain(domain, envObj.Company(), "company_id")
+	if hasEnv && !isGlobalModel(model) {
+		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
 	}
 
 	builder := query.NewBuilder(table)

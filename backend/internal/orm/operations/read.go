@@ -69,11 +69,11 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	// must not bypass multi-company isolation. Only models that actually register
 	// a company_id field are scoped; global catalogs and metadata models without
 	// a company column are left untouched.
-	var companyScopeID int64
+	var companyScopeIDs []int64
 	if modelDefFound {
 		if _, hasCompanyField := modelDef.Fields()["company_id"]; hasCompanyField {
-			if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 && !isGlobalModel(model) {
-				companyScopeID = envObj.Company()
+			if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) {
+				companyScopeIDs = envObj.ReadScope()
 			}
 		}
 	}
@@ -218,11 +218,14 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 		idCondition = fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
 	}
-	if companyScopeID > 0 {
+	if len(companyScopeIDs) == 1 {
 		// A record with no company is shared, as in the reference's
-		// multi-company rules; see company.AddCompanyDomain.
+		// multi-company rules; see company.AddCompanyScopeDomain.
 		idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = $%d)", len(args)+1)
-		args = append(args, companyScopeID)
+		args = append(args, companyScopeIDs[0])
+	} else if len(companyScopeIDs) > 1 {
+		idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = ANY($%d))", len(args)+1)
+		args = append(args, companyScopeIDs)
 	}
 	builder.Where(idCondition, args...)
 
@@ -975,11 +978,11 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 			domain = modified
 		}
 	}
-	if envObj, ok := env.FromContext(ctx); ok && envObj.Company() > 0 && !isGlobalModel(model) {
+	if envObj, ok := env.FromContext(ctx); ok && !isGlobalModel(model) {
 		if d, ok := domain.(dom.Domain); ok {
-			domain = company.AddCompanyDomain(d, envObj.Company(), "company_id")
+			domain = company.AddCompanyScopeDomain(d, envObj.ReadScope(), "company_id")
 		} else if d, ok := domain.([]interface{}); ok {
-			domain = company.AddCompanyDomain(dom.Domain(d), envObj.Company(), "company_id")
+			domain = company.AddCompanyScopeDomain(dom.Domain(d), envObj.ReadScope(), "company_id")
 		}
 	}
 	builder := query.NewBuilder(table)

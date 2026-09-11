@@ -70,6 +70,36 @@ func TestReadScopeFollowsEnvironmentCompanySwitch(t *testing.T) {
 	}
 }
 
+// SEC-004: an explicit allowed_company_ids read scope (Environment.WithCompanyScope)
+// widens a multi-company user's reads to every company in the list, not just the
+// single environment company. Both a scoped search and a direct batch read must
+// honour it, and the read must not merely return the environment company's rows.
+func TestReadScopeAllowsEveryCompanyInExplicitScope(t *testing.T) {
+	ctx, pool, _, reg, _, _, partnerModel, partnerTable, companyA, companyB, userID, partnerA, partnerB := setupCompanyIsolationTest(t)
+	grantBothCompanies(t, ctx, userID, companyA, companyB)
+
+	scoped := env.WithEnv(ctx, env.New(ctx, pool, userID).
+		WithCompany(companyA).
+		WithCompanies([]int64{companyA, companyB}).
+		WithCompanyScope([]int64{companyA, companyB}))
+
+	visible, err := Search(scoped, pool, partnerModel, partnerTable, dom.Domain{}, 0, 0, "")
+	if err != nil {
+		t.Fatalf("scoped search: %v", err)
+	}
+	if !companyReadScopeContains(visible, partnerA) || !companyReadScopeContains(visible, partnerB) {
+		t.Fatalf("multi-company search scope = %v, want both A (%d) and B (%d)", visible, partnerA, partnerB)
+	}
+
+	records, err := Read(scoped, pool, reg, partnerModel, partnerTable, []int64{partnerA, partnerB}, nil)
+	if err != nil {
+		t.Fatalf("multi-company batch read: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("multi-company batch read returned %d records, want both companies' rows", len(records))
+	}
+}
+
 // Superusers keep the same read-time company scope as searches do (they switch
 // companies through the context). When no environment company is set, the read
 // stays unscoped so global/bootstrap flows are unaffected.

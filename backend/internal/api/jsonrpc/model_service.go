@@ -113,6 +113,15 @@ func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Re
 	if envObj, ok := env.FromContext(callCtx); ok && envObj != nil {
 		callCtx = env.WithEnv(callCtx, envObj.WithDB(txPool))
 	}
+	// A JSON-RPC caller may name the companies it wants to read, mirroring the
+	// reference's context.allowed_company_ids; the ORM restricts matching reads
+	// to that set. A company outside the caller's memberships is refused here,
+	// before any statement runs.
+	scopedCtx, scopeErr := operations.ApplyAllowedCompanyScope(callCtx, contextAllowedCompanyIDs(call.Kwargs))
+	if scopeErr != nil {
+		return nil, scopeErr
+	}
+	callCtx = scopedCtx
 
 	// Pending recomputations are per call: a process-wide manager let one
 	// call's ProcessPending drain another call's marks and recompute them
@@ -924,6 +933,61 @@ func intKeyword(kwargs map[string]interface{}, key string) int {
 func stringKeyword(kwargs map[string]interface{}, key string) string {
 	value, _ := kwargs[key].(string)
 	return value
+}
+
+// contextAllowedCompanyIDs reads context.allowed_company_ids from a call's
+// kwargs -- the reference's per-call company read scope. The context is
+// free-form on the wire, so entries that are not integers are ignored rather
+// than rejected; an absent list yields nil, which leaves the environment's
+// single-company fallback in place.
+func contextAllowedCompanyIDs(kwargs map[string]interface{}) []int64 {
+	callContext, ok := kwargs["context"].(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	switch list := callContext["allowed_company_ids"].(type) {
+	case []interface{}:
+		ids := make([]int64, 0, len(list))
+		for _, entry := range list {
+			if id, ok := companyIDValue(entry); ok {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	case []int64:
+		return list
+	case []int:
+		ids := make([]int64, len(list))
+		for i, id := range list {
+			ids[i] = int64(id)
+		}
+		return ids
+	}
+	return nil
+}
+
+func companyIDValue(entry interface{}) (int64, bool) {
+	switch value := entry.(type) {
+	case float64:
+		return int64(value), true
+	case float32:
+		return int64(value), true
+	case int:
+		return int64(value), true
+	case int64:
+		return value, true
+	case int32:
+		return int64(value), true
+	case json.Number:
+		if id, err := value.Int64(); err == nil {
+			return id, true
+		}
+	case string:
+		if id, err := strconv.ParseInt(value, 10, 64); err == nil {
+			return id, true
+		}
+	}
+	return 0, false
 }
 
 // contextDefaults returns the default_<field> entries of a call's context

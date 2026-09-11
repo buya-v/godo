@@ -16,11 +16,11 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] SEC-004: godo scopes every read to one environment company, while the reference scopes to all allowed_company_ids in the call context (default: all of the user's companies). Recorded as "not compared" in the SEC-004 row. Probe the reference with a user allowed companies A and B: search_read as that user with no context, with context allowed_company_ids [A], and [A, B]; compare with godo, where the company comes from the company_id query parameter or the user's default. Record each case as equivalent or divergent; implement allowed_company_ids from the JSON-RPC context (company.AddCompanyDomain with an "in" over the allowed set, membership-checked) only if small and well understood, keeping REST's company_id parameter working for the React client.
 - [ ] E2E-001: multi-company.spec.ts:222 ("(d) an out-of-membership company_id falls back to the default") failed once under parallel load with companies.spec.ts: the restricted user's list showed a company-B partner and the switcher showed an unrelated company (CURRENT_STATUS.md, "OPEN: multi-company.spec (d)"). Reproduce by running the two specs together at --workers=2 several times; log which company_id the partners list request carries; find why the list can use a company other than the default when the requested one is rejected (frontend company switcher state versus the middleware fallback in internal/api/middleware/security.go); fix the race, and make the spec assert the switcher shows the default company before counting rows. Do not add retries.
 
 ## Done
 
+- [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (SHA)
 - [x] WEB-002: onchange first_call defaults, empty values as False, subfield-spec objects; default_get uses model defaults (d829a6b)
 - [x] APP-CRM-001: quotation carries origin and opportunity_id from the lead (6e60975)
 - [x] WEB-002: onchange many2one stays a bare id with a plain spec, as in the reference; no pairing (finding recorded, follow-up queued) (0208650)

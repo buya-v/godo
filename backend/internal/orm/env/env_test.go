@@ -546,3 +546,41 @@ func TestEnvironment_ConcurrentAccess(t *testing.T) {
 	<-done
 	// Test passes if no race condition panics occur
 }
+
+func TestEnvironment_ReadScope(t *testing.T) {
+	base := New(context.Background(), nil, 7)
+	if got := base.ReadScope(); got != nil {
+		t.Errorf("ReadScope with no company and no scope = %v, want nil", got)
+	}
+
+	oneCompany := base.WithCompany(5)
+	if got := oneCompany.ReadScope(); len(got) != 1 || got[0] != 5 {
+		t.Errorf("ReadScope with only a company = %v, want [5]", got)
+	}
+
+	explicit := oneCompany.WithCompanyScope([]int64{5, 9})
+	if got := explicit.ReadScope(); len(got) != 2 || got[0] != 5 || got[1] != 9 {
+		t.Errorf("ReadScope with allowed_company_ids = %v, want [5 9]", got)
+	}
+
+	// The explicit scope must win over the single environment company, and be
+	// independent of mutation of the caller's slice.
+	input := []int64{5, 9}
+	scoped := base.WithCompany(5).WithCompanyScope(input)
+	input[0] = 99
+	if got := scoped.CompanyScope(); len(got) != 2 || got[0] != 5 {
+		t.Errorf("WithCompanyScope must copy its input, got %v", got)
+	}
+	if got := scoped.CompanyScope(); got[0] == 99 {
+		t.Error("CompanyScope must return a defensive copy")
+	}
+}
+
+func TestEnvironment_ReadScopeFallsBackForEmptyScope(t *testing.T) {
+	// An empty explicit scope leaves the single-company fallback in place; this
+	// is the documented treatment of context.allowed_company_ids = [].
+	env := New(context.Background(), nil, 7).WithCompany(5).WithCompanyScope(nil)
+	if got := env.ReadScope(); len(got) != 1 || got[0] != 5 {
+		t.Errorf("ReadScope after clearing the scope = %v, want [5]", got)
+	}
+}

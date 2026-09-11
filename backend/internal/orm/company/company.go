@@ -30,10 +30,27 @@ func GetUserCompany(ctx context.Context, dbPool *db.Pool, userID int64) (int64, 
 	return companyID.Int64, nil
 }
 
-// AddCompanyDomain adds company filtering to a domain
-// If companyID is 0, no filtering is applied
+// AddCompanyDomain adds company filtering for a single company to a domain.
+// If companyID is 0, no filtering is applied.
 func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) dom.Domain {
 	if companyID == 0 {
+		return domain
+	}
+	return AddCompanyScopeDomain(domain, []int64{companyID}, companyField)
+}
+
+// AddCompanyScopeDomain adds company filtering for a set of companies to a
+// domain. If companyIDs is empty, no filtering is applied.
+//
+// A record with no company is shared by every company. The reference's
+// multi-company record rules say so explicitly -- res.partner's is
+// ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)] -- and a
+// restricted user of the pinned reference sees such a contact next to their own
+// company's. Filtering on a single company_id alone hid them. One company keeps
+// the (field = X) leaf; several use (field in IDs), which is what the
+// reference's rule does with the list of allowed companies.
+func AddCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField string) dom.Domain {
+	if len(companyIDs) == 0 {
 		return domain
 	}
 
@@ -41,14 +58,19 @@ func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) d
 		companyField = "company_id"
 	}
 
-	// A record with no company is shared by every company. The reference's
-	// multi-company record rules say so explicitly -- res.partner's is
-	// ['|', ('company_id', '=', False), ('company_id', 'in', company_ids)] --
-	// and a restricted user of the pinned reference sees such a contact next
-	// to their own company's. Filtering on company_id = X alone hid them.
+	var companyLeaf []interface{}
+	if len(companyIDs) == 1 {
+		companyLeaf = []interface{}{companyField, "=", companyIDs[0]}
+	} else {
+		ids := make([]interface{}, len(companyIDs))
+		for i, id := range companyIDs {
+			ids[i] = id
+		}
+		companyLeaf = []interface{}{companyField, "in", ids}
+	}
 	companyFilter := []interface{}{"|",
 		[]interface{}{companyField, "=", false},
-		[]interface{}{companyField, "=", companyID},
+		companyLeaf,
 	}
 
 	// If domain is empty, return just the company filter
