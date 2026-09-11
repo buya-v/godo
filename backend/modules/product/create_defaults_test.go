@@ -60,6 +60,8 @@ func ensureProductTable(t *testing.T, pool *db.Pool) func() {
 			list_price NUMERIC(10, 2) DEFAULT 0.0,
 			standard_price NUMERIC(10, 2) DEFAULT 0.0,
 			default_code VARCHAR(255),
+			-- product migration 000002; sale.order.line name defaults read it.
+			description_sale TEXT,
 			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`); err != nil {

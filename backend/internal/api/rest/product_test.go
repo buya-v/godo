@@ -65,6 +65,8 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 			active BOOLEAN DEFAULT TRUE,
 			barcode VARCHAR(255),
 			default_code VARCHAR(255),
+			-- product migration 000002; sale.order.line name defaults read it.
+			description_sale TEXT,
 			uom_id INTEGER REFERENCES product_uom(id) ON DELETE SET NULL,
 			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP

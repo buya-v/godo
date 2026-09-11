@@ -16,12 +16,12 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] APP-STOCK-001: No inventory operation is compared with the reference (godo_ref_apps has stock installed; godo has backend/modules/inventory). Write the differential first (internal/compatdiff/stock_receipt_differential_test.go, GODO_URL default :8081): on both systems create a storable product, create an incoming receipt (stock.picking of the receipt type) for 5 units, confirm it, validate it, and compare the picking states in order (draft -> assigned/ready -> done), the product's on-hand quantity afterwards, and whether a done picking can be deleted. Record each step as equivalent or divergent in the APP-STOCK-001 MATRIX row; fix only small, well-understood divergences. Clean up the reference carefully: done moves cannot be deleted, so archive the product and leave done pickings, prefixed ZQ7 and listed in the MATRIX evidence.
 - [ ] RPC-001: A many2one whose target belongs to another company reads as [id, ""] over JSON-RPC, because wire_values.go resolves labels with Read, which applies the environment's company scope even as superuser; the reference labels it with the target's display_name (Many2one.convert_to_read reads value.sudo()). Resolve the labels without the company scope -- a context flag the read-scope code honours, or a plain SELECT of the relation's name columns for the label only -- and add a differential: a partner in company A whose parent is a company-B partner, read as a user of A on both systems, comparing the parent label.
 - [ ] ORM-002: An empty text value reads as "" in godo where the reference reads False (sale.order note, checked live), because godo stores "" rather than NULL. Find where empty strings are written for char/text/html fields (create defaults, the REST form, column defaults), decide per the reference -- Odoo stores NULL for an empty char/text and reads False -- whether to normalise "" to NULL on write for these field types, and check the React client still handles an empty field. Differential: create a record with an empty text field on both systems and compare the read.
 
 ## Done
 
+- [x] APP-STOCK-001: receipt confirm/validate/on-hand differential; quants only at internal locations (SHA)
 - [x] APP-PROJ-001: task lifecycle differential; state default and datetime deadline match the reference (8b4e7e9)
 - [x] E2E-001: multi-company race fixed -- middleware fails closed on a failed identity lookup; switcher shows the effective company (72799cb)
 - [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (5199bd0)

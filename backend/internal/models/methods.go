@@ -16,6 +16,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	methodRegistry := registry.GetMethodRegistry()
 
 	registerCRMMethods(dbPool, reg)
+	registerInventoryMethods(dbPool, reg)
 
 	// Register methods for sale.order
 	if reg.Exists("sale.order") {

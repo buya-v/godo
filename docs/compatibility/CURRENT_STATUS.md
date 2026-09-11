@@ -516,6 +516,40 @@ probe records removed. Playwright is not run in this environment (browser
 specs are wired to the reviewer's `:8081`/`:4000`); the reviewer runs the
 browser scenario.
 
+## RESOLVED: shared test database polluted until the suite "hung" (2026-09-12)
+
+The gate for OpenHands run 47 failed with `internal/modules` timing out
+after 30 minutes (`TestInstaller_InstallCrashRollsBackAndRetrySucceeds`)
+and `TestSaleOrderLineNameDefaultsFromProduct` failing. Both reproduced at
+HEAD in a clean worktree, so neither came from run 47.
+
+- **The "hang" was a scan, not a lock.** The goroutine dump showed the test
+  runnable inside `view_inheritance.go` scanning `ir_ui_view`, which held
+  1,800 rows and 866 MB of arch: `res.partner.chained_<ts>_4` views of about
+  35 MB each, left by a chained-inheritance test run on 2026-09-10, plus 614
+  `test.model` views. Every install loads all views, which under load
+  exceeded the package timeout. The database also held 11,180 leaked users,
+  216 `test_*` tables and 3,077 `ir_model` rows.
+- **The sales failure was schema drift.** `product_product` had lost
+  `description_sale`. Three tests create that table only if it is missing,
+  and two of them drop it with `DROP TABLE ... CASCADE` on cleanup; the
+  REST product test and the product create-defaults test recreated it
+  without `description_sale`, so the line-name default's query failed and
+  left the name null. The `CASCADE` drops also removed the test database's
+  `stock_move`/`stock_quant` foreign keys to `product_product`.
+
+Fixed: `scripts/reset-test-db.sh` was run (views down to 354 rows, 12 kB;
+users 14; no `test_*` tables), `description_sale` restored with the product
+migration's own statement, and both test-created `product_product` tables
+now include `description_sale`. Both tests pass again (the installer test in
+0.9 s). Still open: tests that `DROP TABLE ... CASCADE` shared core tables
+should not; the missing test-database foreign keys are not rebuilt.
+
+Load note: at the same time the machine ran at a load average of 40 to 177,
+mostly macOS background daemons (mobileassetd, mediaanalysisd, triald) and
+swap, and the gate's browser specs failed with "Target page ... has been
+closed" and 60 s timeouts. Those were load failures, not logic failures.
+
 ## Check the instrument, especially when the answer is convenient
 
 Four separate tools in this repo reported results that were better than the
