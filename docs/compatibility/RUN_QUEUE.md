@@ -20,7 +20,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] SEC-003: user copy carries no credential (explicit copy=False) and renames login/name like the reference (SHA)
+- [x] SEC-003: user copy carries no credential (explicit copy=False) and renames login/name like the reference (8faabc4)
 - [x] ORM-010: REST import all-or-nothing like load(); favorites/filters transactional (af703c0)
 - [x] RPC-001: many2one as [id, display_name], empty values as False/0/[] over JSON-RPC (0735a1b)
 - [x] APP-CRM-001: convert_opportunity + action_new_quotation; context defaults on create; 7-step differential (0e0cfa3)
