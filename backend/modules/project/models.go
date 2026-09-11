@@ -41,7 +41,7 @@ func init() {
 		"partner_id":      registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
 		"date_start":      registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
 		"date_end":        registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
-		"date_deadline":   registry.NewField("date_deadline", "date", "Deadline", false, false, true, "", "", "", "", []string{}),
+		"date_deadline":   registry.NewField("date_deadline", "datetime", "Deadline", false, false, true, "", "", "", "", []string{}),
 		"progress":        registry.NewField("progress", "integer", "Progress (%)", false, false, true, "", "", "", "", []string{}),
 		"allocated_hours": registry.NewField("allocated_hours", "float", "Allocated Hours", false, false, true, "", "", "", "", []string{}),
 		"priority":        registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),

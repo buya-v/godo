@@ -88,6 +88,26 @@ func TestProjectRequiredFields(t *testing.T) {
 	}
 }
 
+// TestProjectTaskDeadlineIsDatetime guards the project.task deadline shape
+// against the pinned Odoo 18 reference: project.task.date_deadline is a
+// datetime there, so storing and formatting it as a date diverges on the wire.
+func TestProjectTaskDeadlineIsDatetime(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	task, ok := reg.Get("project.task")
+	if !ok {
+		t.Fatal("project.task not registered")
+	}
+
+	f, ok := task.Fields()["date_deadline"]
+	if !ok {
+		t.Fatal("project.task missing date_deadline")
+	}
+	if f.Type() != "datetime" {
+		t.Errorf("project.task date_deadline should be datetime like the reference, got %q", f.Type())
+	}
+}
+
 func TestProjectTaskDependencies(t *testing.T) {
 	reg := registry.GetRegistry()
 

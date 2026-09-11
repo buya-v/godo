@@ -2,6 +2,7 @@ package modules_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/buya-v/godo/internal/modules"
@@ -58,5 +59,35 @@ func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
 		if !exists {
 			t.Errorf("project_task column %q was not created by the project module migration", col)
 		}
+	}
+
+	// Same-named reference fields whose shape must match: Odoo 18 declares
+	// project.task.date_deadline as a datetime and creates tasks with
+	// state = '01_in_progress' when none is supplied.
+	var deadlineType string
+	if err := pool.QueryRow(ctx, `
+		SELECT data_type FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name = 'project_task'
+		  AND column_name = 'date_deadline'
+	`).Scan(&deadlineType); err != nil {
+		t.Fatalf("read project_task.date_deadline data type: %v", err)
+	}
+	if deadlineType != "timestamp without time zone" {
+		t.Errorf("project_task.date_deadline data type = %q, want timestamp without time zone (reference project.task.date_deadline is a datetime)", deadlineType)
+	}
+
+	var stateDefault string
+	if err := pool.QueryRow(ctx, `
+		SELECT COALESCE(column_default, '')
+		FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name = 'project_task'
+		  AND column_name = 'state'
+	`).Scan(&stateDefault); err != nil {
+		t.Fatalf("read project_task.state default: %v", err)
+	}
+	if !strings.Contains(stateDefault, "01_in_progress") {
+		t.Errorf("project_task.state default = %q, want it to be the reference's '01_in_progress'", stateDefault)
 	}
 }
