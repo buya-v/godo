@@ -117,9 +117,13 @@ models is a design question, not a missing-rows bug.
   `application/pdf` on it and hand back a file that no reader could open. It
   now renders a real paginated PDF (`github.com/go-pdf/fpdf`, pure Go, no
   external binary). Verified by `file(1)` and by macOS Quick Look rendering
-  it. Known limitation, asserted in a test: a custom HTML template is honoured
-  for html/text output but NOT for PDF, which lays the record data out
-  directly.
+  it. Unicode text is preserved rather than transliterated: DejaVu Sans
+  (regular + bold, vendored with its licence) is embedded and registered as a
+  UTF-8 font, and truncation measures the real glyph widths. Known limitation,
+  asserted in a test: a custom HTML template is honoured for html/text output
+  but NOT for PDF, which lays the record data out directly. DejaVu has no CJK
+  glyphs, so CJK text currently reaches the content stream without a glyph and
+  renders blank.
 - **onchange dispatch.** The RPC envelope and the registry hook both existed
   but nothing ever registered a handler, so onchange echoed the caller's
   values back. It now recomputes dependent computed fields against the

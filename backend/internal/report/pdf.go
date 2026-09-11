@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-pdf/fpdf"
 )
@@ -70,6 +69,9 @@ func (e *ReportEngine) generatePDF(report *ReportAction, records []map[string]in
 	})
 	pdf.SetMargins(pdfMarginLeft, pdfMarginTop, pdfMarginRight)
 	pdf.SetAutoPageBreak(true, 15)
+	// The embedded Unicode face lets text reach the page unchanged; the base-14
+	// fonts cannot encode anything outside single-byte Windows-1252.
+	registerPDFFonts(pdf)
 	pdf.SetTitle(title, true)
 	pdf.SetCreator("godo", true)
 
@@ -81,18 +83,18 @@ func (e *ReportEngine) generatePDF(report *ReportAction, records []map[string]in
 	generatedAt := time.Now()
 	pdf.SetHeaderFunc(func() {
 		pdf.SetY(pdfMarginTop)
-		pdf.SetFont("Helvetica", "B", 14)
-		pdf.CellFormat(usableWidth, 8, pdfText(title), "", 1, "L", false, 0, "")
+		pdf.SetFont(pdfFontFamily, "B", 14)
+		pdf.CellFormat(usableWidth, 8, title, "", 1, "L", false, 0, "")
 
-		pdf.SetFont("Helvetica", "", 8)
+		pdf.SetFont(pdfFontFamily, "", 8)
 		pdf.SetTextColor(110, 110, 110)
 		subtitle := fmt.Sprintf("%s  -  %d record(s)  -  generated %s",
 			report.Model, len(records), generatedAt.Format("2006-01-02 15:04:05"))
-		pdf.CellFormat(usableWidth, 5, pdfText(subtitle), "", 1, "L", false, 0, "")
+		pdf.CellFormat(usableWidth, 5, subtitle, "", 1, "L", false, 0, "")
 		pdf.SetTextColor(0, 0, 0)
 		pdf.Ln(2)
 
-		pdf.SetFont("Helvetica", "B", 8)
+		pdf.SetFont(pdfFontFamily, "B", 8)
 		pdf.SetFillColor(232, 232, 232)
 		for i, col := range columns {
 			pdf.CellFormat(colWidths[i], pdfRowHeight, pdfCell(col, colWidths[i], pdf), "1", 0, "L", true, 0, "")
@@ -102,7 +104,7 @@ func (e *ReportEngine) generatePDF(report *ReportAction, records []map[string]in
 
 	pdf.SetFooterFunc(func() {
 		pdf.SetY(-12)
-		pdf.SetFont("Helvetica", "", 8)
+		pdf.SetFont(pdfFontFamily, "", 8)
 		pdf.SetTextColor(110, 110, 110)
 		pdf.CellFormat(usableWidth, 6, fmt.Sprintf("Page %d of {nb}", pdf.PageNo()), "", 0, "C", false, 0, "")
 		pdf.SetTextColor(0, 0, 0)
@@ -110,7 +112,7 @@ func (e *ReportEngine) generatePDF(report *ReportAction, records []map[string]in
 	pdf.AliasNbPages("{nb}")
 
 	pdf.AddPage()
-	pdf.SetFont("Helvetica", "", 8)
+	pdf.SetFont(pdfFontFamily, "", 8)
 	for i, record := range records {
 		// Zebra striping survives a black-and-white print and makes a wide row
 		// readable across the page.
@@ -194,41 +196,26 @@ func formatReportValue(value interface{}) string {
 	}
 }
 
-// pdfText keeps only what the base-14 fonts can encode. fpdf writes
-// single-byte encodings, so a multi-byte rune would otherwise be emitted as
-// mojibake; replacing it with '?' is honest about what was dropped.
-func pdfText(s string) string {
-	if utf8.RuneCountInString(s) == len(s) {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r < 128 {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('?')
-		}
-	}
-	return b.String()
-}
-
 // pdfCell prepares a value for a fixed-width cell, truncating with an ellipsis
-// so a long value cannot bleed over the column that follows it.
+// so a long value cannot bleed over the column that follows it. Truncation
+// walks runes rather than bytes so a multi-byte character is never split, and
+// widths come from GetStringWidth so the embedded face's real glyph metrics
+// decide how much fits.
 func pdfCell(s string, width float64, pdf *fpdf.Fpdf) string {
-	s = pdfText(strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", ""))
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", "")
 	// Leave a little padding inside the cell border.
 	limit := width - 2
 	if pdf.GetStringWidth(s) <= limit {
 		return s
 	}
-	for len(s) > 1 {
-		s = s[:len(s)-1]
-		if pdf.GetStringWidth(s+"...") <= limit {
-			return s + "..."
+	runes := []rune(s)
+	for len(runes) > 1 {
+		runes = runes[:len(runes)-1]
+		if pdf.GetStringWidth(string(runes)+"...") <= limit {
+			return string(runes) + "..."
 		}
 	}
-	return s
+	return string(runes)
 }
 
 // computeColumnWidths sizes each column to the widest thing it has to show,
@@ -239,7 +226,7 @@ func pdfCell(s string, width float64, pdf *fpdf.Fpdf) string {
 // Widths are measured with the header font, the wider of the two, so a bold
 // header is never clipped by a width chosen from the lighter body text.
 func computeColumnWidths(pdf *fpdf.Fpdf, columns []string, records []map[string]interface{}, usableWidth float64) []float64 {
-	pdf.SetFont("Helvetica", "B", 8)
+	pdf.SetFont(pdfFontFamily, "B", 8)
 
 	// Sampling rather than measuring every row: a report can hold thousands of
 	// records and the widest of the first few hundred is a good enough guide.
@@ -248,12 +235,12 @@ func computeColumnWidths(pdf *fpdf.Fpdf, columns []string, records []map[string]
 	widths := make([]float64, len(columns))
 	total := 0.0
 	for i, col := range columns {
-		natural := pdf.GetStringWidth(pdfText(col))
+		natural := pdf.GetStringWidth(col)
 		for j, record := range records {
 			if j >= sampleSize {
 				break
 			}
-			cell := pdfText(formatReportValue(record[col]))
+			cell := formatReportValue(record[col])
 			if w := pdf.GetStringWidth(cell); w > natural {
 				natural = w
 			}
