@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Drive OpenHands compatibility runs as a pipeline.
+#
+# Each run works in its own git worktree, with its own test database, dev
+# database and dev server (scripts/oh-dev-server.sh), so run N+1 can proceed
+# while run N is verified in the main checkout. Before this, verification and
+# the next run were strictly serial -- they shared one test database, and two
+# suites against it deadlock -- so every review left OpenHands idle.
+#
+#   status          active run, its task, elapsed time, log age and diff
+#   next [ID]       show the queue item launch would pick, without launching
+#   launch [ID]     start the next run in the worktree on the first unclaimed
+#                   docs/compatibility/RUN_QUEUE.md item, or on the item for ID
+#   harvest         move a finished run's changes into the main checkout,
+#                   uncommitted, for review; then reset the worktree to main
+#   stop            stop the active run and clear its lock
+#
+#   OH_WORKTREE     worktree path          (default: <main checkout>/../godo-oh)
+#   OH_RUN_DIR      logs and run metadata  (default: <main checkout>/.oh-runs)
+#
+# One-time setup the script expects (it checks and says what is missing):
+#   git worktree add -B oh/work ../godo-oh main
+#   ln -s <main checkout>/frontend/node_modules ../godo-oh/frontend/node_modules
+#   databases godo_oh (dev) and godo_test_oh (test), cloned from godo/godo_test
+set -euo pipefail
+
+die() { echo "oh-pipeline: $*" >&2; exit 1; }
+
+common_dir="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"
+main_root="$(dirname "$common_dir")"
+wt="${OH_WORKTREE:-$(dirname "$main_root")/godo-oh}"
+runs="${OH_RUN_DIR:-$main_root/.oh-runs}"
+queue="$main_root/docs/compatibility/RUN_QUEUE.md"
+lock_pid_file="$wt/.compat-task.lock/pid"
+mkdir -p "$runs"
+
+active_pid() {
+  local pid=""
+  [[ -f "$lock_pid_file" ]] && pid="$(<"$lock_pid_file")"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    echo "$pid"
+    return 0
+  fi
+  return 1
+}
+
+clear_stale_lock() {
+  # The runner execs openhands, so its EXIT trap never fires and the lock
+  # outlives every run. Only remove it when its owner is gone.
+  if ! active_pid >/dev/null; then
+    rm -f "$lock_pid_file"
+    rmdir "$wt/.compat-task.lock" 2>/dev/null || true
+  fi
+}
+
+latest_run() {
+  local n=0 f base
+  for f in "$runs"/task-*; do
+    [[ -e "$f" ]] || continue
+    base="${f##*task-}"
+    [[ "$base" =~ ^[0-9]+$ ]] && (( base > n )) && n=$base
+  done
+  echo "$n"
+}
+
+check_setup() {
+  [[ -d "$wt" ]] || die "worktree $wt missing: git worktree add -B oh/work $wt main"
+  [[ -e "$wt/frontend/node_modules" ]] || die "link node_modules: ln -s $main_root/frontend/node_modules $wt/frontend/node_modules"
+  local db
+  for db in "godo-postgres:godo_oh" "godo-postgres-test:godo_test_oh"; do
+    docker exec "${db%%:*}" psql -U godo -d postgres -tAc \
+      "select 1 from pg_database where datname='${db##*:}'" 2>/dev/null | grep -q 1 \
+      || die "database ${db##*:} missing in ${db%%:*}"
+  done
+}
+
+cmd_status() {
+  local n pid now
+  n="$(latest_run)"
+  now="$(date +%s)"
+  if pid="$(active_pid)"; then
+    echo "run $n ACTIVE (pid $pid, $(( (now - $(<"$runs/start-$n")) / 60 ))m elapsed)"
+  elif (( n > 0 )); then
+    if [[ -f "$runs/harvested-$n" ]]; then
+      echo "run $n finished and harvested"
+    else
+      echo "run $n finished, NOT harvested"
+    fi
+  else
+    echo "no runs yet"
+    return 0
+  fi
+  echo "task: $(<"$runs/task-$n")"
+  if [[ -f "$runs/run-$n.log" ]]; then
+    echo "log: $runs/run-$n.log ($(wc -c <"$runs/run-$n.log" | tr -d ' ') bytes, last written $(( now - $(stat -f %m "$runs/run-$n.log") ))s ago)"
+    grep -a '^exit=' "$runs/run-$n.log" || true
+  fi
+  echo "worktree changes:"
+  git -C "$wt" status --porcelain | sed 's/^/  /'
+  git -C "$wt" diff --stat | tail -1 | sed 's/^/  /'
+}
+
+pick_item() {
+  # First "- [ ]" queue line whose text no earlier run claimed, or the first
+  # "- [ ]" line for the requested capability ID (a deliberate retry).
+  local want="${1:-}" line claimed f
+  grep -E '^- \[ \] ' "$queue" | while IFS= read -r line; do
+    line="${line#- \[ \] }"
+    if [[ -n "$want" ]]; then
+      [[ "${line%%:*}" == "$want" ]] && { echo "$line"; return 0; }
+      continue
+    fi
+    claimed=0
+    for f in "$runs"/task-*; do
+      [[ -e "$f" ]] && [[ "$(<"$f")" == "$line" ]] && { claimed=1; break; }
+    done
+    (( claimed == 0 )) && { echo "$line"; return 0; }
+  done
+}
+
+cmd_launch() {
+  local want="${1:-}" pid item n
+  check_setup
+  if pid="$(active_pid)"; then die "run $(latest_run) is still active (pid $pid)"; fi
+  [[ -z "$(git -C "$wt" status --porcelain)" ]] \
+    || die "worktree has changes from run $(latest_run); harvest them first"
+  clear_stale_lock
+
+  item="$(pick_item "$want")"
+  [[ -n "$item" ]] || die "no unclaimed item in $queue${want:+ for $want}"
+
+  git -C "$wt" reset -q --hard main
+  n=$(( $(latest_run) + 1 ))
+  printf '%s\n' "$item" >"$runs/task-$n"
+  date +%s >"$runs/start-$n"
+  git -C "$main_root" rev-parse HEAD >"$runs/base-$n"
+
+  "$wt/scripts/oh-dev-server.sh"
+
+  (cd "$wt" && OH_ISOLATED=1 COMPAT_TASK="$item" \
+    nohup ./scripts/run-next-compat-task.sh >"$runs/run-$n.log" 2>&1 &)
+  sleep 3
+  if pid="$(active_pid)"; then
+    echo "run $n launched (pid $pid) on: $item"
+  else
+    die "run $n did not start; see $runs/run-$n.log"
+  fi
+}
+
+cmd_harvest() {
+  local n pid sha
+  n="$(latest_run)"
+  (( n > 0 )) || die "no runs to harvest"
+  if pid="$(active_pid)"; then die "run $n is still active (pid $pid); stop it first"; fi
+  clear_stale_lock
+  if [[ -z "$(git -C "$wt" status --porcelain)" ]]; then
+    echo "run $n left no changes"
+    touch "$runs/harvested-$n"
+    return 0
+  fi
+  [[ -z "$(git -C "$main_root" status --porcelain)" ]] \
+    || die "main checkout has uncommitted changes; commit or stash them before harvesting"
+
+  if git -C "$wt" status --porcelain | grep -qE '(package(-lock)?\.json|go\.(mod|sum))$'; then
+    echo "WARNING: run $n changed dependencies; node_modules in the worktree is a" >&2
+    echo "symlink to the main checkout, so re-run npm install there after review" >&2
+  fi
+
+  git -C "$wt" add -A
+  git -C "$wt" commit -q --no-verify -m "openhands run $n (unverified)"
+  sha="$(git -C "$wt" rev-parse HEAD)"
+  if ! git -C "$main_root" cherry-pick --no-commit "$sha"; then
+    die "run $n does not apply cleanly to main (commit $sha on oh/work); resolve by hand"
+  fi
+  # Leave the changes unstaged in the main checkout, as a run would have.
+  git -C "$main_root" reset -q
+  git -C "$wt" reset -q --hard main
+  echo "$sha" >"$runs/harvested-$n"
+  echo "run $n harvested into $main_root (uncommitted, for review):"
+  git -C "$main_root" status --porcelain | sed 's/^/  /'
+}
+
+cmd_stop() {
+  local pid
+  if pid="$(active_pid)"; then
+    kill "$pid"
+    sleep 3
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
+    echo "stopped run $(latest_run) (pid $pid)"
+  else
+    echo "no active run"
+  fi
+  clear_stale_lock
+}
+
+case "${1:-status}" in
+  status)  cmd_status ;;
+  next)    item="$(pick_item "${2:-}")"; echo "${item:-no unclaimed item}" ;;
+  launch)  cmd_launch "${2:-}" ;;
+  harvest) cmd_harvest ;;
+  stop)    cmd_stop ;;
+  *) die "usage: $0 status|next [ID]|launch [ID]|harvest|stop" ;;
+esac

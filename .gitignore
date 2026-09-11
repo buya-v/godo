@@ -82,3 +82,6 @@ test-results/
 
 # Odoo differential reference checkout (never committed; see reference/README.md)
 odoo/
+
+# OpenHands pipeline run logs and metadata (scripts/oh-pipeline.sh)
+.oh-runs/
