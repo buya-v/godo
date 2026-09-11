@@ -275,7 +275,17 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if recName == "" {
 			return false, nil
 		}
-		id, err := operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, map[string]interface{}{recName: name})
+		// A model may override the generic single-field write. Odoo's
+		// res.partner.name_create, for example, parses "Name <email@example.com>"
+		// and populates both name and email; the hook returns the full value map
+		// so model-specific fields are set at create time.
+		values := map[string]interface{}{recName: name}
+		if handler := model.NameCreate(); handler != nil {
+			if overridden := handler(name); overridden != nil {
+				values = overridden
+			}
+		}
+		id, err := operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 		if err != nil {
 			return nil, err
 		}
@@ -284,6 +294,11 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		// reference), but fall back to the name we just wrote for models that
 		// do not register one.
 		displayName := name
+		if value, present := values[recName]; present {
+			if text, ok := value.(string); ok && text != "" {
+				displayName = text
+			}
+		}
 		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, []int64{id}, []string{recName, "display_name"})
 		if err != nil {
 			return nil, err

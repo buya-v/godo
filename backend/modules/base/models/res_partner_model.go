@@ -24,9 +24,12 @@ func init() {
 		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
 		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
-	if err := registry.GetRegistry().Register(
-		registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields),
-	); err != nil {
+	resPartner := registry.NewModel("res.partner", "res_partner", "Partners", "", resPartnerFields)
+	// Odoo's res.partner overrides name_create to parse "Name <email@example.com>"
+	// and populate both name and email; the generic write-only-name behaviour is
+	// not enough for the many2one "Create" dialog.
+	resPartner.SetNameCreate(resPartnerNameCreateValues)
+	if err := registry.GetRegistry().Register(resPartner); err != nil {
 		panic(err)
 	}
 }

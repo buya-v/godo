@@ -11,6 +11,12 @@ import (
 // call. Handlers receive current values, changed fields, and request context.
 type OnchangeHandler func(context.Context, map[string]interface{}, []string, map[string]interface{}) (map[string]interface{}, map[string]interface{}, interface{}, error)
 
+// NameCreateHandler builds the create values for an Odoo-style name_create.
+// Odoo's generic name_create writes only the record's display-name field, so
+// most models leave this nil; res.partner overrides it to parse
+// "Name <email@example.com>" into both name and email.
+type NameCreateHandler func(name string) map[string]interface{}
+
 // Registry holds all registered models
 type Registry struct {
 	models map[string]*Model
@@ -27,6 +33,7 @@ type Model struct {
 	transient   bool // Transient models are temporary (wizards, etc.)
 	abstract    bool // Abstract models share fields only and have no table.
 	onchange    OnchangeHandler
+	nameCreate  NameCreateHandler
 
 	// inherits records Odoo delegation inheritance (`_inherits`): each entry
 	// maps a parent model to the many2one delegate field that links a child
@@ -155,6 +162,17 @@ func (m *Model) SetOnchange(handler OnchangeHandler) *Model {
 
 // Onchange returns the configured transient onchange hook, if any.
 func (m *Model) Onchange() OnchangeHandler { return m.onchange }
+
+// SetNameCreate registers the model's name_create override. Odoo calls it with
+// only the display-name field to write by default, so a nil handler keeps that
+// generic behaviour.
+func (m *Model) SetNameCreate(handler NameCreateHandler) *Model {
+	m.nameCreate = handler
+	return m
+}
+
+// NameCreate returns the configured name_create override, if any.
+func (m *Model) NameCreate() NameCreateHandler { return m.nameCreate }
 
 // SetTransient marks the model as transient (temporary, for wizards)
 func (m *Model) SetTransient() *Model {

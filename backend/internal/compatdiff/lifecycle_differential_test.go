@@ -331,6 +331,75 @@ func TestDifferentialLifecycle(t *testing.T) {
 			map[string]interface{}{"pair_len": len(odooPair), "name": fmt.Sprint(odooPair[1])})
 	})
 
+	t.Run("name_create parses a Name <email> argument", func(t *testing.T) {
+		// Odoo's res.partner overrides the generic name_create to parse
+		// "Name <email@example.com>" with tools.parse_contact_from_email and set
+		// both name and email. godo used to write only the name, leaving email
+		// empty. Both sides must accept the call, create a distinct record, and
+		// store the parsed name and email (which name_create does not return, so
+		// the new rows are read back).
+		parsedName := seedPrefix + "-NameCreateEmail"
+		emailAddr := strings.ToLower(seedPrefix) + "-namecreate@zq7.example.test"
+		raw := parsedName + " <" + emailAddr + ">"
+
+		godoResult, err := h.godoRPC(t, partnerModel, "name_create", []interface{}{raw}, nil)
+		if err != nil {
+			t.Fatalf("godo name_create: %v", err)
+		}
+		var odooResult interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "name_create", []interface{}{raw}, nil, &odooResult); err != nil {
+			t.Fatalf("odoo name_create: %v", err)
+		}
+
+		godoPair, ok := godoResult.([]interface{})
+		if !ok || len(godoPair) != 2 {
+			t.Fatalf("godo name_create returned %#v, want [id, display_name]", godoResult)
+		}
+		odooPair, ok := odooResult.([]interface{})
+		if !ok || len(odooPair) != 2 {
+			t.Fatalf("odoo name_create returned %#v, want [id, display_name]", odooResult)
+		}
+		godoID := firstID(godoPair[0])
+		odooID := firstID(odooPair[0])
+		if godoID != 0 {
+			h.godoIDs = append(h.godoIDs, godoID)
+		}
+		if odooID != 0 {
+			h.odooIDs = append(h.odooIDs, odooID)
+		}
+
+		godoRows, err := h.godoRPC(t, partnerModel, "read",
+			[]interface{}{[]interface{}{godoID}, []interface{}{"name", "email"}}, nil)
+		if err != nil {
+			t.Fatalf("godo read of name_create result: %v", err)
+		}
+		var odooRows []map[string]interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "read",
+			[]interface{}{[]interface{}{odooID}, []interface{}{"name", "email"}}, nil, &odooRows); err != nil {
+			t.Fatalf("odoo read of name_create result: %v", err)
+		}
+
+		godoShape := map[string]interface{}{
+			"pair_len":      len(godoPair),
+			"returned_name": fmt.Sprint(godoPair[1]),
+		}
+		if rows, ok := godoRows.([]interface{}); ok && len(rows) == 1 {
+			if row, ok := rows[0].(map[string]interface{}); ok {
+				godoShape["name"] = fmt.Sprint(row["name"])
+				godoShape["email"] = fmt.Sprint(row["email"])
+			}
+		}
+		odooShape := map[string]interface{}{
+			"pair_len":      len(odooPair),
+			"returned_name": fmt.Sprint(odooPair[1]),
+		}
+		if len(odooRows) == 1 {
+			odooShape["name"] = fmt.Sprint(odooRows[0]["name"])
+			odooShape["email"] = fmt.Sprint(odooRows[0]["email"])
+		}
+		compareLifecycle(t, "name_create-parses-email", godoShape, odooShape)
+	})
+
 	t.Run("copy accepts the reference's bare-id call shape", func(t *testing.T) {
 		// Odoo's contract is copy(id) with a bare integer. godo rejected that
 		// outright, then failed at insert when given a list. The comparable
