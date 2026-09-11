@@ -21,11 +21,13 @@ ones needs no new product code.
 
 
 
-- [ ] APP-SALE-001: The reference names a sale line from the product's display name plus "\n" + description_sale when the product has one; godo's product has no description_sale field, so only the display-name half is replicated (backend/modules/sales/create_defaults.go). Add description_sale to product.product (column via a product module migration and registry field, text type, label from the reference's fields_get), append it in the sale-line name default when set, and extend TestSaleOrderLineNameDefaultDifferential with a product that has one.
 - [ ] TECH-004: PDF reports render text through pdfText (backend/internal/report/pdf.go), which transliterates everything outside ASCII, so a report containing "Ünïcode" or CJK text is printed wrong. Embed a Unicode TrueType font with go-pdf/fpdf's AddUTF8Font (a freely licensed font such as DejaVu Sans, vendored with its licence file) and render text unmodified; keep the ellipsis truncation measuring the real glyph widths. Extend pdf_text_test.go (it Flate-decompresses the output) with a non-ASCII string that must survive into the PDF.
+
+- [ ] MOD-003: Guard against the two module-upgrade traps found verifying run 22. (1) backend/internal/modules/installer.go Upgrade returns nil when the installed version equals the manifest version, and cmd/godo prints "upgraded successfully" for that no-op; report "already up to date" instead, and log or fail loudly when the module has migration files not recorded in ir_module_migration (a migration added without a version bump). (2) Add a check (a Go test over every module directory) that fails when a module's migrations/ directory gains a file while its __manifest__.json version is unchanged relative to the last recorded migration -- or simpler and sufficient: Upgrade applies unrecorded migrations even when the version is unchanged. Choose the second if it keeps upgrade semantics otherwise intact, and cover it with an installer test.
 
 ## Done
 
+- [x] APP-SALE-001: description_sale on products and in the sale line name (d869426)
 - [x] VIEW-001: sale.order.line order_id labelled "Order Reference"; all nine list columns match (621b419)
 - [x] ORM-003: like operators cast non-text columns to text; no more 42883 (2572503)
 - [x] ORM-007: a child contact's display_name carries its company prefix; five cases match the reference (cd689ef)
