@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 // Mock the api module to avoid localStorage issues at import time
 const { onchangeMock } = vi.hoisted(() => ({ onchangeMock: vi.fn() }));
@@ -319,7 +319,7 @@ describe('FormView', () => {
     expect(screen.getByRole('columnheader', { name: 'Quantity' })).toBeInTheDocument();
   });
 
-  it('dispatches onchange when a field changes and applies the returned value map', async () => {
+  it('dispatches onchange on text commit and applies the returned value map', async () => {
     onchangeMock.mockResolvedValue({ value: { amount_total: 42 } });
 
     render(
@@ -341,7 +341,12 @@ describe('FormView', () => {
       />,
     );
 
+    // Typing alone must not call the server: Odoo commits a text input on
+    // change/blur, not on every keystroke.
     fireEvent.change(screen.getByLabelText('Order Reference'), { target: { value: 'SO001' } });
+    expect(onchangeMock).not.toHaveBeenCalled();
+
+    fireEvent.blur(screen.getByLabelText('Order Reference'));
 
     await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
 
@@ -359,10 +364,36 @@ describe('FormView', () => {
     await waitFor(() => expect(screen.getByLabelText('Total')).toHaveValue(42));
   });
 
+  it('dispatches immediately for a checkbox without waiting for a commit', async () => {
+    onchangeMock.mockResolvedValue({ value: {} });
+
+    render(
+      <FormView
+        title="Sales Order"
+        fields={[{ name: 'active', label: 'Active', type: 'boolean' as const }]}
+        onCancel={mockOnCancel}
+        onchangeModel="sale.order"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('checkbox'));
+
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
+    expect(onchangeMock).toHaveBeenCalledWith(
+      'sale.order',
+      [],
+      expect.objectContaining({ active: true }),
+      ['active'],
+      { active: {} },
+    );
+  });
+
   it('does not dispatch onchange when no onchange model is provided', () => {
     render(<FormView {...defaultProps} />);
 
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x' } });
+    const input = screen.getByLabelText('Name');
+    fireEvent.change(input, { target: { value: 'x' } });
+    fireEvent.blur(input);
 
     expect(onchangeMock).not.toHaveBeenCalled();
   });
@@ -379,9 +410,55 @@ describe('FormView', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('Order Reference'), { target: { value: 'SO002' } });
+    const input = screen.getByLabelText('Order Reference');
+    fireEvent.change(input, { target: { value: 'SO002' } });
+    fireEvent.blur(input);
 
     await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText('Order Reference')).toHaveValue('SO002');
+  });
+
+  it('keeps the newest onchange answer when responses arrive out of order', async () => {
+    let resolveFirst!: (value: unknown) => void;
+    let resolveSecond!: (value: unknown) => void;
+    onchangeMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+
+    render(
+      <FormView
+        title="Sales Order"
+        fields={[
+          { name: 'name', label: 'Order Reference', type: 'text' as const },
+          { name: 'amount_total', label: 'Total', type: 'float' as const, computed: true },
+        ]}
+        onCancel={mockOnCancel}
+        onchangeModel="sale.order"
+      />,
+    );
+
+    const input = screen.getByLabelText('Order Reference');
+
+    fireEvent.change(input, { target: { value: 'SO-OLD' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(input, { target: { value: 'SO-NEW' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(2));
+
+    // The newer request answers first and its value lands on the form.
+    await act(async () => {
+      resolveSecond({ value: { amount_total: 2 } });
+    });
+    await waitFor(() => expect(screen.getByLabelText('Total')).toHaveValue(2));
+
+    // The slow, superseded first answer arrives last and must be dropped
+    // instead of overwriting the newer value.
+    await act(async () => {
+      resolveFirst({ value: { amount_total: 1 } });
+    });
+    await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('Total')).toHaveValue(2);
   });
 });

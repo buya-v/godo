@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Paper,
   Box,
@@ -137,11 +137,22 @@ const FormView: React.FC<FormViewProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [activeTab, setActiveTab] = useState(0);
 
+  // Mirror of `values` readable from event handlers without a re-render, so a
+  // text input's commit (blur) sees the value the user just typed.
+  const valuesRef = useRef<Record<string, any>>({});
+  // Monotonic request id. Only the newest onchange answer is applied, so a slow
+  // earlier response cannot overwrite a later one.
+  const onchangeRequestRef = useRef(0);
+  // Last value committed for a free-text field, so tabbing through a form
+  // without editing does not re-dispatch an unchanged value.
+  const committedTextValuesRef = useRef<Record<string, any>>({});
+
   useEffect(() => {
     const defaultValues: Record<string, any> = {};
     fields.forEach((field) => {
       defaultValues[field.name] = initialValues[field.name] ?? field.defaultValue ?? '';
     });
+    valuesRef.current = defaultValues;
     setValues(defaultValues);
   }, [fields, initialValues]);
 
@@ -173,6 +184,7 @@ const FormView: React.FC<FormViewProps> = ({
     if (!onchangeModel || readOnly) {
       return;
     }
+    const requestId = ++onchangeRequestRef.current;
     try {
       const result = await apiClient.onchange(
         onchangeModel,
@@ -181,17 +193,32 @@ const FormView: React.FC<FormViewProps> = ({
         [changedField],
         buildOnchangeFieldsSpec(),
       );
+      // Drop a superseded answer: a newer request is already in flight, so
+      // applying this server view would overwrite the newer one.
+      if (requestId !== onchangeRequestRef.current) {
+        return;
+      }
       if (result?.value && Object.keys(result.value).length > 0) {
-        setValues((prev) => ({ ...prev, ...result.value }));
+        setValues((prev) => {
+          const merged = { ...prev, ...result.value };
+          valuesRef.current = merged;
+          return merged;
+        });
       }
     } catch (error) {
-      // A failed onchange must not block the form; the typed values remain.
-      console.error('onchange dispatch failed:', error);
+      if (requestId === onchangeRequestRef.current) {
+        // A failed onchange must not block the form; the typed values remain.
+        console.error('onchange dispatch failed:', error);
+      }
     }
   };
 
-  const handleChange = (name: string, value: any) => {
-    const nextValues = { ...values, [name]: value };
+  // `dispatchNow` is false for free-text inputs: Odoo asks the server when the
+  // input commits (change/blur), not on every keystroke. Selects, checkboxes,
+  // many2one picks and x2many edits commit atomically and dispatch at once.
+  const handleChange = (name: string, value: any, dispatchNow = true) => {
+    const nextValues = { ...valuesRef.current, [name]: value };
+    valuesRef.current = nextValues;
     setValues(nextValues);
     // Clear error when user starts typing
     if (errors[name]) {
@@ -201,7 +228,18 @@ const FormView: React.FC<FormViewProps> = ({
         return newErrors;
       });
     }
-    void dispatchOnchange(name, nextValues);
+    if (dispatchNow) {
+      void dispatchOnchange(name, nextValues);
+    }
+  };
+
+  const handleTextCommit = (name: string) => {
+    const value = valuesRef.current[name];
+    if (committedTextValuesRef.current[name] === value) {
+      return;
+    }
+    committedTextValuesRef.current[name] = value;
+    void dispatchOnchange(name, valuesRef.current);
   };
 
   // Validation patterns
@@ -350,7 +388,7 @@ const FormView: React.FC<FormViewProps> = ({
             control={
               <Switch
                 checked={values[field.name] || false}
-                onChange={(e) => handleChange(field.name, e.target.checked)}
+                onChange={(e) => handleChange(field.name, e.target.checked, true)}
                 disabled={isReadonly || loading}
               />
             }
@@ -430,7 +468,8 @@ const FormView: React.FC<FormViewProps> = ({
             type="number"
             inputProps={{ step: '0.01', 'aria-label': field.label }}
             value={values[field.name] || ''}
-            onChange={(e) => handleChange(field.name, e.target.value ? parseFloat(e.target.value) : null)}
+            onChange={(e) => handleChange(field.name, e.target.value ? parseFloat(e.target.value) : null, false)}
+            onBlur={() => handleTextCommit(field.name)}
             required={field.required}
             disabled={isReadonly || loading}
             error={hasError}
@@ -448,7 +487,8 @@ const FormView: React.FC<FormViewProps> = ({
             multiline
             rows={4}
             value={values[field.name] || ''}
-            onChange={(e) => handleChange(field.name, e.target.value)}
+            onChange={(e) => handleChange(field.name, e.target.value, false)}
+            onBlur={() => handleTextCommit(field.name)}
             required={field.required}
             disabled={isReadonly || loading}
             error={hasError}
@@ -491,7 +531,7 @@ const FormView: React.FC<FormViewProps> = ({
             inputProps={{ 'aria-label': field.label }}
             type={field.type === 'tel' || field.type === 'url' ? 'text' : field.type}
             value={values[field.name] || ''}
-            onChange={(e) => handleChange(field.name, e.target.value)}
+            onChange={(e) => handleChange(field.name, e.target.value, false)}
             required={field.required}
             disabled={isReadonly || loading}
             error={hasError}
@@ -499,6 +539,9 @@ const FormView: React.FC<FormViewProps> = ({
               errorText || (isComputed ? 'Computed' : '')
             }
             onBlur={() => {
+              // Commit the text input before validating: the server onchange
+              // fires on commit, not on every keystroke.
+              handleTextCommit(field.name);
               // Validate on blur for better UX
               const value = values[field.name];
               if (field.required && (!value || (typeof value === 'string' && value.trim() === ''))) {

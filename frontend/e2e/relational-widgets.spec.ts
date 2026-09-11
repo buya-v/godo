@@ -5,7 +5,7 @@ import { login } from './helpers/auth';
 /**
  * WEB-002 — Relational widgets / onchange behavior in the browser.
  *
- * Five assertions map to the server-style semantics a relational-widget pass
+ * Six assertions map to the server-style semantics a relational-widget pass
  * has to pin down:
  *   1. a many2one widget loads its options from the related model and commits
  *      a value to the stored record. A similarly-named DECOY record proves the
@@ -19,9 +19,12 @@ import { login } from './helpers/auth';
  *      in-flight values, the edited field and a fields_spec over JSON-RPC and
  *      applies the returned value map; this test observes the dispatch, and
  *      FormView.test.tsx covers applying the answer with a mocked API.
- *   4. discard/cancel on an edit form abandons the pending edit; the stored
+ *   4. an arch-backed form (res.users, now declaring login + email) edits a
+ *      field whose real server onchange returns a value, and that value lands
+ *      in another visible input -- the apply half of the contract in a browser.
+ *   5. discard/cancel on an edit form abandons the pending edit; the stored
  *      record is re-read from Postgres, not just trusted from the form.
- *   5. a one2many/x2many child area renders structured rows rather than a raw
+ *   6. a one2many/x2many child area renders structured rows rather than a raw
  *      id list: the seeded order has exactly one sale_order_line and that child
  *      row surfaces as a structured, single searchable row.
  *
@@ -225,10 +228,9 @@ test.describe('WEB-002 relational widgets/onchange', () => {
   });
 
   // Asserts the dispatch half of the onchange contract: a field edit sends an
-  // onchange RPC. The other half -- the returned value map landing in the form
-  // -- is covered by FormView.test.tsx with a mocked API; no browser path shows
-  // it yet, because no arch-backed form edits a field whose server onchange
-  // returns a visible value (queued in RUN_QUEUE.md as WEB-002).
+  // onchange RPC. The returned value map landing in a form is covered at the
+  // component level by FormView.test.tsx with a mocked API, and end-to-end by
+  // the arch-backed res.users test below.
   test('editing a field dispatches a server onchange RPC', async ({ page }) => {
     await login(page);
     await page.goto('/sale/order/new');
@@ -254,10 +256,35 @@ test.describe('WEB-002 relational widgets/onchange', () => {
     await customer.fill(partnerTarget);
     await page.getByRole('option', { name: partnerTarget, exact: true }).click();
 
-    // FormView dispatches onchange on every field edit (WEB-002), so the
-    // request must be observed. This was pinned with test.fail() while the
+    // FormView dispatches onchange when a many2one pick commits (WEB-002), so
+    // the request must be observed. This was pinned with test.fail() while the
     // wiring was missing; the marker turned red when it landed and was removed.
     expect(await onchangeSeen).not.toBeNull();
+  });
+
+  // The dispatch test above only observes the RPC. This one proves the other
+  // half of the contract end-to-end: an arch-backed form edits a field whose
+  // real server onchange returns a value that lands in another visible input.
+  // res.users now carries a form arch (login + email); res.users' server
+  // on_change_login fills email from an email-shaped login. Before the arch
+  // existed the generic form rendered no fields for res.users, so no browser
+  // path could show a server answer arriving.
+  test('server onchange value lands in another field on an arch-backed form', async ({ page }) => {
+    await login(page);
+    await page.goto('/res/users/new');
+    await page.waitForLoadState('networkidle');
+
+    const loginField = page.locator('input[name="login"]');
+    await expect(loginField).toBeVisible({ timeout: 15000 });
+
+    // A free-text input dispatches on commit (blur), not per keystroke, so the
+    // onchange is sent only after the field loses focus.
+    const loginValue = `${prefix}-onchange@e2e.local`;
+    await loginField.fill(loginValue);
+    await loginField.blur();
+
+    // The server's onchange answer must land in the email input.
+    await expect(page.locator('input[name="email"]')).toHaveValue(loginValue, { timeout: 15000 });
   });
 
   test('discard/cancel abandons pending edits and leaves the stored record unchanged', async ({ page }) => {
