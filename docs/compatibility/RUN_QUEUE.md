@@ -22,7 +22,7 @@ ones needs no new product code.
 
 ## Done
 
-- [x] APP-PROJ-001: task lifecycle differential; state default and datetime deadline match the reference (SHA)
+- [x] APP-PROJ-001: task lifecycle differential; state default and datetime deadline match the reference (8b4e7e9)
 - [x] E2E-001: multi-company race fixed -- middleware fails closed on a failed identity lookup; switcher shows the effective company (72799cb)
 - [x] SEC-004: JSON-RPC context.allowed_company_ids scopes reads to the named companies (membership-checked); no-context default pinned as divergence (5199bd0)
 - [x] WEB-002: onchange first_call defaults, empty values as False, subfield-spec objects; default_get uses model defaults (d829a6b)
