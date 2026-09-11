@@ -1,0 +1,300 @@
+package models
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/jackc/pgx/v5"
+)
+
+// CRM lead conversion. This is the narrow godo counterpart of two reference
+// entry points:
+//
+//   - crm.lead.convert_opportunity (crm/models/crm_lead.py), the model method
+//     that flips type to 'opportunity', links (or clears) the customer, and
+//     assigns the first team stage when none is set. The reference wizard
+//     crm.lead2opportunity.partner adds one thing on top: when the lead has no
+//     customer it creates one (crm.lead._create_customer) and links it.
+//   - sale_crm's crm.lead.action_new_quotation, which returns the "new
+//     quotation" window action carrying the opportunity's defaults so the
+//     created sale.order points back at the opportunity's partner.
+//
+// Only the fields godo models are touched; the omitted reference fields are
+// recorded as gaps in the APP-CRM-001 ledger row rather than silently invented.
+
+const (
+	crmLeadModel      = "crm.lead"
+	crmLeadTable      = "crm_lead"
+	crmStageTable     = "crm_stage"
+	crmPartnerModel   = "res.partner"
+	crmPartnerTable   = "res_partner"
+	quotationModel    = "sale.order"
+	quotationViewMode = "form,list,graph" // the reference action's view_mode
+)
+
+// registerCRMMethods wires the crm.lead conversion methods into the model
+// method registry. It is a no-op when the CRM module is not loaded.
+func registerCRMMethods(dbPool *db.Pool, reg *registry.Registry) {
+	if !reg.Exists(crmLeadModel) {
+		return
+	}
+	methodRegistry := registry.GetMethodRegistry()
+	methodRegistry.Register(crmLeadModel, "convert_opportunity", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		return convertOpportunities(ctx, poolFor(ctx, dbPool), reg, ids, args, kwargs)
+	})
+	methodRegistry.Register(crmLeadModel, "action_new_quotation", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		return newQuotationAction(ctx, poolFor(ctx, dbPool), reg, ids)
+	})
+}
+
+// crmLeadConversion holds the lead columns the conversion reads. partnerID,
+// stageID and teamID are 0 when the column is NULL.
+type crmLeadConversion struct {
+	id          int64
+	name        string
+	active      bool
+	probability float64
+	partnerID   int64
+	stageID     int64
+	teamID      int64
+	contactName string
+	emailFrom   string
+	phone       string
+	companyID   int64
+}
+
+// readCRMLeadConversion loads the conversion inputs for one lead.
+func readCRMLeadConversion(ctx context.Context, pool *db.Pool, id int64) (crmLeadConversion, error) {
+	lead := crmLeadConversion{id: id}
+	err := pool.QueryRow(ctx, `
+		SELECT COALESCE(name, ''), COALESCE(active, true),
+		       COALESCE(probability, 0)::float8,
+		       COALESCE(partner_id, 0), COALESCE(stage_id, 0), COALESCE(team_id, 0),
+		       COALESCE(contact_name, ''), COALESCE(email_from, ''), COALESCE(phone, ''),
+		       COALESCE(company_id, 0)
+		FROM `+crmLeadTable+` WHERE id = $1`, id).Scan(
+		&lead.name, &lead.active, &lead.probability,
+		&lead.partnerID, &lead.stageID, &lead.teamID,
+		&lead.contactName, &lead.emailFrom, &lead.phone, &lead.companyID,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return lead, fmt.Errorf("crm.lead record %d does not exist", id)
+		}
+		return lead, fmt.Errorf("read crm.lead %d: %w", id, err)
+	}
+	return lead, nil
+}
+
+// crmPartnerArgument reads convert_opportunity's first positional argument
+// (the customer) and reports whether the caller supplied one at all. A
+// supplied falsy value means "clear the customer", exactly like the
+// reference's `customer = partner if partner else self.env['res.partner']`.
+func crmPartnerArgument(args []interface{}, kwargs map[string]interface{}) (int64, bool) {
+	var raw interface{}
+	if len(args) > 0 {
+		raw, _ = args[0], true
+	} else if kwargs != nil {
+		if value, ok := kwargs["partner_id"]; ok {
+			raw = value
+		} else if value, ok := kwargs["partner"]; ok {
+			raw = value
+		} else {
+			return 0, false
+		}
+	} else {
+		return 0, false
+	}
+	if raw == nil || raw == false {
+		return 0, true
+	}
+	switch typed := raw.(type) {
+	case int:
+		return int64(typed), true
+	case int64:
+		return typed, true
+	case float64:
+		return int64(typed), true
+	default:
+		return 0, true
+	}
+}
+
+// crmCustomerName mirrors crm.lead._create_customer's name choice: prefer the
+// contact name, then the local part of the lead's email, then the lead title.
+// The reference also prefers partner_name (a company name); godo does not
+// model that field yet.
+func crmCustomerName(contactName, emailFrom, leadName string) string {
+	if name := strings.TrimSpace(contactName); name != "" {
+		return name
+	}
+	if email := strings.TrimSpace(emailFrom); email != "" {
+		if at := strings.Index(email, "@"); at > 0 {
+			return email[:at]
+		}
+		return email
+	}
+	return leadName
+}
+
+// createPartnerFromLead is the core of the reference's _create_customer for a
+// lead: a non-company partner named after the lead, carrying the lead's email
+// and phone. Fields the reference would also copy (street, country, title and
+// friends) have no godo column on the partner, so they are left out.
+func createPartnerFromLead(ctx context.Context, pool *db.Pool, reg *registry.Registry, lead crmLeadConversion) (int64, error) {
+	values := map[string]interface{}{
+		"name":       crmCustomerName(lead.contactName, lead.emailFrom, lead.name),
+		"is_company": false,
+	}
+	if strings.TrimSpace(lead.emailFrom) != "" {
+		values["email"] = strings.TrimSpace(lead.emailFrom)
+	}
+	if strings.TrimSpace(lead.phone) != "" {
+		values["phone"] = strings.TrimSpace(lead.phone)
+	}
+	partnerID, err := operations.Create(ctx, pool, reg, nil, nil, crmPartnerModel, crmPartnerTable, values)
+	if err != nil {
+		return 0, fmt.Errorf("create customer for lead %d: %w", lead.id, err)
+	}
+	return partnerID, nil
+}
+
+// crmFirstStageID mirrors crm.lead._stage_find for a lead without a stage:
+// the first stage by sequence, preferring a stage bound to the lead's team and
+// falling back to the shared (team-less) stages. Returns 0 when no stage is
+// configured.
+func crmFirstStageID(ctx context.Context, pool *db.Pool, teamID int64) (int64, error) {
+	query := `SELECT id FROM ` + crmStageTable + ` WHERE team_id IS NULL ORDER BY sequence, id LIMIT 1`
+	args := []interface{}{}
+	if teamID > 0 {
+		query = `SELECT id FROM ` + crmStageTable + ` WHERE team_id = $1 OR team_id IS NULL ORDER BY sequence, id LIMIT 1`
+		args = append(args, teamID)
+	}
+	var stageID int64
+	err := pool.QueryRow(ctx, query, args...).Scan(&stageID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("find stage for team %d: %w", teamID, err)
+	}
+	return stageID, nil
+}
+
+// convertOneLead applies the reference's convert_opportunity to a single lead.
+func convertOneLead(ctx context.Context, pool *db.Pool, reg *registry.Registry, id, partnerID int64, partnerProvided bool) error {
+	lead, err := readCRMLeadConversion(ctx, pool, id)
+	if err != nil {
+		return err
+	}
+	// The reference skips archived leads and leads already at 100%.
+	if !lead.active || lead.probability == 100 {
+		return nil
+	}
+
+	values := map[string]interface{}{"type": "opportunity"}
+
+	// Resolve the customer exactly as the reference does when a partner is
+	// passed, and as the wizard does when none is: link the given partner,
+	// clear it, or create one from the lead's own details.
+	targetPartner := lead.partnerID
+	switch {
+	case partnerProvided:
+		targetPartner = partnerID
+	case lead.partnerID == 0:
+		created, err := createPartnerFromLead(ctx, pool, reg, lead)
+		if err != nil {
+			return err
+		}
+		targetPartner = created
+	}
+	if targetPartner != lead.partnerID {
+		if targetPartner > 0 {
+			values["partner_id"] = targetPartner
+		} else {
+			values["partner_id"] = nil
+		}
+	}
+
+	if lead.stageID == 0 {
+		stageID, err := crmFirstStageID(ctx, pool, lead.teamID)
+		if err != nil {
+			return err
+		}
+		if stageID > 0 {
+			values["stage_id"] = stageID
+		}
+	}
+
+	if err := operations.Write(ctx, pool, reg, nil, nil, crmLeadModel, crmLeadTable, []int64{id}, values); err != nil {
+		return fmt.Errorf("convert lead %d: %w", id, err)
+	}
+	return nil
+}
+
+// convertOpportunities is the convert_opportunity handler.
+func convertOpportunities(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("convert_opportunity requires at least one lead id")
+	}
+	partnerID, partnerProvided := crmPartnerArgument(args, kwargs)
+	for _, id := range ids {
+		if err := convertOneLead(ctx, pool, reg, id, partnerID, partnerProvided); err != nil {
+			return nil, err
+		}
+	}
+	return true, nil
+}
+
+// newQuotationAction mirrors sale_crm's crm.lead.action_new_quotation: it
+// returns the window action that opens a new quotation pre-filled from the
+// opportunity. godo's sale.order only shares partner_id, company_id and
+// user_id with the reference's context, so only those defaults are returned;
+// opportunity_id, campaign_id, medium_id, origin, source_id and tag_ids have
+// no sale.order column yet.
+func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64) (interface{}, error) {
+	if len(ids) != 1 {
+		return nil, fmt.Errorf("action_new_quotation expects exactly one opportunity")
+	}
+	lead, err := readCRMLeadConversion(ctx, pool, ids[0])
+	if err != nil {
+		return nil, err
+	}
+	companyID := lead.companyID
+	if companyID == 0 {
+		if defaultCompany, err := defaultCompanyID(ctx, pool); err == nil {
+			companyID = defaultCompany
+		}
+	}
+	contextValues := map[string]interface{}{
+		"default_partner_id": lead.partnerID,
+		"default_company_id": companyID,
+	}
+	return map[string]interface{}{
+		"type":      "ir.actions.act_window",
+		"name":      "New Quotation",
+		"res_model": quotationModel,
+		"view_mode": quotationViewMode,
+		"target":    "current",
+		"context":   contextValues,
+	}, nil
+}
+
+// defaultCompanyID returns godo's single active company, standing in for the
+// reference's env.company.
+func defaultCompanyID(ctx context.Context, pool *db.Pool) (int64, error) {
+	var companyID int64
+	err := pool.QueryRow(ctx, `SELECT id FROM res_company ORDER BY id LIMIT 1`).Scan(&companyID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return companyID, nil
+}

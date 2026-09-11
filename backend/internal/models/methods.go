@@ -14,6 +14,8 @@ import (
 func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	methodRegistry := registry.GetMethodRegistry()
 
+	registerCRMMethods(dbPool, reg)
+
 	// Register methods for sale.order
 	if reg.Exists("sale.order") {
 		methodRegistry.Register("sale.order", "action_confirm", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {

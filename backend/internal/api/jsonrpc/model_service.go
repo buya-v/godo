@@ -261,6 +261,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
+		applyContextDefaults(model, contextDefaults(call.Kwargs), values)
 		normalizeWireWriteValues(model, values)
 		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 	case "write":
@@ -417,6 +418,12 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 				continue
 			}
 			defaults[fieldName] = normalizeColumnDefault(*raw, time.Now())
+		}
+		// A default_<field> in the context wins over the column default.
+		for fieldName, value := range contextDefaults(call.Kwargs) {
+			if containsString(requested, fieldName) {
+				defaults[fieldName] = value
+			}
 		}
 		return defaults, nil
 	case "onchange":
@@ -876,4 +883,39 @@ func intKeyword(kwargs map[string]interface{}, key string) int {
 func stringKeyword(kwargs map[string]interface{}, key string) string {
 	value, _ := kwargs[key].(string)
 	return value
+}
+
+// contextDefaults returns the default_<field> entries of a call's context
+// keyed by field name. Odoo reads them in default_get and applies them in
+// create to every field the values leave out; this is how an action opens a
+// form pre-filled, for example the quotation crm.lead.action_new_quotation
+// opens carries default_partner_id.
+func contextDefaults(kwargs map[string]interface{}) map[string]interface{} {
+	context, _ := kwargs["context"].(map[string]interface{})
+	defaults := map[string]interface{}{}
+	for key, value := range context {
+		if field, ok := strings.CutPrefix(key, "default_"); ok && field != "" {
+			defaults[field] = value
+		}
+	}
+	return defaults
+}
+
+// applyContextDefaults fills values from context defaults for registered
+// fields the caller did not set. A false default sets nothing, as an empty
+// value leaves the field to its own default in the reference.
+func applyContextDefaults(model *registry.Model, defaults, values map[string]interface{}) {
+	if model == nil {
+		return
+	}
+	fields := model.Fields()
+	for name, value := range defaults {
+		if _, registered := fields[name]; !registered {
+			continue
+		}
+		if _, given := values[name]; given || value == false || value == nil {
+			continue
+		}
+		values[name] = value
+	}
 }
