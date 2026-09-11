@@ -50,7 +50,7 @@ Known facts about this environment (learned from earlier runs):
 - Frontend unit tests: `CI=true npx vitest run <file>`. If a vitest process
   seems to hang, do not spend the session on it -- note it and move on.
 - The dev server on :8081 is shared. Do not replace it with your own build.
-- Update the capability's MATRIX.md row with evidence before you finish; a
+- Update the MATRIX.md row for the capability with evidence before you finish; a
   run that changes code without updating the ledger is incomplete.
 PROMPT
 )
