@@ -16,21 +16,13 @@ ones needs no new product code.
 
 ## Queue
 
-
-
-
-
-
-
-
-
-- [ ] TECH-005: A workflow transition whose effect fails still succeeds. backend/internal/workflow/engine.go ExecuteTransition calls executeAction and, on error, only logs it ("Don't block transition on action failure, just log it"), then records history and returns nil; nothing wraps the state change, the effect (update_fields via operations.Write, call_method via operations.Call) and the history row in one transaction. Find where the state field is actually written for a transition, run state write + effect + history in a single transaction, and roll the whole transition back (returning the error to the caller) when the effect fails. Add a DB-backed test where an update_fields effect fails (for example a selection value outside the field's options) and assert the record's state and the history table are unchanged afterwards.
 - [ ] SEC-004: Multi-company isolation has browser coverage but its criterion's Odoo differential comparison is still open. Add a differential suite in backend/internal/compatdiff that sets up the same two-company fixture on the pinned reference (godo_ref) and godo -- two companies, a user allowed only one, a company-scoped record in each -- and compares, as that user, search_read results, a read of the other company's record (the reference raises AccessError; compare the error class), and a create with the other company's company_id. Record each scenario as equivalent or divergent in the SEC-004 MATRIX row; fix a divergence only if it is small and well understood, otherwise record it.
 - [ ] VIEW-001: sale.order validity_date and sale.order.line discount are stored scalars in godo, while the reference computes validity_date from the company's quotation validity days and discount from pricelist rules. Read the reference's _compute_validity_date (odoo/addons/sale/models/sale_order.py) and _compute_discount (sale_order_line.py), implement validity_date's default/compute as far as godo has the inputs (company quotation_validity_days, or record the missing field), leave discount a plain editable field if godo has no pricelist, and record what is and is not replicated in the VIEW-001 MATRIX row with a differential check for validity_date.
 - [ ] APP-CRM-001: No lead-to-opportunity-to-quotation scenario exists. crm.lead has type lead/opportunity (backend/modules/crm/models/crm_lead_model.go). Implement the smallest slice of the reference's conversion: convert a lead to an opportunity (the reference's crm.lead.convert_opportunity or the crm.lead2opportunity.partner wizard's core effect -- type becomes opportunity, a partner is linked or created) and create a quotation (sale.order) from an opportunity carrying its partner. Compare the resulting records against the reference for the same fixture with a differential test, and record the covered and uncovered parts of the scenario in the APP-CRM-001 MATRIX row.
 
 ## Done
 
+- [x] TECH-005: a transition whose effect fails rolls back state, effect and history (criterion still open) (8e725b1)
 - [x] E2E-001: view-arch search test scoped to its own orders (4b9b3cc)
 - [x] ORM-010: pending recomputes are per request (f1b78c6)
 - [x] ORM-007: partner display_name prefixes resolved in one query per read (40d33f3)

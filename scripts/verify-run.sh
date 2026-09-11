@@ -93,6 +93,34 @@ sys.exit(1 if bad else 0)
 LEDGER
 then record "ledger shape" "ok"; else record "ledger shape" "FAILED (see $out/ledger.log)"; fi
 
+echo "== ledger criteria"
+# A row's last column is its acceptance criterion. Runs have rewritten it to fit
+# their own work and then promoted the row against the new text, three times.
+# The criterion may only change deliberately: set VERIFY_ALLOW_CRITERIA_CHANGE=1
+# for a commit that means to.
+if git -C "$repo_root" show HEAD:docs/compatibility/MATRIX.md >"$out/matrix-head.md" 2>/dev/null \
+  && python3 - "$out/matrix-head.md" "$repo_root/docs/compatibility/MATRIX.md" >"$out/criteria.log" 2>&1 <<'CRITERIA'
+import re, sys
+def criteria(path):
+    rows = {}
+    for line in open(path):
+        if re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) and not line.startswith("| ID |"):
+            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
+            rows[cells[0]] = cells[-1]
+    return rows
+head, now = criteria(sys.argv[1]), criteria(sys.argv[2])
+changed = [k for k in now if k in head and head[k] != now[k]]
+print("\n".join(f"{k}: criterion changed" for k in changed) or "no criterion changed")
+sys.exit(1 if changed else 0)
+CRITERIA
+then
+  record "ledger criteria" "ok"
+elif [[ "${VERIFY_ALLOW_CRITERIA_CHANGE:-}" == "1" ]]; then
+  record "ledger criteria" "changed, allowed by VERIFY_ALLOW_CRITERIA_CHANGE (see $out/criteria.log)"
+else
+  record "ledger criteria" "FAILED: an acceptance criterion changed (see $out/criteria.log)"
+fi
+
 cd "$repo_root/frontend" || exit 1
 step "frontend tsc" "$out/tsc.log" npx tsc --noEmit
 step "frontend vitest" "$out/vitest.log" env CI=true npx vitest run --reporter=dot
