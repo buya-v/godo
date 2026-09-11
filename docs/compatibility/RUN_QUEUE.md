@@ -16,7 +16,6 @@ ones needs no new product code.
 
 ## Queue
 
-- [ ] VIEW-001: ModelView shows the wrong column headers while the list view definition is loading. frontend/src/pages/ModelView.tsx derives fallback columns from the first record's keys whenever viewFields is empty (alphabetical, e.g. "Order Id", "Product Uom Qty"), and replaces them with the arch columns when GET /api/v1/views/<model>/list returns. When records arrive first -- common under load -- the user sees the record-key headers until the arch lands, and permanently if the view request fails. relational-widgets.spec.ts:284 caught this mid-state on firefox under load (passed 3/3 alone); it has since failed three consecutive verification gates (relational-widgets:284 twice, view-arch:129 on sale.order), so it is now the main source of gate noise. Only fall back to record keys once the view request has settled with no arch; while it is pending, render no derived columns. Add vitest coverage for the records-before-arch ordering. Browser specs are run during review.
 - [ ] ACT-002: List search/filter/page state is restored on browser Back only for the Partners page (frontend/src/hooks/useListStatePersistence.ts, wired in frontend/src/pages/Partners.tsx). Wire the same hook into the generic list view (frontend/src/pages/ModelView.tsx) so every model list restores its state, keyed by route. Add vitest coverage for ModelView restoring state. Browser specs are run during review.
 - [ ] WEB-002: The form UI never dispatches onchange: backend onchange works and matches the reference (JSON-RPC onchange, ecef2a8), but FormView does not call it when a field changes. frontend/e2e/relational-widgets.spec.ts pins this with test.fail() on the KNOWN GAP test. Call onchange from FormView when a field with dependants changes, send the fields_spec for the fields on the form, and apply the returned value map. Add vitest coverage with a mocked API. Leave the test.fail() marker for the reviewer to remove after running the browser spec.
 
@@ -27,6 +26,7 @@ ones needs no new product code.
 
 ## Done
 
+- [x] VIEW-001: ModelView waits for the list arch before deriving headers (8a5b504)
 - [x] APP-SALE-001: sale line name defaults from the product on create; matches the reference (a8e6293)
 - [x] RPC-001: NUMERIC columns serialize as JSON numbers; differential JSON-type check (6adae83)
 - [x] ORM-007: res.partner name_create parses "Name <email>"; nine inputs match the reference (bd9c411)
