@@ -154,8 +154,23 @@ func formatDomainWireFields(fields map[string]*registry.Field, raw interface{}) 
 	}
 }
 
-// formatOnchangeWireFields applies the same wire form to onchange values, whose
-// keys are the fields the form may render.
+// formatOnchangeWireFields applies the read-side date normalization to onchange
+// values, whose keys are the fields the form may render. It deliberately does
+// NOT run formatRelationalFields: the pinned Odoo 18 reference does not answer
+// onchange many2one values in the read wire form. Measured against the reference
+// (2026-09-11):
+//
+//	res.users onchange([], {}, [], {"company_id": {}})
+//	  -> {"value": {"company_id": 1}}          (bare id, not [1, "..."] )
+//	res.partner onchange([], {}, [], {"name": {}, "country_id": {}})
+//	  -> {"value": {"name": false, "country_id": false}}   (empty m2o is false)
+//
+// So a bare id is already the reference shape; formatRelationalFields would
+// rewrite it into an [id, display_name] pair and diverge. Empty/nil scalar and
+// relational values should still become the reference's empty form (false / 0 /
+// []), not JSON null. (A separate, still-open WEB-002 gap is first_call:
+// the reference fills every missing fields_spec field with its default, where
+// godo answers {} for the company_id fixture above.)
 func formatOnchangeWireFields(reg *registry.Registry, model *registry.Model, values map[string]interface{}) {
 	if model == nil || values == nil {
 		return
