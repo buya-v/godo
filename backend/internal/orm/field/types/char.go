@@ -18,4 +18,3 @@ func Text(name string) *field.Field {
 func HTML(name string) *field.Field {
 	return field.New(name, field.TypeHTML)
 }
-

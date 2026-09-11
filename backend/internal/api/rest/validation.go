@@ -12,7 +12,7 @@ import (
 // convertBooleanFields converts integer 0/1 to boolean false/true for boolean fields
 func convertBooleanFields(model *registry.Model, values map[string]interface{}) map[string]interface{} {
 	result := make(map[string]interface{})
-	
+
 	for fieldName, value := range values {
 		field, exists := model.Fields()[fieldName]
 		if exists && field.Type() == "boolean" {
@@ -41,7 +41,7 @@ func convertBooleanFields(model *registry.Model, values map[string]interface{}) 
 			result[fieldName] = value
 		}
 	}
-	
+
 	return result
 }
 
@@ -79,7 +79,7 @@ func validateFieldType(field *registry.Field, value interface{}) error {
 	if value == nil {
 		return nil // Null values are handled by Required check
 	}
-	
+
 	// Empty strings should be treated as nil for type validation
 	// (required check is done separately)
 	if str, ok := value.(string); ok && str == "" {

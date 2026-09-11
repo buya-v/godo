@@ -7,9 +7,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
+	"github.com/gin-gonic/gin"
 )
 
 // TestFunctionalProductManagementSimple tests product management with test server
@@ -37,7 +37,7 @@ func TestFunctionalProductManagementSimple(t *testing.T) {
 			"name":           "Test Product",
 			"list_price":     100.0,
 			"standard_price": 80.0,
-			"active":          true,
+			"active":         true,
 		}
 
 		body, _ := json.Marshal(productData)
@@ -128,4 +128,3 @@ func TestFunctionalModuleManagementSimple(t *testing.T) {
 		}
 	})
 }
-

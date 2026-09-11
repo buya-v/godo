@@ -23,4 +23,3 @@ func Many2many(name string, relation string) *field.Field {
 func Related(name string, relation string) *field.Field {
 	return field.New(name, field.TypeRelated).WithRelation(relation)
 }
-

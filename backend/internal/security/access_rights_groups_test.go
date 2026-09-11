@@ -305,4 +305,3 @@ func TestAccessRightsMultipleModels(t *testing.T) {
 		t.Error("User should not have write access to model2")
 	}
 }
-

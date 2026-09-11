@@ -53,4 +53,3 @@ func (mr *MethodRegistry) Has(model, field string) bool {
 	_, ok := mr.methods[key]
 	return ok
 }
-

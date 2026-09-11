@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/auth"
 	"github.com/buya-v/godo/internal/config"
+	"github.com/gin-gonic/gin"
 )
 
 var cfgOnce sync.Once

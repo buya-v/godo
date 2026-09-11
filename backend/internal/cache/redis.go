@@ -11,14 +11,14 @@ import (
 
 // RedisCache is a Redis-based cache implementation
 type RedisCache struct {
-	client    *redis.Client
+	client     *redis.Client
 	defaultTTL time.Duration
 }
 
 // NewRedisCache creates a new Redis cache
 func NewRedisCache(client *redis.Client, defaultTTL time.Duration) *RedisCache {
 	return &RedisCache{
-		client:    client,
+		client:     client,
 		defaultTTL: defaultTTL,
 	}
 }
@@ -32,14 +32,14 @@ func (c *RedisCache) Get(ctx context.Context, key string) (interface{}, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get from cache: %w", err)
 	}
-	
+
 	// Try to unmarshal as JSON
 	var result interface{}
 	if err := json.Unmarshal([]byte(val), &result); err != nil {
 		// If not JSON, return as string
 		return val, nil
 	}
-	
+
 	return result, nil
 }
 
@@ -48,14 +48,14 @@ func (c *RedisCache) Set(ctx context.Context, key string, value interface{}, ttl
 	if ttl == 0 {
 		ttl = c.defaultTTL
 	}
-	
+
 	// Try to marshal as JSON
 	data, err := json.Marshal(value)
 	if err != nil {
 		// If not JSON-serializable, convert to string
 		data = []byte(fmt.Sprintf("%v", value))
 	}
-	
+
 	return c.client.Set(ctx, key, data, ttl).Err()
 }
 
@@ -73,19 +73,19 @@ func (c *RedisCache) Clear(ctx context.Context) error {
 func (c *RedisCache) Invalidate(ctx context.Context, pattern string) error {
 	iter := c.client.Scan(ctx, 0, pattern, 0).Iterator()
 	var keys []string
-	
+
 	for iter.Next(ctx) {
 		keys = append(keys, iter.Val())
 	}
-	
+
 	if err := iter.Err(); err != nil {
 		return fmt.Errorf("failed to scan keys: %w", err)
 	}
-	
+
 	if len(keys) > 0 {
 		return c.client.Del(ctx, keys...).Err()
 	}
-	
+
 	return nil
 }
 
@@ -128,11 +128,10 @@ func (c *RedisCache) Stats(ctx context.Context) (map[string]interface{}, error) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to get stats: %w", err)
 	}
-	
+
 	// Parse info string (simplified)
 	stats := make(map[string]interface{})
 	stats["info"] = info
-	
+
 	return stats, nil
 }
-

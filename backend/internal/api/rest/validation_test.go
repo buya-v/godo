@@ -8,15 +8,15 @@ import (
 
 func createTestModel() *registry.Model {
 	fields := map[string]*registry.Field{
-		"id":       registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
-		"name":     registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
-		"email":    registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
-		"age":      registry.NewField("age", "integer", "Age", false, false, true, "", "", "", "", nil),
-		"price":    registry.NewField("price", "float", "Price", false, false, true, "", "", "", "", nil),
-		"active":   registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"date":     registry.NewField("date", "date", "Date", false, false, true, "", "", "", "", nil),
-		"notes":    registry.NewField("notes", "text", "Notes", false, false, true, "", "", "", "", nil),
-		"partner":  registry.NewField("partner", "many2one", "Partner", false, false, true, "res.partner", "", "", "", nil),
+		"id":      registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":    registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"email":   registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
+		"age":     registry.NewField("age", "integer", "Age", false, false, true, "", "", "", "", nil),
+		"price":   registry.NewField("price", "float", "Price", false, false, true, "", "", "", "", nil),
+		"active":  registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"date":    registry.NewField("date", "date", "Date", false, false, true, "", "", "", "", nil),
+		"notes":   registry.NewField("notes", "text", "Notes", false, false, true, "", "", "", "", nil),
+		"partner": registry.NewField("partner", "many2one", "Partner", false, false, true, "res.partner", "", "", "", nil),
 	}
 	return registry.NewModel("test.model", "test_model", "Test Model", "base", fields)
 }

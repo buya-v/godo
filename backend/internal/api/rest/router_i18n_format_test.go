@@ -12,8 +12,8 @@ func TestFormatDate_Valid(t *testing.T) {
 	router, _ := setupTestRouter(t)
 
 	tests := []struct {
-		name   string
-		query  string
+		name  string
+		query string
 	}{
 		{"ISO date", "?date=2024-01-15"},
 		{"RFC3339", "?date=2024-01-15T10:30:00Z"},

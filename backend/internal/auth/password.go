@@ -58,7 +58,7 @@ func HashPassword(password string) (string, error) {
 func VerifyPassword(password, hash string) (bool, error) {
 	// Remove any leading/trailing whitespace
 	hash = strings.TrimSpace(hash)
-	
+
 	parts := strings.Split(hash, "$")
 	// When splitting a string starting with $, first part is empty
 	// So "$argon2id$v=19$..." splits to ["", "argon2id", "v=19", ...]
@@ -106,4 +106,3 @@ func VerifyPassword(password, hash string) (bool, error) {
 	// Compare hashes in constant time
 	return subtle.ConstantTimeCompare(hashBytes, otherHash) == 1, nil
 }
-

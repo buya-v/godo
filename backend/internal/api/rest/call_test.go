@@ -39,7 +39,7 @@ func TestCallMethod(t *testing.T) {
 	// or if security service is not fully initialized in test environment
 	req := httptest.NewRequest("POST", "/api/v1/res.users/call_kw/test_method", bytes.NewBuffer(body))
 	req.Header.Set("Content-Type", "application/json")
-	
+
 	w := httptest.NewRecorder()
 	router.engine.ServeHTTP(w, req)
 

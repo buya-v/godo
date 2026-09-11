@@ -15,7 +15,7 @@ func DebugSecurityState(ctx context.Context, dbPool *db.Pool) error {
 	err := dbPool.QueryRow(ctx, `
 		SELECT id, name FROM res_users WHERE login = 'test'
 	`).Scan(&testUserID, &testUserName)
-	
+
 	if err != nil {
 		fmt.Printf("❌ Test user not found: %v\n", err)
 	} else {
@@ -94,4 +94,3 @@ func DebugSecurityState(ctx context.Context, dbPool *db.Pool) error {
 
 	return nil
 }
-

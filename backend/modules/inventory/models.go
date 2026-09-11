@@ -12,10 +12,10 @@ func init() {
 		"name":          registry.NewField("name", "char", "Location Name", true, false, true, "", "", "", "", []string{}),
 		"complete_name": registry.NewField("complete_name", "char", "Full Location Name", false, true, true, "", "", "", "", []string{}),
 		// The reference calls the parent link location_id, not parent_id.
-		"location_id":   registry.NewField("location_id", "many2one", "Parent Location", false, false, true, "stock.location", "", "", "", []string{}),
-		"usage":         registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}),
-		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"location_id": registry.NewField("location_id", "many2one", "Parent Location", false, false, true, "stock.location", "", "", "", []string{}),
+		"usage":       registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}),
+		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	locationModel := registry.NewModel("stock.location", "stock_location", "Stock Location", "inventory", locationFields)
 	reg.Register(locationModel)

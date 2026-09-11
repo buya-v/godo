@@ -120,4 +120,3 @@ func SaveTranslations(ctx context.Context, dbPool *db.Pool, model string, record
 
 	return nil
 }
-

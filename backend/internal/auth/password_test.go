@@ -194,4 +194,3 @@ func TestHashPasswordSpecialCharacters(t *testing.T) {
 		t.Error("Expected password with special characters to be valid")
 	}
 }
-

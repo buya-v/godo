@@ -346,4 +346,3 @@ func handleShellModels(reg *registry.Registry) {
 		fmt.Printf("  - %s\n", model)
 	}
 }
-

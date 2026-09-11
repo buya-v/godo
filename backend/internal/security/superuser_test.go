@@ -198,4 +198,3 @@ func TestSuperuserWithContext(t *testing.T) {
 		t.Error("IsSuperuser should return true when set in context")
 	}
 }
-

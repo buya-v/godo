@@ -20,8 +20,8 @@ func TestParseID(t *testing.T) {
 		{"negative", "-5", -5, false},
 		{"empty string", "", 0, true},
 		{"non-numeric", "abc", 0, true},
-		{"mixed", "123abc", 123, false}, // Sscanf parses until non-digit
-		{"float", "123.45", 123, false}, // Sscanf parses until decimal
+		{"mixed", "123abc", 123, false},    // Sscanf parses until non-digit
+		{"float", "123.45", 123, false},    // Sscanf parses until decimal
 		{"whitespace", " 123", 123, false}, // Sscanf handles leading whitespace
 	}
 

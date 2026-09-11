@@ -13,9 +13,9 @@ import (
 
 // ModuleRouter handles module management routes
 type ModuleRouter struct {
-	discoverer     *modules.Discoverer
-	installer      *modules.Installer
-	dbPool         *db.Pool
+	discoverer      *modules.Discoverer
+	installer       *modules.Installer
+	dbPool          *db.Pool
 	securityService *security.Service
 }
 
@@ -114,7 +114,7 @@ func (mr *ModuleRouter) ListModules(c *gin.Context) {
 	modulesList := make([]ModuleInfo, 0, len(allModules))
 	for _, mod := range allModules {
 		installed := installedMap[mod.Name]
-		
+
 		// Get module state
 		state, err := stateManager.GetState(ctx, mod.Name)
 		if err != nil {
@@ -337,9 +337,8 @@ func (mr *ModuleRouter) GetModuleStatus(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"module": moduleName,
-		"state":  state,
+		"module":    moduleName,
+		"state":     state,
 		"installed": state == modules.StateInstalled,
 	})
 }
-

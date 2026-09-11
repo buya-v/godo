@@ -13,11 +13,11 @@ func TestParseXPathElementsManually(t *testing.T) {
 	vim := NewViewInheritanceManager(pool)
 
 	tests := []struct {
-		name          string
-		childArch     string
-		wantCount     int
-		wantXPath     string
-		wantPosition  string
+		name         string
+		childArch    string
+		wantCount    int
+		wantXPath    string
+		wantPosition string
 	}{
 		{
 			name: "single xpath element",

@@ -122,10 +122,10 @@ func TestDataLoader_ParseFieldValue(t *testing.T) {
 	}{
 		{"True", true},
 		{"true", true},
-		{"1", 1},     // "1" is parsed as integer (use "true" for boolean)
+		{"1", 1}, // "1" is parsed as integer (use "true" for boolean)
 		{"False", false},
 		{"false", false},
-		{"0", 0},     // "0" is parsed as integer (use "false" for boolean)
+		{"0", 0}, // "0" is parsed as integer (use "false" for boolean)
 		{"123", 123},
 		{"45.67", 45.67},
 		{"hello", "hello"},

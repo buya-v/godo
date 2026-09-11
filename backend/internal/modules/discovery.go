@@ -9,17 +9,17 @@ import (
 
 // Manifest represents a module manifest
 type Manifest struct {
-	Name         string   `json:"name"`
-	Version      string   `json:"version"`
-	Description  string   `json:"description"`
-	Author       string   `json:"author"`
-	Website      string   `json:"website"`
-	Depends      []string `json:"depends"`
-	Data         []string `json:"data"`
-	AutoInstall  bool     `json:"auto_install"`
-	Category     string   `json:"category"`
-	License      string   `json:"license"`
-	Application  bool     `json:"application"`
+	Name        string   `json:"name"`
+	Version     string   `json:"version"`
+	Description string   `json:"description"`
+	Author      string   `json:"author"`
+	Website     string   `json:"website"`
+	Depends     []string `json:"depends"`
+	Data        []string `json:"data"`
+	AutoInstall bool     `json:"auto_install"`
+	Category    string   `json:"category"`
+	License     string   `json:"license"`
+	Application bool     `json:"application"`
 }
 
 // Discoverer discovers and loads modules
@@ -187,4 +187,3 @@ func (d *Discoverer) readManifest(path string) (*Manifest, error) {
 
 	return &manifest, nil
 }
-

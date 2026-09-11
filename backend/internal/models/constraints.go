@@ -82,4 +82,3 @@ func isValidEmail(email string) bool {
 	}
 	return hasAt && hasDot
 }
-

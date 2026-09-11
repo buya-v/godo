@@ -21,12 +21,12 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 
 	// Register res.users model (ignore if already registered)
 	resUserFields := map[string]*registry.Field{
-		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"login": registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
-		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"id":       registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":     registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"login":    registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
+		"email":    registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
 		"password": registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil),
-		"active": registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"active":   registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 	}
 	if !reg.Exists("res.users") {
 		if err := reg.Register(
@@ -38,8 +38,8 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 
 	// Register ir.model model (needed for many2one relations)
 	irModelFields := map[string]*registry.Field{
-		"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name": registry.NewField("name", "char", "Model Name", true, false, false, "", "", "", "", nil),
+		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Model Name", true, false, false, "", "", "", "", nil),
 		"model": registry.NewField("model", "char", "Model Technical Name", true, false, false, "", "", "", "", nil),
 	}
 	if !reg.Exists("ir.model") {

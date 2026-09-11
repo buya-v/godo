@@ -29,7 +29,7 @@ func (m *Manager) Get(ctx context.Context, key string) (interface{}, bool, error
 			return val, true, nil
 		}
 	}
-	
+
 	// Try Redis cache
 	if m.redis != nil {
 		val, err := m.redis.Get(ctx, key)
@@ -44,7 +44,7 @@ func (m *Manager) Get(ctx context.Context, key string) (interface{}, bool, error
 			return val, true, nil
 		}
 	}
-	
+
 	return nil, false, nil
 }
 
@@ -54,14 +54,14 @@ func (m *Manager) Set(ctx context.Context, key string, value interface{}, ttl in
 	if m.memory != nil {
 		m.memory.Set(key, value, 0) // Memory cache uses its own TTL
 	}
-	
+
 	// Set in Redis cache
 	if m.redis != nil {
 		if err := m.redis.Set(ctx, key, value, 0); err != nil {
 			return fmt.Errorf("redis set error: %w", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -70,13 +70,13 @@ func (m *Manager) Delete(ctx context.Context, key string) error {
 	if m.memory != nil {
 		m.memory.Delete(key)
 	}
-	
+
 	if m.redis != nil {
 		if err := m.redis.Delete(ctx, key); err != nil {
 			return fmt.Errorf("redis delete error: %w", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -85,13 +85,13 @@ func (m *Manager) Invalidate(ctx context.Context, pattern string) error {
 	if m.memory != nil {
 		m.memory.Invalidate(pattern)
 	}
-	
+
 	if m.redis != nil {
 		if err := m.redis.Invalidate(ctx, pattern); err != nil {
 			return fmt.Errorf("redis invalidate error: %w", err)
 		}
 	}
-	
+
 	return nil
 }
 
@@ -132,13 +132,12 @@ func (m *Manager) Clear(ctx context.Context) error {
 	if m.memory != nil {
 		m.memory.Clear()
 	}
-	
+
 	if m.redis != nil {
 		if err := m.redis.Clear(ctx); err != nil {
 			return fmt.Errorf("redis clear error: %w", err)
 		}
 	}
-	
+
 	return nil
 }
-

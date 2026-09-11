@@ -199,4 +199,3 @@ func handleModuleList(ctx context.Context, discoverer *modules.Discoverer, state
 		fmt.Printf("%-30s %-15s %s\n", module.Name, state, version)
 	}
 }
-

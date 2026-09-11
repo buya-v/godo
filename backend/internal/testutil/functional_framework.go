@@ -56,12 +56,12 @@ type TestSuite struct {
 
 // TestSuiteConfig configuration for test suite
 type TestSuiteConfig struct {
-	SetupDatabase  bool
-	SetupServer    bool
-	SetupFixtures  bool
-	AuthAsAdmin    bool
-	Verbose        bool
-	Timeout        time.Duration
+	SetupDatabase bool
+	SetupServer   bool
+	SetupFixtures bool
+	AuthAsAdmin   bool
+	Verbose       bool
+	Timeout       time.Duration
 }
 
 // DefaultTestSuiteConfig returns default configuration

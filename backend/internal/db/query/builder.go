@@ -190,7 +190,7 @@ func (b *Builder) BuildUpdate(data map[string]interface{}) (string, []interface{
 			}
 		}
 	}
-	
+
 	for _, col := range keys {
 		val := data[col]
 		// Convert value types for PostgreSQL compatibility
@@ -210,7 +210,7 @@ func (b *Builder) BuildUpdate(data map[string]interface{}) (string, []interface{
 		parts = append(parts, fmt.Sprintf("WHERE %s", whereClause))
 		// Append WHERE args after SET args
 		args = append(args, b.whereArgs...)
-		
+
 		// Always log for debugging
 		if len(b.whereArgs) > 0 {
 			finalSQL := strings.Join(parts, " ")
@@ -341,10 +341,10 @@ func (b *Builder) buildWhereWithOffset(offset int) string {
 	if len(b.where) == 0 {
 		return ""
 	}
-	
+
 	// Regex to match PostgreSQL placeholders like $1, $2, etc.
 	placeholderRegex := regexp.MustCompile(`\$(\d+)`)
-	
+
 	// Rebuild WHERE conditions with renumbered placeholders
 	result := make([]string, len(b.where))
 	for i, condition := range b.where {
@@ -375,4 +375,3 @@ func (b *Builder) BuildDelete() (string, []interface{}) {
 
 	return strings.Join(parts, " "), b.whereArgs
 }
-

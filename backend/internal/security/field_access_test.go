@@ -1166,5 +1166,3 @@ func TestFieldAccessChecker_Clear_HasRules_GetRights(t *testing.T) {
 		t.Error("expected nil rights after Clear()")
 	}
 }
-
-

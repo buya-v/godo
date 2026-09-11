@@ -725,4 +725,3 @@ func TestSimpleXPathParser_NestedElements(t *testing.T) {
 		}
 	})
 }
-

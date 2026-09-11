@@ -148,4 +148,3 @@ Use "godo <command> --help" for more information about a command.
 func handleVersion() {
 	fmt.Printf("godo version %s\n", version)
 }
-

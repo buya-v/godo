@@ -58,7 +58,7 @@ func TestValidateToken(t *testing.T) {
 func TestValidateTokenInvalid(t *testing.T) {
 	// Test with invalid token
 	invalidToken := "invalid.token.string"
-	
+
 	_, err := ValidateToken(invalidToken)
 	if err == nil {
 		t.Error("Expected error for invalid token")
@@ -232,4 +232,3 @@ func TestGenerateTokenDifferentUsers(t *testing.T) {
 		t.Error("User IDs should be different")
 	}
 }
-

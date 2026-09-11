@@ -8,11 +8,11 @@ import (
 
 // ModelFieldInfo represents field-level metadata including permissions
 type ModelFieldInfo struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	ReadOnly    bool   `json:"readonly,omitempty"`
-	Required    bool   `json:"required,omitempty"`
-	Accessible  bool   `json:"accessible"`
+	Name       string `json:"name"`
+	Type       string `json:"type"`
+	ReadOnly   bool   `json:"readonly,omitempty"`
+	Required   bool   `json:"required,omitempty"`
+	Accessible bool   `json:"accessible"`
 }
 
 // ModelInfo represents metadata about a model
@@ -100,4 +100,3 @@ func splitString(s string, delim byte) []string {
 	result = append(result, s[start:])
 	return result
 }
-

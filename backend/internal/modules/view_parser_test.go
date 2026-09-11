@@ -650,24 +650,24 @@ func TestEnhancedViewParser_GetDomain(t *testing.T) {
 			wantErr:   false,
 		},
 		{
-			name:      "simple equality string",
-			domainStr: `[('name', '=', 'test')]`,
-			wantLen:   1,
-			wantErr:   false,
+			name:       "simple equality string",
+			domainStr:  `[('name', '=', 'test')]`,
+			wantLen:    1,
+			wantErr:    false,
 			checkFirst: []interface{}{"name", "=", "test"},
 		},
 		{
-			name:      "multiple conditions",
-			domainStr: `[('state', '=', 'confirmed'), ('active', '=', True)]`,
-			wantLen:   2,
-			wantErr:   false,
+			name:       "multiple conditions",
+			domainStr:  `[('state', '=', 'confirmed'), ('active', '=', True)]`,
+			wantLen:    2,
+			wantErr:    false,
 			checkFirst: []interface{}{"state", "=", "confirmed"},
 		},
 		{
-			name:      "numeric comparison",
-			domainStr: `[('amount', '>', 100)]`,
-			wantLen:   1,
-			wantErr:   false,
+			name:       "numeric comparison",
+			domainStr:  `[('amount', '>', 100)]`,
+			wantLen:    1,
+			wantErr:    false,
 			checkFirst: []interface{}{"amount", ">", int64(100)},
 		},
 		{
@@ -1118,5 +1118,3 @@ func TestEnhancedViewParser_EvalExpressionsAdvanced(t *testing.T) {
 		}
 	})
 }
-
-

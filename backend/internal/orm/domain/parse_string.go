@@ -112,7 +112,7 @@ func parseTupleFields(tupleStr string) []string {
 // parseValue converts a string value to appropriate type
 func parseValue(valueStr string) interface{} {
 	valueStr = strings.TrimSpace(valueStr)
-	
+
 	// Remove quotes
 	if (strings.HasPrefix(valueStr, "'") && strings.HasSuffix(valueStr, "'")) ||
 		(strings.HasPrefix(valueStr, `"`) && strings.HasSuffix(valueStr, `"`)) {
@@ -139,4 +139,3 @@ func parseValue(valueStr string) interface{} {
 	// Return as string
 	return valueStr
 }
-

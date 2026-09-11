@@ -298,4 +298,3 @@ func CaptureStderr(t *testing.T, fn func()) string {
 	os.Stderr = old
 	return <-done
 }
-

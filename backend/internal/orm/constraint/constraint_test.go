@@ -18,9 +18,9 @@ func TestValidatorAddConstraint(t *testing.T) {
 
 	// Add constraint
 	constraint := &Constraint{
-		Name:   "unique_email",
-		Type:   TypeUnique,
-		Fields: []string{"email"},
+		Name:    "unique_email",
+		Type:    TypeUnique,
+		Fields:  []string{"email"},
 		Message: "Email must be unique",
 	}
 
@@ -58,9 +58,9 @@ func TestValidatorUniqueConstraint(t *testing.T) {
 
 	// Add unique constraint on email
 	constraint := &Constraint{
-		Name:   "unique_email",
-		Type:   TypeUnique,
-		Fields: []string{"email"},
+		Name:    "unique_email",
+		Type:    TypeUnique,
+		Fields:  []string{"email"},
 		Message: "Email must be unique",
 	}
 	validator.AddConstraint("res.partner", constraint)
@@ -108,9 +108,9 @@ func TestValidatorUniqueConstraintMultipleFields(t *testing.T) {
 
 	// Add unique constraint on email + company_id combination
 	constraint := &Constraint{
-		Name:   "unique_email_company",
-		Type:   TypeUnique,
-		Fields: []string{"email", "company_id"},
+		Name:    "unique_email_company",
+		Type:    TypeUnique,
+		Fields:  []string{"email", "company_id"},
 		Message: "Email must be unique per company",
 	}
 	validator.AddConstraint("res.partner2", constraint)
@@ -171,9 +171,9 @@ func TestValidatorUniqueConstraintWithExclude(t *testing.T) {
 
 	// Add unique constraint on email
 	constraint := &Constraint{
-		Name:   "unique_email",
-		Type:   TypeUnique,
-		Fields: []string{"email"},
+		Name:    "unique_email",
+		Type:    TypeUnique,
+		Fields:  []string{"email"},
 		Message: "Email must be unique",
 	}
 	validator.AddConstraint("res.partner3", constraint)
@@ -210,9 +210,9 @@ func TestValidatorRequiredConstraint(t *testing.T) {
 
 	// Add required constraint on name
 	constraint := &Constraint{
-		Name:   "required_name",
-		Type:   TypeRequired,
-		Fields: []string{"name"},
+		Name:    "required_name",
+		Type:    TypeRequired,
+		Fields:  []string{"name"},
 		Message: "Name is required",
 	}
 	validator.AddConstraint("res.partner", constraint)
@@ -248,9 +248,9 @@ func TestValidatorRequiredConstraintMultipleFields(t *testing.T) {
 
 	// Add required constraint on multiple fields
 	constraint := &Constraint{
-		Name:   "required_fields",
-		Type:   TypeRequired,
-		Fields: []string{"name", "email"},
+		Name:    "required_fields",
+		Type:    TypeRequired,
+		Fields:  []string{"name", "email"},
 		Message: "Name and email are required",
 	}
 	validator.AddConstraint("res.partner", constraint)
@@ -332,9 +332,9 @@ func TestValidatorCheckConstraint(t *testing.T) {
 
 	// Add check constraint with custom function
 	constraint := &Constraint{
-		Name:   "email_format",
-		Type:   TypeCheck,
-		Fields: []string{"email"},
+		Name:    "email_format",
+		Type:    TypeCheck,
+		Fields:  []string{"email"},
 		Message: "Email must contain @",
 		CheckFunc: func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
 			email, ok := values["email"].(string)
@@ -381,16 +381,16 @@ func TestValidatorCheckConstraintRange(t *testing.T) {
 
 	// Add check constraint for age range
 	constraint := &Constraint{
-		Name:   "age_range",
-		Type:   TypeCheck,
-		Fields: []string{"age"},
+		Name:    "age_range",
+		Type:    TypeCheck,
+		Fields:  []string{"age"},
 		Message: "Age must be between 0 and 150",
 		CheckFunc: func(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
 			age, ok := values["age"]
 			if !ok {
 				return nil // Skip if age not provided
 			}
-			
+
 			var ageInt int
 			switch v := age.(type) {
 			case int:
@@ -402,7 +402,7 @@ func TestValidatorCheckConstraintRange(t *testing.T) {
 			default:
 				return nil // Skip if not a number
 			}
-			
+
 			if ageInt < 0 || ageInt > 150 {
 				return fmt.Errorf("age must be between 0 and 150")
 			}
@@ -694,9 +694,9 @@ func TestValidatorSQLConstraint(t *testing.T) {
 
 	// Add SQL constraint (should pass validation - handled at DB level)
 	constraint := &Constraint{
-		Name:   "sql_constraint",
-		Type:   TypeSQL,
-		SQL:    "CHECK (age > 0)",
+		Name:    "sql_constraint",
+		Type:    TypeSQL,
+		SQL:     "CHECK (age > 0)",
 		Message: "Age must be positive",
 	}
 	validator.AddConstraint("res.partner", constraint)
@@ -722,9 +722,9 @@ func TestValidatorForeignConstraint(t *testing.T) {
 
 	// Add foreign key constraint (should pass validation - handled at DB level)
 	constraint := &Constraint{
-		Name:   "foreign_company",
-		Type:   TypeForeign,
-		Fields: []string{"company_id"},
+		Name:    "foreign_company",
+		Type:    TypeForeign,
+		Fields:  []string{"company_id"},
 		Message: "Company must exist",
 	}
 	validator.AddConstraint("res.partner", constraint)
@@ -981,9 +981,9 @@ func TestSplitExpression(t *testing.T) {
 func TestParseValue(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name     string
-		input    string
-		isFloat  bool
+		name    string
+		input   string
+		isFloat bool
 	}{
 		{"integer", "42", true},
 		{"float", "3.14", true},

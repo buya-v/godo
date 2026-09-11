@@ -92,4 +92,3 @@ func handleDBReset(ctx context.Context, dbPool *db.Pool, args []string) {
 	fmt.Println("✓ Database reset successfully")
 	fmt.Println("Run 'godo migrate up' to recreate schema")
 }
-

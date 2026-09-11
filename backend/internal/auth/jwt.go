@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/buya-v/godo/internal/config"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 var (
@@ -51,16 +51,16 @@ func GetJWTSecret() []byte {
 
 // Claims represents JWT claims
 type Claims struct {
-	UserID  int64  `json:"uid"`
-	Login   string `json:"login"`
-	Email   string `json:"email"`
+	UserID int64  `json:"uid"`
+	Login  string `json:"login"`
+	Email  string `json:"email"`
 	jwt.RegisteredClaims
 }
 
 // GenerateToken generates a JWT token for a user
 func GenerateToken(userID int64, login string, email string) (string, error) {
 	expirationTime := time.Now().Add(TokenExpiration)
-	
+
 	claims := &Claims{
 		UserID: userID,
 		Login:  login,
@@ -71,35 +71,35 @@ func GenerateToken(userID int64, login string, email string) (string, error) {
 			NotBefore: jwt.NewNumericDate(time.Now()),
 		},
 	}
-	
+
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tokenString, err := token.SignedString(GetJWTSecret())
 	if err != nil {
 		return "", err
 	}
-	
+
 	return tokenString, nil
 }
 
 // ValidateToken validates a JWT token and returns the claims
 func ValidateToken(tokenString string) (*Claims, error) {
 	claims := &Claims{}
-	
+
 	token, err := jwt.ParseWithClaims(tokenString, claims, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, errors.New("invalid signing method")
 		}
 		return GetJWTSecret(), nil
 	})
-	
+
 	if err != nil {
 		return nil, err
 	}
-	
+
 	if !token.Valid {
 		return nil, errors.New("invalid token")
 	}
-	
+
 	return claims, nil
 }
 
@@ -111,4 +111,3 @@ func ExtractUserID(tokenString string) (int64, error) {
 	}
 	return claims.UserID, nil
 }
-

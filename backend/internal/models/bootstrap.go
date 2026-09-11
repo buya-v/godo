@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
-	"github.com/buya-v/godo/internal/orm/operations"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/operations"
 )
 
 // BootstrapDefaultUser creates a default admin user if it doesn't exist
@@ -15,17 +15,17 @@ func BootstrapDefaultUser(ctx context.Context, dbPool *db.Pool) error {
 	domain := dom.Domain{
 		[]interface{}{"login", "=", "admin"},
 	}
-	
+
 	ids, err := operations.Search(ctx, dbPool, "res.users", "res_users", domain, 1, 0, "")
 	if err != nil {
 		return fmt.Errorf("failed to search for admin user: %w", err)
 	}
-	
+
 	// If admin user exists, skip creation
 	if len(ids) > 0 {
 		return nil
 	}
-	
+
 	// Create default admin user
 	values := map[string]interface{}{
 		"name":         "Administrator",
@@ -35,13 +35,12 @@ func BootstrapDefaultUser(ctx context.Context, dbPool *db.Pool) error {
 		"active":       true,
 		"is_superuser": true, // Set as superuser
 	}
-	
+
 	id, err := operations.Create(ctx, dbPool, nil, nil, nil, "res.users", "res_users", values) // No registry, recomputeMgr, or constraint validator during bootstrap
 	if err != nil {
 		return fmt.Errorf("failed to create admin user: %w", err)
 	}
-	
+
 	fmt.Printf("✅ Created default admin user (ID: %d, Login: admin, Password: admin)\n", id)
 	return nil
 }
-

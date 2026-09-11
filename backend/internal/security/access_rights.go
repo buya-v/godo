@@ -16,14 +16,14 @@ const (
 
 // AccessRight represents an access right definition
 type AccessRight struct {
-	ID       int64
-	Model    string
-	Group    string
-	Read     bool
-	Write    bool
-	Create   bool
-	Unlink   bool
-	Active   bool
+	ID     int64
+	Model  string
+	Group  string
+	Read   bool
+	Write  bool
+	Create bool
+	Unlink bool
+	Active bool
 }
 
 // AccessChecker checks access rights
@@ -123,4 +123,3 @@ func (ac *AccessChecker) CheckCreate(ctx context.Context, model string, userID i
 func (ac *AccessChecker) CheckUnlink(ctx context.Context, model string, userID int64, groups []string) (bool, error) {
 	return ac.Check(ctx, model, PermUnlink, userID, groups)
 }
-

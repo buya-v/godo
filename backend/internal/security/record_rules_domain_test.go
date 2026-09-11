@@ -408,4 +408,3 @@ func TestRecordRulesDomainOperators(t *testing.T) {
 		})
 	}
 }
-

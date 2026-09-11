@@ -883,4 +883,3 @@ func TestComputedFields_ComplexHierarchy_CompanyPartnerOrder(t *testing.T) {
 		t.Errorf("expected [sale.order.partner_country_id], got %v", partnerCountryDependents)
 	}
 }
-

@@ -29,23 +29,23 @@ const (
 
 // Field represents a field definition
 type Field struct {
-	Name         string
-	Type         Type
-	Description  string
-	Required     bool
-	Readonly     bool
-	Store        bool
-	Index        string
-	Default      interface{}
-	Help         string
-	Relation     string
-	Selection    []SelectionItem
-	Compute      string
-	Inverse      string
-	Depends      []string
-	Translate    bool
+	Name             string
+	Type             Type
+	Description      string
+	Required         bool
+	Readonly         bool
+	Store            bool
+	Index            string
+	Default          interface{}
+	Help             string
+	Relation         string
+	Selection        []SelectionItem
+	Compute          string
+	Inverse          string
+	Depends          []string
+	Translate        bool
 	CompanyDependent bool
-	Context      map[string]interface{}
+	Context          map[string]interface{}
 }
 
 // SelectionItem represents a selection option
@@ -57,13 +57,13 @@ type SelectionItem struct {
 // New creates a new field
 func New(name string, fieldType Type) *Field {
 	return &Field{
-		Name:        name,
-		Type:        fieldType,
-		Required:    false,
-		Readonly:    false,
-		Store:       true,
-		Context:     make(map[string]interface{}),
-		Depends:     []string{},
+		Name:     name,
+		Type:     fieldType,
+		Required: false,
+		Readonly: false,
+		Store:    true,
+		Context:  make(map[string]interface{}),
+		Depends:  []string{},
 	}
 }
 
@@ -296,4 +296,3 @@ func ParseReference(value string) (model string, id int64, err error) {
 func FormatReference(model string, id int64) string {
 	return fmt.Sprintf("%s,%d", model, id)
 }
-

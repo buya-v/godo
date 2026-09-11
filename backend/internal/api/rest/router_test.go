@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/models"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/testutil"
+	"github.com/gin-gonic/gin"
 )
 
 // routerTestCounter provides unique identifiers for test isolation
@@ -92,7 +92,7 @@ func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	
+
 	// Add middleware to inject user ID from Bearer token in tests
 	engine.Use(func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -107,7 +107,7 @@ func setupTestRouter(t *testing.T) (*Router, *db.Pool) {
 
 			if uid > 0 {
 				c.Set("uid", uid)
-				
+
 				// Sync to request context for security package
 				ctx := c.Request.Context()
 				ctx = security.WithUserID(ctx, uid)
@@ -189,9 +189,9 @@ func TestListWithLimit(t *testing.T) {
 	}
 
 	// Test GET /api/v1/res.users?limit=2
-	    req := httptest.NewRequest("GET", "/api/v1/res.users?limit=2", nil)
-	    w := httptest.NewRecorder()
-	    router.engine.ServeHTTP(w, req)
+	req := httptest.NewRequest("GET", "/api/v1/res.users?limit=2", nil)
+	w := httptest.NewRecorder()
+	router.engine.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected status 200, got %d", w.Code)
 	}

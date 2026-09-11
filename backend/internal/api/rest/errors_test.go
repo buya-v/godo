@@ -288,9 +288,9 @@ func TestTranslateError_ValidationErrors(t *testing.T) {
 
 func TestTranslateError_CheckViolation(t *testing.T) {
 	tests := []struct {
-		name          string
-		pgErr         *pgconn.PgError
-		wantMessage   string
+		name        string
+		pgErr       *pgconn.PgError
+		wantMessage string
 	}{
 		{
 			"positive constraint",

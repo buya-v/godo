@@ -25,8 +25,8 @@ type SessionStore interface {
 
 // SessionManager manages user sessions
 type SessionManager struct {
-	store       SessionStore
-	defaultTTL  time.Duration
+	store      SessionStore
+	defaultTTL time.Duration
 }
 
 // NewSessionManager creates a new session manager
@@ -43,7 +43,7 @@ func (sm *SessionManager) CreateSession(ctx context.Context, userID int64) (*Ses
 	if err != nil {
 		return nil, err
 	}
-	
+
 	now := time.Now()
 	session := &Session{
 		ID:        sessionID,
@@ -52,11 +52,11 @@ func (sm *SessionManager) CreateSession(ctx context.Context, userID int64) (*Ses
 		ExpiresAt: now.Add(sm.defaultTTL),
 		Data:      make(map[string]interface{}),
 	}
-	
+
 	if err := sm.store.Set(ctx, session); err != nil {
 		return nil, err
 	}
-	
+
 	return session, nil
 }
 
@@ -66,13 +66,13 @@ func (sm *SessionManager) GetSession(ctx context.Context, sessionID string) (*Se
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Check if expired
 	if time.Now().After(session.ExpiresAt) {
 		sm.store.Delete(ctx, sessionID)
 		return nil, ErrSessionExpired
 	}
-	
+
 	return session, nil
 }
 
@@ -87,7 +87,7 @@ func (sm *SessionManager) RefreshSession(ctx context.Context, sessionID string) 
 	if err != nil {
 		return err
 	}
-	
+
 	session.ExpiresAt = time.Now().Add(sm.defaultTTL)
 	return sm.store.Set(ctx, session)
 }
@@ -109,4 +109,3 @@ type SessionError struct {
 func (e *SessionError) Error() string {
 	return e.Message
 }
-

@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gin-gonic/gin"
 	"github.com/buya-v/godo/internal/auth"
 	"github.com/buya-v/godo/internal/config"
+	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
 )
 
@@ -36,19 +36,19 @@ func AuthMiddleware() gin.HandlerFunc {
 		}
 
 		token := parts[1]
-		
+
 		// Validate JWT token
 		claims, err := auth.ValidateToken(token)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Invalid token: " + err.Error()})
 			return
 		}
-		
+
 		c.Set("uid", claims.UserID)
 		c.Set("login", claims.Login)
 		c.Set("email", claims.Email)
 		c.Set("token", token)
-		
+
 		c.Next()
 	}
 }
@@ -63,7 +63,7 @@ func OptionalAuthMiddleware() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		
+
 		authHeader := c.GetHeader("Authorization")
 		if authHeader != "" {
 			parts := strings.Split(authHeader, " ")
@@ -91,7 +91,7 @@ func OptionalAuthMiddleware() gin.HandlerFunc {
 			// No auth header - set uid to 0 (unauthenticated)
 			// uid=0 has no groups and no access rights, enforcing proper authentication
 			c.Set("uid", int64(0))
-			
+
 			// In production, log unauthenticated requests for auditing
 			if cfg := config.GetOrNil(); cfg != nil && !cfg.Security.Development {
 				log.Info().

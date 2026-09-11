@@ -127,8 +127,8 @@ func RateLimitMiddleware(limit int, window time.Duration) gin.HandlerFunc {
 				Msg("Rate limit exceeded")
 
 			c.JSON(http.StatusTooManyRequests, gin.H{
-				"error":   "rate limit exceeded",
-				"message": "Too many requests. Please try again later.",
+				"error":       "rate limit exceeded",
+				"message":     "Too many requests. Please try again later.",
 				"retry_after": int(window.Seconds()),
 			})
 			c.Abort()
@@ -159,4 +159,3 @@ func APIRateLimitMiddleware() gin.HandlerFunc {
 	// API limits: 100 requests per minute
 	return RateLimitMiddleware(100, 1*time.Minute)
 }
-

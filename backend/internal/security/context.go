@@ -57,4 +57,3 @@ func IsSuperuser(ctx context.Context) bool {
 func WithSuperuser(ctx context.Context, su bool) context.Context {
 	return context.WithValue(ctx, KeyIsSuperuser, su)
 }
-

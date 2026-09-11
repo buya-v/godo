@@ -17,16 +17,16 @@ import (
 
 // FunctionalTestContext provides context for functional tests
 type FunctionalTestContext struct {
-	DBPool      *db.Pool
-	Registry    *registry.Registry
-	Server      *httptest.Server
-	LogCapture  *LogCapture
-	ServerLogs  *ServerLogCapture
-	HTTPClient  *http.Client
-	BaseURL     string
-	AuthToken   string
-	UserID      int64
-	CompanyID   int64
+	DBPool     *db.Pool
+	Registry   *registry.Registry
+	Server     *httptest.Server
+	LogCapture *LogCapture
+	ServerLogs *ServerLogCapture
+	HTTPClient *http.Client
+	BaseURL    string
+	AuthToken  string
+	UserID     int64
+	CompanyID  int64
 }
 
 // SetupFunctionalTest sets up a complete functional test environment
@@ -259,4 +259,3 @@ func (ftc *FunctionalTestContext) ReviewErrors(t *testing.T) {
 	ftc.LogCapture.PrintErrors(t)
 	t.Log("=== End Error Review ===")
 }
-

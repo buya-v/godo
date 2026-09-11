@@ -38,4 +38,3 @@ func JSON(name string) *field.Field {
 func Transient(name string) *field.Field {
 	return field.New(name, field.TypeTransient).NotStored()
 }
-

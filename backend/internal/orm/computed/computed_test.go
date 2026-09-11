@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/buya-v/godo/internal/testutil"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // toFloat64 converts various numeric types to float64
@@ -662,9 +662,9 @@ func TestDependencyGraphTopologicalOrderDeterministic(t *testing.T) {
 
 func TestSplitModelField(t *testing.T) {
 	cases := []struct {
-		key         string
+		key          string
 		model, field string
-		ok          bool
+		ok           bool
 	}{
 		{"test.model.total", "test.model", "total", true},
 		{"res.partner.display_name", "res.partner", "display_name", true},

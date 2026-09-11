@@ -17,8 +17,8 @@ type RelatedDependency struct {
 
 // DependencyGraph tracks field dependencies for computed fields
 type DependencyGraph struct {
-	dependencies      map[string][]string // field -> dependencies
-	dependents        map[string][]string // field -> dependents
+	dependencies      map[string][]string            // field -> dependencies
+	dependents        map[string][]string            // field -> dependents
 	relatedDependents map[string][]RelatedDependency // source_model.field -> related dependencies
 	mu                sync.RWMutex
 }
@@ -256,4 +256,3 @@ func (g *DependencyGraph) Clear() {
 	g.dependents = make(map[string][]string)
 	g.relatedDependents = make(map[string][]RelatedDependency)
 }
-

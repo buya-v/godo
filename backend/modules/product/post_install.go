@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/buya-v/godo/internal/modules"
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/registry"
-	"github.com/buya-v/godo/internal/modules"
 )
 
 func init() {
@@ -141,4 +141,3 @@ func getFloat64(v interface{}) (float64, bool) {
 		return 0, false
 	}
 }
-

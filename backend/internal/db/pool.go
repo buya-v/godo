@@ -13,10 +13,10 @@ import (
 
 // Pool represents a database connection pool
 type Pool struct {
-	pool      *pgxpool.Pool
-	readPool  *pgxpool.Pool // Optional read replica
-	config    *Config
-	ctx       context.Context
+	pool     *pgxpool.Pool
+	readPool *pgxpool.Pool // Optional read replica
+	config   *Config
+	ctx      context.Context
 }
 
 // Config holds database pool configuration
@@ -208,4 +208,3 @@ func (p *Pool) Stats() *pgxpool.Stat {
 func (p *Pool) HealthCheck(ctx context.Context) error {
 	return p.pool.Ping(ctx)
 }
-

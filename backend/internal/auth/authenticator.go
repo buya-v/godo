@@ -47,17 +47,16 @@ func (a *Authenticator) Authenticate(ctx context.Context, login string, password
 	if err != nil {
 		return nil, ErrInvalidCredentials
 	}
-	
+
 	if !user.Active {
 		return nil, ErrUserInactive
 	}
-	
+
 	// Verify password (VerifyPassword expects: password, hash)
 	valid, err := VerifyPassword(password, user.Password)
 	if err != nil || !valid {
 		return nil, ErrInvalidCredentials
 	}
-	
+
 	return user, nil
 }
-

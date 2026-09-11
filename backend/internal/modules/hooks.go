@@ -46,7 +46,7 @@ func (hm *HookManager) RunPostInstall(ctx context.Context, module *Module) error
 	// 1. Modules can define a PostInstall function in their main package
 	// 2. This function should be registered during module discovery
 	// 3. For now, we'll look for a post_install.go file and try to call it
-	
+
 	// Check if module has a post_install.go file
 	postInstallPath := filepath.Join(module.Path, "post_install.go")
 	if _, err := os.Stat(postInstallPath); os.IsNotExist(err) {
@@ -58,11 +58,11 @@ func (hm *HookManager) RunPostInstall(ctx context.Context, module *Module) error
 	// without using plugins (which have limitations). Instead, we'll use a
 	// registration system where modules register their hooks during init().
 	// This is handled by the module's base.go file calling a registration function.
-	
+
 	// For now, we'll use a simpler approach: look for a hook registration
 	// The actual hook execution will be handled by the module system during
 	// application startup when modules are loaded.
-	
+
 	// Check if there's a hook registration in the module
 	hookFunc := getPostInstallHook(module.Name)
 	if hookFunc != nil {
@@ -179,7 +179,7 @@ func CallHook(hook interface{}, ctx context.Context) error {
 
 	// Call the hook
 	results := hookValue.Call([]reflect.Value{reflect.ValueOf(ctx)})
-	
+
 	// Check for error
 	if len(results) > 0 && !results[0].IsNil() {
 		if err, ok := results[0].Interface().(error); ok {
@@ -189,4 +189,3 @@ func CallHook(hook interface{}, ctx context.Context) error {
 
 	return nil
 }
-

@@ -64,12 +64,12 @@ type LoggingConfig struct {
 
 // SecurityConfig holds security configuration
 type SecurityConfig struct {
-	SecretKey            string
-	TokenExpiry          time.Duration
-	PasswordCost         int
-	EnableCORS           bool
-	AllowedOrigins       []string
-	Development          bool // Enable development-only features (e.g. plaintext passwords)
+	SecretKey               string
+	TokenExpiry             time.Duration
+	PasswordCost            int
+	EnableCORS              bool
+	AllowedOrigins          []string
+	Development             bool // Enable development-only features (e.g. plaintext passwords)
 	FieldAccessDefaultAllow bool // If true, allow field access when no rules are defined (Odoo-like). If false, deny by default.
 }
 
@@ -151,12 +151,12 @@ func Load() (*Config, error) {
 			LogResponseBody: getEnvBool("LOG_RESPONSE_BODY", viper.GetBool("logging.log_response_body")),
 		},
 		Security: SecurityConfig{
-			SecretKey:      getEnvString("SECRET_KEY", viper.GetString("security.secret_key")),
-			TokenExpiry:     viper.GetDuration("security.token_expiry"),
-			PasswordCost:    viper.GetInt("security.password_cost"),
-			EnableCORS:      viper.GetBool("security.enable_cors"),
-			AllowedOrigins:  viper.GetStringSlice("security.allowed_origins"),
-			Development:     getEnvBool("DEVELOPMENT", viper.GetBool("security.development")) || os.Getenv("GO_ENV") == "development" || os.Getenv("GODO_DEV") == "1" || os.Getenv("GODO_TEST") == "1",
+			SecretKey:               getEnvString("SECRET_KEY", viper.GetString("security.secret_key")),
+			TokenExpiry:             viper.GetDuration("security.token_expiry"),
+			PasswordCost:            viper.GetInt("security.password_cost"),
+			EnableCORS:              viper.GetBool("security.enable_cors"),
+			AllowedOrigins:          viper.GetStringSlice("security.allowed_origins"),
+			Development:             getEnvBool("DEVELOPMENT", viper.GetBool("security.development")) || os.Getenv("GO_ENV") == "development" || os.Getenv("GODO_DEV") == "1" || os.Getenv("GODO_TEST") == "1",
 			FieldAccessDefaultAllow: getEnvBool("FIELD_ACCESS_DEFAULT_ALLOW", viper.GetBool("security.field_access_default_allow")),
 		},
 	}
@@ -249,4 +249,3 @@ func getEnvBool(key string, defaultValue bool) bool {
 	}
 	return defaultValue
 }
-

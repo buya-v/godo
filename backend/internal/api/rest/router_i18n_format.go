@@ -47,9 +47,9 @@ func (r *Router) FormatDate(c *gin.Context) {
 	formatted := i18n.FormatDate(t, locale)
 
 	c.JSON(200, gin.H{
-		"date":   dateStr,
+		"date":      dateStr,
 		"formatted": formatted,
-		"locale": lang,
+		"locale":    lang,
 	})
 }
 
@@ -84,9 +84,9 @@ func (r *Router) FormatTime(c *gin.Context) {
 	formatted := i18n.FormatTime(t, locale)
 
 	c.JSON(200, gin.H{
-		"time":   timeStr,
+		"time":      timeStr,
 		"formatted": formatted,
-		"locale": lang,
+		"locale":    lang,
 	})
 }
 
@@ -121,9 +121,9 @@ func (r *Router) FormatDateTime(c *gin.Context) {
 	formatted := i18n.FormatDateTime(t, locale)
 
 	c.JSON(200, gin.H{
-		"datetime": dateTimeStr,
+		"datetime":  dateTimeStr,
 		"formatted": formatted,
-		"locale":   lang,
+		"locale":    lang,
 	})
 }
 
@@ -157,9 +157,9 @@ func (r *Router) FormatNumber(c *gin.Context) {
 	formatted := i18n.FormatNumber(number, decimals, locale)
 
 	c.JSON(200, gin.H{
-		"number":   numberStr,
+		"number":    numberStr,
 		"formatted": formatted,
-		"locale":   lang,
+		"locale":    lang,
 	})
 }
 
@@ -186,10 +186,10 @@ func (r *Router) FormatCurrency(c *gin.Context) {
 	formatted := i18n.FormatCurrency(amount, locale)
 
 	c.JSON(200, gin.H{
-		"amount":   amountStr,
+		"amount":    amountStr,
 		"formatted": formatted,
-		"locale":   lang,
-		"currency": locale.Currency,
+		"locale":    lang,
+		"currency":  locale.Currency,
 	})
 }
 
@@ -227,4 +227,3 @@ func (r *Router) SetupI18nFormatRoutes() {
 		api.GET("/locale/:lang", r.GetLocale)
 	}
 }
-
