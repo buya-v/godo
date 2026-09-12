@@ -110,6 +110,56 @@ describe('FormView', () => {
     });
   });
 
+  it('should submit null for empty text-like fields instead of ""', async () => {
+    render(
+      <FormView
+        {...defaultProps}
+        fields={[
+          { name: 'name', label: 'Name', type: 'text' as const, required: true },
+          { name: 'note', label: 'Note', type: 'textarea' as const },
+          { name: 'email', label: 'Email', type: 'email' as const },
+          { name: 'phone', label: 'Phone', type: 'tel' as const },
+        ]}
+      />,
+    );
+
+    const submitButton = screen.getByRole('button', { name: /save/i });
+
+    // Only the required text field is filled; the others are untouched.
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Test Order' } });
+    fireEvent.click(submitButton);
+
+    // An empty char/text column must be stored as NULL so the JSON-RPC read
+    // reports false, matching the Odoo web client. Submitting "" would store a
+    // real empty string that reads back as "".
+    await waitFor(() => {
+      expect(mockOnSubmit).toHaveBeenCalledWith({
+        name: 'Test Order',
+        note: null,
+        email: null,
+        phone: null,
+      });
+    });
+  });
+
+  it('should keep a non-empty text value on submit', async () => {
+    render(
+      <FormView
+        {...defaultProps}
+        fields={[
+          { name: 'note', label: 'Note', type: 'textarea' as const },
+        ]}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Terms' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() => {
+      expect(mockOnSubmit).toHaveBeenCalledWith({ note: 'Terms' });
+    });
+  });
+
   it('should skip unresolved (unknown) fields from rendering and submission', async () => {
     render(
       <FormView

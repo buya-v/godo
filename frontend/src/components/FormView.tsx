@@ -89,6 +89,23 @@ const OMIT_EMPTY_FIELD_TYPES = new Set([
   'reference',
 ]);
 
+// Text-like field types are backed by nullable char/text columns. The Odoo web
+// client never submits "" for an empty text widget: an untouched or cleared
+// field is left out on create or sent as False on update, so the column stays
+// NULL and reads back as False. godo's form used to submit "" here, which the
+// column accepts as a real empty string, so a never-filled field read back as
+// "" instead of False. Submit null so the ORM stores NULL (and clears an
+// existing value on update), while a user who actually types something still
+// round-trips the string.
+const NULL_WHEN_EMPTY_FIELD_TYPES = new Set([
+  'text',
+  'textarea',
+  'email',
+  'password',
+  'tel',
+  'url',
+]);
+
 const buildSubmitValues = (
   values: Record<string, any>,
   fields: Field[],
@@ -107,6 +124,10 @@ const buildSubmitValues = (
       continue;
     }
     if (value === '' && OMIT_EMPTY_FIELD_TYPES.has(fieldType)) {
+      continue;
+    }
+    if (value === '' && NULL_WHEN_EMPTY_FIELD_TYPES.has(fieldType)) {
+      result[name] = null;
       continue;
     }
     result[name] = value;
