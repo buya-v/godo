@@ -91,7 +91,10 @@ test.describe('WEB-002 relational widgets/onchange', () => {
 
   test.beforeAll(async () => {
     const token = await apiLogin();
-    prefix = `RW${Date.now().toString(36)}`;
+    // Browser projects run in parallel workers that can start in the same
+    // millisecond; a time-only prefix then collides across workers. Add the
+    // worker index and a random tail so every worker seeds its own names.
+    prefix = `RW${Date.now().toString(36)}w${process.env.TEST_WORKER_INDEX ?? '0'}${Math.random().toString(36).slice(2, 6)}`;
 
     partnerDecoy = `${prefix} Client Decoy`;
     partnerTarget = `${prefix} Client Target`;

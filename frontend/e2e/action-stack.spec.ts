@@ -76,7 +76,11 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
 
   test.beforeAll(async () => {
     const token = await apiLogin();
-    prefix = `ASTK${Date.now().toString(36)}`;
+    // Browser projects run in parallel workers that can start in the same
+    // millisecond; a time-only prefix then collides, so a search finds another
+    // worker's record and its afterAll deletes ours. Add the worker index and a
+    // random tail so every worker seeds its own names.
+    prefix = `ASTK${Date.now().toString(36)}w${process.env.TEST_WORKER_INDEX ?? '0'}${Math.random().toString(36).slice(2, 6)}`;
     partnerList = `${prefix} Alpha Record`;
     partnerRestore = `${prefix} Beta Restore Record`;
     partnerListId = await createRecord(token, 'res.partner', {
