@@ -222,6 +222,32 @@ describe('BulkUpdateDialog', () => {
     });
   });
 
+  it('should submit null when a selected text field is typed then cleared', async () => {
+    const fields = [
+      { name: 'note', label: 'Note', type: 'text', required: false },
+    ];
+    render(<BulkUpdateDialog {...defaultProps} fields={fields} />);
+
+    const noteChip = screen.getByText('Note').closest('[role="button"]');
+    fireEvent.click(noteChip!);
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: /note/i })).toBeInTheDocument();
+    });
+
+    const noteInput = screen.getByRole('textbox', { name: /note/i });
+    fireEvent.change(noteInput, { target: { value: 'typed' } });
+    // Clear it again: this is the case that used to submit "" and store an
+    // empty string instead of clearing the column to NULL.
+    fireEvent.change(noteInput, { target: { value: '' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /update 5 records/i }));
+
+    await waitFor(() => {
+      expect(mockOnConfirm).toHaveBeenCalledWith({ note: null });
+    });
+  });
+
   it('should call onClose after successful update', async () => {
     render(<BulkUpdateDialog {...defaultProps} />);
 

@@ -26,6 +26,7 @@ import Many2oneSelect from './Many2oneSelect';
 import FavoriteButton from './FavoriteButton';
 import apiClient from '../services/api';
 import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from '../services/api';
+import { NULL_WHEN_EMPTY_FIELD_TYPES } from '../utils/emptyFieldValues';
 
 export interface Field {
   name: string;
@@ -87,23 +88,6 @@ const OMIT_EMPTY_FIELD_TYPES = new Set([
   'one2many',
   'many2many',
   'reference',
-]);
-
-// Text-like field types are backed by nullable char/text columns. The Odoo web
-// client never submits "" for an empty text widget: an untouched or cleared
-// field is left out on create or sent as False on update, so the column stays
-// NULL and reads back as False. godo's form used to submit "" here, which the
-// column accepts as a real empty string, so a never-filled field read back as
-// "" instead of False. Submit null so the ORM stores NULL (and clears an
-// existing value on update), while a user who actually types something still
-// round-trips the string.
-const NULL_WHEN_EMPTY_FIELD_TYPES = new Set([
-  'text',
-  'textarea',
-  'email',
-  'password',
-  'tel',
-  'url',
 ]);
 
 const buildSubmitValues = (

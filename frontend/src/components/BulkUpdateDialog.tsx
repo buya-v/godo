@@ -17,6 +17,7 @@ import {
   Chip,
 } from '@mui/material';
 import { Save, Cancel } from '@mui/icons-material';
+import { NULL_WHEN_EMPTY_FIELD_TYPES } from '../utils/emptyFieldValues';
 
 interface Field {
   name: string;
@@ -123,11 +124,17 @@ const BulkUpdateDialog: React.FC<BulkUpdateDialogProps> = ({
       return;
     }
 
-    // Build values object with only selected fields
+    // Build values object with only selected fields. An empty text-like field
+    // is submitted as null (not "") so the column is stored as NULL and reads
+    // back as False, matching FormView.buildSubmitValues and the Odoo client.
+    const typeByField = new Map(fields.map(field => [field.name, field.type]));
     const valuesToUpdate: Record<string, any> = {};
     selectedFields.forEach(fieldName => {
-      if (updateValues[fieldName] !== undefined) {
-        valuesToUpdate[fieldName] = updateValues[fieldName];
+      const value = updateValues[fieldName];
+      if (value !== undefined) {
+        const fieldType = typeByField.get(fieldName) ?? '';
+        valuesToUpdate[fieldName] =
+          value === '' && NULL_WHEN_EMPTY_FIELD_TYPES.has(fieldType) ? null : value;
       }
     });
 
