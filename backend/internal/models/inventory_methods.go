@@ -444,8 +444,8 @@ type pickingMove struct {
 // check at the top of button_validate: an outgoing or internal transfer whose
 // open moves hold no reserved quantity is refused with UserError instead of
 // shipping nothing. Odoo only reaches that check once the transfer is confirmed
-// -- a draft transfer is auto-filled by action_confirm first -- so a draft is
-// left to the existing path and no error is returned for it.
+// -- validatePicking confirms a draft transfer and forces each unpicked move to
+// its demand first, which is why a draft delivery never trips it.
 func withoutReservedQuantitiesError(state string, moves []pickingMove) *operations.ClassifiedError {
 	if state == "draft" {
 		return nil
@@ -476,7 +476,9 @@ func withoutReservedQuantitiesError(state string, moves []pickingMove) *operatio
 // A transfer that can only be partly reserved is not validated: the reference
 // returns the stock.backorder.confirmation wizard action and leaves the
 // transfer ready, so godo returns the same action and leaves it ready. The
-// wizard's process choice then goes through processBackorderConfirmation.
+// wizard's process choice then goes through processBackorderConfirmation. A
+// draft transfer is confirmed first and its unpicked moves forced to their
+// demand, so it validates to done even with nothing on hand.
 func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{}, error) {
 	state, companyID, err := pickingRow(ctx, pool, id)
 	if err != nil {
@@ -503,6 +505,32 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{},
 		return nil, &operations.ClassifiedError{
 			Class:   operations.OdooUserError,
 			Message: "There is nothing to validate: the transfer has no moves.",
+		}
+	}
+	if state == "draft" {
+		// The reference's button_validate confirms a draft transfer first and
+		// treats every move that still reserved nothing as fully picked
+		// (move.quantity = demand). A draft delivery therefore completes even
+		// with nothing on hand, its source quant going negative, instead of
+		// hitting the no-reserved-quantities check that a confirmed transfer
+		// gets.
+		if err := confirmPicking(ctx, pool, id); err != nil {
+			return nil, err
+		}
+		// Reload the moves: action_confirm has just reserved what it could, and
+		// the reference decides whether to force a draft move to its demand by
+		// the quantity it holds after that reservation (move.quantity), not
+		// before. Reading the pre-confirm rows would overwrite a partial
+		// reservation with the full demand and complete a transfer the
+		// reference sends to the backorder wizard.
+		if moves, err = loadPickingMoves(ctx, pool, id); err != nil {
+			return nil, err
+		}
+		if moves, err = forceDraftPickedQuantities(ctx, pool, id, moves); err != nil {
+			return nil, err
+		}
+		if state, _, err = pickingRow(ctx, pool, id); err != nil {
+			return nil, err
 		}
 	}
 	reserves := code == "outgoing" || code == "internal"
@@ -542,6 +570,33 @@ func loadPickingMoves(ctx context.Context, pool *db.Pool, id int64) ([]pickingMo
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read moves for picking %d: %w", id, err)
+	}
+	return moves, nil
+}
+
+// shouldForceDraftQuantity mirrors the reference's button_validate treatment of
+// a draft transfer after it confirms it: a move that reserved nothing but still
+// carries a demand is written as fully picked, so the transfer ships the demand
+// even when no stock was available.
+func shouldForceDraftQuantity(quantity, demand float64) bool {
+	return quantity == 0 && demand != 0
+}
+
+// forceDraftPickedQuantities applies shouldForceDraftQuantity to a draft
+// transfer's moves and returns them with the forced quantities so the caller
+// does not have to reload them.
+func forceDraftPickedQuantities(ctx context.Context, pool *db.Pool, id int64, moves []pickingMove) ([]pickingMove, error) {
+	now := time.Now().UTC()
+	for i := range moves {
+		if !shouldForceDraftQuantity(moves[i].quantity, moves[i].demand) {
+			continue
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE stock_move SET quantity = $2, write_date = $3 WHERE id = $1`,
+			moves[i].id, moves[i].demand, now); err != nil {
+			return nil, fmt.Errorf("force draft quantity of move %d: %w", moves[i].id, err)
+		}
+		moves[i].quantity = moves[i].demand
 	}
 	return moves, nil
 }

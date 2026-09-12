@@ -28,12 +28,22 @@ import (
 //     reserved and leaves a confirmed backorder transfer holding the remaining
 //     8, linked back through backorder_id; nothing is left on hand
 //
-// Cleanup note: the receipt and the two fully validated deliveries (the
-// delivery of 3 and the over-delivery processed through the wizard) are done
-// and cannot be unlinked on either side. They stay behind, prefixed ZQ7, and
-// are listed in the APP-STOCK-001 MATRIX evidence together with the archived
-// product. The backorder transfers, which are only confirmed, are unlinked on
-// both sides.
+// button_validate of a draft transfer is the reference's other half: it
+// confirms the draft first, then writes every move that reserved nothing to its
+// demand, so the transfer completes instead of raising the
+// no-reserved-quantities error a confirmed transfer gets. The scenario pins
+// that on a 7-unit stock (a draft over-delivery still reaches the backorder
+// wizard because its reservation is non-zero, a draft delivery of 2 completes,
+// and after everything is consumed a draft delivery of 3 with nothing on hand
+// completes and drives the source quant negative).
+//
+// Cleanup note: the receipt, the two fully validated deliveries (the delivery
+// of 3 and the over-delivery processed through the wizard) and the two draft
+// deliveries that completed (of 2 and of 3) are done and cannot be unlinked on
+// either side. They stay behind, prefixed ZQ7, and are listed in the
+// APP-STOCK-001 MATRIX evidence together with the archived product. The
+// backorder transfers, the draft over-delivery and the no-stock confirmed
+// delivery are unlinked on both sides.
 func TestStockDeliveryDifferential(t *testing.T) {
 	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
 	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
@@ -74,15 +84,19 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	overName := fmt.Sprintf("%s/OVER/%s", seedPrefix, suffix)
 
 	var (
-		gProduct, oProduct        int64
-		gReceipt, oReceipt        int64
-		gNoStock, oNoStock        int64
-		gDelivery, oDelivery      int64
-		gOver, oOver              int64
-		gBackorder, oBackorder    int64
-		gUnlink, oUnlink          int64
-		receiptDone, deliveryDone bool
-		overDone                  bool
+		gProduct, oProduct            int64
+		gReceipt, oReceipt            int64
+		gNoStock, oNoStock            int64
+		gDelivery, oDelivery          int64
+		gOver, oOver                  int64
+		gBackorder, oBackorder        int64
+		gUnlink, oUnlink              int64
+		gDraftPartial, oDraftPartial  int64
+		gDraftFull, oDraftFull        int64
+		gDraftEmpty, oDraftEmpty      int64
+		receiptDone, deliveryDone     bool
+		overDone                      bool
+		draftFullDone, draftEmptyDone bool
 	)
 
 	t.Cleanup(func() {
@@ -132,6 +146,28 @@ func TestStockDeliveryDifferential(t *testing.T) {
 		}
 		if gUnlink != 0 {
 			h.godoDeleteModel(t, "stock.picking", gUnlink)
+		}
+		if oDraftPartial != 0 {
+			h.odooUnlinkModel(t, "stock.picking", oDraftPartial)
+		}
+		if gDraftPartial != 0 {
+			h.godoDeleteModel(t, "stock.picking", gDraftPartial)
+		}
+		if !draftFullDone {
+			if oDraftFull != 0 {
+				h.odooUnlinkModel(t, "stock.picking", oDraftFull)
+			}
+			if gDraftFull != 0 {
+				h.godoDeleteModel(t, "stock.picking", gDraftFull)
+			}
+		}
+		if !draftEmptyDone {
+			if oDraftEmpty != 0 {
+				h.odooUnlinkModel(t, "stock.picking", oDraftEmpty)
+			}
+			if gDraftEmpty != 0 {
+				h.godoDeleteModel(t, "stock.picking", gDraftEmpty)
+			}
 		}
 		if oProduct != 0 {
 			h.odooArchiveModel(t, "product.product", oProduct)
@@ -205,7 +241,9 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	}
 	oNoStock = 0
 
-	// Step 2: a 5-unit receipt so the delivery has stock to reserve.
+	// Step 2: a 7-unit receipt so the delivery has stock to reserve. The extra
+	// two units cover the draft delivery validated in step 2c, keeping the
+	// on-hand the later steps see at the 5 the receipt differential established.
 	oInType := h.odooPickingType(t, "incoming")
 	oInSrc := m2oIDOrZero(oInType["default_location_src_id"])
 	oInDst := m2oIDOrZero(oInType["default_location_dest_id"])
@@ -221,14 +259,57 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	if oInSrc == 0 || oInDst == 0 || gInSrc == 0 || gInDst == 0 {
 		t.Fatalf("could not resolve receipt locations: odoo(%d->%d) godo(%d->%d)", oInSrc, oInDst, gInSrc, gInDst)
 	}
-	oReceipt = h.odooCreatePickingWithMove(t, inName, m2oIDOrZero(oInType["id"]), oInSrc, oInDst, oProduct, 5.0)
-	gReceipt = h.godoCreatePickingWithMove(t, inName, m2oIDOrZero(gInType["id"]), gInSrc, gInDst, gProduct, 5.0)
+	oReceipt = h.odooCreatePickingWithMove(t, inName, m2oIDOrZero(oInType["id"]), oInSrc, oInDst, oProduct, 7.0)
+	gReceipt = h.godoCreatePickingWithMove(t, inName, m2oIDOrZero(gInType["id"]), gInSrc, gInDst, gProduct, 7.0)
 	h.runPickingMethod(t, "stock.picking", "action_confirm", gReceipt, oReceipt)
 	h.runPickingMethod(t, "stock.picking", "button_validate", gReceipt, oReceipt)
 	receiptDone = true
 	h.compareReceiptState(t, "receipt button_validate", gReceipt, oReceipt, "done")
 	h.compareMoveStates(t, "receipt button_validate", gReceipt, oReceipt, []string{"done"})
-	h.compareOnHand(t, "receipt button_validate", gProduct, oProduct, 5.0)
+	h.compareOnHand(t, "receipt button_validate", gProduct, oProduct, 7.0)
+
+	// Step 2b: button_validate of a draft transfer confirms it first and only
+	// forces moves that still hold nothing. A draft delivery of 9 against the 7
+	// on hand therefore reserves 7 and, because that reservation is non-zero,
+	// reaches the backorder wizard rather than completing. The transfer is left
+	// assigned with its reservation; it is not done, so both sides can unlink it,
+	// releasing the 7.
+	draftPartialName := fmt.Sprintf("%s/DRAFT-PART/%s", seedPrefix, suffix)
+	oDraftPartial = h.odooCreatePickingWithMove(t, draftPartialName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 9.0)
+	gDraftPartial = h.godoCreatePickingWithMove(t, draftPartialName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 9.0)
+	h.compareReceiptState(t, "draft over-delivery create", gDraftPartial, oDraftPartial, "draft")
+	h.compareMoveStates(t, "draft over-delivery create", gDraftPartial, oDraftPartial, []string{"draft"})
+	h.compareButtonValidateBackorderAction(t, "draft over-delivery button_validate", gDraftPartial, oDraftPartial)
+	h.compareReceiptState(t, "draft over-delivery button_validate", gDraftPartial, oDraftPartial, "assigned")
+	h.compareMoveStates(t, "draft over-delivery button_validate", gDraftPartial, oDraftPartial, []string{"partially_available"})
+	h.compareReserved(t, "draft over-delivery button_validate", gProduct, oProduct, 7.0)
+	h.compareOnHand(t, "draft over-delivery button_validate", gProduct, oProduct, 7.0)
+	if _, gClass, err := h.godoExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{gDraftPartial}}, nil); err != nil || gClass != nil {
+		t.Fatalf("godo unlink of the draft over-delivery: %v %+v", err, gClass)
+	}
+	gDraftPartial = 0
+	if _, oClass, err := h.odooExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{oDraftPartial}}, nil); err != nil || oClass != nil {
+		t.Fatalf("reference unlink of the draft over-delivery: %v %+v", err, oClass)
+	}
+	oDraftPartial = 0
+	h.compareReserved(t, "draft over-delivery unlink", gProduct, oProduct, 0.0)
+	h.compareOnHand(t, "draft over-delivery unlink", gProduct, oProduct, 7.0)
+
+	// Step 2c: a draft delivery of 2 against the 7 on hand confirms, fully
+	// reserves and completes with button_validate, leaving 5. godo used to be
+	// equivalent here only because it ignored drafts; the differential now pins
+	// the confirm-first, reserve, then complete path.
+	draftFullName := fmt.Sprintf("%s/DRAFT-FULL/%s", seedPrefix, suffix)
+	oDraftFull = h.odooCreatePickingWithMove(t, draftFullName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 2.0)
+	gDraftFull = h.godoCreatePickingWithMove(t, draftFullName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 2.0)
+	h.compareReceiptState(t, "draft delivery create", gDraftFull, oDraftFull, "draft")
+	h.compareMoveStates(t, "draft delivery create", gDraftFull, oDraftFull, []string{"draft"})
+	h.runPickingMethod(t, "stock.picking", "button_validate", gDraftFull, oDraftFull)
+	draftFullDone = true
+	h.compareReceiptState(t, "draft delivery button_validate", gDraftFull, oDraftFull, "done")
+	h.compareMoveStates(t, "draft delivery button_validate", gDraftFull, oDraftFull, []string{"done"})
+	h.compareOnHand(t, "draft delivery button_validate", gProduct, oProduct, 5.0)
+	h.compareReserved(t, "draft delivery button_validate", gProduct, oProduct, 0.0)
 
 	// Step 3: an outgoing delivery of 3, reusing the locations resolved above.
 	oDelivery = h.odooCreatePickingWithMove(t, outName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 3.0)
@@ -360,9 +441,30 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareReserved(t, "backorder process", gProduct, oProduct, 0.0)
 	h.compareBackorder(t, gBackorder, oBackorder, gOver, oOver, 8.0)
 
-	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), done over-delivery %d (%s), archived product %d (%s); "+
-		"the backorder %d (%s-BACK) and the no-stock delivery %s were unlinked. All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
-		oReceipt, inName, oDelivery, outName, oOver, overName, oProduct, name, oBackorder, overName, noStockName)
+	// Step 10: with everything consumed (on hand 0), a draft delivery of 3 still
+	// validates: button_validate confirms it, finds nothing to reserve, forces the
+	// move to its demand and completes, leaving the source quant at -3. A
+	// confirmed transfer in the same state is refused in step 1b, so this pins
+	// the draft half of the reference's button_validate.
+	draftEmptyName := fmt.Sprintf("%s/DRAFT-EMPTY/%s", seedPrefix, suffix)
+	oDraftEmpty = h.odooCreatePickingWithMove(t, draftEmptyName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 3.0)
+	gDraftEmpty = h.godoCreatePickingWithMove(t, draftEmptyName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 3.0)
+	h.compareReceiptState(t, "draft no-stock delivery create", gDraftEmpty, oDraftEmpty, "draft")
+	h.compareMoveStates(t, "draft no-stock delivery create", gDraftEmpty, oDraftEmpty, []string{"draft"})
+	h.runPickingMethod(t, "stock.picking", "button_validate", gDraftEmpty, oDraftEmpty)
+	draftEmptyDone = true
+	h.compareReceiptState(t, "draft no-stock delivery button_validate", gDraftEmpty, oDraftEmpty, "done")
+	h.compareMoveStates(t, "draft no-stock delivery button_validate", gDraftEmpty, oDraftEmpty, []string{"done"})
+	h.compareOnHand(t, "draft no-stock delivery button_validate", gProduct, oProduct, -3.0)
+	h.compareReserved(t, "draft no-stock delivery button_validate", gProduct, oProduct, 0.0)
+
+	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), done over-delivery %d (%s), "+
+		"done draft deliveries %d (%s) and %d (%s), archived product %d (%s); "+
+		"the backorder %d (%s-BACK), the no-stock delivery %s and the draft over-delivery %s were unlinked. "+
+		"All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
+		oReceipt, inName, oDelivery, outName, oOver, overName,
+		oDraftFull, draftFullName, oDraftEmpty, draftEmptyName, oProduct, name,
+		oBackorder, overName, noStockName, draftPartialName)
 }
 
 // compareBackorder asserts both systems left a confirmed, not-yet-reserved
@@ -585,4 +687,42 @@ func (h *diffHarness) compareValidateWithoutReservationError(t *testing.T, step 
 		t.Fatalf("button_validate error message on %s diverges:\n godo:      %q\n reference: %q", step, gClass.Message, oClass.Message)
 	}
 	t.Logf("equivalent: %s raises %s (%q) on both systems", step, gClass.Name, gClass.Message)
+}
+
+// compareButtonValidateBackorderAction asserts button_validate of a transfer
+// that reserved only part of its demand returns the stock.backorder.confirmation
+// action on both systems rather than completing, leaving the transfer ready.
+// It is the draft counterpart of the over-delivery check step 8 performs after
+// an explicit action_confirm.
+func (h *diffHarness) compareButtonValidateBackorderAction(t *testing.T, step string, gID, oID int64) {
+	t.Helper()
+	gResult, gClass, err := h.godoExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{gID}}, nil)
+	if err != nil {
+		t.Fatalf("godo button_validate transport failure on %s: %v", step, err)
+	}
+	if gClass != nil {
+		t.Fatalf("godo button_validate on %s failed: %s: %s", step, gClass.Name, gClass.Message)
+	}
+	oResult, oClass, err := h.odooExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{oID}}, nil)
+	if err != nil {
+		t.Fatalf("reference button_validate transport failure on %s: %v", step, err)
+	}
+	if oClass != nil {
+		t.Fatalf("reference button_validate on %s failed: %s: %s", step, oClass.Name, oClass.Message)
+	}
+	gAction, ok := gResult.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo button_validate on %s returned %T (%v), want the backorder action mapping", step, gResult, gResult)
+	}
+	oAction, ok := oResult.(map[string]interface{})
+	if !ok {
+		t.Fatalf("reference button_validate on %s returned %T (%v), want the backorder action mapping", step, oResult, oResult)
+	}
+	if gAction["res_model"] != "stock.backorder.confirmation" {
+		t.Fatalf("godo button_validate on %s opened %v, want stock.backorder.confirmation", step, gAction["res_model"])
+	}
+	if oAction["res_model"] != "stock.backorder.confirmation" {
+		t.Fatalf("reference button_validate on %s opened %v, want stock.backorder.confirmation", step, oAction["res_model"])
+	}
+	t.Logf("equivalent: button_validate of a draft transfer that reserved only part of its demand returns the %v action on both systems", oAction["res_model"])
 }

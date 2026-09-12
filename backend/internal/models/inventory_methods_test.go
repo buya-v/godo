@@ -87,6 +87,32 @@ func TestWithoutReservedQuantitiesError(t *testing.T) {
 	}
 }
 
+// TestShouldForceDraftQuantity pins the reference's button_validate treatment of
+// a draft transfer's moves: after the draft is confirmed, a move that reserved
+// nothing but still carries a demand is written as fully picked. That is what
+// lets a draft delivery validate to done with no stock on hand instead of
+// raising the no-reserved-quantities UserError, while a partly reserved move is
+// left at its reservation and takes the backorder path.
+func TestShouldForceDraftQuantity(t *testing.T) {
+	tests := []struct {
+		name             string
+		quantity, demand float64
+		want             bool
+	}{
+		{"nothing reserved is forced to the demand", 0, 3, true},
+		{"a fully reserved move is left alone", 3, 3, false},
+		{"a partly reserved move is left alone", 2, 10, false},
+		{"a move with no demand stays at zero", 0, 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldForceDraftQuantity(tt.quantity, tt.demand); got != tt.want {
+				t.Fatalf("shouldForceDraftQuantity(%v, %v) = %v, want %v", tt.quantity, tt.demand, got, tt.want)
+			}
+		})
+	}
+}
+
 // TestReturnPickingLocations pins the reference's stock.return.picking
 // location rule: the return leaves from the original transfer's destination,
 // and only an incoming (stock-returning) return type sends it to that type's
