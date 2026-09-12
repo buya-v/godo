@@ -340,3 +340,48 @@ func normalizeMany2oneWriteValues(model *registry.Model, values map[string]inter
 		}
 	}
 }
+
+// clearableWriteFieldTypes are the field types Odoo treats as cleared by a False
+// write. A boolean field is deliberately absent: there False is a stored value,
+// not a clear, and turning it into NULL would lose it.
+var clearableWriteFieldTypes = map[string]bool{
+	"char":      true,
+	"text":      true,
+	"html":      true,
+	"selection": true,
+	"date":      true,
+	"datetime":  true,
+	"many2one":  true,
+}
+
+// normalizeEmptyWriteValues turns the reference's False -- and a JSON null, which
+// arrives as a nil interface -- into SQL NULL for the field types Odoo clears.
+// The reference answers write {"email": False} by emptying the column and reads
+// it back as False; godo bound the bool straight to a varchar/date/bigint
+// parameter and failed with "unable to encode false into text format for
+// varchar". nil is already the SQL NULL godo stores, so only false is rewritten.
+func normalizeEmptyWriteValues(model *registry.Model, values map[string]interface{}) {
+	if model == nil || values == nil {
+		return
+	}
+	fields := model.Fields()
+	for name, value := range values {
+		field, ok := fields[name]
+		if !ok || !clearableWriteFieldTypes[field.Type()] {
+			continue
+		}
+		if clearedWriteValue(value) {
+			values[name] = nil
+		}
+	}
+}
+
+// clearedWriteValue reports whether a write value is the reference's clear
+// marker: False, or JSON null already decoded to nil.
+func clearedWriteValue(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	falseValue, ok := value.(bool)
+	return ok && !falseValue
+}

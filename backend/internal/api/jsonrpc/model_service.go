@@ -278,6 +278,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		applyContextDefaults(model, contextDefaults(call.Kwargs), values)
 		normalizeWireWriteValues(model, values)
+		normalizeEmptyWriteValues(model, values)
 		normalizeMany2oneWriteValues(model, values)
 		return operations.Create(ctx, dbPool, reg, recompute, constraints, call.Model, table, values)
 	case "write":
@@ -290,6 +291,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 			return nil, err
 		}
 		normalizeWireWriteValues(model, values)
+		normalizeEmptyWriteValues(model, values)
 		normalizeMany2oneWriteValues(model, values)
 		if err := operations.Write(ctx, dbPool, reg, recompute, constraints, call.Model, table, ids, values); err != nil {
 			return nil, err

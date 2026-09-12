@@ -346,3 +346,64 @@ func TestFormatRelationalFieldsLabelsCrossCompanyTarget(t *testing.T) {
 		t.Errorf("cross-company parent_id = %s, want %s", got, want)
 	}
 }
+
+// TestNormalizeEmptyWriteValuesClearsReferenceTypes pins the field-type
+// allowlist: a False (or nil) write clears char/text/html/selection/date/
+// datetime/many2one to SQL NULL, but leaves a boolean's stored False and a
+// non-clearable type untouched.
+func TestNormalizeEmptyWriteValuesClearsReferenceTypes(t *testing.T) {
+	reg := registry.NewRegistry()
+	model := registry.NewModel("x.wire.clear", "x_wire_clear", "Wire Clear", "", map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"notes":      registry.NewField("notes", "text", "Notes", false, false, true, "", "", "", "", nil),
+		"body":       registry.NewField("body", "html", "Body", false, false, true, "", "", "", "", nil),
+		"state":      registry.NewField("state", "selection", "State", false, false, true, "", "", "", "", nil),
+		"start":      registry.NewField("start", "date", "Start", false, false, true, "", "", "", "", nil),
+		"stamp":      registry.NewField("stamp", "datetime", "Stamp", false, false, true, "", "", "", "", nil),
+		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, true, "x.wire.clear", "", "", "", nil),
+		"active":     registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"count":      registry.NewField("count", "integer", "Count", false, false, true, "", "", "", "", nil),
+	})
+	if err := reg.Register(model); err != nil {
+		t.Fatalf("register x.wire.clear: %v", err)
+	}
+	def, ok := reg.Get("x.wire.clear")
+	if !ok {
+		t.Fatal("x.wire.clear missing from the registry")
+	}
+
+	values := map[string]interface{}{
+		"name":       false,
+		"notes":      nil,
+		"body":       false,
+		"state":      false,
+		"start":      false,
+		"stamp":      false,
+		"partner_id": false,
+		"active":     false,
+		"count":      0,
+		"unknown":    false,
+	}
+	normalizeEmptyWriteValues(def, values)
+
+	for _, name := range []string{"name", "notes", "body", "state", "start", "stamp", "partner_id"} {
+		if values[name] != nil {
+			t.Errorf("%s = %#v, want nil (SQL NULL)", name, values[name])
+		}
+	}
+	if got, ok := values["active"].(bool); !ok || got {
+		t.Errorf("active = %#v, want false (a boolean keeps its stored value)", values["active"])
+	}
+	if values["count"] != 0 {
+		t.Errorf("count = %#v, want 0 (a non-clearable type is untouched)", values["count"])
+	}
+	if got, ok := values["unknown"].(bool); !ok || got {
+		t.Errorf("unknown = %#v, want false (an unknown field is untouched)", values["unknown"])
+	}
+
+	set := map[string]interface{}{"name": "keep", "start": "2026-01-02", "partner_id": int64(5), "active": true}
+	normalizeEmptyWriteValues(def, set)
+	if set["name"] != "keep" || set["start"] != "2026-01-02" || set["partner_id"] != int64(5) || set["active"] != true {
+		t.Errorf("set values were rewritten: %#v", set)
+	}
+}
