@@ -3,6 +3,7 @@ package compatdiff
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 	"time"
 )
@@ -15,9 +16,9 @@ import (
 // at all, and its action_cancel only wrote the order state.
 //
 // Both systems confirm an order of 2 units of a product with nothing on hand,
-// so the delivery reads confirmed (nothing to reserve) on both. The transfer
-// names differ -- the reference numbers WH/OUT/NNNNN from its warehouse
-// sequence, godo derives <sequence_code>/NNNNN -- and are logged, not compared.
+// so the delivery reads confirmed (nothing to reserve) on both. Both systems
+// number the transfer from the outgoing operation type's sequence
+// (WH/OUT/NNNNN), which is asserted by form; the counters are independent.
 func TestSaleDeliveryDifferential(t *testing.T) {
 	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
 	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
@@ -127,6 +128,30 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	gOrderName = h.godoOrderName(t, gOrder)
 	oOrderName = h.odooOrderName(t, oOrder)
 
+	// A transfer created without a name takes the next number of its operation
+	// type's sequence on both systems (the reference's computed name; godo's
+	// create default). Both are drafts and are removed straight away.
+	gType := h.godoPickingType(t, "outgoing")
+	oType := h.odooPickingType(t, "outgoing")
+	gSrc, gDst := h.godoLocationByUsage(t, "internal"), h.godoLocationByUsage(t, "customer")
+	gUnnamed := h.godoCreateModel(t, "stock.picking", map[string]interface{}{
+		"picking_type_id": m2oIDOrZero(gType["id"]), "location_id": gSrc, "location_dest_id": gDst,
+	})
+	oUnnamed := h.odooCreateModel(t, "stock.picking", map[string]interface{}{
+		"picking_type_id":  m2oIDOrZero(oType["id"]),
+		"location_id":      m2oIDOrZero(oType["default_location_src_id"]),
+		"location_dest_id": m2oIDOrZero(oType["default_location_dest_id"]),
+	})
+	gUnnamedName := h.godoRecordField(t, "stock.picking", gUnnamed, "name")
+	oUnnamedName := h.odooRecordField(t, "stock.picking", oUnnamed, "name")
+	h.godoDeleteModel(t, "stock.picking", gUnnamed)
+	h.odooUnlinkModel(t, "stock.picking", oUnnamed)
+	for side, name := range map[string]interface{}{"godo": gUnnamedName, "reference": oUnnamedName} {
+		if s, _ := name.(string); !outgoingNamePattern.MatchString(s) {
+			t.Errorf("%s unnamed transfer name = %v, want the outgoing sequence form WH/OUT/NNNNN", side, name)
+		}
+	}
+
 	// Before confirmation neither system has a transfer for the order.
 	if n := len(h.godoSaleDeliveries(t, gOrderName)); n != 0 {
 		t.Fatalf("godo has %d transfers for draft order %s, want 0", n, gOrderName)
@@ -144,7 +169,11 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	}
 	gPicking, oPicking := gPickings[0], oPickings[0]
 	gPickingID, oPickingID := asInt64(gPicking["id"]), asInt64(oPicking["id"])
-	t.Logf("divergent (logged, not compared): transfer name godo %v, reference %v", gPicking["name"], oPicking["name"])
+	for side, name := range map[string]interface{}{"godo": gPicking["name"], "reference": oPicking["name"]} {
+		if s, _ := name.(string); !outgoingNamePattern.MatchString(s) {
+			t.Errorf("%s delivery name = %v, want the outgoing sequence form WH/OUT/NNNNN", side, name)
+		}
+	}
 
 	if got, want := m2oIDOrZero(gPicking["partner_id"]), gPartner; got != want {
 		t.Errorf("godo transfer partner = %d, want the order partner %d", got, want)
@@ -208,6 +237,10 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	h.compareReceiptState(t, "sale order action_cancel", gPickingID, oPickingID, "cancel")
 	h.compareMoveStates(t, "sale order action_cancel", gPickingID, oPickingID, []string{"cancel"})
 }
+
+// outgoingNamePattern is the name form both systems give a transfer of the
+// outgoing operation type: its sequence prefix and a five-digit counter.
+var outgoingNamePattern = regexp.MustCompile(`^WH/OUT/\d{5}$`)
 
 // godoSaleDeliveries lists godo's transfers whose origin is the order name.
 func (h *diffHarness) godoSaleDeliveries(t *testing.T, orderName string) []map[string]interface{} {

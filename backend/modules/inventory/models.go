@@ -78,6 +78,11 @@ func init() {
 		"code":                     registry.NewField("code", "selection", "Type of Operation", true, false, true, "", "", "", "", []string{}),
 		"sequence_code":            registry.NewField("sequence_code", "char", "Code", true, false, true, "", "", "", "", []string{}),
 		"sequence":                 registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		// The reference numbers a transfer from its operation type's sequence
+		// (picking_type_id.sequence_id.next_by_id()); the prefix carries the
+		// warehouse code, so a delivery reads WH/OUT/00021. Column added by
+		// migration 000007.
+		"sequence_id": registry.NewField("sequence_id", "many2one", "Sequence", false, false, true, "ir.sequence", "", "", "", []string{}),
 		"warehouse_id":             registry.NewField("warehouse_id", "many2one", "Warehouse", false, false, true, "stock.warehouse", "", "", "", []string{}),
 		"default_location_src_id":  registry.NewField("default_location_src_id", "many2one", "Default Source Location", false, false, true, "stock.location", "", "", "", []string{}),
 		"default_location_dest_id": registry.NewField("default_location_dest_id", "many2one", "Default Destination Location", false, false, true, "stock.location", "", "", "", []string{}),

@@ -19,9 +19,12 @@ import (
 // the product type (anything but "service"). The picking copies the order's
 // partner, takes its source/destination from the outgoing operation type
 // (falling back to the seeded internal/customer locations), and records the
-// sale order's name as its origin. godo has no stock.picking sequence, so the
-// name is generated from the operation type's sequence code and the picking id.
-// The reference also stamps each move with a sale_line_id link. godo's
+// sale order's name as its origin. The reference numbers the transfer from the
+// outgoing operation type's sequence (stock.picking._compute_name:
+// picking_type_id.sequence_id.next_by_id()), which for the base warehouse
+// yields WH/OUT/NNNNN; godo now draws from the same sequence, and falls back to
+// <sequence_code><picking id> only when the type has no sequence. The reference
+// also stamps each move with a sale_line_id link. godo's
 // stock.move.sale_line_id is declared by the inventory module (migration
 // 000006) and set here, so a delivery move links back to the sale.order.line
 // it fulfils. sale.order.line.qty_delivered, the reader of that link, is not
@@ -121,21 +124,32 @@ func createSaleOrderDelivery(ctx context.Context, pool *db.Pool, orderID int64) 
 		return nil
 	}
 
-	// name is NOT NULL, so insert a placeholder and set the display name once
-	// the id (which gives the sequence number) is known.
+	// name is NOT NULL. The reference computes it from the operation type's
+	// sequence; use that when the type has one and otherwise keep the legacy
+	// <sequence_code><picking id> placeholder, filled in once the id is known.
+	pickingName, hasSequenceName, err := nextPickingName(ctx, pool, typeID)
+	if err != nil {
+		return fmt.Errorf("name delivery for %s: %w", orderName, err)
+	}
+	placeholder := hasSequenceName
+	if !hasSequenceName {
+		pickingName = orderName
+	}
 	var pickingID int64
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO stock_picking
 		   (name, origin, state, picking_type_id, partner_id, location_id, location_dest_id, company_id)
 		 VALUES ($1, $2, 'draft', $3, $4, $5, $6, $7)
 		 RETURNING id`,
-		orderName, orderName, typeID, partnerID, src, dst, companyID).Scan(&pickingID); err != nil {
+		pickingName, orderName, typeID, partnerID, src, dst, companyID).Scan(&pickingID); err != nil {
 		return fmt.Errorf("create delivery for %s: %w", orderName, err)
 	}
-	if _, err := pool.Exec(ctx,
-		`UPDATE stock_picking SET name = $2 WHERE id = $1`,
-		pickingID, formatDeliveryName(sequenceCode, pickingID)); err != nil {
-		return fmt.Errorf("name delivery %d: %w", pickingID, err)
+	if !placeholder {
+		if _, err := pool.Exec(ctx,
+			`UPDATE stock_picking SET name = $2 WHERE id = $1`,
+			pickingID, formatDeliveryName(sequenceCode, pickingID)); err != nil {
+			return fmt.Errorf("name delivery %d: %w", pickingID, err)
+		}
 	}
 
 	for _, l := range lines {

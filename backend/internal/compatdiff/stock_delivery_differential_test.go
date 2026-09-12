@@ -428,6 +428,19 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	}
 	gBackorder = h.godoBackorderOf(t, gOver)
 	oBackorder = h.odooBackorderOf(t, oOver)
+	// Both systems number the backorder from the outgoing type's sequence.
+	for side, id := range map[string]int64{"godo": gBackorder, "reference": oBackorder} {
+		var name interface{}
+		if side == "godo" {
+			name = h.godoReadFields(t, "stock.picking", id, []interface{}{"name"})["name"]
+		} else {
+			name = h.odooReadFields(t, "stock.picking", id, []interface{}{"name"})["name"]
+		}
+		if s, _ := name.(string); !outgoingNamePattern.MatchString(s) {
+			t.Errorf("%s backorder name = %v, want the outgoing sequence form WH/OUT/NNNNN", side, name)
+		}
+	}
+	h.writeModelRPC(t, "godo", "stock.picking", gBackorder, map[string]interface{}{"name": overName + "-BACK"})
 	// The reference names the backorder from its own outgoing sequence; rename it
 	// so the leftover carries the ZQ7 prefix, as the return differential does.
 	if _, oClass, err = h.odooExecuteKW(t, "stock.picking", "write",

@@ -3,6 +3,7 @@ package compatdiff
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -271,6 +272,15 @@ func TestStockReturnDifferential(t *testing.T) {
 	if oReturn == 0 {
 		t.Fatalf("reference action_create_returns returned no res_id: %v", oAction)
 	}
+	// Both systems number the return from the incoming type's sequence.
+	incomingNamePattern := regexp.MustCompile(`^WH/IN/\d{5}$`)
+	gReturnName, _ := h.godoReadFields(t, "stock.picking", gReturn, []interface{}{"name"})["name"].(string)
+	oReturnName, _ := h.odooReadFields(t, "stock.picking", oReturn, []interface{}{"name"})["name"].(string)
+	if !incomingNamePattern.MatchString(gReturnName) || !incomingNamePattern.MatchString(oReturnName) {
+		t.Fatalf("return names: godo %q, reference %q, want the incoming sequence form WH/IN/NNNNN on both", gReturnName, oReturnName)
+	}
+	h.writeModelRPC(t, "godo", "stock.picking", gReturn, map[string]interface{}{"name": outName + "-RET"})
+
 	// Odoo's action names the new transfer from its WH/IN sequence, which would
 	// not carry the ZQ7 prefix this suite must leave on every record it creates
 	// in the shared reference. Rename it to the <delivery>-RET form godo

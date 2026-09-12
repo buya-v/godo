@@ -799,9 +799,16 @@ func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64,
 	}
 
 	now := time.Now().UTC()
-	// The reference names the backorder from the outgoing sequence; godo has no
-	// picking sequence, so it keeps the original name with a suffix.
-	backorderName := name + "-BACK"
+	// The reference names the backorder from its operation type's sequence
+	// (the copy recomputes the name); godo does the same and keeps the
+	// original name with a suffix only when the type has no sequence.
+	backorderName, hasSequenceName, err := nextPickingName(ctx, pool, typeID)
+	if err != nil {
+		return 0, fmt.Errorf("name backorder of picking %d: %w", pickingID, err)
+	}
+	if !hasSequenceName {
+		backorderName = name + "-BACK"
+	}
 	var backorderID int64
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO stock_picking
@@ -944,8 +951,19 @@ func createReturnPicking(ctx context.Context, pool *db.Pool, wizardID int64) (in
 
 	// The reference builds the return by copying the original transfer
 	// (stock_picking_return._create_return: picking_id.copy), so the return
-	// keeps the original partner whatever its type.
+	// keeps the original partner whatever its type. Its name is recomputed from
+	// the return operation type's sequence, so a goods return is numbered from
+	// the incoming type and godo falls back to <delivery>-RET only when that
+	// type has no sequence.
 	returnPartner := partnerID
+
+	returnName, hasSequenceName, err := nextPickingName(ctx, pool, returnTypeID)
+	if err != nil {
+		return 0, fmt.Errorf("name return of picking %d: %w", pickingID, err)
+	}
+	if !hasSequenceName {
+		returnName = origName + "-RET"
+	}
 
 	now := time.Now().UTC()
 	var returnID int64
@@ -955,7 +973,7 @@ func createReturnPicking(ctx context.Context, pool *db.Pool, wizardID int64) (in
 		    return_id, company_id, scheduled_date, create_date, write_date)
 		 VALUES ($1, $2, 'draft', $3, $4, $5, $6, $7, $8, $9, $9, $9)
 		 RETURNING id`,
-		origName+"-RET", "Return of "+origName, returnTypeID, returnPartner, src, dst, pickingID, companyID, now).
+		returnName, "Return of "+origName, returnTypeID, returnPartner, src, dst, pickingID, companyID, now).
 		Scan(&returnID); err != nil {
 		return 0, fmt.Errorf("create return picking for %d: %w", pickingID, err)
 	}
