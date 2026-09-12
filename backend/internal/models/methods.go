@@ -40,6 +40,12 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 				return nil, fmt.Errorf("failed to confirm sale orders: %w", err)
 			}
 
+			// sale_stock: confirmation launches an outgoing delivery for every
+			// non-service line, so the order picks up its picking_ids.
+			if err := createSaleOrderDeliveries(ctx, poolFor(ctx, dbPool), reg, ids); err != nil {
+				return nil, fmt.Errorf("failed to create sale order deliveries: %w", err)
+			}
+
 			return true, nil
 		})
 
@@ -47,6 +53,12 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 			// action_cancel implementation
 			if len(ids) == 0 {
 				return nil, nil
+			}
+
+			// sale_stock: cancelling the order cancels its transfers that are not
+			// done, which frees what they reserved.
+			if err := cancelSaleOrderDeliveries(ctx, poolFor(ctx, dbPool), reg, ids); err != nil {
+				return nil, fmt.Errorf("failed to cancel sale order deliveries: %w", err)
 			}
 
 			values := map[string]interface{}{
