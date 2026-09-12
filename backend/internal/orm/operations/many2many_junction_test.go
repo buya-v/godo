@@ -294,3 +294,99 @@ func TestIntegration_ArrayStoredMany2manyMenuGroups(t *testing.T) {
 		t.Fatalf("an empty groups_id reads as %#v, want []", value)
 	}
 }
+
+// Unlinking a res.groups record must remove its id from every array-stored
+// many2many that points at res.groups. The reference's ir_ui_menu_group_rel
+// junction row cascades on delete, so a live read there drops the group; godo
+// keeps ir.ui.menu.groups_id in an INTEGER[] with no foreign key, so the
+// delete path has to scrub it explicitly or a menu keeps serving a dangling id.
+func TestIntegration_UnlinkScrubsArrayStoredMany2many(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	reg := registry.NewRegistry()
+	for _, model := range []*registry.Model{
+		registry.NewModel("res.groups", "res_groups", "Groups", "", map[string]*registry.Field{
+			"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		}),
+		registry.NewModel("ir.ui.menu", "ir_ui_menu", "UI Menu", "", map[string]*registry.Field{
+			"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+			"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "ir.ui.menu", "", "", "", nil),
+			"action":    registry.NewField("action", "char", "Action", false, false, true, "", "", "", "", nil),
+			"sequence":  registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", nil),
+			"active":    registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+			"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored(),
+		}),
+	} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+
+	stamp := time.Now().UnixNano()
+	groups := make([]int64, 3)
+	for i := range groups {
+		if err := pool.QueryRow(ctx, "INSERT INTO res_groups (name) VALUES ($1) RETURNING id", fmt.Sprintf("scrub-%d-%d", stamp, i)).Scan(&groups[i]); err != nil {
+			t.Fatalf("seed group: %v", err)
+		}
+	}
+	groupA, groupB, groupC := groups[0], groups[1], groups[2]
+
+	menus := make([]int64, 2)
+	for i := range menus {
+		if err := pool.QueryRow(ctx, "INSERT INTO ir_ui_menu (name, groups_id) VALUES ($1, $2) RETURNING id",
+			fmt.Sprintf("ZQ7 scrub menu %d-%d", stamp, i), []int64{groupA, groupB}).Scan(&menus[i]); err != nil {
+			t.Fatalf("seed menu: %v", err)
+		}
+	}
+	menuBoth, menuBoth2 := menus[0], menus[1]
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_ui_menu WHERE id = ANY($1::bigint[])", menus)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_groups WHERE id = ANY($1::bigint[])", groups)
+	})
+
+	readGroups := func(menuID int64) []int64 {
+		t.Helper()
+		records, err := Read(ctx, pool, reg, "ir.ui.menu", "ir_ui_menu", []int64{menuID}, []string{"groups_id"})
+		if err != nil || len(records) != 1 {
+			t.Fatalf("read groups_id: %v (%d records)", err, len(records))
+		}
+		ids, ok := records[0]["groups_id"].([]int64)
+		if !ok {
+			t.Fatalf("groups_id = %#v, want []int64", records[0]["groups_id"])
+		}
+		out := append([]int64{}, ids...)
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return out
+	}
+
+	if got := readGroups(menuBoth); !reflect.DeepEqual(got, []int64{groupA, groupB}) {
+		t.Fatalf("seeded menu groups_id = %v, want [%d %d]", got, groupA, groupB)
+	}
+
+	// Unlinking one group removes only that id, from every menu holding it.
+	if err := Unlink(ctx, pool, reg, nil, "res.groups", "res_groups", []int64{groupA}); err != nil {
+		t.Fatalf("unlink group A: %v", err)
+	}
+	for _, menuID := range []int64{menuBoth, menuBoth2} {
+		if got := readGroups(menuID); !reflect.DeepEqual(got, []int64{groupB}) {
+			t.Fatalf("menu %d after deleting group A = %v, want [%d]", menuID, got, groupB)
+		}
+	}
+
+	// A group no menu links is still removable and leaves the arrays alone.
+	if err := Unlink(ctx, pool, reg, nil, "res.groups", "res_groups", []int64{groupC}); err != nil {
+		t.Fatalf("unlink unlinked group C: %v", err)
+	}
+	if got := readGroups(menuBoth); !reflect.DeepEqual(got, []int64{groupB}) {
+		t.Fatalf("after deleting unlinked group C = %v, want [%d]", got, groupB)
+	}
+
+	// Unlinking several groups at once scrubs all of their ids.
+	if err := Unlink(ctx, pool, reg, nil, "res.groups", "res_groups", []int64{groupB}); err != nil {
+		t.Fatalf("unlink group B: %v", err)
+	}
+	if got := readGroups(menuBoth); len(got) != 0 {
+		t.Fatalf("menu groups_id after deleting every linked group = %v, want none", got)
+	}
+}

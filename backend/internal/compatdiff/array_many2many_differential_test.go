@@ -152,6 +152,36 @@ func TestDifferentialArrayStoredMany2manyMenuGroups(t *testing.T) {
 			t.Errorf("%s: divergent group count: godo %v vs reference %v", step.name, godoGot, odooGot)
 		}
 	}
+
+	// Deleting a group must drop it from the menu's groups_id on both systems:
+	// the reference's ir_ui_menu_group_rel row cascades on delete, while godo
+	// keeps the id in an INTEGER[] with no foreign key and has to scrub it.
+	// Relink both groups first, then delete one and compare the read.
+	h.writeModelRPC(t, "godo", "ir.ui.menu", godoMenu, map[string]interface{}{"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{godoGroupA, godoGroupB}}}})
+	h.writeModelRPC(t, "reference", "ir.ui.menu", odooMenu, map[string]interface{}{"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{odooGroupA, odooGroupB}}}})
+	if got := h.menuGroupIDs(t, "godo", godoMenu); !equalInt64Set(got, []int64{godoGroupA, godoGroupB}) {
+		t.Fatalf("godo relink before delete = %v, want [%d %d]", got, godoGroupA, godoGroupB)
+	}
+	if got := h.menuGroupIDs(t, "reference", odooMenu); !equalInt64Set(got, []int64{odooGroupA, odooGroupB}) {
+		t.Fatalf("reference relink before delete = %v, want [%d %d]", got, odooGroupA, odooGroupB)
+	}
+
+	h.deleteModelRPC(t, "godo", "res.groups", godoGroupB)
+	h.deleteModelRPC(t, "reference", "res.groups", odooGroupB)
+	// Both groups are gone, so clear the tracked ids and keep cleanup from
+	// trying to delete them a second time.
+	godoGroupB, odooGroupB = 0, 0
+	godoAfter := h.menuGroupIDs(t, "godo", godoMenu)
+	odooAfter := h.menuGroupIDs(t, "reference", odooMenu)
+	if !equalInt64Set(godoAfter, []int64{godoGroupA}) {
+		t.Errorf("after deleting a linked group, godo groups_id = %v, want [%d]", godoAfter, godoGroupA)
+	}
+	if !equalInt64Set(odooAfter, []int64{odooGroupA}) {
+		t.Errorf("after deleting a linked group, reference groups_id = %v, want [%d]", odooAfter, odooGroupA)
+	}
+	if len(godoAfter) != len(odooAfter) {
+		t.Errorf("divergent group count after delete: godo %v vs reference %v", godoAfter, odooAfter)
+	}
 }
 
 // nameMarkerDomain narrows a search to the records this test seeds.

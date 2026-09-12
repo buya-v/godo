@@ -139,6 +139,14 @@ func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 		return fmt.Errorf("failed to delete records: %w", err)
 	}
 
+	// godo stores some many2many fields (ir.ui.menu.groups_id) in a PostgreSQL
+	// array column with no foreign key, so deleting the related record does not
+	// cascade the way the reference's junction row does. Remove the deleted ids
+	// from every such array so a read stops returning a dangling reference.
+	if err := scrubArrayStoredReferences(ctx, dbPool, reg, model, ids); err != nil {
+		return fmt.Errorf("failed to remove deleted %s records from array-stored many2many fields: %w", model, err)
+	}
+
 	// Trigger recomputation on parent records after deletion
 	if reg != nil && recomputeMgr != nil {
 		for parentModelName, parentIDs := range parentIDsMap {

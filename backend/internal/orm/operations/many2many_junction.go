@@ -143,6 +143,24 @@ func (a arrayStoredMany2many) remove(ctx context.Context, dbPool *db.Pool, recor
 	return nil
 }
 
+// scrub removes relatedIDs from every row's array column. It is the delete-side
+// counterpart of add: an INTEGER[] column has no foreign key, so a deleted
+// target's id would otherwise stay behind, unlike the reference's junction row
+// which cascades on delete.
+func (a arrayStoredMany2many) scrub(ctx context.Context, dbPool *db.Pool, relatedIDs []int64) error {
+	if len(relatedIDs) == 0 {
+		return nil
+	}
+	_, err := dbPool.Exec(ctx, fmt.Sprintf(
+		`UPDATE "%s" SET "%s" = ARRAY(SELECT x FROM unnest(COALESCE("%s", '{}'::integer[])) AS x WHERE x <> ALL($1::integer[]))
+		 WHERE COALESCE("%s", '{}'::integer[]) && $1::integer[]`,
+		a.table, a.column, a.column, a.column), relatedIDs)
+	if err != nil {
+		return fmt.Errorf("failed to remove ids %v from %s.%s: %w", relatedIDs, a.table, a.column, err)
+	}
+	return nil
+}
+
 func (a arrayStoredMany2many) replace(ctx context.Context, dbPool *db.Pool, recordID int64, relatedIDs []int64) error {
 	for _, relatedID := range relatedIDs {
 		if err := a.ensureRelatedExists(ctx, dbPool, relatedID); err != nil {
@@ -182,4 +200,30 @@ func many2manyStoreFor(modelTable, relationTable string, field *registry.Field) 
 		return nil, fmt.Errorf("many2many field has no declared junction table")
 	}
 	return nil, fmt.Errorf("many2many field %s has no declared junction table", field.Name())
+}
+
+// scrubArrayStoredReferences removes ids (records of model) from every
+// array-stored many2many field that points at model. Those fields live in an
+// INTEGER[] column with no foreign key, so deleting the target does not remove
+// the id the way the reference's junction row cascades on delete.
+func scrubArrayStoredReferences(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, ids []int64) error {
+	if reg == nil || len(ids) == 0 {
+		return nil
+	}
+	for _, holderModel := range reg.ListAll() {
+		holder, ok := reg.Get(holderModel)
+		if !ok {
+			continue
+		}
+		for _, field := range holder.Fields() {
+			if field.Type() != "many2many" || !field.ArrayStored() || field.Relation() != model {
+				continue
+			}
+			store := arrayStoredMany2many{table: holder.Table(), column: field.Name()}
+			if err := store.scrub(ctx, dbPool, ids); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
