@@ -2,20 +2,30 @@ package models
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/jackc/pgx/v5"
 )
 
 // registerInventoryMethods implements the smallest vertical slice of the
-// stock.picking receipt workflow the reference exposes: confirming a transfer
+// stock.picking transfer workflow the reference exposes: confirming a transfer
 // (action_confirm), assigning it (action_assign), and validating it
 // (button_validate). Together they drive a receipt draft -> assigned -> done,
-// write done stock moves, and update the on-hand quants. Only the incoming
-// receipt path is modelled; reservations, backorders and returns are not.
+// write done stock moves, and update the on-hand quants.
+//
+// Outgoing transfers additionally reserve stock the way the reference does:
+// action_confirm runs the availability check, so the source quant's
+// reserved_quantity holds the part of the demand that can be met and the move
+// reads assigned when wholly covered or partially_available when only part of
+// it is. Validating a wholly reserved transfer consumes the reservation and the
+// goods; a partially reserved transfer is left ready, as the reference leaves
+// it while its backorder wizard is unanswered. Backorders, returns and the
+// wizard itself are not modelled.
 func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg == nil || !reg.Exists("stock.picking") {
 		return
@@ -61,12 +71,26 @@ func pickingRow(ctx context.Context, pool *db.Pool, id int64) (state string, com
 	return state, companyID, nil
 }
 
-// confirmPicking is the _action_confirm half of a receipt: the moves leave
-// draft and, because there is nothing to reserve against, land in assigned so
-// the transfer reads Ready. The reference reaches the same state because
-// confirming leaves an unreserved move waiting on availability.
+// pickingTypeCode returns the operation type code for a picking, or "" when the
+// picking has no type. It decides whether confirming the transfer reserves.
+func pickingTypeCode(ctx context.Context, pool *db.Pool, id int64) (string, error) {
+	var code string
+	err := pool.QueryRow(ctx,
+		`SELECT COALESCE(t.code, '') FROM stock_picking p
+		 LEFT JOIN stock_picking_type t ON t.id = p.picking_type_id
+		 WHERE p.id = $1`, id).Scan(&code)
+	if err != nil {
+		return "", fmt.Errorf("read type of picking %d: %w", id, err)
+	}
+	return code, nil
+}
+
+// confirmPicking is the _action_confirm half of a transfer. The moves leave
+// draft and are assigned: incoming moves draw from a supplier location that
+// needs no reservation, while outgoing and internal moves reserve their demand
+// from the source's internal quants.
 func confirmPicking(ctx context.Context, pool *db.Pool, id int64) error {
-	state, _, err := pickingRow(ctx, pool, id)
+	state, companyID, err := pickingRow(ctx, pool, id)
 	if err != nil {
 		return err
 	}
@@ -76,49 +100,219 @@ func confirmPicking(ctx context.Context, pool *db.Pool, id int64) error {
 			Message: fmt.Sprintf("You cannot confirm a transfer in state '%s'.", state),
 		}
 	}
+	code, err := pickingTypeCode(ctx, pool, id)
+	if err != nil {
+		return err
+	}
 	now := time.Now().UTC()
 	if _, err := pool.Exec(ctx,
-		`UPDATE stock_move SET state = 'assigned', date = COALESCE(date, $2), write_date = $2
+		`UPDATE stock_move SET state = 'confirmed', date = COALESCE(date, $2), write_date = $2
 		 WHERE picking_id = $1 AND state NOT IN ('done', 'cancel')`, id, now); err != nil {
 		return fmt.Errorf("confirm moves for picking %d: %w", id, err)
 	}
-	if _, err := pool.Exec(ctx,
-		`UPDATE stock_picking SET state = 'assigned', write_date = $2 WHERE id = $1`, id, now); err != nil {
-		return fmt.Errorf("confirm picking %d: %w", id, err)
+	if err := reservePicking(ctx, pool, id, code, companyID, now); err != nil {
+		return err
 	}
-	return nil
+	return recomputePickingState(ctx, pool, id, now)
 }
 
-// assignPicking is the reservation half. godo has no reservation engine, so it
-// only marks already-confirmed moves assigned; a draft transfer is left alone,
-// which is safe but not a full implementation of the reference's action_assign.
+// assignPicking is the reservation half (Check Availability). It re-runs the
+// same reservation confirm started, which is idempotent: the amount a move
+// already holds is subtracted from its remaining demand, so assigning an
+// already-ready transfer does not reserve twice.
 func assignPicking(ctx context.Context, pool *db.Pool, id int64) error {
-	state, _, err := pickingRow(ctx, pool, id)
+	state, companyID, err := pickingRow(ctx, pool, id)
 	if err != nil {
 		return err
 	}
 	if state == "done" || state == "cancel" {
 		return nil
 	}
-	now := time.Now().UTC()
-	if _, err := pool.Exec(ctx,
-		`UPDATE stock_move SET state = 'assigned', write_date = $2
-		 WHERE picking_id = $1 AND state IN ('confirmed', 'waiting')`, id, now); err != nil {
-		return fmt.Errorf("assign moves for picking %d: %w", id, err)
+	code, err := pickingTypeCode(ctx, pool, id)
+	if err != nil {
+		return err
 	}
-	if _, err := pool.Exec(ctx,
-		`UPDATE stock_picking SET state = 'assigned', write_date = $2
-		 WHERE id = $1 AND state IN ('confirmed', 'waiting')`, id, now); err != nil {
-		return fmt.Errorf("assign picking %d: %w", id, err)
+	now := time.Now().UTC()
+	if err := reservePicking(ctx, pool, id, code, companyID, now); err != nil {
+		return err
+	}
+	return recomputePickingState(ctx, pool, id, now)
+}
+
+// reservePicking reproduces the reference's _action_assign for transfers that
+// draw from internal stock. For each open move it reserves the available part of
+// the demand on the source quant and records how much the move holds in
+// `quantity`, so the move reads assigned when its demand is fully covered and
+// partially_available when only part of it can be met. A move with nothing
+// available stays confirmed. Incoming transfers reserve nothing and are marked
+// assigned outright. Running it again reserves only the remaining demand.
+func reservePicking(ctx context.Context, pool *db.Pool, id int64, code string, companyID interface{}, now time.Time) error {
+	if code != "outgoing" && code != "internal" {
+		if _, err := pool.Exec(ctx,
+			`UPDATE stock_move SET state = 'assigned', write_date = $2
+			 WHERE picking_id = $1 AND state IN ('confirmed', 'waiting')`, id, now); err != nil {
+			return fmt.Errorf("assign moves for picking %d: %w", id, err)
+		}
+		return nil
+	}
+
+	rows, err := pool.Query(ctx,
+		`SELECT id, product_id, location_id,
+		        COALESCE(product_uom_qty, 0)::float8, COALESCE(quantity, 0)::float8
+		 FROM stock_move
+		 WHERE picking_id = $1 AND state IN ('confirmed', 'waiting', 'assigned', 'partially_available')
+		 ORDER BY id`, id)
+	if err != nil {
+		return fmt.Errorf("load movable moves for picking %d: %w", id, err)
+	}
+	type move struct {
+		id, productID, srcID int64
+		demand, held         float64
+	}
+	var moves []move
+	for rows.Next() {
+		var m move
+		if err := rows.Scan(&m.id, &m.productID, &m.srcID, &m.demand, &m.held); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan movable move for picking %d: %w", id, err)
+		}
+		moves = append(moves, m)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read movable moves for picking %d: %w", id, err)
+	}
+
+	for _, m := range moves {
+		want := m.demand - m.held
+		if want < 0 {
+			want = 0
+		}
+		available, err := availableQuantity(ctx, pool, m.productID, m.srcID)
+		if err != nil {
+			return err
+		}
+		reserve := want
+		if reserve > available {
+			reserve = available
+		}
+		if reserve > 0 {
+			if err := addQuantReservation(ctx, pool, m.productID, m.srcID, reserve, companyID); err != nil {
+				return err
+			}
+		}
+		held := m.held + reserve
+		state := "confirmed"
+		switch {
+		case m.demand <= 0 || held >= m.demand:
+			state = "assigned"
+		case held > 0:
+			state = "partially_available"
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE stock_move SET quantity = $2, state = $3, write_date = $4 WHERE id = $1`,
+			m.id, held, state, now); err != nil {
+			return fmt.Errorf("reserve move %d: %w", m.id, err)
+		}
 	}
 	return nil
 }
 
-// validatePicking is the reference's button_validate for a receipt with no
+// availableQuantity is the unreserved on-hand at a location. Only internal and
+// transit locations hold reservable stock, mirroring applyQuantDelta. The quant
+// row is locked for the rest of the call's transaction, so two reservations
+// against the same stock cannot both read the same available amount.
+func availableQuantity(ctx context.Context, pool *db.Pool, productID, locationID int64) (float64, error) {
+	var usage string
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(usage, '') FROM stock_location WHERE id = $1`, locationID).Scan(&usage); err != nil {
+		return 0, fmt.Errorf("read usage of location %d: %w", locationID, err)
+	}
+	if usage != "internal" && usage != "transit" {
+		return 0, nil
+	}
+	var available float64
+	err := pool.QueryRow(ctx,
+		`SELECT COALESCE(quantity, 0)::float8 - COALESCE(reserved_quantity, 0)::float8
+		 FROM stock_quant WHERE product_id = $1 AND location_id = $2
+		 FOR UPDATE`,
+		productID, locationID).Scan(&available)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read available quantity for product %d at location %d: %w", productID, locationID, err)
+	}
+	return available, nil
+}
+
+// addQuantReservation adds to a quant's reserved_quantity, creating the quant
+// on first reservation.
+func addQuantReservation(ctx context.Context, pool *db.Pool, productID, locationID int64, amount float64, companyID interface{}) error {
+	_, err := pool.Exec(ctx,
+		`INSERT INTO stock_quant (product_id, location_id, quantity, reserved_quantity, company_id, create_date, write_date)
+		 VALUES ($1, $2, 0, $3, $4, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		 ON CONFLICT (product_id, location_id)
+		 DO UPDATE SET reserved_quantity = stock_quant.reserved_quantity + EXCLUDED.reserved_quantity, write_date = CURRENT_TIMESTAMP`,
+		productID, locationID, amount, companyID)
+	if err != nil {
+		return fmt.Errorf("reserve %v for product %d at location %d: %w", amount, productID, locationID, err)
+	}
+	return nil
+}
+
+// releaseQuantReservation frees the reservation a validated move held.
+func releaseQuantReservation(ctx context.Context, pool *db.Pool, productID, locationID int64, amount float64) error {
+	if _, err := pool.Exec(ctx,
+		`UPDATE stock_quant SET reserved_quantity = GREATEST(reserved_quantity - $3, 0), write_date = CURRENT_TIMESTAMP
+		 WHERE product_id = $1 AND location_id = $2`,
+		productID, locationID, amount); err != nil {
+		return fmt.Errorf("release reservation for product %d at location %d: %w", productID, locationID, err)
+	}
+	return nil
+}
+
+// recomputePickingState derives the transfer's state from its moves the way the
+// reference does: done when nothing is open, assigned when any move is ready or
+// partially available, confirmed while moves wait, and otherwise untouched.
+func recomputePickingState(ctx context.Context, pool *db.Pool, id int64, now time.Time) error {
+	var open, done, ready, waiting int
+	if err := pool.QueryRow(ctx,
+		`SELECT
+		   COUNT(*) FILTER (WHERE state NOT IN ('done', 'cancel')),
+		   COUNT(*) FILTER (WHERE state = 'done'),
+		   COUNT(*) FILTER (WHERE state IN ('assigned', 'partially_available')),
+		   COUNT(*) FILTER (WHERE state IN ('confirmed', 'waiting'))
+		 FROM stock_move WHERE picking_id = $1`, id).Scan(&open, &done, &ready, &waiting); err != nil {
+		return fmt.Errorf("summarise moves for picking %d: %w", id, err)
+	}
+	var state string
+	switch {
+	case open == 0 && done > 0:
+		state = "done"
+	case ready > 0:
+		state = "assigned"
+	case waiting > 0:
+		state = "confirmed"
+	default:
+		return nil
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE stock_picking SET state = $2, write_date = $3
+		 WHERE id = $1 AND state NOT IN ('done', 'cancel')`, id, state, now); err != nil {
+		return fmt.Errorf("set picking %d state: %w", id, err)
+	}
+	return nil
+}
+
+// validatePicking is the reference's button_validate for a transfer with no
 // backorder: every move is written with the quantity it actually moved (the
-// demand when no explicit quantity was set), the source quant is decreased and
-// the destination quant increased, and the transfer is marked done. Odoo does
-// the same through _action_done.
+// reserved quantity for an outgoing transfer, otherwise the demand), the source
+// quant is decreased and the destination quant increased, and the transfer is
+// marked done. Odoo does the same through _action_done.
+//
+// A transfer that can only be partly reserved is not validated: the reference
+// returns the stock.backorder.confirmation wizard and leaves the transfer
+// ready, so godo leaves it ready too until backorders are modelled.
 func validatePicking(ctx context.Context, pool *db.Pool, id int64) error {
 	state, companyID, err := pickingRow(ctx, pool, id)
 	if err != nil {
@@ -132,6 +326,10 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) error {
 			Class:   operations.OdooUserError,
 			Message: "You cannot validate a cancelled transfer.",
 		}
+	}
+	code, err := pickingTypeCode(ctx, pool, id)
+	if err != nil {
+		return err
 	}
 
 	rows, err := pool.Query(ctx,
@@ -164,12 +362,25 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) error {
 			Message: "There is nothing to validate: the transfer has no moves.",
 		}
 	}
+	reserves := code == "outgoing" || code == "internal"
+	if reserves {
+		for _, m := range moves {
+			if m.quantity < m.demand {
+				return nil
+			}
+		}
+	}
 
 	now := time.Now().UTC()
 	for _, m := range moves {
 		qty := m.quantity
 		if qty == 0 {
 			qty = m.demand
+		}
+		if reserves {
+			if err := releaseQuantReservation(ctx, pool, m.productID, m.srcID, qty); err != nil {
+				return err
+			}
 		}
 		if _, err := pool.Exec(ctx,
 			`UPDATE stock_move SET state = 'done', quantity = $2, date = $3, write_date = $3 WHERE id = $1`,
