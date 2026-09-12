@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/models"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 )
@@ -38,21 +39,7 @@ func guardPickingUnlink(ctx context.Context, dbPool *db.Pool, reg *registry.Regi
 			Message: "You cannot cancel a stock move that has been set to 'Done'. Create a return in order to reverse the moves which took place.",
 		}
 	}
-	if _, err := dbPool.Exec(ctx,
-		`UPDATE stock_quant q
-		 SET reserved_quantity = GREATEST(q.reserved_quantity - r.held, 0), write_date = CURRENT_TIMESTAMP
-		 FROM (
-		   SELECT m.product_id, m.location_id, SUM(COALESCE(m.quantity, 0)) AS held
-		   FROM stock_move m
-		   JOIN stock_picking p ON p.id = m.picking_id
-		   JOIN stock_picking_type t ON t.id = p.picking_type_id
-		   WHERE m.picking_id = ANY($1)
-		     AND m.state IN ('assigned', 'partially_available')
-		     AND t.code IN ('outgoing', 'internal')
-		   GROUP BY m.product_id, m.location_id
-		 ) r
-		 WHERE q.product_id = r.product_id AND q.location_id = r.location_id`,
-		ids); err != nil {
+	if err := models.ReleasePickingReservations(ctx, dbPool, ids); err != nil {
 		return fmt.Errorf("release reservations of stock.picking before unlink: %w", err)
 	}
 	return nil

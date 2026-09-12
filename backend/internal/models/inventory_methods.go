@@ -14,9 +14,10 @@ import (
 
 // registerInventoryMethods implements the smallest vertical slice of the
 // stock.picking transfer workflow the reference exposes: confirming a transfer
-// (action_confirm), assigning it (action_assign), and validating it
-// (button_validate). Together they drive a receipt draft -> assigned -> done,
-// write done stock moves, and update the on-hand quants.
+// (action_confirm), assigning it (action_assign), cancelling it (action_cancel)
+// and validating it (button_validate). Together they drive a receipt
+// draft -> assigned -> done, write done stock moves, and update the on-hand
+// quants.
 //
 // Outgoing transfers additionally reserve stock the way the reference does:
 // action_confirm runs the availability check, so the source quant's
@@ -56,6 +57,16 @@ func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 		pool := poolFor(ctx, dbPool)
 		for _, id := range ids {
 			if err := validatePicking(ctx, pool, id); err != nil {
+				return nil, err
+			}
+		}
+		return true, nil
+	})
+
+	methodRegistry.Register("stock.picking", "action_cancel", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		pool := poolFor(ctx, dbPool)
+		for _, id := range ids {
+			if err := cancelPicking(ctx, pool, id); err != nil {
 				return nil, err
 			}
 		}
@@ -300,6 +311,67 @@ func recomputePickingState(ctx context.Context, pool *db.Pool, id int64, now tim
 		`UPDATE stock_picking SET state = $2, write_date = $3
 		 WHERE id = $1 AND state NOT IN ('done', 'cancel')`, id, state, now); err != nil {
 		return fmt.Errorf("set picking %d state: %w", id, err)
+	}
+	return nil
+}
+
+// cancelPicking reproduces the reference's stock.picking.action_cancel, which
+// cancels the transfer's moves through stock.move._action_cancel. A transfer
+// with any done move is refused with UserError; otherwise the open moves are
+// unreserved (_do_unreserve) and written cancel, and the transfer reads cancel
+// once every move is cancel. Cancelling the same transfer twice is a no-op that
+// still returns true.
+func cancelPicking(ctx context.Context, pool *db.Pool, id int64) error {
+	if _, _, err := pickingRow(ctx, pool, id); err != nil {
+		return err
+	}
+	var done int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM stock_move WHERE picking_id = $1 AND state = 'done'`, id).Scan(&done); err != nil {
+		return fmt.Errorf("check done moves of picking %d: %w", id, err)
+	}
+	if done > 0 {
+		return &operations.ClassifiedError{
+			Class:   operations.OdooUserError,
+			Message: "You cannot cancel a stock move that has been set to 'Done'. Create a return in order to reverse the moves which took place.",
+		}
+	}
+	if err := ReleasePickingReservations(ctx, pool, []int64{id}); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	if _, err := pool.Exec(ctx,
+		`UPDATE stock_move SET state = 'cancel', quantity = 0, write_date = $2
+		 WHERE picking_id = $1 AND state <> 'cancel'`, id, now); err != nil {
+		return fmt.Errorf("cancel moves of picking %d: %w", id, err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE stock_picking SET state = 'cancel', write_date = $2 WHERE id = $1`, id, now); err != nil {
+		return fmt.Errorf("cancel picking %d: %w", id, err)
+	}
+	return nil
+}
+
+// ReleasePickingReservations frees the stock that the open outgoing and
+// internal moves of the given transfers hold, the reference's _do_unreserve.
+// Cancelling a transfer and deleting one both release through it.
+func ReleasePickingReservations(ctx context.Context, pool *db.Pool, pickingIDs []int64) error {
+	if _, err := pool.Exec(ctx,
+		`UPDATE stock_quant q
+		 SET reserved_quantity = GREATEST(q.reserved_quantity - r.held, 0), write_date = $2
+		 FROM (
+		   SELECT m.product_id, m.location_id, SUM(COALESCE(m.quantity, 0)) AS held
+		   FROM stock_move m
+		   JOIN stock_picking p ON p.id = m.picking_id
+		   JOIN stock_picking_type t ON t.id = p.picking_type_id
+		   WHERE m.picking_id = ANY($1)
+		     AND m.state IN ('assigned', 'partially_available')
+		     AND t.code IN ('outgoing', 'internal')
+		   GROUP BY m.product_id, m.location_id
+		 ) r
+		 WHERE q.product_id = r.product_id AND q.location_id = r.location_id`,
+		pickingIDs, time.Now().UTC()); err != nil {
+		return fmt.Errorf("release reservations of pickings %v: %w", pickingIDs, err)
 	}
 	return nil
 }
