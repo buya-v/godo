@@ -74,6 +74,7 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	var (
 		gProduct, oProduct        int64
 		gReceipt, oReceipt        int64
+		gNoStock, oNoStock        int64
 		gDelivery, oDelivery      int64
 		gOver, oOver              int64
 		receiptDone, deliveryDone bool
@@ -101,6 +102,12 @@ func TestStockDeliveryDifferential(t *testing.T) {
 				h.godoDeleteModel(t, "stock.picking", gDelivery)
 			}
 		}
+		if oNoStock != 0 {
+			h.odooUnlinkModel(t, "stock.picking", oNoStock)
+		}
+		if gNoStock != 0 {
+			h.godoDeleteModel(t, "stock.picking", gNoStock)
+		}
 		if oOver != 0 {
 			h.odooUnlinkModel(t, "stock.picking", oOver)
 		}
@@ -127,6 +134,58 @@ func TestStockDeliveryDifferential(t *testing.T) {
 		t.Fatalf("is_storable diverges: godo %v != reference true", gStorable)
 	}
 
+	// The reference's outgoing type points at the internal stock as source and
+	// the customer location as destination; godo seeds the source but leaves the
+	// destination to be resolved. Resolve both up front so the no-stock check
+	// below runs while the product is still empty, and reuse them for the real
+	// delivery after the receipt.
+	oOutType := h.odooPickingType(t, "outgoing")
+	oOutSrc := m2oIDOrZero(oOutType["default_location_src_id"])
+	oOutDst := m2oIDOrZero(oOutType["default_location_dest_id"])
+	gOutType := h.godoPickingType(t, "outgoing")
+	gOutSrc := m2oIDOrZero(gOutType["default_location_src_id"])
+	if gOutSrc == 0 {
+		gOutSrc = h.godoLocationByUsage(t, "internal")
+	}
+	gOutDst := m2oIDOrZero(gOutType["default_location_dest_id"])
+	if gOutDst == 0 {
+		gOutDst = h.godoLocationByUsage(t, "customer")
+	}
+	if oOutSrc == 0 || oOutDst == 0 || gOutSrc == 0 || gOutDst == 0 {
+		t.Fatalf("could not resolve delivery locations: odoo(%d->%d) godo(%d->%d)", oOutSrc, oOutDst, gOutSrc, gOutDst)
+	}
+
+	// Step 1b: validating an outgoing delivery of a product with nothing on hand.
+	// action_confirm leaves the move confirmed (nothing to reserve), and
+	// button_validate must then refuse: the reference raises UserError "no
+	// quantities are reserved" and leaves the transfer confirmed rather than
+	// shipping zero. godo used to return true and leave it unchanged.
+	noStockName := fmt.Sprintf("%s/NOSTOCK/%s", seedPrefix, suffix)
+	oNoStock = h.odooCreatePickingWithMove(t, noStockName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 3.0)
+	gNoStock = h.godoCreatePickingWithMove(t, noStockName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 3.0)
+	h.runPickingMethod(t, "stock.picking", "action_confirm", gNoStock, oNoStock)
+	h.compareReceiptState(t, "no-stock delivery action_confirm", gNoStock, oNoStock, "confirmed")
+	h.compareMoveStates(t, "no-stock delivery action_confirm", gNoStock, oNoStock, []string{"confirmed"})
+	h.compareReserved(t, "no-stock delivery action_confirm", gProduct, oProduct, 0.0)
+	h.compareOnHand(t, "no-stock delivery action_confirm", gProduct, oProduct, 0.0)
+
+	h.compareValidateWithoutReservationError(t, "no-stock delivery button_validate", gNoStock, oNoStock)
+	h.compareReceiptState(t, "no-stock delivery button_validate", gNoStock, oNoStock, "confirmed")
+	h.compareMoveStates(t, "no-stock delivery button_validate", gNoStock, oNoStock, []string{"confirmed"})
+	h.compareReserved(t, "no-stock delivery button_validate", gProduct, oProduct, 0.0)
+	h.compareOnHand(t, "no-stock delivery button_validate", gProduct, oProduct, 0.0)
+
+	// The refused delivery is not done, so unlike the receipt and the real
+	// delivery it can be deleted on both sides, leaving no reference leftover.
+	if _, gClass, err := h.godoExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{gNoStock}}, nil); err != nil || gClass != nil {
+		t.Fatalf("godo unlink of the no-stock delivery: %v %+v", err, gClass)
+	}
+	gNoStock = 0
+	if _, oClass, err := h.odooExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{oNoStock}}, nil); err != nil || oClass != nil {
+		t.Fatalf("reference unlink of the no-stock delivery: %v %+v", err, oClass)
+	}
+	oNoStock = 0
+
 	// Step 2: a 5-unit receipt so the delivery has stock to reserve.
 	oInType := h.odooPickingType(t, "incoming")
 	oInSrc := m2oIDOrZero(oInType["default_location_src_id"])
@@ -152,25 +211,7 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareMoveStates(t, "receipt button_validate", gReceipt, oReceipt, []string{"done"})
 	h.compareOnHand(t, "receipt button_validate", gProduct, oProduct, 5.0)
 
-	// Step 3: an outgoing delivery of 3. The reference's outgoing type points at
-	// the internal stock as source and the customer location as destination;
-	// godo seeds the source but leaves the destination to be resolved.
-	oOutType := h.odooPickingType(t, "outgoing")
-	oOutSrc := m2oIDOrZero(oOutType["default_location_src_id"])
-	oOutDst := m2oIDOrZero(oOutType["default_location_dest_id"])
-	gOutType := h.godoPickingType(t, "outgoing")
-	gOutSrc := m2oIDOrZero(gOutType["default_location_src_id"])
-	if gOutSrc == 0 {
-		gOutSrc = h.godoLocationByUsage(t, "internal")
-	}
-	gOutDst := m2oIDOrZero(gOutType["default_location_dest_id"])
-	if gOutDst == 0 {
-		gOutDst = h.godoLocationByUsage(t, "customer")
-	}
-	if oOutSrc == 0 || oOutDst == 0 || gOutSrc == 0 || gOutDst == 0 {
-		t.Fatalf("could not resolve delivery locations: odoo(%d->%d) godo(%d->%d)", oOutSrc, oOutDst, gOutSrc, gOutDst)
-	}
-
+	// Step 3: an outgoing delivery of 3, reusing the locations resolved above.
 	oDelivery = h.odooCreatePickingWithMove(t, outName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 3.0)
 	gDelivery = h.godoCreatePickingWithMove(t, outName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 3.0)
 	h.compareReceiptState(t, "delivery create", gDelivery, oDelivery, "draft")
@@ -258,8 +299,8 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareOnHand(t, "over-delivery unlink", gProduct, oProduct, 2.0)
 
 	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), archived product %d (%s); "+
-		"the partially reserved delivery %d (%s) was unlinked. All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
-		oReceipt, inName, oDelivery, outName, oProduct, name, unlinkedOver, overName)
+		"the partially reserved delivery %d (%s) and the no-stock delivery %s were unlinked. All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
+		oReceipt, inName, oDelivery, outName, oProduct, name, unlinkedOver, overName, noStockName)
 }
 
 // godoCreatePickingWithMove creates a picking and its single move over REST;
@@ -367,4 +408,37 @@ func (h *diffHarness) odooReservedFor(t *testing.T, productID int64) float64 {
 		total += value
 	}
 	return total
+}
+
+// compareValidateWithoutReservationError asserts button_validate of a confirmed
+// outgoing transfer with nothing reserved is refused the same way on both
+// systems: the reference raises odoo.exceptions.UserError with the
+// _get_without_quantities_error_message text, and godo must raise the same class
+// and message rather than returning true.
+func (h *diffHarness) compareValidateWithoutReservationError(t *testing.T, step string, gID, oID int64) {
+	t.Helper()
+	gResult, gClass, err := h.godoExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{gID}}, nil)
+	if err != nil {
+		t.Fatalf("godo button_validate transport failure on %s: %v", step, err)
+	}
+	if gClass == nil {
+		t.Fatalf("godo button_validate on %s returned %v, want odoo.exceptions.UserError", step, gResult)
+	}
+	oResult, oClass, err := h.odooExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{oID}}, nil)
+	if err != nil {
+		t.Fatalf("reference button_validate transport failure on %s: %v", step, err)
+	}
+	if oClass == nil {
+		t.Fatalf("reference button_validate on %s returned %v, want odoo.exceptions.UserError", step, oResult)
+	}
+	if oClass.Name != "odoo.exceptions.UserError" {
+		t.Fatalf("reference button_validate on %s raised %s, want odoo.exceptions.UserError", step, oClass.Name)
+	}
+	if gClass.Name != oClass.Name {
+		t.Fatalf("button_validate error class on %s diverges: godo %s != reference %s", step, gClass.Name, oClass.Name)
+	}
+	if gClass.Message != oClass.Message {
+		t.Fatalf("button_validate error message on %s diverges:\n godo:      %q\n reference: %q", step, gClass.Message, oClass.Message)
+	}
+	t.Logf("equivalent: %s raises %s (%q) on both systems", step, gClass.Name, gClass.Message)
 }

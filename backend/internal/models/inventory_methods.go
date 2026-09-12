@@ -376,6 +376,42 @@ func ReleasePickingReservations(ctx context.Context, pool *db.Pool, pickingIDs [
 	return nil
 }
 
+// pickingMove is one stock_move of a transfer, as validatePicking reads it. It
+// carries the move state so a done or cancelled move is not counted as an open
+// move that still needs reserved quantities.
+type pickingMove struct {
+	id, productID, srcID, destID int64
+	quantity, demand             float64
+	state                        string
+}
+
+// withoutReservedQuantitiesError is the reference's _get_without_quantities_error_message
+// check at the top of button_validate: an outgoing or internal transfer whose
+// open moves hold no reserved quantity is refused with UserError instead of
+// shipping nothing. Odoo only reaches that check once the transfer is confirmed
+// -- a draft transfer is auto-filled by action_confirm first -- so a draft is
+// left to the existing path and no error is returned for it.
+func withoutReservedQuantitiesError(state string, moves []pickingMove) *operations.ClassifiedError {
+	if state == "draft" {
+		return nil
+	}
+	var reserved, demanded float64
+	for _, m := range moves {
+		if m.state == "done" || m.state == "cancel" {
+			continue
+		}
+		reserved += m.quantity
+		demanded += m.demand
+	}
+	if demanded <= 0 || reserved > 0 {
+		return nil
+	}
+	return &operations.ClassifiedError{
+		Class:   operations.OdooUserError,
+		Message: "You cannot validate a transfer if no quantities are reserved, or if only non-reserved moves are picked.To force the transfer, encode quantities.",
+	}
+}
+
 // validatePicking is the reference's button_validate for a transfer with no
 // backorder: every move is written with the quantity it actually moved (the
 // reserved quantity for an outgoing transfer, otherwise the demand), the source
@@ -406,19 +442,15 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) error {
 
 	rows, err := pool.Query(ctx,
 		`SELECT id, COALESCE(quantity, 0)::float8, COALESCE(product_uom_qty, 0)::float8,
-		        product_id, location_id, location_dest_id
+		        product_id, location_id, location_dest_id, COALESCE(state, '')
 		 FROM stock_move WHERE picking_id = $1 ORDER BY id`, id)
 	if err != nil {
 		return fmt.Errorf("load moves for picking %d: %w", id, err)
 	}
-	type move struct {
-		id, productID, srcID, destID int64
-		quantity, demand             float64
-	}
-	var moves []move
+	var moves []pickingMove
 	for rows.Next() {
-		var m move
-		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID); err != nil {
+		var m pickingMove
+		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID, &m.state); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan move for picking %d: %w", id, err)
 		}
@@ -436,6 +468,9 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) error {
 	}
 	reserves := code == "outgoing" || code == "internal"
 	if reserves {
+		if err := withoutReservedQuantitiesError(state, moves); err != nil {
+			return err
+		}
 		for _, m := range moves {
 			if m.quantity < m.demand {
 				return nil
