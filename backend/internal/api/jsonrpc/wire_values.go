@@ -369,12 +369,26 @@ var clearableWriteFieldTypes = map[string]bool{
 	"many2one":  true,
 }
 
-// normalizeEmptyWriteValues turns the reference's False -- and a JSON null, which
-// arrives as a nil interface -- into SQL NULL for the field types Odoo clears.
-// The reference answers write {"email": False} by emptying the column and reads
-// it back as False; godo bound the bool straight to a varchar/date/bigint
-// parameter and failed with "unable to encode false into text format for
-// varchar". nil is already the SQL NULL godo stores, so only false is rewritten.
+// numericWriteFieldTypes are the field types Odoo coerces a False write to 0
+// rather than clearing to NULL. A boolean field is deliberately absent: there
+// False is a stored value, not a clear.
+var numericWriteFieldTypes = map[string]bool{
+	"integer":  true,
+	"float":    true,
+	"monetary": true,
+}
+
+// normalizeEmptyWriteValues matches the reference's handling of a False write --
+// and a JSON null, which arrives as a nil interface. For char/text/html/
+// selection/date/datetime/many2one the reference empties the column, so both
+// markers become SQL NULL. For integer/float/monetary it converts False to 0 and
+// reads it back as 0 (Odoo's field converters turn False into 0), so False
+// becomes a numeric zero there, not NULL. The reference answers write
+// {"email": False} by emptying the column and reads it back as False; godo bound
+// the bool straight to a varchar/date/bigint parameter and failed with "unable
+// to encode false into text format for varchar" (or "into binary format for
+// int4" for a numeric column). nil is already the SQL NULL godo stores, so only
+// false is rewritten.
 func normalizeEmptyWriteValues(model *registry.Model, values map[string]interface{}) {
 	if model == nil || values == nil {
 		return
@@ -382,7 +396,18 @@ func normalizeEmptyWriteValues(model *registry.Model, values map[string]interfac
 	fields := model.Fields()
 	for name, value := range values {
 		field, ok := fields[name]
-		if !ok || !clearableWriteFieldTypes[field.Type()] {
+		if !ok {
+			continue
+		}
+		if numericWriteFieldTypes[field.Type()] {
+			// A JSON null is left alone: the reference rejects null on these
+			// fields, and godo's existing NULL storage is a separate divergence.
+			if isFalseWrite(value) {
+				values[name] = numericZero(field.Type())
+			}
+			continue
+		}
+		if !clearableWriteFieldTypes[field.Type()] {
 			continue
 		}
 		if clearedWriteValue(value) {
@@ -391,12 +416,28 @@ func normalizeEmptyWriteValues(model *registry.Model, values map[string]interfac
 	}
 }
 
+// numericZero is the Go value godo binds for the reference's coerced False on a
+// numeric field: an integer column takes an int64, a float/monetary column a
+// float64.
+func numericZero(fieldType string) interface{} {
+	if fieldType == "integer" {
+		return int64(0)
+	}
+	return float64(0)
+}
+
 // clearedWriteValue reports whether a write value is the reference's clear
-// marker: False, or JSON null already decoded to nil.
+// marker for a clearable type: False, or JSON null already decoded to nil.
 func clearedWriteValue(value interface{}) bool {
 	if value == nil {
 		return true
 	}
+	return isFalseWrite(value)
+}
+
+// isFalseWrite reports whether value is the reference's False marker (a Go bool
+// false).
+func isFalseWrite(value interface{}) bool {
 	falseValue, ok := value.(bool)
 	return ok && !falseValue
 }

@@ -11,9 +11,12 @@ import (
 // The reference answers write {"email": False} by emptying the column and reads
 // it back as False; godo bound the bool straight to a varchar/date/bigint
 // parameter and failed with "unable to encode false into text format for
-// varchar". crm.lead carries all three cleared types in one record -- char
-// (contact_name), date (date_deadline) and many2one (partner_id) -- whereas
-// res.partner has no writable date field.
+// varchar". For a numeric field (integer/float/monetary) the reference instead
+// converts False to 0 and reads it back as 0; godo failed to encode the bool
+// into int4. crm.lead carries all six types in one record -- char (contact_name),
+// date (date_deadline), many2one (partner_id), integer (color), float
+// (probability) and monetary (expected_revenue) -- whereas res.partner has no
+// writable date field.
 func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 
@@ -21,6 +24,10 @@ func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 	stamp := time.Now().UnixNano()
 	partnerName := fmt.Sprintf("%s-RPC001-Partner-%d", seedPrefix, stamp)
 	leadName := fmt.Sprintf("%s-RPC001-Lead-%d", seedPrefix, stamp)
+
+	// Numeric seed values let the test prove the values round-tripped before the
+	// clear, so a read-back of 0 proves the coercion rather than an empty column.
+	numericSeed := map[string]interface{}{"color": 7, "probability": 42.5, "expected_revenue": 123.45}
 
 	godoPartner := h.createModelRPC(t, "godo", partnerModel, map[string]interface{}{
 		"name": partnerName, "is_company": true,
@@ -31,13 +38,22 @@ func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 	h.godoIDs = append(h.godoIDs, godoPartner)
 	h.odooIDs = append(h.odooIDs, odooPartner)
 
+	godoLeadValues := map[string]interface{}{
+		"name": leadName, "type": "lead", "contact_name": "Clear Me", "date_deadline": "2026-05-04", "partner_id": godoPartner,
+	}
+	odooLeadValues := map[string]interface{}{
+		"name": leadName, "type": "lead", "contact_name": "Clear Me", "date_deadline": "2026-05-04", "partner_id": odooPartner,
+	}
+	for field, value := range numericSeed {
+		godoLeadValues[field] = value
+		odooLeadValues[field] = value
+	}
+
 	// The lead cleanup is registered before the reference lead is created so a
 	// failed reference create still removes the godo lead that references the
 	// partner before the harness cleanup deletes the partner (FK order).
 	var odooLead int64
-	godoLead := h.createModelRPC(t, "godo", leadModel, map[string]interface{}{
-		"name": leadName, "type": "lead", "contact_name": "Clear Me", "date_deadline": "2026-05-04", "partner_id": godoPartner,
-	})
+	godoLead := h.createModelRPC(t, "godo", leadModel, godoLeadValues)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -47,12 +63,13 @@ func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 			h.deleteModelRPC(t, "reference", leadModel, odooLead)
 		}
 	})
-	odooLead = h.createModelRPC(t, "reference", leadModel, map[string]interface{}{
-		"name": leadName, "type": "lead", "contact_name": "Clear Me", "date_deadline": "2026-05-04", "partner_id": odooPartner,
-	})
+	odooLead = h.createModelRPC(t, "reference", leadModel, odooLeadValues)
 
-	fields := []interface{}{"contact_name", "date_deadline", "partner_id"}
-	clearValues := map[string]interface{}{"contact_name": false, "date_deadline": false, "partner_id": false}
+	fields := []interface{}{"contact_name", "date_deadline", "partner_id", "color", "probability", "expected_revenue"}
+	clearValues := map[string]interface{}{
+		"contact_name": false, "date_deadline": false, "partner_id": false,
+		"color": false, "probability": false, "expected_revenue": false,
+	}
 
 	// The values must round-trip before the clear, otherwise a passing clear
 	// would prove nothing.
@@ -74,8 +91,18 @@ func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 			t.Fatalf("reference partner_id before clear = %#v, want id %d", got, odooPartner)
 		}
 	}
+	for _, side := range []string{"godo", "reference"} {
+		for field, want := range numericSeed {
+			got, ok := asFloat64(before[side][field])
+			wantFloat, _ := asFloat64(want)
+			if !ok || got != wantFloat {
+				t.Fatalf("%s %s before clear = %#v, want %v", side, field, before[side][field], want)
+			}
+		}
+	}
 
-	// Clear the char, the date and the many2one with False on both systems.
+	// Clear the char, the date, the many2one and the three numeric fields with
+	// False on both systems.
 	h.writeModelRPC(t, "godo", leadModel, godoLead, clearValues)
 	h.writeModelRPC(t, "reference", leadModel, odooLead, clearValues)
 
@@ -91,13 +118,40 @@ func TestDifferentialRPCFalseClearsFields(t *testing.T) {
 			t.Errorf("godo %s after False clear = %#v, want false", field, got)
 		}
 	}
+	// Odoo coerces False to 0 on integer/float/monetary and reads it back as 0,
+	// unlike the cleared-to-False non-numeric types above.
+	for _, field := range []string{"color", "probability", "expected_revenue"} {
+		for _, side := range []string{"godo", "reference"} {
+			got, ok := asFloat64(after[side][field])
+			if !ok || got != 0 {
+				t.Errorf("%s %s after False clear = %#v, want 0", side, field, after[side][field])
+			}
+		}
+	}
 
-	// Compare the whole cleared read, not just the three fields, so a changed
+	// Compare the whole cleared read, not just the six fields, so a changed
 	// companion field would surface as a divergence. The surrogate id is a
 	// per-system counter, so it cannot be equal across the two databases.
 	delete(after["godo"], "id")
 	delete(after["reference"], "id")
-	h.compareRecordResult(t, "RPC-001 false clears char/date/many2one", after["godo"], after["reference"])
+	h.compareRecordResult(t, "RPC-001 false clears char/date/many2one and coerces numerics to 0", after["godo"], after["reference"])
+}
+
+// asFloat64 converts a JSON-RPC numeric value to float64. JSON numbers decode
+// to float64, but a Go-native integer may reach this helper through a harness
+// path, so ints are accepted too.
+func asFloat64(value interface{}) (float64, bool) {
+	switch v := value.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	}
+	return 0, false
 }
 
 // setupAppsRecordAPIHarness is setupRecordAPIHarness for tests that need a

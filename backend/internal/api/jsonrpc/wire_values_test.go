@@ -384,8 +384,9 @@ func TestFormatRelationalFieldsLabelsCrossCompanyTarget(t *testing.T) {
 
 // TestNormalizeEmptyWriteValuesClearsReferenceTypes pins the field-type
 // allowlist: a False (or nil) write clears char/text/html/selection/date/
-// datetime/many2one to SQL NULL, but leaves a boolean's stored False and a
-// non-clearable type untouched.
+// datetime/many2one to SQL NULL, coerces a False write on integer/float/monetary
+// to zero (the reference reads it back as 0), and leaves a boolean's stored
+// False and a non-clearable type untouched.
 func TestNormalizeEmptyWriteValuesClearsReferenceTypes(t *testing.T) {
 	reg := registry.NewRegistry()
 	model := registry.NewModel("x.wire.clear", "x_wire_clear", "Wire Clear", "", map[string]*registry.Field{
@@ -398,6 +399,9 @@ func TestNormalizeEmptyWriteValuesClearsReferenceTypes(t *testing.T) {
 		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, true, "x.wire.clear", "", "", "", nil),
 		"active":     registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		"count":      registry.NewField("count", "integer", "Count", false, false, true, "", "", "", "", nil),
+		"qty":        registry.NewField("qty", "integer", "Qty", false, false, true, "", "", "", "", nil),
+		"rate":       registry.NewField("rate", "float", "Rate", false, false, true, "", "", "", "", nil),
+		"amount":     registry.NewField("amount", "monetary", "Amount", false, false, true, "", "", "", "", nil),
 	})
 	if err := reg.Register(model); err != nil {
 		t.Fatalf("register x.wire.clear: %v", err)
@@ -417,6 +421,9 @@ func TestNormalizeEmptyWriteValuesClearsReferenceTypes(t *testing.T) {
 		"partner_id": false,
 		"active":     false,
 		"count":      0,
+		"qty":        false,
+		"rate":       false,
+		"amount":     false,
 		"unknown":    false,
 	}
 	normalizeEmptyWriteValues(def, values)
@@ -430,15 +437,31 @@ func TestNormalizeEmptyWriteValuesClearsReferenceTypes(t *testing.T) {
 		t.Errorf("active = %#v, want false (a boolean keeps its stored value)", values["active"])
 	}
 	if values["count"] != 0 {
-		t.Errorf("count = %#v, want 0 (a non-clearable type is untouched)", values["count"])
+		t.Errorf("count = %#v, want 0 (an integer value is untouched)", values["count"])
+	}
+	// Odoo converts False to 0 for a numeric field rather than clearing it.
+	if values["qty"] != int64(0) {
+		t.Errorf("qty = %#v, want int64(0) (False coerces to 0 on an integer)", values["qty"])
+	}
+	if values["rate"] != float64(0) {
+		t.Errorf("rate = %#v, want float64(0) (False coerces to 0 on a float)", values["rate"])
+	}
+	if values["amount"] != float64(0) {
+		t.Errorf("amount = %#v, want float64(0) (False coerces to 0 on a monetary)", values["amount"])
 	}
 	if got, ok := values["unknown"].(bool); !ok || got {
 		t.Errorf("unknown = %#v, want false (an unknown field is untouched)", values["unknown"])
 	}
 
-	set := map[string]interface{}{"name": "keep", "start": "2026-01-02", "partner_id": int64(5), "active": true}
+	set := map[string]interface{}{
+		"name": "keep", "start": "2026-01-02", "partner_id": int64(5), "active": true,
+		"count": 3, "qty": 7, "rate": 12.5, "amount": 99.99,
+	}
 	normalizeEmptyWriteValues(def, set)
 	if set["name"] != "keep" || set["start"] != "2026-01-02" || set["partner_id"] != int64(5) || set["active"] != true {
 		t.Errorf("set values were rewritten: %#v", set)
+	}
+	if set["count"] != 3 || set["qty"] != 7 || set["rate"] != 12.5 || set["amount"] != 99.99 {
+		t.Errorf("set numeric values were rewritten: %#v", set)
 	}
 }
