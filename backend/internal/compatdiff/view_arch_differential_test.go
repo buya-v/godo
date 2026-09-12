@@ -1,0 +1,338 @@
+package compatdiff
+
+import (
+	"fmt"
+	"net/http"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// VIEW-001: the res.partner list, form and search arches godo serves must show
+// every field the pinned Odoo 18 reference view shows that godo's model also
+// registers. The reference is fetched with get_views -- Odoo 18 removed
+// fields_view_get, see REF-001 -- and godo through its /api/v1/views endpoint.
+//
+// The reference arch is pinned by content: if the shared reference gains a view
+// change, the pinned set below fails and the fixture must be re-captured. The
+// recorded differences at the bottom are the fields that legitimately differ,
+// either because godo does not register them (mobile, vat, category_id, ...) or
+// because REF-001 records a generation rename/type change (country -> country_id,
+// street vs the address field). Fixing those is REF-001 work, not VIEW-001, so
+// the test pins the gap instead of hiding it.
+//
+// Nothing is created on either side, so there is nothing to clean up in the
+// shared reference database.
+
+const view001Capability = "VIEW-001"
+
+var view001FieldName = regexp.MustCompile(`<field\b[^>]*\bname="([^"]+)"`)
+
+// Reference sets captured from the pinned Odoo 18 reference (godo_ref,
+// commit 4cadc97d per reference/odoo-18.commit) via res.partner.get_views.
+var (
+	view001ReferenceListFields = []string{
+		"category_id", "city", "company_id", "complete_name", "country_id",
+		"display_name", "email", "mobile", "phone", "state_id", "street",
+		"user_id", "vat",
+	}
+	view001ReferenceFormFields = []string{
+		"active", "active_lang_count", "avatar_128", "category_id", "child_ids",
+		"city", "color", "comment", "company_id", "company_name",
+		"company_registry", "company_registry_label", "company_type", "country_id",
+		"email", "function", "image_1920", "industry_id", "is_company", "lang",
+		"mobile", "name", "parent_id", "phone", "ref",
+		"same_company_registry_partner_id", "same_vat_partner_id", "state_id",
+		"street", "street2", "title", "type", "user_id", "user_ids", "vat",
+		"vat_label", "website", "zip",
+	}
+	view001ReferenceSearchFields = []string{
+		"category_id", "email", "name", "parent_id", "phone", "user_id",
+	}
+)
+
+// godo sets after VIEW-001, in the order a user sees them.
+var (
+	view001GodoListFields = []string{
+		"name", "display_name", "email", "phone", "city", "country",
+		"company_id", "is_company", "active", "create_date", "write_date",
+	}
+	view001GodoFormFields = []string{
+		"name", "is_company", "email", "phone", "website", "city",
+		"company_id", "parent_id", "active",
+	}
+	view001GodoSearchFields = []string{
+		"name", "parent_id", "email", "phone",
+	}
+)
+
+// Recorded differences: reference fields godo cannot show because its model
+// does not register them, and godo view columns the reference arch does not
+// declare (audit columns, godo extensions).
+var (
+	view001ListReferenceOnly = []string{
+		"category_id", "complete_name", "country_id", "mobile", "state_id",
+		"street", "user_id", "vat",
+	}
+	view001ListGodoOnly = []string{
+		"active", "country", "create_date", "is_company", "name", "write_date",
+	}
+	view001FormReferenceOnly = []string{
+		"active_lang_count", "avatar_128", "category_id", "child_ids", "color",
+		"comment", "company_name", "company_registry", "company_registry_label",
+		"company_type", "country_id", "function", "image_1920", "industry_id",
+		"lang", "mobile", "ref", "same_company_registry_partner_id",
+		"same_vat_partner_id", "state_id", "street", "street2", "title", "type",
+		"user_id", "user_ids", "vat", "vat_label", "zip",
+	}
+	view001FormGodoOnly        = []string{}
+	view001SearchReferenceOnly = []string{"category_id", "user_id"}
+	view001SearchGodoOnly      = []string{}
+)
+
+// TestDifferentialViewArchResPartner pins the differential arch comparison for
+// res.partner list, form and search.
+func TestDifferentialViewArchResPartner(t *testing.T) {
+	h := setupRecordAPIHarness(t)
+	t.Logf("%s: comparing res.partner list/form/search arches against the pinned reference", view001Capability)
+
+	viewTypes := []struct {
+		name          string
+		reference     []string
+		godo          []string
+		referenceOnly []string
+		godoOnly      []string
+	}{
+		{"list", view001ReferenceListFields, view001GodoListFields, view001ListReferenceOnly, view001ListGodoOnly},
+		{"form", view001ReferenceFormFields, view001GodoFormFields, view001FormReferenceOnly, view001FormGodoOnly},
+		{"search", view001ReferenceSearchFields, view001GodoSearchFields, view001SearchReferenceOnly, view001SearchGodoOnly},
+	}
+
+	registry := view001RegistryFieldNames(t, h)
+	if len(registry) == 0 {
+		t.Fatalf("godo fields_get returned no res.partner fields")
+	}
+
+	for _, vt := range viewTypes {
+		t.Run(vt.name, func(t *testing.T) {
+			referenceFields := view001ReferenceArchFields(t, h, vt.name)
+			godoFields := view001GodoArchFields(t, h, vt.name)
+
+			if diff := view001DiffSorted(referenceFields, vt.reference); len(diff) != 0 {
+				t.Fatalf("reference %s arch fields drift from the pinned Odoo 18 reference: %v", vt.name, diff)
+			}
+			if diff := view001DiffSorted(godoFields, vt.godo); len(diff) != 0 {
+				t.Fatalf("godo %s arch fields changed: %v", vt.name, diff)
+			}
+
+			// The recorded differential: the exact fields each side shows that
+			// the other does not. This is the VIEW-001 ledger evidence.
+			if got := view001SortedDiff(referenceFields, godoFields); !view001Equal(got, vt.referenceOnly) {
+				t.Errorf("%s reference-only fields = %v, want %v", vt.name, got, vt.referenceOnly)
+			}
+			if got := view001SortedDiff(godoFields, referenceFields); !view001Equal(got, vt.godoOnly) {
+				t.Errorf("%s godo-only fields = %v, want %v", vt.name, got, vt.godoOnly)
+			}
+
+			// Every field godo's arch names must exist in its registry,
+			// otherwise the view silently renders a dangling name.
+			for _, name := range godoFields {
+				if _, ok := registry[name]; !ok {
+					t.Errorf("godo %s arch names unregistered field %q", vt.name, name)
+				}
+			}
+
+			// Conversely, any field the reference shows that godo does
+			// register must be shown by godo. This is the gap VIEW-001 closes.
+			for _, name := range referenceFields {
+				if _, ok := registry[name]; !ok {
+					continue
+				}
+				if !view001Contains(godoFields, name) {
+					t.Errorf("godo %s arch omits registered reference field %q", vt.name, name)
+				}
+			}
+		})
+	}
+
+	t.Run("relation-propagation", func(t *testing.T) {
+		want := map[string]map[string]string{
+			"list": {"company_id": "res.company"},
+			"form": {"company_id": "res.company", "parent_id": "res.partner"},
+		}
+		for viewType, relations := range want {
+			for name, relation := range relations {
+				field := view001GodoArchField(t, h, viewType, name)
+				if field.Relation != relation {
+					t.Errorf("godo %s %s relation = %q, want %q", viewType, name, field.Relation, relation)
+				}
+			}
+		}
+	})
+}
+
+type view001Field struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Relation string `json:"relation"`
+}
+
+type view001ViewResponse struct {
+	Name   string         `json:"name"`
+	Fields []view001Field `json:"fields"`
+}
+
+func view001ReferenceArchFields(t *testing.T, h *diffHarness, viewType string) []string {
+	t.Helper()
+	args := []interface{}{[]interface{}{[]interface{}{false, viewType}}}
+	var result map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "res.partner", "get_views", args, nil, &result); err != nil {
+		t.Fatalf("reference get_views(%s) failed: %v", viewType, err)
+	}
+	views, ok := result["views"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("reference get_views(%s) returned no views object: %#v", viewType, result)
+	}
+	entry, ok := views[viewType].(map[string]interface{})
+	if !ok {
+		t.Fatalf("reference get_views(%s) returned no %s view: %#v", viewType, viewType, views)
+	}
+	arch, _ := entry["arch"].(string)
+	if strings.TrimSpace(arch) == "" {
+		t.Fatalf("reference get_views(%s) returned an empty arch", viewType)
+	}
+	return view001ArchFieldNames(arch)
+}
+
+func view001GodoArchFields(t *testing.T, h *diffHarness, viewType string) []string {
+	t.Helper()
+	response := view001GodoArch(t, h, viewType)
+	names := make([]string, 0, len(response.Fields))
+	for _, field := range response.Fields {
+		names = append(names, field.Name)
+	}
+	return names
+}
+
+func view001GodoArchField(t *testing.T, h *diffHarness, viewType, name string) view001Field {
+	t.Helper()
+	for _, field := range view001GodoArch(t, h, viewType).Fields {
+		if field.Name == name {
+			return field
+		}
+	}
+	t.Fatalf("godo %s arch has no field %q", viewType, name)
+	return view001Field{}
+}
+
+func view001GodoArch(t *testing.T, h *diffHarness, viewType string) view001ViewResponse {
+	t.Helper()
+	var response view001ViewResponse
+	path := fmt.Sprintf("/api/v1/views/res.partner/%s", viewType)
+	if err := h.godo.ModelRequest(h.ctx, http.MethodGet, path, nil, &response); err != nil {
+		t.Fatalf("godo view endpoint %s failed: %v", path, err)
+	}
+	if strings.TrimSpace(response.Name) == "" {
+		t.Fatalf("godo view endpoint %s returned no view name", path)
+	}
+	return response
+}
+
+// view001RegistryFieldNames returns the fields godo's res.partner model declares
+// over the same JSON-RPC surface a client uses for fields_get.
+func view001RegistryFieldNames(t *testing.T, h *diffHarness) map[string]bool {
+	t.Helper()
+	raw, err := h.godoRPC(t, "res.partner", "fields_get", []interface{}{}, nil)
+	if err != nil {
+		t.Fatalf("godo fields_get(res.partner) failed: %v", err)
+	}
+	fields, ok := raw.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo fields_get returned %T, want an object", raw)
+	}
+	names := make(map[string]bool, len(fields))
+	for name := range fields {
+		names[name] = true
+	}
+	return names
+}
+
+func view001ArchFieldNames(arch string) []string {
+	matches := view001FieldName.FindAllStringSubmatch(arch, -1)
+	seen := make(map[string]bool, len(matches))
+	names := make([]string, 0, len(matches))
+	for _, match := range matches {
+		name := match[1]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// view001DiffSorted reports, sorted, the entries of got that are missing from
+// want, or that appear extra, i.e. a symmetric difference used to assert a
+// pinned set.
+func view001DiffSorted(got, want []string) []string {
+	wantSet := make(map[string]bool, len(want))
+	for _, name := range want {
+		wantSet[name] = true
+	}
+	gotSet := make(map[string]bool, len(got))
+	for _, name := range got {
+		gotSet[name] = true
+	}
+	var diff []string
+	for name := range gotSet {
+		if !wantSet[name] {
+			diff = append(diff, name)
+		}
+	}
+	for name := range wantSet {
+		if !gotSet[name] {
+			diff = append(diff, name)
+		}
+	}
+	sort.Strings(diff)
+	return diff
+}
+
+func view001SortedDiff(a, b []string) []string {
+	bSet := make(map[string]bool, len(b))
+	for _, name := range b {
+		bSet[name] = true
+	}
+	var diff []string
+	for _, name := range a {
+		if !bSet[name] {
+			diff = append(diff, name)
+		}
+	}
+	sort.Strings(diff)
+	return diff
+}
+
+func view001Equal(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func view001Contains(haystack []string, needle string) bool {
+	for _, name := range haystack {
+		if name == needle {
+			return true
+		}
+	}
+	return false
+}
