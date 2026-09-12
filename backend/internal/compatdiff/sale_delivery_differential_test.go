@@ -115,7 +115,7 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 
 	gPartner = h.godoCreate(t, map[string]interface{}{"name": customer})
 	oPartner = h.odooCreate(t, map[string]interface{}{"name": customer})
-	gProduct, _, _ = h.godoCreateStorableProduct(t, productName)
+	gProduct, _ = h.godoCreateStorableProduct(t, productName)
 	oProduct = h.odooCreateModel(t, "product.product", map[string]interface{}{"name": productName, "is_storable": true})
 
 	gOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})

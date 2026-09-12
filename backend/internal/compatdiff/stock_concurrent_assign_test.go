@@ -84,7 +84,7 @@ func TestStockConcurrentAssignRespectsOnHand(t *testing.T) {
 		t.Fatalf("could not resolve stock locations: out(%d->%d) in(%d->%d)", outSrc, outDst, inSrc, inDst)
 	}
 
-	gProduct, _, _ := h.godoCreateStorableProduct(t, productName)
+	gProduct, _ := h.godoCreateStorableProduct(t, productName)
 	gReceipt := int64(0)
 	receiptDone := false
 	type deliveryPair struct{ first, second int64 }

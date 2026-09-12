@@ -12,6 +12,7 @@ func init() {
 		"standard_price":   registry.NewField("standard_price", "float", "Cost", false, false, false, "", "", "", "", nil),
 		"categ_id":         registry.NewField("categ_id", "many2one", "Product Category", false, false, false, "product.category", "", "", "", nil),
 		"type":             registry.NewField("type", "selection", "Product Type", false, false, false, "", "", "", "", nil),
+		"is_storable":      registry.NewField("is_storable", "boolean", "Track Inventory", false, false, false, "", "", "A storable product is a product for which you manage stock.", "", nil),
 		"sale_ok":          registry.NewField("sale_ok", "boolean", "Can be Sold", false, false, false, "", "", "", "", nil),
 		"purchase_ok":      registry.NewField("purchase_ok", "boolean", "Can be Purchased", false, false, false, "", "", "", "", nil),
 		"active":           registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),

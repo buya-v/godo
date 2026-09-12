@@ -177,17 +177,15 @@ func TestStockDeliveryDifferential(t *testing.T) {
 		}
 	})
 
-	// Step 1: a product on both systems. The is_storable divergence is the same
-	// one the receipt differential records; the delivery comparison does not
-	// depend on it.
-	gProduct, gStorable, gStorableField := h.godoCreateStorableProduct(t, name)
+	// Step 1: a product on both systems, both marked storable. godo's
+	// product.product now declares is_storable, so the value is asserted
+	// against the reference rather than recorded as a divergence.
+	gProduct, gStorable := h.godoCreateStorableProduct(t, name)
 	oProduct = h.odooCreateModel(t, "product.product", map[string]interface{}{"name": name, "is_storable": true})
-	switch {
-	case !gStorableField:
-		t.Logf("divergent: create storable product -> reference is_storable=true, godo product.product has no is_storable field; continuing with the delivery comparison")
-	case gStorable != true:
+	if gStorable != true {
 		t.Fatalf("is_storable diverges: godo %v != reference true", gStorable)
 	}
+	t.Logf("equivalent: create storable product -> is_storable=true on both systems")
 
 	// The reference's outgoing type points at the internal stock as source and
 	// the customer location as destination; godo seeds the source but leaves the

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 )
@@ -27,10 +26,9 @@ const userErrorClass = "odoo.exceptions.UserError"
 //   - whether a done picking can be deleted (the reference refuses with
 //     UserError; godo must refuse with the same exception class)
 //
-// godo's product model has no `is_storable` field (the reference's product
-// template does), so the storable-product step is recorded as a divergence
-// rather than asserted. godo receipts do not gate on storability, so the rest
-// of the lifecycle is still comparable.
+// godo's product.product declares `is_storable`, matching the reference's
+// product.template field, so a storable product is created and its value
+// asserted equal to the reference's for the same step.
 //
 // godo keeps a product's on-hand from the stock.quant rows it writes on
 // validation, so on-hand is compared against the reference's qty_available
@@ -107,25 +105,20 @@ func TestStockReceiptDifferential(t *testing.T) {
 		}
 	})
 
-	// Step 1: a product on both systems. The reference's product template
-	// carries `is_storable`; godo's product model does not, so the field is
-	// rejected and the product is created without it. That is recorded as a
-	// divergence for this step instead of aborting the receipt comparison the
-	// rest of the test is about.
-	gProduct, gStorable, gStorableField := h.godoCreateStorableProduct(t, name)
+	// Step 1: a product on both systems, both marked storable. The reference's
+	// product template carries `is_storable` and godo's product.product now
+	// declares the same field, so the value is asserted rather than recorded as
+	// a divergence.
+	gProduct, gStorable := h.godoCreateStorableProduct(t, name)
 	oProduct = h.odooCreateModel(t, "product.product", map[string]interface{}{"name": name, "is_storable": true})
 	oStorable := h.odooReadFields(t, "product.product", oProduct, []interface{}{"is_storable", "name"})["is_storable"]
 	if oStorable != true {
 		t.Fatalf("reference product is_storable = %v, want true (product.template is_storable)", oStorable)
 	}
-	switch {
-	case !gStorableField:
-		t.Logf("divergent: create storable product -> reference is_storable=true, godo product.product has no is_storable field; continuing with the receipt comparison")
-	case gStorable != oStorable:
+	if gStorable != oStorable {
 		t.Fatalf("is_storable diverges: godo %v != reference %v", gStorable, oStorable)
-	default:
-		t.Logf("equivalent: create storable product -> is_storable=true on both systems")
 	}
+	t.Logf("equivalent: create storable product -> is_storable=true on both systems")
 
 	// Step 2: an incoming receipt. The reference derives source/destination from
 	// the incoming picking type; godo's seeded type has a destination but no
@@ -226,48 +219,24 @@ func TestStockReceiptDifferential(t *testing.T) {
 }
 
 // godoCreateStorableProduct creates the ZQ7 product with is_storable=true and
-// returns its id, the value read back, and whether godo supports the field.
-// godo's product model has no is_storable, so the field is rejected and the
-// product is created without it; the caller records that divergence. The same
-// fallback keeps this test usable when a database carries a stray column that
-// the model does not declare.
-func (h *diffHarness) godoCreateStorableProduct(t *testing.T, name string) (int64, interface{}, bool) {
+// returns its id and the value read back. godo's product.product declares the
+// field (product module migration 000003), so a rejected create or an
+// unreadable value is a failure rather than a recorded divergence.
+func (h *diffHarness) godoCreateStorableProduct(t *testing.T, name string) (int64, interface{}) {
 	t.Helper()
 	var out struct {
 		ID int64 `json:"id"`
 	}
-	err := h.godo.ModelRequest(h.ctx, http.MethodPost, "/api/v1/product.product",
-		map[string]interface{}{"name": name, "is_storable": true}, &out)
-	if err != nil {
-		if !strings.Contains(err.Error(), "is_storable") {
-			t.Fatalf("godo create product.product with is_storable failed for an unrelated reason: %v", err)
-		}
-		return h.godoCreateModel(t, "product.product", map[string]interface{}{"name": name}), nil, false
+	if err := h.godo.ModelRequest(h.ctx, http.MethodPost, "/api/v1/product.product",
+		map[string]interface{}{"name": name, "is_storable": true}, &out); err != nil {
+		t.Fatalf("godo create product.product with is_storable failed: %v", err)
 	}
 	if out.ID == 0 {
 		t.Fatalf("godo create product.product with is_storable returned no id")
 	}
 	// Creating with the value is not enough: godo must also declare the field,
 	// otherwise it cannot be read back and the two systems cannot be compared.
-	var envelope struct {
-		Records []map[string]interface{} `json:"records"`
-	}
-	body := map[string]interface{}{
-		"domain": []interface{}{[]interface{}{"id", "=", out.ID}},
-		"fields": []interface{}{"is_storable"},
-		"limit":  1,
-	}
-	if err := h.godo.ModelRequest(h.ctx, http.MethodPost, "/api/v1/product.product/search_read", body, &envelope); err != nil {
-		return out.ID, nil, false
-	}
-	if len(envelope.Records) != 1 {
-		return out.ID, nil, false
-	}
-	value, present := envelope.Records[0]["is_storable"]
-	if !present {
-		return out.ID, nil, false
-	}
-	return out.ID, value, true
+	return out.ID, h.godoReadFields(t, "product.product", out.ID, []interface{}{"is_storable"})["is_storable"]
 }
 
 // godoHasModel reports whether godo's REST model API exposes the model.
