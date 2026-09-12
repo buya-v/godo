@@ -25,8 +25,11 @@ import (
 // reads assigned when wholly covered or partially_available when only part of
 // it is. Validating a wholly reserved transfer consumes the reservation and the
 // goods; a partially reserved transfer is left ready, as the reference leaves
-// it while its backorder wizard is unanswered. Backorders, returns and the
-// wizard itself are not modelled.
+// it while its backorder wizard is unanswered. A done transfer can be
+// returned: a stock.return.picking wizard over it fills one line per move, and
+// action_create_returns builds and assigns a linked return transfer
+// (createReturnPicking) that validates back into stock like any other.
+// Backorders and the return wizard's UI are not modelled.
 func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg == nil || !reg.Exists("stock.picking") {
 		return
@@ -71,6 +74,23 @@ func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 			}
 		}
 		return true, nil
+	})
+
+	// The stock.return.picking wizard's action_create_returns builds a return
+	// transfer out of the wizard's lines and confirms/assigns it, exactly as
+	// the reference does in one call. It returns the id of the last return it
+	// created, which is what the reference's action returns.
+	methodRegistry.Register("stock.return.picking", "action_create_returns", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		pool := poolFor(ctx, dbPool)
+		var last int64
+		for _, id := range ids {
+			newID, err := createReturnPicking(ctx, pool, id)
+			if err != nil {
+				return nil, err
+			}
+			last = newID
+		}
+		return last, nil
 	})
 }
 
@@ -534,4 +554,172 @@ func applyQuantDelta(ctx context.Context, pool *db.Pool, productID, locationID i
 		return fmt.Errorf("apply quant delta for product %d at location %d: %w", productID, locationID, err)
 	}
 	return nil
+}
+
+// createReturnPicking reproduces stock.return.picking.action_create_returns:
+// for the wizard's non-zero lines it builds a new draft return transfer whose
+// source is the original picking's destination and whose destination is the
+// return type's default destination (the original source for a receipt's
+// return), then confirms and assigns it. The new transfer links back to the
+// original through return_id and each move through origin_returned_move_id,
+// as the reference's _prepare_picking_vals does. It returns the new transfer's
+// id, the value the reference's action returns.
+func createReturnPicking(ctx context.Context, pool *db.Pool, wizardID int64) (int64, error) {
+	var pickingID int64
+	err := pool.QueryRow(ctx, `SELECT picking_id FROM stock_return_picking WHERE id = $1`, wizardID).Scan(&pickingID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, &operations.ClassifiedError{
+			Class:   operations.OdooUserError,
+			Message: fmt.Sprintf("Return picking wizard %d does not exist.", wizardID),
+		}
+	}
+	if err != nil {
+		return 0, fmt.Errorf("load return wizard %d: %w", wizardID, err)
+	}
+
+	var (
+		origName         string
+		origTypeID       int64
+		origSrc, origDst int64
+		partnerID        interface{}
+		companyID        interface{}
+	)
+	if err := pool.QueryRow(ctx,
+		`SELECT name, picking_type_id, location_id, location_dest_id, partner_id, company_id
+		 FROM stock_picking WHERE id = $1`, pickingID).
+		Scan(&origName, &origTypeID, &origSrc, &origDst, &partnerID, &companyID); err != nil {
+		return 0, fmt.Errorf("load original picking %d: %w", pickingID, err)
+	}
+
+	var (
+		returnTypeID   int64
+		returnTypeCode string
+		returnTypeDest interface{}
+	)
+	if err := pool.QueryRow(ctx,
+		`SELECT COALESCE(t.return_picking_type_id, t.id),
+		        COALESCE(rt.code, t.code),
+		        rt.default_location_dest_id
+		 FROM stock_picking_type t
+		 LEFT JOIN stock_picking_type rt ON rt.id = t.return_picking_type_id
+		 WHERE t.id = $1`, origTypeID).
+		Scan(&returnTypeID, &returnTypeCode, &returnTypeDest); err != nil {
+		return 0, fmt.Errorf("load return type of picking %d: %w", pickingID, err)
+	}
+
+	src, dst := returnPickingLocations(returnTypeCode, refIDOrZero(returnTypeDest), origSrc, origDst)
+
+	rows, err := pool.Query(ctx,
+		`SELECT COALESCE(move_id, 0), product_id, COALESCE(quantity, 0)::float8
+		 FROM stock_return_picking_line WHERE wizard_id = $1 ORDER BY id`, wizardID)
+	if err != nil {
+		return 0, fmt.Errorf("load return lines of wizard %d: %w", wizardID, err)
+	}
+	type returnLine struct {
+		moveID, productID int64
+		quantity          float64
+	}
+	var lines []returnLine
+	var anyQuantity bool
+	for rows.Next() {
+		var line returnLine
+		if err := rows.Scan(&line.moveID, &line.productID, &line.quantity); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("scan return line of wizard %d: %w", wizardID, err)
+		}
+		lines = append(lines, line)
+		if line.quantity != 0 {
+			anyQuantity = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("read return lines of wizard %d: %w", wizardID, err)
+	}
+	if len(lines) == 0 || !anyQuantity {
+		return 0, &operations.ClassifiedError{
+			Class:   operations.OdooUserError,
+			Message: "Please specify at least one non-zero quantity.",
+		}
+	}
+
+	// The reference builds the return by copying the original transfer
+	// (stock_picking_return._create_return: picking_id.copy), so the return
+	// keeps the original partner whatever its type.
+	returnPartner := partnerID
+
+	now := time.Now().UTC()
+	var returnID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO stock_picking
+		   (name, origin, state, picking_type_id, partner_id, location_id, location_dest_id,
+		    return_id, company_id, scheduled_date, create_date, write_date)
+		 VALUES ($1, $2, 'draft', $3, $4, $5, $6, $7, $8, $9, $9, $9)
+		 RETURNING id`,
+		origName+"-RET", "Return of "+origName, returnTypeID, returnPartner, src, dst, pickingID, companyID, now).
+		Scan(&returnID); err != nil {
+		return 0, fmt.Errorf("create return picking for %d: %w", pickingID, err)
+	}
+
+	for _, line := range lines {
+		if line.quantity == 0 {
+			continue
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO stock_move
+			   (name, product_id, product_uom_qty, quantity, location_id, location_dest_id,
+			    picking_id, state, date, origin_returned_move_id, company_id, create_date, write_date)
+			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'draft', $7, $8, $9, $7, $7)`,
+			origName, line.productID, line.quantity, src, dst, returnID, now, nullableRefID(line.moveID), companyID); err != nil {
+			return 0, fmt.Errorf("create return move for picking %d: %w", returnID, err)
+		}
+	}
+
+	// The reference confirms and assigns the new transfer in the same action,
+	// so a return to stock is reserved and a receipt's return is ready.
+	if err := confirmPicking(ctx, pool, returnID); err != nil {
+		return 0, err
+	}
+	if err := assignPicking(ctx, pool, returnID); err != nil {
+		return 0, err
+	}
+	return returnID, nil
+}
+
+// returnPickingLocations mirrors the reference: the return leaves from the
+// original transfer's destination and its destination is the return type's
+// default destination only for an incoming (stock-returning) type; a
+// receipt's return goes back to the original source. An incoming type with no
+// default destination falls back to the original source so the transfer stays
+// valid; the reference's seeded incoming type always has one.
+func returnPickingLocations(returnTypeCode string, returnTypeDest, origSrc, origDst int64) (int64, int64) {
+	if returnTypeCode == "incoming" && returnTypeDest != 0 {
+		return origDst, returnTypeDest
+	}
+	return origDst, origSrc
+}
+
+// nullableRefID renders a zero id as NULL for a nullable many2one column.
+func nullableRefID(id int64) interface{} {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+// refIDOrZero reads a nullable integer column scanned into interface{} as an
+// id, yielding 0 for NULL and for any unexpected type.
+func refIDOrZero(value interface{}) int64 {
+	switch v := value.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case int32:
+		return int64(v)
+	case float64:
+		return int64(v)
+	default:
+		return 0
+	}
 }

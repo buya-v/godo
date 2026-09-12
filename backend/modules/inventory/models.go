@@ -47,6 +47,8 @@ func init() {
 		// inverse. Optional: a move can still exist on its own, as every move in
 		// godo did before pickings existed.
 		"picking_id": registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
+		// A return move points back at the move it reverses.
+		"origin_returned_move_id": registry.NewField("origin_returned_move_id", "many2one", "Original Move", false, false, true, "stock.move", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("stock.move", "stock_move", "Stock Move", "inventory", moveFields)
 	reg.Register(moveModel)
@@ -75,6 +77,8 @@ func init() {
 		"default_location_dest_id": registry.NewField("default_location_dest_id", "many2one", "Default Destination Location", false, false, true, "stock.location", "", "", "", []string{}),
 		"company_id":               registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 		"active":                   registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		// The type a picking of this type returns to (delivery -> receipt).
+		"return_picking_type_id": registry.NewField("return_picking_type_id", "many2one", "Return Type", false, false, true, "stock.picking.type", "", "", "", []string{}),
 	}
 	pickingTypeFields["code"].SetSelection(
 		"incoming", "Receipt",
@@ -105,6 +109,8 @@ func init() {
 		// The inverse column is stock_move.picking_id, which the name-based
 		// guess (move_ids -> move_id) would never find.
 		"move_ids": registry.NewField("move_ids", "one2many", "Stock Moves", false, false, false, "stock.move", "", "", "", []string{}).SetRelationField("picking_id"),
+		// The done picking this return was created from.
+		"return_id": registry.NewField("return_id", "many2one", "Return of", false, false, true, "stock.picking", "", "", "", []string{}),
 	}
 	pickingFields["state"].SetSelection(
 		"draft", "Draft",
@@ -119,4 +125,25 @@ func init() {
 		"1", "Urgent",
 	)
 	reg.Register(registry.NewModel("stock.picking", "stock_picking", "Transfer", "inventory", pickingFields))
+
+	// Stock Return Picking Line: one line per move of the done picking, with
+	// the quantity the operator wants back. Mirrors
+	// stock.return.picking.line.
+	returnLineFields := map[string]*registry.Field{
+		"wizard_id":  registry.NewField("wizard_id", "many2one", "Wizard", false, false, true, "stock.return.picking", "", "", "", []string{}),
+		"product_id": registry.NewField("product_id", "many2one", "Product", true, false, true, "product.product", "", "", "", []string{}),
+		"move_id":    registry.NewField("move_id", "many2one", "Move", false, false, true, "stock.move", "", "", "", []string{}),
+		"quantity":   registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("stock.return.picking.line", "stock_return_picking_line", "Return Picking Line", "inventory", returnLineFields))
+
+	// Stock Return Picking: the transient wizard that turns a done picking
+	// into a return. product_return_moves is filled on create with one line
+	// per returnable move, then action_create_returns builds the return.
+	returnFields := map[string]*registry.Field{
+		"picking_id":           registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
+		"company_id":           registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"product_return_moves": registry.NewField("product_return_moves", "one2many", "Moves", false, false, false, "stock.return.picking.line", "", "", "", []string{}).SetRelationField("wizard_id"),
+	}
+	reg.Register(registry.NewModel("stock.return.picking", "stock_return_picking", "Return Picking", "inventory", returnFields))
 }

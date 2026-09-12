@@ -86,3 +86,41 @@ func TestWithoutReservedQuantitiesError(t *testing.T) {
 		})
 	}
 }
+
+// TestReturnPickingLocations pins the reference's stock.return.picking
+// location rule: the return leaves from the original transfer's destination,
+// and only an incoming (stock-returning) return type sends it to that type's
+// default destination; every other case goes back to the original source.
+func TestReturnPickingLocations(t *testing.T) {
+	const customer, stock, supplier, otherStock = int64(11), int64(22), int64(33), int64(44)
+
+	tests := []struct {
+		name           string
+		returnTypeCode string
+		returnTypeDest int64
+		origSrc        int64
+		origDst        int64
+		wantSrc        int64
+		wantDst        int64
+	}{
+		// A delivery is stock -> customer, so its return is customer -> stock.
+		{"delivery returns to stock", "incoming", stock, stock, customer, customer, stock},
+		// A receipt is supplier -> stock, so its return is stock -> supplier.
+		{"receipt returns to supplier", "outgoing", 0, supplier, stock, stock, supplier},
+		// An incoming type with no default destination returns from the
+		// original destination back to the original source.
+		{"incoming type without default dest falls back to source", "incoming", 0, stock, customer, customer, stock},
+		// A non-incoming return ignores the default destination and reverses
+		// the original transfer.
+		{"non-incoming return ignores the default destination", "internal", otherStock, stock, otherStock, otherStock, stock},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src, dst := returnPickingLocations(tt.returnTypeCode, tt.returnTypeDest, tt.origSrc, tt.origDst)
+			if src != tt.wantSrc || dst != tt.wantDst {
+				t.Fatalf("returnPickingLocations(%q, %d, %d, %d) = (%d, %d), want (%d, %d)",
+					tt.returnTypeCode, tt.returnTypeDest, tt.origSrc, tt.origDst, src, dst, tt.wantSrc, tt.wantDst)
+			}
+		})
+	}
+}
