@@ -21,9 +21,11 @@ import (
 // (falling back to the seeded internal/customer locations), and records the
 // sale order's name as its origin. godo has no stock.picking sequence, so the
 // name is generated from the operation type's sequence code and the picking id.
-// The reference also stamps each move with the order name as origin and a
-// sale_line_id link; godo's stock.move has neither column, which is recorded as
-// a divergence rather than fixed here.
+// The reference also stamps each move with a sale_line_id link. godo's
+// stock.move.sale_line_id is declared by the inventory module (migration
+// 000006) and set here, so a delivery move links back to the sale.order.line
+// it fulfils. sale.order.line.qty_delivered, the reader of that link, is not
+// computed yet and remains a recorded sub-gap.
 func createSaleOrderDeliveries(ctx context.Context, pool *db.Pool, reg *registry.Registry, orderIDs []int64) error {
 	if pool == nil || reg == nil || !reg.Exists("sale.order") || !reg.Exists("sale.order.line") ||
 		!reg.Exists("product.product") || !reg.Exists("stock.picking") ||
@@ -85,12 +87,13 @@ func createSaleOrderDelivery(ctx context.Context, pool *db.Pool, orderID int64) 
 	}
 
 	type line struct {
+		id        int64
 		name      string
 		productID int64
 		qty       float64
 	}
 	rows, err := pool.Query(ctx,
-		`SELECT COALESCE(p.name, ''), l.product_id, COALESCE(l.product_uom_qty, 0)::float8
+		`SELECT l.id, COALESCE(p.name, ''), l.product_id, COALESCE(l.product_uom_qty, 0)::float8
 		 FROM sale_order_line l
 		 JOIN product_product p ON p.id = l.product_id
 		 WHERE l.order_id = $1
@@ -104,7 +107,7 @@ func createSaleOrderDelivery(ctx context.Context, pool *db.Pool, orderID int64) 
 	var lines []line
 	for rows.Next() {
 		var l line
-		if err := rows.Scan(&l.name, &l.productID, &l.qty); err != nil {
+		if err := rows.Scan(&l.id, &l.name, &l.productID, &l.qty); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan deliverable line for %s: %w", orderName, err)
 		}
@@ -139,9 +142,9 @@ func createSaleOrderDelivery(ctx context.Context, pool *db.Pool, orderID int64) 
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO stock_move
 			   (name, product_id, product_uom_qty, quantity, location_id, location_dest_id,
-			    picking_id, company_id, state, reference)
-			 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, 'draft', $8)`,
-			l.name, l.productID, l.qty, src, dst, pickingID, companyID, orderName); err != nil {
+			    picking_id, company_id, state, reference, sale_line_id)
+			 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, 'draft', $8, $9)`,
+			l.name, l.productID, l.qty, src, dst, pickingID, companyID, orderName, l.id); err != nil {
 			return fmt.Errorf("create delivery move for %s: %w", orderName, err)
 		}
 	}

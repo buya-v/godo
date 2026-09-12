@@ -177,6 +177,22 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		t.Errorf("reference delivery move demand = %v, want 2", oQty)
 	}
 
+	// Step 1b: the delivery move links back to the sale.order.line it fulfils.
+	// The reference's sale_stock stamps sale_line_id when it launches the
+	// delivery; godo's stock.move had no such column, so the move carried only
+	// the order name in `reference`. The line id is the stored link a reader
+	// such as sale.order.line.qty_delivered sums over.
+	gMoveID := h.firstMoveID(t, "godo", gPickingID)
+	oMoveID := h.firstMoveID(t, "reference", oPickingID)
+	gSaleLine := m2oIDOrZero(h.godoRecordField(t, "stock.move", gMoveID, "sale_line_id"))
+	oSaleLine := m2oIDOrZero(h.odooRecordField(t, "stock.move", oMoveID, "sale_line_id"))
+	if gSaleLine != gLine {
+		t.Errorf("godo delivery move %d sale_line_id = %d, want the order line %d", gMoveID, gSaleLine, gLine)
+	}
+	if oSaleLine != oLine {
+		t.Errorf("reference delivery move %d sale_line_id = %d, want the order line %d", oMoveID, oSaleLine, oLine)
+	}
+
 	// Step 2: cancelling the order cancels its open transfer. The reference's
 	// action_cancel opens the sale.order.cancel wizard for a confirmed order;
 	// its confirm button calls action_cancel with disable_cancel_warning, which

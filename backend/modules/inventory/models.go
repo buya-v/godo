@@ -49,6 +49,12 @@ func init() {
 		"picking_id": registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
 		// A return move points back at the move it reverses.
 		"origin_returned_move_id": registry.NewField("origin_returned_move_id", "many2one", "Original Move", false, false, true, "stock.move", "", "", "", []string{}),
+		// sale_stock stamps a delivery move with the sale.order.line it
+		// fulfils, which is what the line's qty_delivered reads. Declared here
+		// because inventory does not depend on sales; the reference adds the
+		// field in sale_stock. Its column is added by migration 000006, with
+		// the sale_order_line foreign key guarded on that table existing.
+		"sale_line_id": registry.NewField("sale_line_id", "many2one", "Sale Line", false, false, true, "sale.order.line", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("stock.move", "stock_move", "Stock Move", "inventory", moveFields)
 	reg.Register(moveModel)
