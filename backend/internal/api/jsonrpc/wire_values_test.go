@@ -142,6 +142,41 @@ func TestEmptyWireValue(t *testing.T) {
 	}
 }
 
+// TestEmptyWireValueForActionWindowContext pins the one null field whose
+// reference form is not False: Odoo's ir.actions.act_window.context is required
+// with default "{}", so an action stored without a context reads back "{}". Its
+// nullable sibling domain still reads False, and a context on any other model
+// keeps False -- the override is scoped to the window action.
+func TestEmptyWireValueForActionWindowContext(t *testing.T) {
+	reg := registry.NewRegistry()
+	action := registry.NewModel("ir.actions.act_window", "ir_actions_act_window", "Window Action", "", map[string]*registry.Field{
+		"context": registry.NewField("context", "text", "Context", false, false, true, "", "", "", "", nil),
+		"domain":  registry.NewField("domain", "text", "Domain", false, false, true, "", "", "", "", nil),
+	})
+	other := registry.NewModel("x.wire.other", "x_wire_other", "Other", "", map[string]*registry.Field{
+		"context": registry.NewField("context", "text", "Context", false, false, true, "", "", "", "", nil),
+	})
+	for _, model := range []*registry.Model{action, other} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+
+	actionDef, _ := reg.Get("ir.actions.act_window")
+	record := map[string]interface{}{"context": nil, "domain": nil}
+	applyRelationalFields(reg, actionDef, record, nil)
+	if record["context"] != "{}" {
+		t.Errorf("null ir.actions.act_window context = %#v, want \"{}\"", record["context"])
+	}
+	if record["domain"] != false {
+		t.Errorf("null ir.actions.act_window domain = %#v, want false", record["domain"])
+	}
+
+	if got := emptyWireValueFor(other, "context", "text"); got != false {
+		t.Errorf("null context on a non-action model = %#v, want false", got)
+	}
+}
+
 func TestNormalizeMany2oneWriteValuesUnwrapsPair(t *testing.T) {
 	reg := wireRelationTestRegistry(t)
 	childDef, _ := reg.Get("x.wire.child")

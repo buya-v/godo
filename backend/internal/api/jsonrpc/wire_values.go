@@ -163,10 +163,25 @@ func applyRelationalFields(reg *registry.Registry, model *registry.Model, record
 			}
 		default:
 			if value == nil {
-				record[name] = emptyWireValue(field.Type())
+				record[name] = emptyWireValueFor(model, name, field.Type())
 			}
 		}
 	}
+}
+
+// emptyWireValueFor returns the reference's JSON-RPC form for a null field. It
+// normally defers to emptyWireValue, but a few reference fields are NOT NULL
+// with a non-False default and so never read as False: Odoo declares
+// ir.actions.act_window.context required with default "{}" (addons/base/models/
+// ir_actions.py), so an action stored without a context reads back "{}", while
+// godo's nullable column scans NULL. The override stays in this JSON-RPC layer,
+// like the rest of the wire normalization; the REST API and React client keep
+// the Go-native null.
+func emptyWireValueFor(model *registry.Model, fieldName, fieldType string) interface{} {
+	if model != nil && model.Name() == "ir.actions.act_window" && fieldName == "context" && fieldType == "text" {
+		return "{}"
+	}
+	return emptyWireValue(fieldType)
 }
 
 // emptyWireValue returns the reference's JSON-RPC form for a null value of the
