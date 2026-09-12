@@ -121,6 +121,34 @@ else
   record "ledger criteria" "FAILED: an acceptance criterion changed (see $out/criteria.log)"
 fi
 
+echo "== ledger evidence"
+# Evidence is append-only: a row's text before its status cell must still start
+# with what HEAD recorded. Runs have rewritten or truncated earlier evidence, and
+# a stray "|" inside appended text splits a row. The status and criterion cells
+# are split off from the right, so a pipe inside the evidence cannot hide a
+# rewrite. Set VERIFY_ALLOW_EVIDENCE_REWRITE=1 for a commit that means to.
+if python3 - "$out/matrix-head.md" "$repo_root/docs/compatibility/MATRIX.md" >"$out/evidence.log" 2>&1 <<'EVIDENCE'
+import re, sys
+def bodies(path):
+    rows = {}
+    for line in open(path):
+        line = line.rstrip("\n")
+        if re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) and not line.startswith("| ID |"):
+            rows[line.split(" | ", 1)[0]] = line.rsplit(" | ", 2)[0].rstrip()
+    return rows
+head, now = bodies(sys.argv[1]), bodies(sys.argv[2])
+bad = [k for k in head if k in now and not now[k].startswith(head[k])]
+print("\n".join(f"{k}: earlier evidence was rewritten or removed" for k in bad) or "evidence only appended")
+sys.exit(1 if bad else 0)
+EVIDENCE
+then
+  record "ledger evidence" "ok"
+elif [[ "${VERIFY_ALLOW_EVIDENCE_REWRITE:-}" == "1" ]]; then
+  record "ledger evidence" "rewritten, allowed by VERIFY_ALLOW_EVIDENCE_REWRITE (see $out/evidence.log)"
+else
+  record "ledger evidence" "FAILED: earlier evidence was rewritten (see $out/evidence.log)"
+fi
+
 cd "$repo_root/frontend" || exit 1
 step "frontend tsc" "$out/tsc.log" npx tsc --noEmit
 step "frontend vitest" "$out/vitest.log" env CI=true npx vitest run --reporter=dot
