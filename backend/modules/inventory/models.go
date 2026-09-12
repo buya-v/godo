@@ -146,4 +146,17 @@ func init() {
 		"product_return_moves": registry.NewField("product_return_moves", "one2many", "Moves", false, false, false, "stock.return.picking.line", "", "", "", []string{}).SetRelationField("wizard_id"),
 	}
 	reg.Register(registry.NewModel("stock.return.picking", "stock_return_picking", "Return Picking", "inventory", returnFields))
+
+	// Stock Backorder Confirmation: the transient wizard button_validate opens
+	// when an outgoing or internal transfer is only partly reserved. The
+	// reference lets one wizard cover several transfers through a pick_ids
+	// many2many with a per-line to_backorder flag; godo models the single
+	// transfer the slice needs, storing it in picking_id. The wizard's process
+	// method (internal/models) completes the transfer and creates the backorder;
+	// the reference's process_cancel_backorder choice is not modelled.
+	backorderFields := map[string]*registry.Field{
+		"picking_id": registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("stock.backorder.confirmation", "stock_backorder_confirmation", "Backorder Confirmation", "inventory", backorderFields))
 }

@@ -22,16 +22,18 @@ import (
 // It then delivers more than is on hand (10 against the remaining 2):
 //
 //   - both sides reserve all 2 available and the move reads partially_available
-//   - the reference's button_validate does not complete the transfer; it returns
-//     a stock.backorder.confirmation action and leaves the picking assigned.
-//     godo has no backorder wizard, so it leaves the transfer ready too and
-//     returns true. That return value is recorded as a divergence.
+//   - button_validate does not complete the transfer: both return the
+//     stock.backorder.confirmation action and leave the picking assigned
+//   - the wizard's process choice completes the transfer with the 2 that were
+//     reserved and leaves a confirmed backorder transfer holding the remaining
+//     8, linked back through backorder_id; nothing is left on hand
 //
-// Cleanup note: the receipt and the fully validated delivery are done and cannot
-// be unlinked on either side. They stay behind, prefixed ZQ7, and are listed in
-// the APP-STOCK-001 MATRIX evidence together with the archived product. The
-// partially reserved delivery is deletable: the test deletes it on both sides
-// and checks that the deletion frees its reservation.
+// Cleanup note: the receipt and the two fully validated deliveries (the
+// delivery of 3 and the over-delivery processed through the wizard) are done
+// and cannot be unlinked on either side. They stay behind, prefixed ZQ7, and
+// are listed in the APP-STOCK-001 MATRIX evidence together with the archived
+// product. The backorder transfers, which are only confirmed, are unlinked on
+// both sides.
 func TestStockDeliveryDifferential(t *testing.T) {
 	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
 	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
@@ -77,7 +79,10 @@ func TestStockDeliveryDifferential(t *testing.T) {
 		gNoStock, oNoStock        int64
 		gDelivery, oDelivery      int64
 		gOver, oOver              int64
+		gBackorder, oBackorder    int64
+		gUnlink, oUnlink          int64
 		receiptDone, deliveryDone bool
+		overDone                  bool
 	)
 
 	t.Cleanup(func() {
@@ -108,11 +113,25 @@ func TestStockDeliveryDifferential(t *testing.T) {
 		if gNoStock != 0 {
 			h.godoDeleteModel(t, "stock.picking", gNoStock)
 		}
-		if oOver != 0 {
-			h.odooUnlinkModel(t, "stock.picking", oOver)
+		if !overDone {
+			if oOver != 0 {
+				h.odooUnlinkModel(t, "stock.picking", oOver)
+			}
+			if gOver != 0 {
+				h.godoDeleteModel(t, "stock.picking", gOver)
+			}
 		}
-		if gOver != 0 {
-			h.godoDeleteModel(t, "stock.picking", gOver)
+		if oBackorder != 0 {
+			h.odooUnlinkModel(t, "stock.picking", oBackorder)
+		}
+		if gBackorder != 0 {
+			h.godoDeleteModel(t, "stock.picking", gBackorder)
+		}
+		if oUnlink != 0 {
+			h.odooUnlinkModel(t, "stock.picking", oUnlink)
+		}
+		if gUnlink != 0 {
+			h.godoDeleteModel(t, "stock.picking", gUnlink)
 		}
 		if oProduct != 0 {
 			h.odooArchiveModel(t, "product.product", oProduct)
@@ -238,6 +257,25 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareOnHand(t, "delivery button_validate", gProduct, oProduct, 2.0)
 	h.compareReserved(t, "delivery button_validate", gProduct, oProduct, 0.0)
 
+	// Step 6b: deleting a reserved delivery frees its reservation on both
+	// systems. The reference cancels the moves before unlinking them; godo's
+	// stock.picking unlink guard releases what the open moves hold.
+	unlinkName := fmt.Sprintf("%s/UNLINK/%s", seedPrefix, suffix)
+	oUnlink = h.odooCreatePickingWithMove(t, unlinkName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 1.0)
+	gUnlink = h.godoCreatePickingWithMove(t, unlinkName, m2oIDOrZero(gOutType["id"]), gOutSrc, gOutDst, gProduct, 1.0)
+	h.runPickingMethod(t, "stock.picking", "action_confirm", gUnlink, oUnlink)
+	h.compareReserved(t, "reserved delivery action_confirm", gProduct, oProduct, 1.0)
+	if _, class, err := h.godoExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{gUnlink}}, nil); err != nil || class != nil {
+		t.Fatalf("godo unlink of the reserved delivery: %v %+v", err, class)
+	}
+	gUnlink = 0
+	if _, class, err := h.odooExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{oUnlink}}, nil); err != nil || class != nil {
+		t.Fatalf("reference unlink of the reserved delivery: %v %+v", err, class)
+	}
+	oUnlink = 0
+	h.compareReserved(t, "reserved delivery unlink", gProduct, oProduct, 0.0)
+	h.compareOnHand(t, "reserved delivery unlink", gProduct, oProduct, 2.0)
+
 	// Step 7: delivering more than is on hand. Both sides reserve the 2 that are
 	// left and mark the move partially available; godo must not over-reserve.
 	oOver = h.odooCreatePickingWithMove(t, overName, m2oIDOrZero(oOutType["id"]), oOutSrc, oOutDst, oProduct, 10.0)
@@ -252,9 +290,9 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareMoveStates(t, "over-delivery action_assign", gOver, oOver, []string{"partially_available"})
 	h.compareReserved(t, "over-delivery action_assign", gProduct, oProduct, 2.0)
 
-	// Step 8: validating an under-reserved delivery. The reference returns the
-	// backorder wizard action and leaves the transfer ready; godo leaves it
-	// ready and returns true because it has no wizard.
+	// Step 8: validating an under-reserved delivery. Neither side completes the
+	// transfer: button_validate returns the backorder wizard action and leaves
+	// the pickings assigned with their reservation intact.
 	gResult, gClass, err := h.godoExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{gOver}}, nil)
 	if err != nil {
 		t.Fatalf("godo button_validate transport failure on the over-delivery: %v", err)
@@ -269,38 +307,144 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	if oClass != nil {
 		t.Fatalf("reference button_validate on the over-delivery failed: %s: %s", oClass.Name, oClass.Message)
 	}
-	overAction, ok := oResult.(map[string]interface{})
+	gAction, ok := gResult.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo button_validate on the over-delivery returned %T (%v), want the backorder action mapping", gResult, gResult)
+	}
+	oAction, ok := oResult.(map[string]interface{})
 	if !ok {
 		t.Fatalf("reference button_validate on the over-delivery returned %T (%v), want the backorder action mapping", oResult, oResult)
 	}
-	if overAction["res_model"] != "stock.backorder.confirmation" {
-		t.Fatalf("reference button_validate on the over-delivery opened %v, want stock.backorder.confirmation", overAction["res_model"])
+	if gAction["res_model"] != "stock.backorder.confirmation" {
+		t.Fatalf("godo button_validate on the over-delivery opened %v, want stock.backorder.confirmation", gAction["res_model"])
 	}
-	t.Logf("divergent: button_validate of an under-reserved delivery -> reference returns the %v action and leaves the transfer ready; godo returns %v and leaves it ready (no backorder wizard)", overAction["res_model"], gResult)
+	if oAction["res_model"] != "stock.backorder.confirmation" {
+		t.Fatalf("reference button_validate on the over-delivery opened %v, want stock.backorder.confirmation", oAction["res_model"])
+	}
+	t.Logf("equivalent: button_validate of a partly reserved delivery returns the %v action on both systems and leaves the transfer ready", oAction["res_model"])
 
 	h.compareReceiptState(t, "over-delivery button_validate", gOver, oOver, "assigned")
 	h.compareMoveStates(t, "over-delivery button_validate", gOver, oOver, []string{"partially_available"})
 	h.compareOnHand(t, "over-delivery button_validate", gProduct, oProduct, 2.0)
 	h.compareReserved(t, "over-delivery button_validate", gProduct, oProduct, 2.0)
 
-	// Step 9: deleting the partly reserved delivery frees its reservation on
-	// both systems. The reference cancels the moves before unlinking them;
-	// godo's unlink releases what the open moves hold.
-	unlinkedOver := oOver
-	if _, gClass, err = h.godoExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{gOver}}, nil); err != nil || gClass != nil {
-		t.Fatalf("godo unlink of the partly reserved delivery: %v %+v", err, gClass)
+	// Step 9: the wizard's "Create Backorder?" choice. The reference client
+	// creates the wizard with pick_ids and its process validates again with
+	// skip_backorder; godo's single-transfer wizard takes picking_id and its
+	// process reads it. Both complete the transfer with the 2 reserved and leave
+	// a confirmed backorder holding the remaining 8, so nothing is on hand. The
+	// wizard records are transient; the backorder transfer is located through
+	// its backorder_id link.
+	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gOver})
+	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oOver}}})
+	gProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{gOver}}}
+	oProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{oOver}}}
+	if _, gClass, err = h.godoExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{gWizard}}, gProcessKwargs); err != nil || gClass != nil {
+		t.Fatalf("godo backorder confirmation process failed: %v %+v", err, gClass)
 	}
-	gOver = 0
-	if _, oClass, err = h.odooExecuteKW(t, "stock.picking", "unlink", []interface{}{[]interface{}{oOver}}, nil); err != nil || oClass != nil {
-		t.Fatalf("reference unlink of the partly reserved delivery: %v %+v", err, oClass)
+	if _, oClass, err = h.odooExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{oWizard}}, oProcessKwargs); err != nil || oClass != nil {
+		t.Fatalf("reference backorder confirmation process failed: %v %+v", err, oClass)
 	}
-	oOver = 0
-	h.compareReserved(t, "over-delivery unlink", gProduct, oProduct, 0.0)
-	h.compareOnHand(t, "over-delivery unlink", gProduct, oProduct, 2.0)
+	gBackorder = h.godoBackorderOf(t, gOver)
+	oBackorder = h.odooBackorderOf(t, oOver)
+	// The reference names the backorder from its own outgoing sequence; rename it
+	// so the leftover carries the ZQ7 prefix, as the return differential does.
+	if _, oClass, err = h.odooExecuteKW(t, "stock.picking", "write",
+		[]interface{}{[]interface{}{oBackorder}, map[string]interface{}{"name": overName + "-BACK"}}, nil); err != nil || oClass != nil {
+		t.Fatalf("reference rename of the backorder: %v %+v", err, oClass)
+	}
+	overDone = true
+	h.compareReceiptState(t, "backorder process", gOver, oOver, "done")
+	h.compareMoveStates(t, "backorder process", gOver, oOver, []string{"done"})
+	h.compareOnHand(t, "backorder process", gProduct, oProduct, 0.0)
+	h.compareReserved(t, "backorder process", gProduct, oProduct, 0.0)
+	h.compareBackorder(t, gBackorder, oBackorder, gOver, oOver, 8.0)
 
-	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), archived product %d (%s); "+
-		"the partially reserved delivery %d (%s) and the no-stock delivery %s were unlinked. All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
-		oReceipt, inName, oDelivery, outName, oProduct, name, unlinkedOver, overName, noStockName)
+	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), done over-delivery %d (%s), archived product %d (%s); "+
+		"the backorder %d (%s-BACK) and the no-stock delivery %s were unlinked. All recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
+		oReceipt, inName, oDelivery, outName, oOver, overName, oProduct, name, oBackorder, overName, noStockName)
+}
+
+// compareBackorder asserts both systems left a confirmed, not-yet-reserved
+// backorder for the remainder of the original transfer, linked to it through
+// backorder_id, and that its move carries wantDemand with nothing done.
+func (h *diffHarness) compareBackorder(t *testing.T, gBackorder, oBackorder, gOrig, oOrig int64, wantDemand float64) {
+	t.Helper()
+	gPicking := h.godoReadFields(t, "stock.picking", gBackorder, []interface{}{"state", "backorder_id"})
+	oPicking := h.odooReadFields(t, "stock.picking", oBackorder, []interface{}{"state"})
+	oBackorderLink := h.odooReadFields(t, "stock.picking", oBackorder, []interface{}{"backorder_id"})
+	if state, _ := oPicking["state"].(string); state != "confirmed" {
+		t.Fatalf("reference backorder state = %q, want confirmed", state)
+	}
+	if state, _ := gPicking["state"].(string); state != "confirmed" {
+		t.Fatalf("godo backorder state = %q, want confirmed", state)
+	}
+	if got := m2oIDOrZero(gPicking["backorder_id"]); got != gOrig {
+		t.Fatalf("godo backorder backorder_id = %d, want the original transfer %d", got, gOrig)
+	}
+	if got := m2oIDOrZero(oBackorderLink["backorder_id"]); got != oOrig {
+		t.Fatalf("reference backorder backorder_id = %d, want the original transfer %d", got, oOrig)
+	}
+
+	gMoves := h.godoSearchRecords(t, "stock.move",
+		[]interface{}{[]interface{}{"picking_id", "=", gBackorder}},
+		[]interface{}{"product_uom_qty", "quantity"}, 10, "id asc")
+	oMoves := h.odooSearchMoves(t, oBackorder, []interface{}{"product_uom_qty", "quantity"})
+	if len(gMoves) != 1 || len(oMoves) != 1 {
+		t.Fatalf("backorder move count diverges: godo %d, reference %d, want 1 each", len(gMoves), len(oMoves))
+	}
+	gDemand, _ := numericFrom(gMoves[0]["product_uom_qty"])
+	oDemand, _ := numericFrom(oMoves[0]["product_uom_qty"])
+	gQuantity, _ := numericFrom(gMoves[0]["quantity"])
+	oQuantity, _ := numericFrom(oMoves[0]["quantity"])
+	if oDemand != wantDemand {
+		t.Fatalf("reference backorder demand = %v, want %v", oDemand, wantDemand)
+	}
+	if gDemand != oDemand || gQuantity != oQuantity {
+		t.Fatalf("backorder move diverges: godo demand/quantity %v/%v != reference %v/%v", gDemand, gQuantity, oDemand, oQuantity)
+	}
+	t.Logf("equivalent: backorder after process -> confirmed, linked to the original, move demand %v done %v on both systems", gDemand, gQuantity)
+}
+
+// godoBackorderOf finds the single backorder transfer godo linked to orig via
+// backorder_id.
+func (h *diffHarness) godoBackorderOf(t *testing.T, orig int64) int64 {
+	t.Helper()
+	records := h.godoSearchRecords(t, "stock.picking",
+		[]interface{}{[]interface{}{"backorder_id", "=", orig}},
+		[]interface{}{"id", "state", "backorder_id"}, 10, "id asc")
+	if len(records) != 1 {
+		t.Fatalf("godo backorder search for original %d returned %d rows, want 1", orig, len(records))
+	}
+	return asInt64(records[0]["id"])
+}
+
+// odooBackorderOf finds the single backorder transfer the reference linked to
+// orig via backorder_id.
+func (h *diffHarness) odooBackorderOf(t *testing.T, orig int64) int64 {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "stock.picking", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"backorder_id", "=", orig}}},
+		map[string]interface{}{"fields": []interface{}{"id"}, "limit": 10}, &rows); err != nil {
+		t.Fatalf("reference backorder search for original %d failed: %v", orig, err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("reference backorder search for original %d returned %d rows, want 1", orig, len(rows))
+	}
+	return asInt64(rows[0]["id"])
+}
+
+// odooSearchMoves reads a reference picking's moves.
+func (h *diffHarness) odooSearchMoves(t *testing.T, pickingID int64, fields []interface{}) []map[string]interface{} {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "stock.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"picking_id", "=", pickingID}}},
+		map[string]interface{}{"fields": fields, "limit": 10}, &rows); err != nil {
+		t.Fatalf("reference search_read stock.move for picking %d failed: %v", pickingID, err)
+	}
+	return rows
 }
 
 // godoCreatePickingWithMove creates a picking and its single move over REST;

@@ -124,3 +124,47 @@ func TestReturnPickingLocations(t *testing.T) {
 		})
 	}
 }
+
+// TestBackorderWizardAction pins the action button_validate returns for a
+// partly reserved outgoing transfer: an act_window for the
+// stock.backorder.confirmation wizard carrying the transfer in its context,
+// mirroring the reference's _action_generate_backorder_wizard.
+func TestBackorderWizardAction(t *testing.T) {
+	const pickingID = int64(42)
+	action := backorderWizardAction(pickingID)
+	if action["res_model"] != "stock.backorder.confirmation" {
+		t.Fatalf("res_model = %v, want stock.backorder.confirmation", action["res_model"])
+	}
+	if action["type"] != "ir.actions.act_window" {
+		t.Fatalf("type = %v, want ir.actions.act_window", action["type"])
+	}
+	if action["target"] != "new" {
+		t.Fatalf("target = %v, want new", action["target"])
+	}
+	ctx, ok := action["context"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("context = %T, want map[string]interface{}", action["context"])
+	}
+	ids, ok := ctx["button_validate_picking_ids"].([]interface{})
+	if !ok || len(ids) != 1 || ids[0] != pickingID {
+		t.Fatalf("button_validate_picking_ids = %v, want [%d]", ctx["button_validate_picking_ids"], pickingID)
+	}
+}
+
+// TestContextPickingIDs pins where the backorder wizard's process finds its
+// transfers when the wizard itself names none: button_validate_picking_ids in
+// the call context, as JSON numbers.
+func TestContextPickingIDs(t *testing.T) {
+	kwargs := map[string]interface{}{"context": map[string]interface{}{
+		"button_validate_picking_ids": []interface{}{float64(7), float64(9)},
+	}}
+	if got := contextPickingIDs(kwargs); len(got) != 2 || got[0] != 7 || got[1] != 9 {
+		t.Fatalf("contextPickingIDs = %v, want [7 9]", got)
+	}
+	if got := contextPickingIDs(nil); len(got) != 0 {
+		t.Fatalf("contextPickingIDs(nil) = %v, want none", got)
+	}
+	if got := contextPickingIDs(map[string]interface{}{"context": map[string]interface{}{}}); len(got) != 0 {
+		t.Fatalf("contextPickingIDs without the key = %v, want none", got)
+	}
+}
