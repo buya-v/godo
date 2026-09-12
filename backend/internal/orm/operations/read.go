@@ -285,7 +285,13 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 			}
 			// Handle array pointers (for PostgreSQL arrays)
 			if arrPtr, ok := val.(*[]int64); ok && arrPtr != nil {
-				record[fieldName] = *arrPtr
+				// A NULL array column is an empty many2many in the reference,
+				// which reads it as [] rather than false/null.
+				ids := *arrPtr
+				if ids == nil {
+					ids = []int64{}
+				}
+				record[fieldName] = ids
 				continue
 			}
 			// NUMERIC columns must surface as JSON numbers, not decimal strings.

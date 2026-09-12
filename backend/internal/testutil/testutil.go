@@ -655,6 +655,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		action VARCHAR(255),
 		sequence INTEGER DEFAULT 10,
 		active BOOLEAN DEFAULT TRUE,
+		-- ORM-005: ir.ui.menu.groups_id is an array-stored many2many in godo's
+		-- schema (the Odoo relation/column1/column2 is not used here).
+		groups_id INTEGER[],
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
@@ -662,6 +665,16 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_parent ON ir_ui_menu(parent_id);
 	CREATE INDEX IF NOT EXISTS idx_ir_ui_menu_action ON ir_ui_menu(action);
+
+	-- Existing shared test databases already carry the old ir_ui_menu shape, so
+	-- CREATE TABLE IF NOT EXISTS would leave groups_id out.
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'ir_ui_menu' AND column_name = 'groups_id') THEN
+			ALTER TABLE ir_ui_menu ADD COLUMN groups_id INTEGER[];
+		END IF;
+	END $$;
 
 	-- Window Actions Table (ir.actions.act_window)
 	CREATE TABLE IF NOT EXISTS ir_actions_act_window (

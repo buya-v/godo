@@ -9,7 +9,7 @@ import (
 func TestMany2manyStoreForRequiresDeclaration(t *testing.T) {
 	declared := registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "account.tax", "", "", "", nil).
 		SetRelationTable("account_tax_rel", "account_id", "tag_id")
-	store, err := many2manyStoreFor(declared)
+	store, err := many2manyStoreFor("res_partner", "account_tax", declared)
 	if err != nil {
 		t.Fatalf("declared junction should be usable: %v", err)
 	}
@@ -19,13 +19,23 @@ func TestMany2manyStoreForRequiresDeclaration(t *testing.T) {
 	}
 
 	undeclared := registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "account.tax", "", "", "", nil)
-	if _, err := many2manyStoreFor(undeclared); err == nil {
+	if _, err := many2manyStoreFor("res_partner", "account_tax", undeclared); err == nil {
 		t.Fatal("undeclared many2many should be a registration error")
 	}
 
+	// An array-stored many2many (ir.ui.menu.groups_id) resolves to the array
+	// column store, not a junction.
 	arrayStored := registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored()
-	if _, err := many2manyStoreFor(arrayStored); err == nil {
-		t.Fatal("array-stored many2many has no junction store")
+	store, err = many2manyStoreFor("ir_ui_menu", "res_groups", arrayStored)
+	if err != nil {
+		t.Fatalf("array-stored many2many should be usable: %v", err)
+	}
+	a, ok := store.(arrayStoredMany2many)
+	if !ok || a.table != "ir_ui_menu" || a.column != "groups_id" || a.relatedTable != "res_groups" {
+		t.Fatalf("unexpected store for array-stored many2many: %#v", store)
+	}
+	if _, err := many2manyStoreFor("", "", arrayStored); err == nil {
+		t.Fatal("array-stored many2many without model/relation tables should be an error")
 	}
 }
 
@@ -353,7 +363,7 @@ func TestProcessMany2manyFieldNoRelation(t *testing.T) {
 	field := fields["tag_ids"]
 	value := []interface{}{[]interface{}{6, 0, []interface{}{1, 2}}}
 
-	err := processMany2manyField(nil, nil, reg, "test.model", "tag_ids", field, 1, value)
+	err := processMany2manyField(nil, nil, reg, "test.model", "test_model", "tag_ids", field, 1, value)
 	if err == nil {
 		t.Error("Expected error for field with no relation")
 	}

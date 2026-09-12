@@ -93,6 +93,74 @@ func (j declaredJunction) load(ctx context.Context, dbPool *db.Pool, recordIDs [
 	return result, rows.Err()
 }
 
+// arrayStoredMany2many is a many2many field kept in an INTEGER[] column on the
+// model's own row. Odoo keeps ir.ui.menu.groups_id in the ir_ui_menu_group_rel
+// junction table, but godo's schema stores it in ir_ui_menu.groups_id, so the
+// Odoo commands have to update that column for create/write to be observable
+// through the existing read path.
+type arrayStoredMany2many struct {
+	table        string
+	column       string
+	relatedTable string
+}
+
+// ensureRelatedExists rejects a command that links an id absent from the
+// relation's table. A junction store gets this from its foreign key; an array
+// has none, so it is checked explicitly and the write fails like the
+// reference's ValidationError instead of storing a dangling id.
+func (a arrayStoredMany2many) ensureRelatedExists(ctx context.Context, dbPool *db.Pool, relatedID int64) error {
+	var exists bool
+	if err := dbPool.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM "%s" WHERE id = $1)`, a.relatedTable), relatedID).Scan(&exists); err != nil {
+		return fmt.Errorf("failed to check %s %d: %w", a.relatedTable, relatedID, err)
+	}
+	if !exists {
+		return fmt.Errorf("related record %d does not exist in %s", relatedID, a.relatedTable)
+	}
+	return nil
+}
+
+func (a arrayStoredMany2many) add(ctx context.Context, dbPool *db.Pool, recordID, relatedID int64) error {
+	if err := a.ensureRelatedExists(ctx, dbPool, relatedID); err != nil {
+		return err
+	}
+	_, err := dbPool.Exec(ctx, fmt.Sprintf(
+		`UPDATE "%s" SET "%s" = COALESCE("%s", '{}'::integer[]) || $2::integer
+		 WHERE id = $1 AND NOT (COALESCE("%s", '{}'::integer[]) @> ARRAY[$2::integer])`,
+		a.table, a.column, a.column, a.column), recordID, relatedID)
+	if err != nil {
+		return fmt.Errorf("failed to link %s %d to %d: %w", a.table, recordID, relatedID, err)
+	}
+	return nil
+}
+
+func (a arrayStoredMany2many) remove(ctx context.Context, dbPool *db.Pool, recordID, relatedID int64) error {
+	_, err := dbPool.Exec(ctx, fmt.Sprintf(
+		`UPDATE "%s" SET "%s" = array_remove(COALESCE("%s", '{}'::integer[]), $2::integer) WHERE id = $1`,
+		a.table, a.column, a.column), recordID, relatedID)
+	if err != nil {
+		return fmt.Errorf("failed to unlink %s %d from %d: %w", a.table, recordID, relatedID, err)
+	}
+	return nil
+}
+
+func (a arrayStoredMany2many) replace(ctx context.Context, dbPool *db.Pool, recordID int64, relatedIDs []int64) error {
+	for _, relatedID := range relatedIDs {
+		if err := a.ensureRelatedExists(ctx, dbPool, relatedID); err != nil {
+			return err
+		}
+	}
+	if relatedIDs == nil {
+		relatedIDs = []int64{}
+	}
+	_, err := dbPool.Exec(ctx, fmt.Sprintf(
+		`UPDATE "%s" SET "%s" = ARRAY(SELECT x::integer FROM unnest($2::bigint[]) AS x) WHERE id = $1`,
+		a.table, a.column), recordID, relatedIDs)
+	if err != nil {
+		return fmt.Errorf("failed to replace %s for %d: %w", a.table, recordID, err)
+	}
+	return nil
+}
+
 // many2manyStoreFor returns the store that links and unlinks a many2many
 // field's records. A field must declare its junction with
 // registry.Field.SetRelationTable, or declare itself array-stored
@@ -100,12 +168,15 @@ func (j declaredJunction) load(ctx context.Context, dbPool *db.Pool, recordIDs [
 // inference -- <model>_<relation>_<field>_rel with several guessed column
 // layouts -- silently dropped links when the name or columns did not match, so
 // it is gone.
-func many2manyStoreFor(field *registry.Field) (many2manyStore, error) {
+func many2manyStoreFor(modelTable, relationTable string, field *registry.Field) (many2manyStore, error) {
 	if j, ok := junctionFor(field); ok {
 		return j, nil
 	}
 	if field != nil && field.ArrayStored() {
-		return nil, fmt.Errorf("many2many field %s is stored as an array column, not a junction table", field.Name())
+		if modelTable == "" || relationTable == "" {
+			return nil, fmt.Errorf("array-stored many2many field %s needs its model and relation tables", field.Name())
+		}
+		return arrayStoredMany2many{table: modelTable, column: field.Name(), relatedTable: relationTable}, nil
 	}
 	if field == nil {
 		return nil, fmt.Errorf("many2many field has no declared junction table")

@@ -49,6 +49,7 @@ func HandleMany2manyFields(
 			dbPool,
 			reg,
 			model,
+			modelDef.Table(),
 			fieldName,
 			field,
 			recordID,
@@ -69,6 +70,7 @@ func processMany2manyField(
 	dbPool *db.Pool,
 	reg *registry.Registry,
 	model string,
+	modelTable string,
 	fieldName string,
 	field *registry.Field,
 	recordID int64,
@@ -85,7 +87,7 @@ func processMany2manyField(
 		return fmt.Errorf("relation model %s not found", relationModel)
 	}
 
-	store, err := many2manyStoreFor(field)
+	store, err := many2manyStoreFor(modelTable, relationModelDef.Table(), field)
 	if err != nil {
 		return err
 	}

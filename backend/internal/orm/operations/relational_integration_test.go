@@ -210,7 +210,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("invalid command format", func(t *testing.T) {
 		// Invalid value format
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1, "invalid")
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "groups_id", field, 1, "invalid")
 		if err == nil {
 			t.Error("Expected error for invalid command format")
 		}
@@ -218,7 +218,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("unknown command type", func(t *testing.T) {
 		// Unknown command type 99
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{99, 1}})
 		if err == nil {
 			t.Error("Expected error for unknown command type")
@@ -227,7 +227,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("add command missing id", func(t *testing.T) {
 		// Add command with no ID
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{4}})
 		if err == nil {
 			t.Error("Expected error for add command missing id")
@@ -236,7 +236,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("unlink command missing id", func(t *testing.T) {
 		// Unlink command with no ID
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{3}})
 		if err == nil {
 			t.Error("Expected error for unlink command missing id")
@@ -245,7 +245,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 
 	t.Run("replace command missing ids array", func(t *testing.T) {
 		// Replace command with missing ids array
-		err := processMany2manyField(ctx, pool, reg, "res.users", "groups_id", field, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "groups_id", field, 1,
 			[]interface{}{[]interface{}{6, 0}})
 		if err == nil {
 			t.Error("Expected error for replace command missing ids array")
@@ -255,7 +255,7 @@ func TestProcessMany2manyFieldErrors(t *testing.T) {
 	t.Run("field with no relation", func(t *testing.T) {
 		// Field with empty relation
 		badField := registry.NewField("bad_field", "many2many", "Bad", false, false, false, "", "", "", "", nil)
-		err := processMany2manyField(ctx, pool, reg, "res.users", "bad_field", badField, 1,
+		err := processMany2manyField(ctx, pool, reg, "res.users", "res_users", "bad_field", badField, 1,
 			[]interface{}{[]interface{}{6, 0, []interface{}{1}}})
 		if err == nil {
 			t.Error("Expected error for field with no relation")
@@ -453,7 +453,7 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Test with float64 IDs (common when parsing JSON)
 	t.Run("float64 IDs", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 100,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "type_test", "groups_id", field, 100,
 			[]interface{}{[]interface{}{6, 0, []interface{}{float64(1), float64(2), float64(3)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with float64 IDs failed: %v", err)
@@ -462,7 +462,7 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Test with int64 IDs
 	t.Run("int64 IDs", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 101,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "type_test", "groups_id", field, 101,
 			[]interface{}{[]interface{}{6, 0, []interface{}{int64(10), int64(20)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with int64 IDs failed: %v", err)
@@ -471,7 +471,7 @@ func TestProcessMany2manyFieldIDTypes(t *testing.T) {
 
 	// Test with mixed ID types
 	t.Run("mixed ID types", func(t *testing.T) {
-		err := processMany2manyField(ctx, pool, reg, "type_test", "groups_id", field, 102,
+		err := processMany2manyField(ctx, pool, reg, "type_test", "type_test", "groups_id", field, 102,
 			[]interface{}{[]interface{}{6, 0, []interface{}{int(1), int64(2), float64(3)}}})
 		if err != nil {
 			t.Errorf("processMany2manyField with mixed ID types failed: %v", err)

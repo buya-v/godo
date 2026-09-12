@@ -68,7 +68,7 @@ func TestProcessMany2manyFieldLinkCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), fmt.Sprintf("DROP TABLE %s", junctionTable)) })
 
-	if err := processMany2manyField(ctx, pool, reg, "test.model", "tag_ids", field, int64(1), []interface{}{[]interface{}{4, 10}}); err != nil {
+	if err := processMany2manyField(ctx, pool, reg, "test.model", "test_model", "tag_ids", field, int64(1), []interface{}{[]interface{}{4, 10}}); err != nil {
 		t.Fatalf("processMany2manyField LINK: %v", err)
 	}
 
@@ -95,7 +95,7 @@ func TestProcessMany2manyFieldUnlinkCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), fmt.Sprintf("DROP TABLE %s", junctionTable)) })
 
-	if err := processMany2manyField(ctx, pool, reg, "test.model", "tag_ids", field, int64(1), []interface{}{[]interface{}{3, 10}}); err != nil {
+	if err := processMany2manyField(ctx, pool, reg, "test.model", "test_model", "tag_ids", field, int64(1), []interface{}{[]interface{}{3, 10}}); err != nil {
 		t.Fatalf("processMany2manyField UNLINK: %v", err)
 	}
 
@@ -117,7 +117,7 @@ func TestProcessMany2manyFieldReplaceCommand(t *testing.T) {
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), fmt.Sprintf("DROP TABLE %s", junctionTable)) })
 
-	if err := processMany2manyField(ctx, pool, reg, "test.model", "tag_ids", field, int64(1), []interface{}{[]interface{}{6, 0, []interface{}{int64(100), int64(200)}}}); err != nil {
+	if err := processMany2manyField(ctx, pool, reg, "test.model", "test_model", "tag_ids", field, int64(1), []interface{}{[]interface{}{6, 0, []interface{}{int64(100), int64(200)}}}); err != nil {
 		t.Fatalf("processMany2manyField REPLACE: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestProcessMany2manyFieldUndeclaredJunction(t *testing.T) {
 		"id": registry.NewField("id", "integer", "ID", true, false, false, "", "", "", "", nil),
 	}))
 
-	err := processMany2manyField(ctx, nil, reg, "test.model", "tag_ids", field, int64(1), []interface{}{[]interface{}{4, 10}})
+	err := processMany2manyField(ctx, nil, reg, "test.model", "test_model", "tag_ids", field, int64(1), []interface{}{[]interface{}{4, 10}})
 	if err == nil {
 		t.Fatal("Expected an undeclared many2many junction to be an error")
 	}
@@ -164,7 +164,7 @@ func TestProcessMany2manyFieldNoRelationCoverage(t *testing.T) {
 
 	reg := registry.NewRegistry()
 	field := registry.NewField("tag_ids", "many2many", "Tags", false, false, false, "", "", "", "", nil)
-	err := processMany2manyField(ctx, nil, reg, "test.model", "tag_ids", field, int64(1), []interface{}{})
+	err := processMany2manyField(ctx, nil, reg, "test.model", "test_model", "tag_ids", field, int64(1), []interface{}{})
 	if err == nil {
 		t.Error("Expected error for field with no relation")
 	}
@@ -177,7 +177,7 @@ func TestProcessMany2manyFieldInvalidCommand(t *testing.T) {
 	junctionTable := fmt.Sprintf("test_m2m_invalid_%d", time.Now().UnixNano())
 	reg, field := declaredTestModel(t, junctionTable)
 
-	err := processMany2manyField(ctx, pool, reg, "test.model", "tag_ids", field, int64(1), "invalid")
+	err := processMany2manyField(ctx, pool, reg, "test.model", "test_model", "tag_ids", field, int64(1), "invalid")
 	if err == nil {
 		t.Error("Expected error for invalid value format")
 	}

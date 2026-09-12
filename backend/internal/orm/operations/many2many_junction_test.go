@@ -150,3 +150,147 @@ func TestIntegration_DeclaredMany2manyJunction(t *testing.T) {
 		t.Fatalf("linking a missing group: got %v, want an error naming res_groups_users_rel", err)
 	}
 }
+
+// ir.ui.menu.groups_id is declared array-stored (SetArrayStored), not a
+// junction: godo keeps it in ir_ui_menu.groups_id INTEGER[]. Before this, a
+// create/write of any Odoo command failed with "stored as an array column"
+// because there was no array store; the read path already read the column.
+// This test drives every command the task names against that column and reads
+// it back through the same Read used by JSON-RPC.
+func TestIntegration_ArrayStoredMany2manyMenuGroups(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	reg := registry.NewRegistry()
+	for _, model := range []*registry.Model{
+		registry.NewModel("res.groups", "res_groups", "Groups", "", map[string]*registry.Field{
+			"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		}),
+		registry.NewModel("ir.ui.menu", "ir_ui_menu", "UI Menu", "", map[string]*registry.Field{
+			"name":      registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+			"parent_id": registry.NewField("parent_id", "many2one", "Parent", false, false, true, "ir.ui.menu", "", "", "", nil),
+			"action":    registry.NewField("action", "char", "Action", false, false, true, "", "", "", "", nil),
+			"sequence":  registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", nil),
+			"active":    registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+			"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetArrayStored(),
+		}),
+	} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+
+	stamp := time.Now().UnixNano()
+	var groupA, groupB int64
+	for i, target := range []*int64{&groupA, &groupB} {
+		if err := pool.QueryRow(ctx, "INSERT INTO res_groups (name) VALUES ($1) RETURNING id", fmt.Sprintf("array-%d-%d", stamp, i)).Scan(target); err != nil {
+			t.Fatalf("seed group: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM res_groups WHERE id IN ($1, $2)", groupA, groupB)
+	})
+
+	readBack := func(menuID int64) []int64 {
+		t.Helper()
+		records, err := Read(ctx, pool, reg, "ir.ui.menu", "ir_ui_menu", []int64{menuID}, []string{"groups_id"})
+		if err != nil || len(records) != 1 {
+			t.Fatalf("read groups_id: %v (%d records)", err, len(records))
+		}
+		ids, ok := records[0]["groups_id"].([]int64)
+		if !ok {
+			t.Fatalf("groups_id = %#v, want []int64", records[0]["groups_id"])
+		}
+		out := append([]int64{}, ids...)
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return out
+	}
+	column := func(menuID int64) []int64 {
+		t.Helper()
+		var ids []int64
+		if err := pool.QueryRow(ctx, "SELECT groups_id FROM ir_ui_menu WHERE id = $1", menuID).Scan(&ids); err != nil {
+			t.Fatalf("read array column: %v", err)
+		}
+		return ids
+	}
+	write := func(menuID int64, command []interface{}) error {
+		return Write(ctx, pool, reg, nil, nil, "ir.ui.menu", "ir_ui_menu", []int64{menuID}, map[string]interface{}{"groups_id": []interface{}{command}})
+	}
+
+	// create with (6, 0, ids) writes the array column, and a read returns it.
+	menuID, err := Create(ctx, pool, reg, nil, nil, "ir.ui.menu", "ir_ui_menu", map[string]interface{}{
+		"name":      fmt.Sprintf("ZQ7 array menu %d", stamp),
+		"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{groupA, groupB}}},
+	})
+	if err != nil {
+		t.Fatalf("create with groups_id: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_ui_menu WHERE id = $1", menuID)
+	})
+	if got := readBack(menuID); !reflect.DeepEqual(got, []int64{groupA, groupB}) {
+		t.Fatalf("create (6,0,ids) read back %v, want [%d %d]", got, groupA, groupB)
+	}
+	if got := column(menuID); !reflect.DeepEqual(got, []int64{groupA, groupB}) {
+		t.Fatalf("create (6,0,ids) column = %v, want [%d %d]", got, groupA, groupB)
+	}
+
+	// (3, id) removes one id from the array.
+	if err := write(menuID, []interface{}{3, groupA}); err != nil {
+		t.Fatalf("unlink command: %v", err)
+	}
+	if got := readBack(menuID); !reflect.DeepEqual(got, []int64{groupB}) {
+		t.Fatalf("after (3, id) read back %v, want [%d]", got, groupB)
+	}
+
+	// (4, id) adds it back, and is a no-op when already present.
+	if err := write(menuID, []interface{}{4, groupA}); err != nil {
+		t.Fatalf("link command: %v", err)
+	}
+	if got := readBack(menuID); !reflect.DeepEqual(got, []int64{groupA, groupB}) {
+		t.Fatalf("after (4, id) read back %v, want [%d %d]", got, groupA, groupB)
+	}
+	if err := write(menuID, []interface{}{4, groupA}); err != nil {
+		t.Fatalf("repeated link command: %v", err)
+	}
+	if got := readBack(menuID); !reflect.DeepEqual(got, []int64{groupA, groupB}) {
+		t.Fatalf("after a repeated (4, id) read back %v, want [%d %d]", got, groupA, groupB)
+	}
+
+	// (5,) clears the array entirely, and the empty value reads as [].
+	if err := write(menuID, []interface{}{5}); err != nil {
+		t.Fatalf("clear command: %v", err)
+	}
+	if got := readBack(menuID); len(got) != 0 {
+		t.Fatalf("after (5,) read back %v, want none", got)
+	}
+	if got := column(menuID); len(got) != 0 {
+		t.Fatalf("after (5,) column = %v, want none", got)
+	}
+
+	// A link to a group that does not exist fails instead of storing a
+	// dangling id.
+	if err := write(menuID, []interface{}{4, int64(2147483000)}); err == nil || !strings.Contains(err.Error(), "res_groups") {
+		t.Fatalf("linking a missing group: got %v, want an error naming res_groups", err)
+	}
+
+	// A menu created with no groups_id reads as [] rather than null.
+	emptyMenu, err := Create(ctx, pool, reg, nil, nil, "ir.ui.menu", "ir_ui_menu", map[string]interface{}{
+		"name": fmt.Sprintf("ZQ7 empty array menu %d", stamp),
+	})
+	if err != nil {
+		t.Fatalf("create without groups_id: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_ui_menu WHERE id = $1", emptyMenu)
+	})
+	records, err := Read(ctx, pool, reg, "ir.ui.menu", "ir_ui_menu", []int64{emptyMenu}, []string{"groups_id"})
+	if err != nil || len(records) != 1 {
+		t.Fatalf("read empty groups_id: %v (%d records)", err, len(records))
+	}
+	if value, present := records[0]["groups_id"]; !present {
+		t.Fatal("an empty groups_id is missing from the read")
+	} else if ids, ok := value.([]int64); !ok || len(ids) != 0 {
+		t.Fatalf("an empty groups_id reads as %#v, want []", value)
+	}
+}
