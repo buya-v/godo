@@ -52,6 +52,14 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// Rewriting an ir.attachment's content re-derives its type, mimetype, byte
+	// size and checksum, as the reference does and as create does.
+	if model == "ir.attachment" {
+		if err := normalizeAttachmentValues(values); err != nil {
+			return err
+		}
+	}
+
 	// A credential is stored hashed whichever API wrote it.
 	if err := hashCredentialValues(model, values, true); err != nil {
 		return err

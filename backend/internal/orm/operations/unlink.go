@@ -139,6 +139,14 @@ func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 		return fmt.Errorf("failed to delete records: %w", err)
 	}
 
+	// The reference's BaseModel.unlink deletes the record's ir.attachment rows,
+	// so an attachment never outlives its resource with a dangling
+	// res_model/res_id. godo kept them, and only the reference behavior is
+	// observable over search_read on a now-missing res_id.
+	if err := deleteRecordAttachments(ctx, dbPool, model, ids); err != nil {
+		return err
+	}
+
 	// godo stores some many2many fields (ir.ui.menu.groups_id) in a PostgreSQL
 	// array column with no foreign key, so deleting the related record does not
 	// cascade the way the reference's junction row does. Remove the deleted ids
@@ -177,6 +185,20 @@ func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 		}
 	}
 
+	return nil
+}
+
+// deleteRecordAttachments removes every attachment linked to the deleted
+// records through res_model/res_id. The reference does this in
+// BaseModel.unlink for every model, so an attachment cannot survive the record
+// it hangs off. Calling it on ir.attachment itself is a no-op.
+func deleteRecordAttachments(ctx context.Context, dbPool *db.Pool, model string, ids []int64) error {
+	if model == "ir.attachment" || len(ids) == 0 {
+		return nil
+	}
+	if _, err := dbPool.Exec(ctx, "DELETE FROM ir_attachment WHERE res_model = $1 AND res_id = ANY($2)", model, ids); err != nil {
+		return fmt.Errorf("failed to delete attachments of %s records: %w", model, err)
+	}
 	return nil
 }
 

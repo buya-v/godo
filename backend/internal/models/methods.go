@@ -23,6 +23,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	registerAccountMoveCancelMethods(dbPool, reg)
 	registerAccountMovePostMethods(dbPool, reg)
 	registerPickingNameDefaults(reg)
+	registerAttachmentMethods(dbPool, reg)
 
 	// Register methods for sale.order
 	if reg.Exists("sale.order") {

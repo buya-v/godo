@@ -51,6 +51,14 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return 0, err
 	}
 
+	// An ir.attachment derives its stored type, mimetype, byte size and
+	// checksum from the base64 `datas` content, as the reference does.
+	if model == "ir.attachment" {
+		if err := normalizeAttachmentValues(values); err != nil {
+			return 0, err
+		}
+	}
+
 	// A credential is stored hashed whichever API created the record.
 	if err := hashCredentialValues(model, values, false); err != nil {
 		return 0, err
