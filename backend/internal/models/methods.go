@@ -60,6 +60,20 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 			pool := poolFor(ctx, dbPool)
 
+			// The reference checks for a locked order first, before it decides
+			// whether to show the cancel wizard, so a locked order is refused even
+			// when disable_cancel_warning is set.
+			locked, err := saleOrdersLocked(ctx, pool, ids)
+			if err != nil {
+				return nil, err
+			}
+			if locked {
+				return nil, &operations.ClassifiedError{
+					Class:   operations.OdooUserError,
+					Message: "You cannot cancel a locked order. Please unlock it first.",
+				}
+			}
+
 			// Core sale shows the cancel wizard for any non-draft order unless
 			// the caller passes disable_cancel_warning; only the wizard's
 			// confirm then writes state 'cancel'. A draft order (or any call
@@ -79,6 +93,31 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 
 			return cancelSaleOrders(ctx, pool, reg, ids)
+		})
+
+		// Core sale's action_lock/action_unlock write the stored `locked` flag.
+		// The reference methods return None, so these return a nil result rather
+		// than true.
+		methodRegistry.Register("sale.order", "action_lock", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			if len(ids) == 0 {
+				return nil, nil
+			}
+			if err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids,
+				map[string]interface{}{"locked": true}); err != nil {
+				return nil, fmt.Errorf("failed to lock sale orders: %w", err)
+			}
+			return nil, nil
+		})
+
+		methodRegistry.Register("sale.order", "action_unlock", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			if len(ids) == 0 {
+				return nil, nil
+			}
+			if err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids,
+				map[string]interface{}{"locked": false}); err != nil {
+				return nil, fmt.Errorf("failed to unlock sale orders: %w", err)
+			}
+			return nil, nil
 		})
 	}
 

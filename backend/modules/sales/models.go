@@ -23,6 +23,13 @@ func init() {
 		"opportunity_id": registry.NewField("opportunity_id", "many2one", "Opportunity", false, false, true, "crm.lead", "", "", "", []string{}),
 		"date_order":     registry.NewField("date_order", "datetime", "Order Date", false, false, true, "", "", "", "", []string{}),
 		"state":          registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}), // draft, sent, sale, done, cancel
+		// Core sale's stored lock flag (copy=False, as the reference declares
+		// it). action_lock/action_unlock write it
+		// and action_cancel refuses to cancel a locked order. The reference
+		// also tracks changes (tracking=True) through its mail subsystem,
+		// which godo does not have; the field itself is what the guard and
+		// the cancel differential check.
+		"locked":         registry.NewField("locked", "boolean", "Locked", false, false, true, "", "", "Locked orders cannot be modified.", "", []string{}).SetCopy(false),
 		"amount_untaxed": registry.NewField("amount_untaxed", "float", "Untaxed Amount", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		"amount_tax":     registry.NewField("amount_tax", "float", "Taxes", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		"amount_total":   registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "_compute_amounts", []string{}),

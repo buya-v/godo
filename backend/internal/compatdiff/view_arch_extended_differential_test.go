@@ -120,7 +120,10 @@ var view001ExtendedArches = []view001ArchPin{
 			"tax_totals", "team_id", "user_id", "validity_date", "warehouse_id",
 		},
 		registeredHidden: []string{
-			"company_id",
+			// locked is now a registered sale.order field; the reference's form
+			// arch pins it invisible, so record it as registered-hidden rather
+			// than demand godo's arch render it.
+			"company_id", "locked",
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "company_id",

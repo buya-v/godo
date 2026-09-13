@@ -75,6 +75,8 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 		gDraftLine, oDraftLine                     int64
 		gDirectOrder, oDirectOrder                 int64
 		gDirectLine, oDirectLine                   int64
+		gLockedOrder, oLockedOrder                 int64
+		gLockedLine, oLockedLine                   int64
 	)
 	t.Cleanup(func() {
 		// The test context is canceled by the time cleanups run, so use a fresh
@@ -84,15 +86,24 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 		h.ctx = cleanupCtx
 
 		// A confirmed order cannot be unlinked (on either side) until it is
-		// cancelled, so cancel whatever is still open before deleting.
-		for _, id := range []int64{gOrder, gDraftOrder, gDirectOrder} {
+		// cancelled, so cancel whatever is still open before deleting. A locked
+		// order refuses cancellation, so unlock the lock-step order first.
+		if gLockedOrder != 0 {
+			h.godoExecuteKW(t, "sale.order", "action_unlock",
+				[]interface{}{[]interface{}{gLockedOrder}}, nil)
+		}
+		if oLockedOrder != 0 {
+			h.odooExecuteKW(t, "sale.order", "action_unlock",
+				[]interface{}{[]interface{}{oLockedOrder}}, nil)
+		}
+		for _, id := range []int64{gOrder, gDraftOrder, gDirectOrder, gLockedOrder} {
 			if id != 0 {
 				h.godoExecuteKW(t, "sale.order", "action_cancel",
 					[]interface{}{[]interface{}{id}},
 					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 			}
 		}
-		for _, id := range []int64{oOrder, oDraftOrder, oDirectOrder} {
+		for _, id := range []int64{oOrder, oDraftOrder, oDirectOrder, oLockedOrder} {
 			if id != 0 {
 				h.odooExecuteKW(t, "sale.order", "action_cancel",
 					[]interface{}{[]interface{}{id}},
@@ -105,8 +116,9 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 			id    int64
 		}{
 			{"sale.order.line", gLineA}, {"sale.order.line", gLineB}, {"sale.order.line", gDraftLine},
-			{"sale.order.line", gDirectLine},
+			{"sale.order.line", gDirectLine}, {"sale.order.line", gLockedLine},
 			{"sale.order", gOrder}, {"sale.order", gDraftOrder}, {"sale.order", gDirectOrder},
+			{"sale.order", gLockedOrder},
 			{"product.product", gProduct}, {"res.partner", gPartner},
 		} {
 			if record.id != 0 {
@@ -118,8 +130,9 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 			id    int64
 		}{
 			{"sale.order.line", oLineA}, {"sale.order.line", oLineB}, {"sale.order.line", oDraftLine},
-			{"sale.order.line", oDirectLine},
+			{"sale.order.line", oDirectLine}, {"sale.order.line", oLockedLine},
 			{"sale.order", oOrder}, {"sale.order", oDraftOrder}, {"sale.order", oDirectOrder},
+			{"sale.order", oLockedOrder},
 			{"product.product", oProduct}, {"res.partner", oPartner},
 		} {
 			if record.id != 0 {
@@ -429,6 +442,159 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 		t.Errorf("reference order %d still exists after the direct cancel + unlink", oDirectOrder)
 	}
 	gDirectLine, oDirectLine, gDirectOrder, oDirectOrder = 0, 0, 0, 0
+
+	// --- Step 4c: a locked order refuses cancellation ----------------------
+	// action_lock/action_unlock flip sale.order.locked, and action_cancel raises
+	// UserError before it decides whether to show the cancel wizard, so the guard
+	// fires with and without disable_cancel_warning. sale.group_auto_done_setting
+	// exists on the pinned reference (id 54, "Lock Confirmed Sales") but has zero
+	// members there, so the admin-created order below is NOT auto-locked by
+	// action_confirm on either system; godo does not model that group or its
+	// conditional auto-lock.
+	gLockedOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oLockedOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLockedLine = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gLockedOrder, "product_id": gProduct, "product_uom_qty": 1.0, "price_unit": 1.0,
+	})
+	oLockedLine = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oLockedOrder, "product_id": oProduct, "product_uom_qty": 1.0, "price_unit": 1.0,
+		"tax_id": noReferenceTax,
+	})
+	h.godoConfirm(t, gLockedOrder)
+	h.odooConfirm(t, oLockedOrder)
+
+	gAfterConfirmLock := h.rpcReadFields(t, true, "sale.order", gLockedOrder, "locked")
+	oAfterConfirmLock := h.rpcReadFields(t, false, "sale.order", oLockedOrder, "locked")
+	if gAfterConfirmLock["locked"] != false || oAfterConfirmLock["locked"] != false {
+		t.Errorf("confirmed order locked flag diverges: godo %v, reference %v "+
+			"(admin has no sale.group_auto_done_setting membership on the pinned reference, so neither auto-locks)",
+			gAfterConfirmLock["locked"], oAfterConfirmLock["locked"])
+	}
+
+	const lockedCancelMessage = "You cannot cancel a locked order. Please unlock it first."
+
+	if _, gLockClass, gLockErr := h.godoExecuteKW(t, "sale.order", "action_lock",
+		[]interface{}{[]interface{}{gLockedOrder}}, nil); gLockErr != nil {
+		t.Fatalf("godo action_lock failed at the transport level: %v", gLockErr)
+	} else if gLockClass != nil {
+		t.Fatalf("godo action_lock raised %s: %s", gLockClass.Name, gLockClass.Message)
+	}
+	if _, oLockClass, oLockErr := h.odooExecuteKW(t, "sale.order", "action_lock",
+		[]interface{}{[]interface{}{oLockedOrder}}, nil); oLockErr != nil {
+		t.Fatalf("reference action_lock failed at the transport level: %v", oLockErr)
+	} else if oLockClass != nil {
+		t.Fatalf("reference action_lock raised %s: %s", oLockClass.Name, oLockClass.Message)
+	}
+
+	gLockedFlag := h.rpcReadFields(t, true, "sale.order", gLockedOrder, "locked")
+	oLockedFlag := h.rpcReadFields(t, false, "sale.order", oLockedOrder, "locked")
+	if gLockedFlag["locked"] != true || oLockedFlag["locked"] != true {
+		t.Errorf("action_lock result diverges: godo locked=%v, reference locked=%v",
+			gLockedFlag["locked"], oLockedFlag["locked"])
+	} else {
+		h.logf("equivalent: action_lock sets sale.order.locked=true on both systems")
+	}
+
+	for _, tc := range []struct {
+		label  string
+		kwargs map[string]interface{}
+	}{
+		{"action_cancel on a locked order", nil},
+		{"action_cancel(disable_cancel_warning) on a locked order",
+			map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}},
+	} {
+		_, gClass, gErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
+			[]interface{}{[]interface{}{gLockedOrder}}, tc.kwargs)
+		if gErr != nil {
+			t.Fatalf("godo %s failed at the transport level: %v", tc.label, gErr)
+		}
+		_, oClass, oErr := h.odooExecuteKW(t, "sale.order", "action_cancel",
+			[]interface{}{[]interface{}{oLockedOrder}}, tc.kwargs)
+		if oErr != nil {
+			t.Fatalf("reference %s failed at the transport level: %v", tc.label, oErr)
+		}
+		if oClass == nil {
+			t.Fatalf("reference %s did not raise; the locked guard must run before the wizard", tc.label)
+		}
+		if gClass == nil {
+			t.Errorf("godo %s did not raise; the reference raises %s: %s", tc.label, oClass.Name, oClass.Message)
+			continue
+		}
+		if gClass.Name != oClass.Name {
+			t.Errorf("%s error class diverges: godo %q != reference %q", tc.label, gClass.Name, oClass.Name)
+		}
+		if gClass.Message != oClass.Message {
+			t.Errorf("%s message diverges: godo %q != reference %q", tc.label, gClass.Message, oClass.Message)
+		}
+		if gClass.Message != lockedCancelMessage {
+			t.Errorf("%s message = %q, want the reference text %q", tc.label, gClass.Message, lockedCancelMessage)
+		}
+	}
+
+	gRefusedState := h.rpcReadFields(t, true, "sale.order", gLockedOrder, "state")
+	oRefusedState := h.rpcReadFields(t, false, "sale.order", oLockedOrder, "state")
+	h.compareStringField(t, "state after locked cancellation refusals", gRefusedState["state"], oRefusedState["state"])
+	if gRefusedState["state"] != "sale" {
+		t.Errorf("godo state = %v after the refused cancels, want sale", gRefusedState["state"])
+	}
+
+	if _, gUnlockClass, gUnlockErr := h.godoExecuteKW(t, "sale.order", "action_unlock",
+		[]interface{}{[]interface{}{gLockedOrder}}, nil); gUnlockErr != nil {
+		t.Fatalf("godo action_unlock failed at the transport level: %v", gUnlockErr)
+	} else if gUnlockClass != nil {
+		t.Fatalf("godo action_unlock raised %s: %s", gUnlockClass.Name, gUnlockClass.Message)
+	}
+	if _, oUnlockClass, oUnlockErr := h.odooExecuteKW(t, "sale.order", "action_unlock",
+		[]interface{}{[]interface{}{oLockedOrder}}, nil); oUnlockErr != nil {
+		t.Fatalf("reference action_unlock failed at the transport level: %v", oUnlockErr)
+	} else if oUnlockClass != nil {
+		t.Fatalf("reference action_unlock raised %s: %s", oUnlockClass.Name, oUnlockClass.Message)
+	}
+
+	gUnlockedFlag := h.rpcReadFields(t, true, "sale.order", gLockedOrder, "locked")
+	oUnlockedFlag := h.rpcReadFields(t, false, "sale.order", oLockedOrder, "locked")
+	if gUnlockedFlag["locked"] != false || oUnlockedFlag["locked"] != false {
+		t.Errorf("action_unlock result diverges: godo locked=%v, reference locked=%v",
+			gUnlockedFlag["locked"], oUnlockedFlag["locked"])
+	} else {
+		h.logf("equivalent: action_unlock sets sale.order.locked=false on both systems")
+	}
+
+	// Unlocking restores the direct cancel path.
+	gLockedFinal, gLockedFinalClass, gLockedFinalErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{gLockedOrder}}, directCtx)
+	if gLockedFinalErr != nil {
+		t.Fatalf("godo action_cancel after unlock failed at the transport level: %v", gLockedFinalErr)
+	}
+	oLockedFinal, oLockedFinalClass, oLockedFinalErr := h.odooExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{oLockedOrder}}, directCtx)
+	if oLockedFinalErr != nil {
+		t.Fatalf("reference action_cancel after unlock failed at the transport level: %v", oLockedFinalErr)
+	}
+	if gLockedFinalClass != nil || oLockedFinalClass != nil {
+		t.Fatalf("action_cancel after unlock raised an error: godo=%+v reference=%+v", gLockedFinalClass, oLockedFinalClass)
+	}
+	if gLockedFinal != true || oLockedFinal != true {
+		t.Errorf("action_cancel after unlock result diverges: godo %v, reference %v", gLockedFinal, oLockedFinal)
+	} else {
+		h.logf("equivalent: cancelling succeeds again after action_unlock on both systems")
+	}
+	gLockedFinalState := h.rpcReadFields(t, true, "sale.order", gLockedOrder, "state")
+	oLockedFinalState := h.rpcReadFields(t, false, "sale.order", oLockedOrder, "state")
+	h.compareStringField(t, "state after unlock + cancel", gLockedFinalState["state"], oLockedFinalState["state"])
+	if gLockedFinalState["state"] != "cancel" {
+		t.Errorf("godo state = %v after unlock + cancel, want cancel", gLockedFinalState["state"])
+	}
+
+	h.godoUnlinkOrder(t, gLockedOrder)
+	h.odooUnlinkOrder(t, oLockedOrder)
+	if h.godoRecordCount(t, "sale.order", gLockedOrder) != 0 {
+		t.Errorf("godo locked order %d still exists after unlock + cancel + unlink", gLockedOrder)
+	}
+	if h.odooRecordCount(t, "sale.order", oLockedOrder) != 0 {
+		t.Errorf("reference locked order %d still exists after unlock + cancel + unlink", oLockedOrder)
+	}
+	gLockedLine, oLockedLine, gLockedOrder, oLockedOrder = 0, 0, 0, 0
 
 	// --- Step 5: a draft order cancels directly (no wizard) then unlinks ----
 	// _show_cancel_wizard is False for a draft, so action_cancel writes cancel

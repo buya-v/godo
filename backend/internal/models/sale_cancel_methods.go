@@ -268,6 +268,21 @@ func saleOrderStates(ctx context.Context, pool *db.Pool, ids []int64) ([]string,
 	return states, rows.Err()
 }
 
+// saleOrdersLocked reports whether any of the orders is locked, which is the
+// reference's `any(order.locked for order in self)` guard at the top of
+// action_cancel. Odoo stores the column nullable and reads NULL as False.
+func saleOrdersLocked(ctx context.Context, pool *db.Pool, ids []int64) (bool, error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	var locked bool
+	if err := pool.QueryRow(ctx,
+		`SELECT COALESCE(bool_or(COALESCE(locked, false)), false) FROM sale_order WHERE id = ANY($1)`, ids).Scan(&locked); err != nil {
+		return false, fmt.Errorf("failed to read sale order lock state: %w", err)
+	}
+	return locked, nil
+}
+
 // saleOrderCancelAction is the act_window the reference returns from
 // sale.order.action_cancel when the cancel wizard is shown. The reference also
 // sets view_id and, because it has a mail subsystem, default_template_id and
