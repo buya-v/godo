@@ -2,7 +2,10 @@ package compatdiff
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,4 +115,397 @@ func (h *diffHarness) windowActionRecord(t *testing.T, side string, id int64, fi
 		t.Fatalf("%s window action read of id %d returned %d records, want 1", side, id, len(records))
 	}
 	return records[0]
+}
+
+// ---------------------------------------------------------------------------
+// ACT-001: window-action differential over the real main-menu actions.
+//
+// The read-back test above pins a throwaway action's defaults. ACT-001 is
+// broader: the module-defined window actions that drive the main menus must
+// match the pinned Odoo 18 reference on the fields a client consumes -
+// res_model, view_mode, domain, context, target, limit and the views list - for
+// the same semantic action. Physical action ids differ between the databases
+// and must never be compared; Odoo's module xmlids are resolved through
+// ir.model.data on both systems instead. godo's own module XML uses different
+// ids for some of these actions (contacts.action_contacts is
+// base.action_partners, sale.action_orders is sales.action_sale_orders, ...),
+// so every pair names both xmlids explicitly.
+//
+// For each pair the suite computes which of the seven fields are equivalent
+// and pins that parity below: equivalent lists the fields that must match, and
+// divergenceNotes carries a reason for every field that is expected to differ.
+// The two sets must classify all seven fields. If godo's surface changes - an
+// equivalent field regresses, a divergent field starts matching, or a
+// divergence is left unexplained - the pinned classification no longer holds
+// and the test fails, so the ledger cannot silently drift.
+//
+// The suite is read-only: it resolves and reads existing module data on both
+// systems and creates no records, so nothing needs cleanup.
+// ---------------------------------------------------------------------------
+
+// actWindowComparedFields is the ACT-001 field set, in report order.
+var actWindowComparedFields = []string{
+	"res_model", "view_mode", "domain", "context", "target", "limit", "views",
+}
+
+type actWindowActionPair struct {
+	label string
+
+	refModule string
+	refName   string
+
+	godoModule string
+	godoName   string
+
+	// godoMissing records that godo deliberately carries no equivalent action
+	// yet: the pair must resolve on the reference and be absent on godo.
+	godoMissing bool
+	// missingModel is the res_model checked for absence when godoMissing is set.
+	missingModel string
+
+	// equivalent lists the compared fields expected to match after
+	// normalization; every other compared field is expected to diverge.
+	equivalent []string
+	// divergenceNotes explains each field expected to diverge.
+	divergenceNotes map[string]string
+}
+
+func actWindowActionPairs() []actWindowActionPair {
+	return []actWindowActionPair{
+		{
+			label:     "contacts-partners",
+			refModule: "contacts", refName: "action_contacts",
+			godoModule: "base", godoName: "action_partners",
+			equivalent: []string{"res_model", "domain", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "godo's partner action exposes list,form; the reference adds kanban and activity views",
+				"context":   "the reference seeds default_is_company=True; godo's generic Partners action carries no context",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "sale-orders",
+			refModule: "sale", refName: "action_orders",
+			godoModule: "sales", godoName: "action_sale_orders",
+			equivalent: []string{"res_model", "context", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
+				"domain":    "the reference hides draft/sent/cancelled orders; godo filters on active",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "sale-quotations",
+			refModule: "sale", refName: "action_quotations_with_onboarding",
+			godoModule: "sales", godoName: "action_quotations",
+			equivalent: []string{"res_model", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
+				"domain":    "the reference has no domain; godo restricts to draft/sent quotations",
+				"context":   "the reference seeds search_default_my_quotation; godo's action carries no context",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "crm-pipeline",
+			refModule: "crm", refName: "crm_lead_action_pipeline",
+			godoModule: "crm", godoName: "crm_lead_action_pipeline",
+			equivalent: []string{"res_model", "domain", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "the reference exposes kanban,list,graph,pivot,form,calendar,activity; godo exposes kanban,list,form",
+				"context":   "the reference seeds default_type and search_default_assigned_to_me; godo carries no context",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "project-projects",
+			refModule: "project", refName: "open_view_project_all",
+			godoModule: "project", godoName: "action_projects",
+			equivalent: []string{"res_model", "view_mode", "domain", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"context": "the reference seeds default_allow_billable and the sale display flags; godo carries no context",
+				"views":   "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "project-all-tasks",
+			refModule: "project", refName: "action_view_all_task",
+			godoModule: "project", godoName: "action_tasks",
+			equivalent: []string{"res_model", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes kanban,list,form,calendar,gantt",
+				"domain":    "the reference filters on display_in_project; godo filters on active",
+				"context":   "the reference seeds search_default_open_tasks and default_user_ids; godo carries no context",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
+		},
+		{
+			label:     "stock-transfers",
+			refModule: "stock", refName: "action_picking_tree_all",
+			godoMissing:  true,
+			missingModel: "stock.picking",
+			equivalent:   nil,
+		},
+	}
+}
+
+// setupWindowActionXmlidHarness connects both systems against the apps
+// reference database. It mirrors the other suites' skip rules and, unlike the
+// record-writing harnesses, registers no cleanup because it only reads.
+func setupWindowActionXmlidHarness(t *testing.T) *diffHarness {
+	t.Helper()
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping window-action differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+	return h
+}
+
+// TestDifferentialWindowActionsByXmlid resolves the main-menu window actions
+// through ir.model.data on both systems and pins their field-level parity.
+func TestDifferentialWindowActionsByXmlid(t *testing.T) {
+	h := setupWindowActionXmlidHarness(t)
+
+	fields := make([]interface{}, len(actWindowComparedFields))
+	for i, field := range actWindowComparedFields {
+		fields[i] = field
+	}
+
+	for _, pair := range actWindowActionPairs() {
+		pair := pair
+		t.Run(pair.label, func(t *testing.T) {
+			// The pinned reference must carry the action; a missing xmlid means
+			// the reference moved, not that godo diverged.
+			if pair.godoMissing {
+				h.readActionByXmlid(t, "reference", pair.refModule, pair.refName, fields)
+				h.assertGodoActionMissing(t, pair)
+				t.Logf("divergent (missing on godo): %s.%s has no godo equivalent for res_model %s",
+					pair.refModule, pair.refName, pair.missingModel)
+				return
+			}
+
+			refRecord := h.readActionByXmlid(t, "reference", pair.refModule, pair.refName, fields)
+
+			expected := map[string]bool{}
+			for _, field := range pair.equivalent {
+				expected[field] = true
+			}
+			for _, field := range actWindowComparedFields {
+				if _, ok := pair.divergenceNotes[field]; !ok && !expected[field] {
+					t.Fatalf("%s: field %q is classified neither equivalent nor divergent", pair.label, field)
+				}
+			}
+			for field := range pair.divergenceNotes {
+				if expected[field] {
+					t.Fatalf("%s: field %q is listed both equivalent and divergent", pair.label, field)
+				}
+			}
+
+			godoRecord := h.readActionByXmlid(t, "godo", pair.godoModule, pair.godoName, fields)
+
+			actual := map[string]bool{}
+			for _, field := range actWindowComparedFields {
+				left := normalizeActWindowField(field, refRecord[field])
+				right := normalizeActWindowField(field, godoRecord[field])
+				if reflect.DeepEqual(left, right) {
+					actual[field] = true
+					t.Logf("equivalent %-9s %s", field, compactActWindowValue(left))
+					continue
+				}
+				note, recorded := pair.divergenceNotes[field]
+				if !recorded {
+					t.Errorf("%s: unrecorded divergence on %q: reference=%s godo=%s",
+						pair.label, field, compactActWindowValue(refRecord[field]), compactActWindowValue(godoRecord[field]))
+					continue
+				}
+				t.Logf("divergent  %-9s reference=%s godo=%s (%s)",
+					field, compactActWindowValue(refRecord[field]), compactActWindowValue(godoRecord[field]), note)
+			}
+
+			for _, field := range actWindowComparedFields {
+				if expected[field] == actual[field] {
+					continue
+				}
+				t.Errorf("%s: parity for %q changed: expected equivalent=%v but observed equivalent=%v (reference=%s godo=%s)",
+					pair.label, field, expected[field], actual[field],
+					compactActWindowValue(refRecord[field]), compactActWindowValue(godoRecord[field]))
+			}
+		})
+	}
+}
+
+// readActionByXmlid resolves module.name through ir.model.data on one side and
+// reads the named window-action fields. It fails the test rather than guessing
+// when the xmlid is absent or ambiguous.
+func (h *diffHarness) readActionByXmlid(t *testing.T, side, module, name string, fields []interface{}) map[string]interface{} {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"module", "=", module},
+		[]interface{}{"name", "=", name},
+		[]interface{}{"model", "=", windowActionModel},
+	}
+	resolved := asRecordList(t, side+" ir.model.data search_read",
+		h.callModelRPC(t, side, "ir.model.data", "search_read",
+			[]interface{}{domain, []interface{}{"res_id"}}))
+	if len(resolved) != 1 {
+		t.Fatalf("%s: xmlid %s.%s resolved to %d ir.model.data rows, want exactly 1", side, module, name, len(resolved))
+	}
+	id := asInt64(resolved[0]["res_id"])
+	if id == 0 {
+		t.Fatalf("%s: xmlid %s.%s has res_id 0", side, module, name)
+	}
+	records := asRecordList(t, side+" window action read",
+		h.callModelRPC(t, side, windowActionModel, "read", []interface{}{[]interface{}{id}, fields}))
+	if len(records) != 1 {
+		t.Fatalf("%s: window action %s.%s (id %d) read returned %d rows, want 1", side, module, name, id, len(records))
+	}
+	return records[0]
+}
+
+// assertGodoActionMissing checks that godo carries neither the equivalent
+// action for the model nor any action row for it, so the divergence is the
+// documented missing capability rather than a changed xmlid.
+func (h *diffHarness) assertGodoActionMissing(t *testing.T, pair actWindowActionPair) {
+	t.Helper()
+	found := asRecordList(t, "godo action search_read for "+pair.missingModel,
+		h.callModelRPC(t, "godo", windowActionModel, "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"res_model", "=", pair.missingModel}}, []interface{}{"id", "name"}}))
+	if len(found) != 0 {
+		t.Errorf("%s: godo now exposes a window action for %s (%v); the missing-capability divergence is stale",
+			pair.label, pair.missingModel, found)
+	}
+	t.Logf("equivalent: godo still has no window action for %s, matching the recorded divergence", pair.missingModel)
+}
+
+// normalizeActWindowField canonicalizes the two wire forms of domain and
+// context. Odoo returns Python-literal strings (single quotes, True/False,
+// tuples) while godo returns JSON text; parsing both into Go values makes the
+// comparison about the expression, not its spelling. Other fields compare
+// verbatim.
+func normalizeActWindowField(field string, value interface{}) interface{} {
+	switch field {
+	case "domain", "context":
+		return normalizeActWindowLiteral(value)
+	default:
+		return value
+	}
+}
+
+func normalizeActWindowLiteral(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case bool:
+		if !typed {
+			return nil
+		}
+		return typed
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		switch trimmed {
+		case "", "False", "false", "None", "null":
+			return nil
+		}
+		converted, err := pythonLiteralToJSON(trimmed)
+		if err != nil {
+			return trimmed
+		}
+		var parsed interface{}
+		if err := json.Unmarshal([]byte(converted), &parsed); err != nil {
+			return trimmed
+		}
+		return parsed
+	default:
+		return value
+	}
+}
+
+// pythonLiteralToJSON rewrites the small Python-literal subset Odoo uses for
+// domains and contexts (single-quoted strings, True/False/None, tuples) into
+// JSON. It returns an error only for syntax JSON cannot represent, such as the
+// bare `uid` in a default_user_ids context; callers then fall back to textual
+// comparison.
+func pythonLiteralToJSON(source string) (string, error) {
+	var builder strings.Builder
+	for i := 0; i < len(source); i++ {
+		switch source[i] {
+		case '\'':
+			builder.WriteByte('"')
+		case '(':
+			builder.WriteByte('[')
+		case ')':
+			builder.WriteByte(']')
+		default:
+			builder.WriteByte(source[i])
+		}
+	}
+	out := builder.String()
+	for _, keyword := range []struct{ python, json string }{
+		{"True", "true"}, {"False", "false"}, {"None", "null"},
+	} {
+		out = replacePythonKeyword(out, keyword.python, keyword.json)
+	}
+	if !json.Valid([]byte(out)) {
+		return "", fmt.Errorf("not representable as JSON")
+	}
+	return out, nil
+}
+
+// replacePythonKeyword substitutes a bare Python keyword, ignoring occurrences
+// that are part of a longer identifier.
+func replacePythonKeyword(source, keyword, replacement string) string {
+	var builder strings.Builder
+	for i := 0; i < len(source); {
+		if strings.HasPrefix(source[i:], keyword) {
+			before := byte(0)
+			if i > 0 {
+				before = source[i-1]
+			}
+			afterIndex := i + len(keyword)
+			var after byte
+			if afterIndex < len(source) {
+				after = source[afterIndex]
+			}
+			if !isIdentifierByte(before) && !isIdentifierByte(after) {
+				builder.WriteString(replacement)
+				i = afterIndex
+				continue
+			}
+		}
+		builder.WriteByte(source[i])
+		i++
+	}
+	return builder.String()
+}
+
+func isIdentifierByte(c byte) bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+func compactActWindowValue(value interface{}) string {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	text := string(encoded)
+	if len(text) > 160 {
+		text = text[:157] + "..."
+	}
+	return text
 }

@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
     <data noupdate="0">
-        <!-- Projects Window Action -->
+        <!-- Projects Window Action.
+             The pinned Odoo 18 reference (project.open_view_project_all) carries
+             an empty domain: project.project is archivable and Odoo hides the
+             archived rows through the implicit active_test. godo's active_test
+             is faithful, so spelling the domain as [] gives the same visible
+             list and matches the reference's action definition. -->
         <record id="action_projects" model="ir.actions.act_window">
             <field name="name">Projects</field>
             <field name="res_model">project.project</field>
@@ -9,7 +14,7 @@
             <field name="target">current</field>
             <field name="limit" eval="80"/>
             <field name="active" eval="True"/>
-            <field name="domain">[["active", "=", true]]</field>
+            <field name="domain">[]</field>
         </record>
 
         <!-- Tasks Window Action -->
