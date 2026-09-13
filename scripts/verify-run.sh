@@ -38,6 +38,24 @@ step() {
   if "$@" >"$log" 2>&1; then record "$name" "ok"; else record "$name" "FAILED (see $log)"; fi
 }
 
+# Serialize with the pipeline: a gate that overlaps an OpenHands run (its
+# agent, dev server and own backend suite) was killed for low memory four
+# times on 2026-09-13, at vitest, the browser specs and the backend suite, on
+# a 16 GB machine whose Docker VM may take 7.8 GB. While a run is active the
+# whole gate waits for it to finish (polling every 30 s, up to an hour) and
+# then runs at full width; the lean settings below remain as the fallback if
+# the wait times out. VERIFY_NO_WAIT=1 skips the wait.
+if [[ -z "${VERIFY_NO_WAIT:-}" ]]; then
+  gate_waited=0
+  gate_state="$("$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1)"
+  [[ "$gate_state" == *ACTIVE* ]] && echo "== gate waits for the OpenHands run to finish: $gate_state"
+  while [[ "$gate_state" == *ACTIVE* ]] && (( gate_waited < 3600 )); do
+    sleep 30; gate_waited=$(( gate_waited + 30 ))
+    gate_state="$("$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1)"
+  done
+  (( gate_waited > 0 )) && echo "== gate starts after ${gate_waited}s wait"
+fi
+
 cd "$repo_root/backend" || exit 1
 step "go build" "$out/build.log" go build ./...
 step "go vet" "$out/vet.log" go vet ./...
