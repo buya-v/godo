@@ -1,0 +1,280 @@
+package models
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	saleWizardModel    = "sale.advance.payment.inv"
+	saleWizardTable    = "sale_advance_payment_inv"
+	saleOrderLineModel = "sale.order.line"
+	saleOrderLineTable = "sale_order_line"
+	saleOrderTable     = "sale_order"
+
+	accountMoveModel     = "account.move"
+	accountMoveTable     = "account_move"
+	accountMoveLineModel = "account.move.line"
+	accountMoveLineTable = "account_move_line"
+)
+
+// registerSaleInvoiceMethods implements the invoice step of the sale
+// lifecycle: the sale.advance.payment.inv wizard's create_invoices creates one
+// draft customer invoice for a confirmed order's product lines and records the
+// invoiced quantity on the order lines.
+//
+// The reference builds that invoice through sale.order._create_invoices:
+// one account.move (move_type out_invoice, state draft, name "/",
+// invoice_date False) with the order's name as invoice_origin, the order
+// partner, the untaxed total, and one account.move.line per invoiceable order
+// line carrying product_id, quantity and price_unit. godo has no tax model, so
+// amount_tax is 0 and amount_total equals amount_untaxed. The receivable
+// payment-term line the reference adds is a separate follow-up item and is not
+// created here.
+//
+// qty_invoiced is the stored counterpart on sale.order.line that
+// invoice_status reads; both are set from the same invoice lines.
+func registerSaleInvoiceMethods(dbPool *db.Pool, reg *registry.Registry) {
+	if reg == nil || !reg.Exists(saleWizardModel) || !reg.Exists(accountMoveModel) ||
+		!reg.Exists(accountMoveLineModel) || !reg.Exists(saleOrderLineModel) {
+		return
+	}
+	methodRegistry := registry.GetMethodRegistry()
+
+	methodRegistry.Register(saleWizardModel, "create_invoices", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		pool := poolFor(ctx, dbPool)
+		for _, id := range ids {
+			if err := createInvoiceFromWizard(ctx, pool, reg, id); err != nil {
+				return nil, err
+			}
+		}
+		return true, nil
+	})
+}
+
+// createInvoiceFromWizard turns one wizard record into a draft customer
+// invoice for its sale order.
+func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.Registry, wizardID int64) error {
+	var orderID sql.NullInt64
+	var method sql.NullString
+	err := pool.QueryRow(ctx,
+		`SELECT sale_order_id, advance_payment_method FROM `+saleWizardTable+` WHERE id = $1`,
+		wizardID).Scan(&orderID, &method)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("sale.advance.payment.inv record %d does not exist", wizardID)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to load sale.advance.payment.inv %d: %w", wizardID, err)
+	}
+	if !orderID.Valid {
+		return fmt.Errorf("sale.advance.payment.inv %d has no sale order", wizardID)
+	}
+	if method.Valid && method.String != "" && method.String != "delivered" {
+		return fmt.Errorf("advance_payment_method %q is not supported; only the regular invoice (delivered) is modelled", method.String)
+	}
+
+	order, err := loadSaleOrderForInvoice(ctx, pool, orderID.Int64)
+	if err != nil {
+		return err
+	}
+	// Only a confirmed order has a quantity to invoice, and each line invoices
+	// only what is still open (ordered minus already invoiced, the reference's
+	// qty_to_invoice for invoice_policy 'order'). With nothing left the
+	// reference raises its no-invoiceable-line UserError instead of creating an
+	// empty or duplicate invoice.
+	var lines []saleOrderLineForInvoice
+	if order.state == "sale" {
+		if lines, err = loadInvoiceableOrderLines(ctx, pool, orderID.Int64); err != nil {
+			return err
+		}
+	}
+	if len(lines) == 0 {
+		return &operations.ClassifiedError{Class: operations.OdooUserError, Message: noInvoiceableLineMessage}
+	}
+
+	journalID, err := firstAccountID(ctx, pool,
+		`SELECT id FROM account_journal WHERE type = 'sale' ORDER BY id LIMIT 1`)
+	if err != nil {
+		return err
+	}
+	if journalID == 0 {
+		journalID, err = firstAccountID(ctx, pool, `SELECT id FROM account_journal ORDER BY id LIMIT 1`)
+		if err != nil {
+			return err
+		}
+	}
+	if journalID == 0 {
+		return fmt.Errorf("no journal is configured; the reference requires a sales journal to invoice sale order %d", orderID.Int64)
+	}
+
+	// The product line's account is the sale journal's default account, which
+	// is where the reference's chart points customer-invoice income, before any
+	// fallback.
+	incomeAccountID, err := firstAccountID(ctx, pool,
+		fmt.Sprintf(`SELECT default_account_id FROM account_journal WHERE id = %d AND default_account_id IS NOT NULL`, journalID))
+	if err != nil {
+		return err
+	}
+	if incomeAccountID == 0 {
+		incomeAccountID, err = firstAccountID(ctx, pool,
+			`SELECT id FROM account_account WHERE internal_type = 'income' ORDER BY id LIMIT 1`)
+		if err != nil {
+			return err
+		}
+	}
+	if incomeAccountID == 0 {
+		incomeAccountID, err = firstAccountID(ctx, pool, `SELECT id FROM account_account ORDER BY id LIMIT 1`)
+		if err != nil {
+			return err
+		}
+	}
+	if incomeAccountID == 0 {
+		return fmt.Errorf("no income account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
+	}
+
+	var untaxed float64
+	for _, line := range lines {
+		untaxed += line.quantity * line.priceUnit
+	}
+	untaxed = roundCurrency(untaxed)
+
+	today := time.Now().UTC().Format("2006-01-02")
+	moveValues := map[string]interface{}{
+		"name":           "/",
+		"date":           today,
+		"move_type":      "out_invoice",
+		"state":          "draft",
+		"journal_id":     journalID,
+		"invoice_origin": order.name,
+		"amount_untaxed": untaxed,
+		"amount_tax":     0.0,
+		"amount_total":   untaxed,
+	}
+	if order.partnerID != 0 {
+		moveValues["partner_id"] = order.partnerID
+	}
+	if order.companyID != 0 {
+		moveValues["company_id"] = order.companyID
+	}
+
+	moveID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveModel, accountMoveTable, moveValues)
+	if err != nil {
+		return fmt.Errorf("failed to create the invoice for sale order %d: %w", orderID.Int64, err)
+	}
+
+	for _, line := range lines {
+		lineValues := map[string]interface{}{
+			"move_id":      moveID,
+			"account_id":   incomeAccountID,
+			"name":         line.description,
+			"product_id":   line.productID,
+			"quantity":     line.quantity,
+			"price_unit":   line.priceUnit,
+			"display_type": "product",
+			"date":         today,
+		}
+		if order.partnerID != 0 {
+			lineValues["partner_id"] = order.partnerID
+		}
+		if order.companyID != 0 {
+			lineValues["company_id"] = order.companyID
+		}
+		if _, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, lineValues); err != nil {
+			return fmt.Errorf("failed to create a line of the invoice for sale order %d: %w", orderID.Int64, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE `+saleOrderLineTable+` SET qty_invoiced = COALESCE(qty_invoiced, 0) + $1 WHERE id = $2`,
+			line.quantity, line.orderLineID); err != nil {
+			return fmt.Errorf("failed to record qty_invoiced on sale.order.line %d: %w", line.orderLineID, err)
+		}
+	}
+	return nil
+}
+
+// noInvoiceableLineMessage is the reference's UserError for an order with
+// nothing left to invoice (sale.order._nothing_to_invoice_error_message).
+const noInvoiceableLineMessage = "There is no invoiceable line. If a product has a Delivered quantities invoicing policy, please make sure that a quantity has been delivered."
+
+type saleOrderForInvoice struct {
+	name      string
+	state     string
+	partnerID int64
+	companyID int64
+}
+
+func loadSaleOrderForInvoice(ctx context.Context, pool *db.Pool, orderID int64) (saleOrderForInvoice, error) {
+	var order saleOrderForInvoice
+	err := pool.QueryRow(ctx,
+		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0) FROM `+saleOrderTable+` WHERE id = $1`,
+		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return order, fmt.Errorf("sale order %d does not exist", orderID)
+	}
+	if err != nil {
+		return order, fmt.Errorf("failed to load sale order %d: %w", orderID, err)
+	}
+	return order, nil
+}
+
+type saleOrderLineForInvoice struct {
+	orderLineID int64
+	productID   int64
+	quantity    float64
+	priceUnit   float64
+	description string
+}
+
+func loadInvoiceableOrderLines(ctx context.Context, pool *db.Pool, orderID int64) ([]saleOrderLineForInvoice, error) {
+	rows, err := pool.Query(ctx,
+		`SELECT id, COALESCE(product_id, 0),
+		        (COALESCE(product_uom_qty, 0) - COALESCE(qty_invoiced, 0))::float8,
+		        COALESCE(price_unit, 0)::float8, COALESCE(name, '')
+		 FROM `+saleOrderLineTable+`
+		 WHERE order_id = $1 AND product_id IS NOT NULL
+		   AND COALESCE(product_uom_qty, 0) - COALESCE(qty_invoiced, 0) > 0.00001
+		 ORDER BY id`, orderID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load sale order lines of order %d: %w", orderID, err)
+	}
+	defer rows.Close()
+
+	var lines []saleOrderLineForInvoice
+	for rows.Next() {
+		var line saleOrderLineForInvoice
+		if err := rows.Scan(&line.orderLineID, &line.productID, &line.quantity, &line.priceUnit, &line.description); err != nil {
+			return nil, fmt.Errorf("failed to scan sale order line of order %d: %w", orderID, err)
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read sale order lines of order %d: %w", orderID, err)
+	}
+	return lines, nil
+}
+
+// firstAccountID returns the first id a lookup query yields, or 0 when it
+// matches nothing.
+func firstAccountID(ctx context.Context, pool *db.Pool, query string) (int64, error) {
+	var id int64
+	err := pool.QueryRow(ctx, query).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to resolve an accounting record: %w", err)
+	}
+	return id, nil
+}
+
+func roundCurrency(value float64) float64 {
+	return math.Round(value*100) / 100
+}

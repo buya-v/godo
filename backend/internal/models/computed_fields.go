@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -549,6 +550,49 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			err := computed.RegisterComputedField(saleLineModel, "qty_delivered", "_compute_qty_delivered", depends, computeFunc)
 			if err != nil {
 				return fmt.Errorf("failed to register sale.order.line qty_delivered compute: %w", err)
+			}
+		}
+
+		// invoice_status mirrors core sale's _compute_invoice_status for a line
+		// whose product uses the default invoice_policy 'order': qty_to_invoice
+		// is the ordered quantity minus what has been invoiced. A line outside
+		// state 'sale' has nothing to invoice; while qty_to_invoice is non-zero
+		// it is 'to invoice'; once the invoiced quantity reaches the ordered
+		// quantity it is 'invoiced'. The reference's 'upselling' branch needs
+		// qty_delivered > qty_ordered, which godo cannot reach without an
+		// invoice_policy='order' product being delivered more than ordered; it
+		// is a recorded gap, not silently folded into another status.
+		if field, ok := saleLineModel.Fields()["invoice_status"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				const sql = `SELECT COALESCE(l.qty_invoiced, 0)::float8,
+				                    COALESCE(l.product_uom_qty, 0)::float8,
+				                    COALESCE(o.state, '')
+				             FROM sale_order_line l
+				             LEFT JOIN sale_order o ON o.id = l.order_id
+				             WHERE l.id = $1`
+				var qtyInvoiced, qtyOrdered float64
+				var state string
+				if err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&qtyInvoiced, &qtyOrdered, &state); err != nil {
+					return "no", fmt.Errorf("failed to compute invoice_status: %w", err)
+				}
+				if state != "sale" {
+					return "no", nil
+				}
+				if math.Abs(qtyOrdered-qtyInvoiced) > 1e-9 {
+					return "to invoice", nil
+				}
+				if qtyInvoiced >= qtyOrdered {
+					return "invoiced", nil
+				}
+				return "no", nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{"qty_invoiced", "product_uom_qty", "order_id.state"}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "invoice_status", "_compute_invoice_status", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line invoice_status compute: %w", err)
 			}
 		}
 	}

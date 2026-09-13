@@ -79,7 +79,32 @@ func init() {
 		// default to_refund, so the compute is derived from the moves rather than
 		// from a column that would need a migration.
 		"qty_delivered": registry.NewField("qty_delivered", "float", "Delivered Quantity", false, true, false, "", "", "", "_compute_qty_delivered", []string{}),
+		// qty_invoiced is core sale's stored quantity already invoiced for the
+		// line. It is maintained by the invoice step rather than recomputed on
+		// read, so it is a plain stored float here.
+		"qty_invoiced": registry.NewField("qty_invoiced", "float", "Invoiced Quantity", false, true, true, "", "", "", "", []string{}),
+		// invoice_status is core sale's computed status of a line. It is
+		// computed on read from qty_invoiced against the ordered quantity,
+		// matching the reference for a product with the default invoice_policy
+		// 'order' (godo does not model invoice_policy).
+		"invoice_status": registry.NewField("invoice_status", "selection", "Invoice Status", false, true, false, "", "", "", "_compute_invoice_status", []string{}).
+			SetSelection("no", "Nothing to Invoice", "to invoice", "To Invoice", "invoiced", "Fully Invoiced", "upselling", "Upselling Opportunity"),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)
+
+	// sale.advance.payment.inv wizard
+	//
+	// The reference wizard (sale/wizard/sale_make_invoice_advance.py) carries a
+	// sale_order_ids many2many, because it can invoice several orders at once.
+	// godo models the single-order case with sale_order_id; create_invoices
+	// reads that order and creates its draft invoice. advance_payment_method
+	// stays a writable selection so callers can pass 'delivered', matching the
+	// reference wizard's get_default_advance_payment_method.
+	wizardFields := map[string]*registry.Field{
+		"sale_order_id": registry.NewField("sale_order_id", "many2one", "Sale Order", true, false, true, "sale.order", "", "", "", []string{}),
+		"advance_payment_method": registry.NewField("advance_payment_method", "selection", "Create Invoice", true, false, true, "", "", "", "", []string{}).
+			SetSelection("delivered", "Regular invoice", "percentage", "Down payment (percentage)", "fixed", "Down payment (fixed amount)"),
+	}
+	reg.Register(registry.NewModel("sale.advance.payment.inv", "sale_advance_payment_inv", "Invoice Order", "base", wizardFields))
 }

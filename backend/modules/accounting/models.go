@@ -51,7 +51,13 @@ func init() {
 		"journal_id":   registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
 		"partner_id":   registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
 		"amount_total": registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "", []string{}),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// invoice_origin, amount_untaxed and amount_tax are the reference
+		// account.move fields sale.order's invoice step writes: the originating
+		// document's reference and the untaxed/tax split of the invoice total.
+		"invoice_origin": registry.NewField("invoice_origin", "char", "Origin", false, false, true, "", "", "", "", []string{}),
+		"amount_untaxed": registry.NewField("amount_untaxed", "float", "Untaxed Amount", false, true, true, "", "", "", "", []string{}),
+		"amount_tax":     registry.NewField("amount_tax", "float", "Tax", false, true, true, "", "", "", "", []string{}),
+		"company_id":     registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("account.move", "account_move", "Journal Entry", "accounting", moveFields)
 	reg.Register(moveModel)
@@ -66,6 +72,22 @@ func init() {
 		"credit":     registry.NewField("credit", "float", "Credit", false, false, true, "", "", "", "", []string{}),
 		"balance":    registry.NewField("balance", "float", "Balance", false, true, true, "", "", "", "", []string{}),
 		"date":       registry.NewField("date", "date", "Date", false, false, true, "", "", "", "", []string{}),
+		// product_id, quantity, price_unit and display_type are the reference
+		// invoice-line fields: the product, the invoiced quantity and its unit
+		// price, and the line kind (product vs section/note/payment term) that
+		// lets a reader pick the product lines out of a move.
+		"product_id":  registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
+		"quantity":    registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+		"price_unit":  registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
+		"display_type": registry.NewField("display_type", "selection", "Display Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"product", "Product",
+				"line_section", "Section",
+				"line_note", "Note",
+				"payment_term", "Payment Term",
+				"tax", "Tax",
+				"rounding", "Rounding",
+			),
 		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	lineModel := registry.NewModel("account.move.line", "account_move_line", "Journal Item", "accounting", lineFields)

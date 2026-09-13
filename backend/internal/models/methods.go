@@ -17,6 +17,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 
 	registerCRMMethods(dbPool, reg)
 	registerInventoryMethods(dbPool, reg)
+	registerSaleInvoiceMethods(dbPool, reg)
 	registerPickingNameDefaults(reg)
 
 	// Register methods for sale.order
