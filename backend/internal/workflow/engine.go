@@ -9,6 +9,7 @@ import (
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
@@ -275,17 +276,30 @@ func (e *Engine) ExecuteTransition(ctx context.Context, workflow *Workflow, reco
 	err := e.dbPool.RunInTransaction(ctx, func(tx *db.Transaction) error {
 		txPool := tx.Pool()
 
-		if err := e.writeState(ctx, txPool, workflow, recordID, toState); err != nil {
+		// Rebind the caller's environment to the transaction-bound pool, as
+		// the REST and JSON-RPC call paths do. A call_method effect reaches the
+		// database through the environment (model methods receive only a
+		// context), so without this its writes would run on the pool captured
+		// at registration -- a second connection that cannot see the state
+		// write and is not rolled back with it. That is a transition that
+		// commits partially; with the rebind every effect joins the one unit
+		// of work.
+		txCtx := ctx
+		if envObj, ok := env.FromContext(ctx); ok && envObj != nil {
+			txCtx = env.WithEnv(ctx, envObj.WithDB(txPool))
+		}
+
+		if err := e.writeState(txCtx, txPool, workflow, recordID, toState); err != nil {
 			return fmt.Errorf("failed to update state: %w", err)
 		}
 
 		if transition.ActionType != "" {
-			if err := e.executeAction(ctx, txPool, transition, workflow.Model, recordID); err != nil {
+			if err := e.executeAction(txCtx, txPool, transition, workflow.Model, recordID); err != nil {
 				return fmt.Errorf("transition action %s failed: %w", transition.ActionType, err)
 			}
 		}
 
-		if err := e.recordHistory(ctx, txPool, workflow, recordID, fromState, toState, transition.ID, userID, reason); err != nil {
+		if err := e.recordHistory(txCtx, txPool, workflow, recordID, fromState, toState, transition.ID, userID, reason); err != nil {
 			return fmt.Errorf("failed to record workflow history: %w", err)
 		}
 		return nil

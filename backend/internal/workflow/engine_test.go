@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 )
@@ -1296,6 +1299,252 @@ func TestIntegration_ExecuteTransition_RollsBackWhenEffectFails(t *testing.T) {
 	if err := pool.QueryRow(ctx, `
 		SELECT COUNT(*) FROM ir_workflow_history
 		WHERE model = $1 AND record_id = $2`, table, recordID).Scan(&historyCount); err != nil {
+		t.Fatalf("failed to count history rows: %v", err)
+	}
+	if historyCount != 0 {
+		t.Errorf("history has %d rows after a failed effect, want 0; the transition was recorded despite failing", historyCount)
+	}
+}
+
+// workflowSchemaSQL mirrors production migration 000025. The shared test
+// schema (testutil.runMigrations) is a hand-written subset and does not build
+// the workflow tables, so a configured-transition test has to provide them.
+const workflowSchemaSQL = `
+CREATE TABLE IF NOT EXISTS ir_workflow (
+	id SERIAL PRIMARY KEY,
+	name VARCHAR(255) NOT NULL,
+	model VARCHAR(128) NOT NULL,
+	state_field VARCHAR(64) DEFAULT 'state',
+	active BOOLEAN DEFAULT TRUE,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ir_workflow_model ON ir_workflow(model) WHERE active = TRUE;
+CREATE TABLE IF NOT EXISTS ir_workflow_state (
+	id SERIAL PRIMARY KEY,
+	workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+	name VARCHAR(100) NOT NULL,
+	label VARCHAR(255) NOT NULL,
+	sequence INTEGER DEFAULT 10,
+	description TEXT,
+	fold BOOLEAN DEFAULT FALSE,
+	is_start BOOLEAN DEFAULT FALSE,
+	is_terminal BOOLEAN DEFAULT FALSE,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(workflow_id, name)
+);
+CREATE TABLE IF NOT EXISTS ir_workflow_transition (
+	id SERIAL PRIMARY KEY,
+	workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+	name VARCHAR(255) NOT NULL,
+	from_state_id INTEGER NOT NULL REFERENCES ir_workflow_state(id) ON DELETE CASCADE,
+	to_state_id INTEGER NOT NULL REFERENCES ir_workflow_state(id) ON DELETE CASCADE,
+	condition TEXT,
+	action_type VARCHAR(50),
+	action_data TEXT,
+	group_ids INTEGER[],
+	sequence INTEGER DEFAULT 10,
+	active BOOLEAN DEFAULT TRUE,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(workflow_id, from_state_id, to_state_id)
+);
+CREATE TABLE IF NOT EXISTS ir_workflow_history (
+	id SERIAL PRIMARY KEY,
+	workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+	model VARCHAR(128) NOT NULL,
+	record_id INTEGER NOT NULL,
+	from_state VARCHAR(100),
+	to_state VARCHAR(100) NOT NULL,
+	transition_id INTEGER REFERENCES ir_workflow_transition(id) ON DELETE SET NULL,
+	user_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+	reason TEXT,
+	created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+`
+
+// A transition loaded from the configured ir_workflow tables can have an effect
+// that performs more than one write. When a later write fails, the state change
+// and every write the effect already made must roll back with it, leaving the
+// records exactly as they were.
+//
+// The effect is a call_method, which reaches the database through the ORM
+// environment rather than a pool argument. That environment is bound to the
+// caller's pool (a server middleware puts the root pool there), so the engine
+// must rebind it to the transaction-bound pool exactly as the REST and JSON-RPC
+// call paths do. Without the rebind the earlier write runs on a second
+// connection, commits on its own and survives the engine's rollback -- a
+// transition that commits partially. With it, every effect joins the one unit of
+// work.
+func TestIntegration_ConfiguredTransitionRollsBackEarlierEffectOnFailure(t *testing.T) {
+	// Deliberately not parallel: it seeds real ir_workflow rows and exercises
+	// the engine-owned transaction, and the package's other integration tests
+	// share the one test database.
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	// Build the workflow schema only when it is absent, and drop only what this
+	// test created.
+	var workflowSchemaPresent bool
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('ir_workflow') IS NOT NULL").Scan(&workflowSchemaPresent); err != nil {
+		t.Fatalf("failed to check for the workflow schema: %v", err)
+	}
+	if !workflowSchemaPresent {
+		if _, err := pool.Exec(ctx, workflowSchemaSQL); err != nil {
+			t.Skipf("Skipping: cannot create the workflow schema: %v", err)
+		}
+		defer func() {
+			pool.Exec(ctx, "DROP TABLE IF EXISTS ir_workflow_history")
+			pool.Exec(ctx, "DROP TABLE IF EXISTS ir_workflow_transition")
+			pool.Exec(ctx, "DROP TABLE IF EXISTS ir_workflow_state")
+			pool.Exec(ctx, "DROP TABLE IF EXISTS ir_workflow")
+		}()
+	}
+
+	table := fmt.Sprintf("test_wf_earlier_%d", time.Now().UnixNano())
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE TABLE %s (
+			id SERIAL PRIMARY KEY,
+			name TEXT,
+			state TEXT,
+			write_date TIMESTAMPTZ,
+			create_date TIMESTAMPTZ DEFAULT now()
+		)`, table)); err != nil {
+		t.Skipf("Skipping: cannot create a scratch table: %v", err)
+	}
+	defer pool.Exec(ctx, "DROP TABLE IF EXISTS "+table)
+
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"id":          registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":        registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"state":       registry.NewField("state", "selection", "State", false, false, true, "", "", "", "", nil).SetSelection("draft", "Draft", "confirmed", "Confirmed"),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", nil),
+	}
+	modelName := fmt.Sprintf("test.wf.earlier.%d", time.Now().UnixNano())
+	if err := reg.Register(registry.NewModel(modelName, table, "Earlier Effect", "", fields)); err != nil {
+		t.Fatalf("failed to register %s: %v", modelName, err)
+	}
+
+	// target is the transition's record; side is written by the effect before
+	// the later write fails. A failed transition must leave both untouched.
+	var targetID, sideID int64
+	if err := pool.QueryRow(ctx,
+		fmt.Sprintf("INSERT INTO %s (name, state, write_date) VALUES ($1, 'draft', now()) RETURNING id", table),
+		"target").Scan(&targetID); err != nil {
+		t.Fatalf("failed to insert the target record: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		fmt.Sprintf("INSERT INTO %s (name, state, write_date) VALUES ($1, 'draft', now()) RETURNING id", table),
+		"side").Scan(&sideID); err != nil {
+		t.Fatalf("failed to insert the side record: %v", err)
+	}
+
+	// Configure the workflow the way an operator would, then load it through
+	// the engine instead of hand-building the struct.
+	var wfID, draftID, confirmedID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow (name, model, state_field, active)
+		VALUES ('Earlier Effect WF', $1, 'state', true) RETURNING id
+	`, modelName).Scan(&wfID); err != nil {
+		t.Fatalf("failed to create the workflow: %v", err)
+	}
+	defer func() {
+		pool.Exec(ctx, "DELETE FROM ir_workflow_history WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow_transition WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow_state WHERE workflow_id = $1", wfID)
+		pool.Exec(ctx, "DELETE FROM ir_workflow WHERE id = $1", wfID)
+	}()
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow_state (workflow_id, name, label, sequence, is_start, is_terminal, fold)
+		VALUES ($1, 'draft', 'Draft', 10, true, false, false) RETURNING id
+	`, wfID).Scan(&draftID); err != nil {
+		t.Fatalf("failed to create the draft state: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow_state (workflow_id, name, label, sequence, is_start, is_terminal, fold)
+		VALUES ($1, 'confirmed', 'Confirmed', 20, false, false, false) RETURNING id
+	`, wfID).Scan(&confirmedID); err != nil {
+		t.Fatalf("failed to create the confirmed state: %v", err)
+	}
+
+	// The effect writes the side record, then performs a write the field's
+	// options reject, which fails the whole transition.
+	method := fmt.Sprintf("action_write_side_then_fail_%d", time.Now().UnixNano())
+	registry.GetMethodRegistry().Register(modelName, method, func(callCtx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		envObj, ok := env.FromContext(callCtx)
+		if !ok || envObj == nil {
+			return nil, fmt.Errorf("workflow effect has no ORM environment")
+		}
+		effectPool, ok := envObj.DB().(*db.Pool)
+		if !ok || effectPool == nil {
+			return nil, fmt.Errorf("workflow effect environment has no database pool")
+		}
+		if err := operations.Write(callCtx, effectPool, reg, nil, nil, modelName, table,
+			[]int64{sideID}, map[string]interface{}{"name": "EARLIER-EFFECT"}); err != nil {
+			return nil, err
+		}
+		if err := operations.Write(callCtx, effectPool, reg, nil, nil, modelName, table,
+			[]int64{sideID}, map[string]interface{}{"state": "archived"}); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	})
+
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ir_workflow_transition (workflow_id, name, from_state_id, to_state_id, action_type, action_data, sequence, active)
+		VALUES ($1, 'Confirm', $2, $3, 'call_method', $4, 10, true)
+	`, wfID, draftID, confirmedID, method); err != nil {
+		t.Fatalf("failed to create the transition: %v", err)
+	}
+
+	type record struct {
+		name, state string
+		writeDate   string
+	}
+	readRecord := func(id int64) record {
+		var r record
+		if err := pool.QueryRow(ctx,
+			fmt.Sprintf("SELECT name, state, write_date::text FROM %s WHERE id = $1", table), id,
+		).Scan(&r.name, &r.state, &r.writeDate); err != nil {
+			t.Fatalf("failed to read %s(%d): %v", table, id, err)
+		}
+		return r
+	}
+	beforeTarget, beforeSide := readRecord(targetID), readRecord(sideID)
+
+	engine := NewEngineWithRegistry(pool, reg)
+	wf, err := engine.GetWorkflow(ctx, modelName)
+	if err != nil {
+		t.Fatalf("GetWorkflow(%s) error = %v", modelName, err)
+	}
+
+	// The request environment a server middleware installs, bound to the root
+	// pool. ExecuteTransition must rebind it to its own transaction.
+	callCtx := env.WithEnv(ctx, env.New(ctx, pool, 0))
+	if err := engine.ExecuteTransition(callCtx, wf, targetID, "draft", "confirmed", "effect must fail"); err == nil {
+		t.Fatal("ExecuteTransition returned nil although the transition effect was designed to fail")
+	}
+
+	afterTarget, afterSide := readRecord(targetID), readRecord(sideID)
+	if afterTarget != beforeTarget {
+		t.Errorf("target record changed after a failed effect: before=%+v after=%+v; the state write was not rolled back",
+			beforeTarget, afterTarget)
+	}
+	if afterSide != beforeSide {
+		t.Errorf("earlier effect survived a failed transition: before=%+v after=%+v; the transition committed partially",
+			beforeSide, afterSide)
+	}
+
+	var historyCount int
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM ir_workflow_history WHERE model = $1 AND record_id = $2`,
+		modelName, targetID).Scan(&historyCount); err != nil {
 		t.Fatalf("failed to count history rows: %v", err)
 	}
 	if historyCount != 0 {
