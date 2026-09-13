@@ -66,6 +66,10 @@ var view001CRMProjectStockArches = []view001ArchPin{
 			"user_company_ids",
 		},
 		godoOnly: []string{},
+		defaultVisible: []string{
+			"name", "contact_name", "email_from", "user_id",
+			"expected_revenue", "stage_id",
+		},
 	},
 
 	{
@@ -166,6 +170,10 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		godoOnly: []string{
 			"allocated_hours", "user_id",
 		},
+		defaultVisible: []string{
+			"priority", "state", "name", "project_id", "user_id", "stage_id",
+		},
+		defaultVisibleRenames: map[string]string{"user_ids": "user_id"},
 	},
 
 	{
@@ -249,6 +257,10 @@ var view001CRMProjectStockArches = []view001ArchPin{
 			"products_availability_state",
 		},
 		godoOnly: []string{},
+		defaultVisible: []string{
+			"priority", "name", "partner_id", "scheduled_date", "origin",
+			"state",
+		},
 	},
 
 	{

@@ -52,6 +52,7 @@ type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
 interface Partner {
   id: number;
   name: string;
+  display_name?: string;
   email?: string;
   phone?: string;
   address?: string;
@@ -163,7 +164,7 @@ const Partners: React.FC = () => {
       
       const response = await apiClient.searchRead<Partner>('res.partner', {
         domain: domain.length > 0 ? domain : [],
-        fields: ['id', 'name', 'email', 'phone', 'address', 'city', 'country', 'website', 'is_company', 'active'],
+        fields: ['id', 'display_name', 'name', 'email', 'phone', 'address', 'city', 'country', 'website', 'is_company', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       });
@@ -308,6 +309,9 @@ const Partners: React.FC = () => {
   // All available columns with inline editing support
   const allColumns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 50 },
+    // The list arch leads with the computed display_name (VIEW-001, as the
+    // reference does) and keeps name as an optional column.
+    { id: 'display_name', label: 'Name', minWidth: 200 },
     { id: 'name', label: 'Name', minWidth: 200, editable: true, type: 'char', required: true },
     { id: 'email', label: 'Email', minWidth: 200, editable: true, type: 'char' },
     { id: 'phone', label: 'Phone', minWidth: 150, editable: true, type: 'char' },

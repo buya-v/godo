@@ -40,7 +40,10 @@ const (
 
 // view001ArchPin pins one model/view arch comparison: the reference's declared
 // top-level field set, the registered subset of it the reference still hides,
-// godo's exact served set, and the recorded differences in both directions.
+// godo's exact served set, the recorded differences in both directions, and —
+// for list views — the reference's default-visible columns restricted to the
+// fields godo registers. The list columns are compared in arch order, because
+// the order is part of the rendered view.
 type view001ArchPin struct {
 	model            string
 	viewType         string
@@ -49,6 +52,11 @@ type view001ArchPin struct {
 	godo             []string
 	referenceOnly    []string
 	godoOnly         []string
+	defaultVisible   []string
+	// defaultVisibleRenames maps a reference list field to the godo field that
+	// carries it under a REF-001 generation rename, so the renamed column keeps
+	// the reference column's default visibility.
+	defaultVisibleRenames map[string]string
 }
 
 // Reference sets captured from the pinned Odoo 18 reference (godo_ref_apps) via
@@ -80,6 +88,9 @@ var view001ExtendedArches = []view001ArchPin{
 			"invoice_status", "message_needaction", "tag_ids", "team_id",
 		},
 		godoOnly: []string{},
+		defaultVisible: []string{
+			"name", "date_order", "partner_id", "user_id", "amount_total",
+		},
 	},
 
 	{
@@ -183,6 +194,10 @@ var view001ExtendedArches = []view001ArchPin{
 		godoOnly: []string{
 			"list_price", "uom_id",
 		},
+		defaultVisible: []string{
+			"default_code", "name", "list_price", "standard_price",
+		},
+		defaultVisibleRenames: map[string]string{"lst_price": "list_price"},
 	},
 
 	{
@@ -296,7 +311,8 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 		t.Run(pin.model+"/"+pin.viewType, func(t *testing.T) {
 			registry := registries[pin.model]
 
-			declared, hidden := view001ArchFieldSet(t, view001ReferenceArch(t, h, pin.model, pin.viewType))
+			arch := view001ReferenceArch(t, h, pin.model, pin.viewType)
+			declared, hidden := view001ArchFieldSet(t, arch)
 			if diff := view001DiffSorted(declared, pin.reference); len(diff) != 0 {
 				t.Fatalf("reference %s %s arch fields drift from the pinned Odoo 18 reference: %v", pin.model, pin.viewType, diff)
 			}
@@ -307,6 +323,19 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 			godoFields := view001GodoArchFields(t, h, pin.model, pin.viewType)
 			if diff := view001DiffSorted(godoFields, pin.godo); len(diff) != 0 {
 				t.Fatalf("godo %s %s arch fields changed: %v", pin.model, pin.viewType, diff)
+			}
+
+			// A list's columns are only equivalent if the same fields show by
+			// default, in the same order. Comparing field names alone let a
+			// list pass while godo showed columns the reference hides by
+			// default (a0d10ed, 79849ab).
+			if pin.viewType == "list" {
+				if got := view001ReferenceDefaultVisibleRenamed(t, arch, registry, pin.defaultVisibleRenames); !view001Equal(got, pin.defaultVisible) {
+					t.Errorf("%s list reference default-visible columns = %v, want %v", pin.model, got, pin.defaultVisible)
+				}
+				if got := view001GodoDefaultVisible(t, h, pin.model, registry); !view001Equal(got, pin.defaultVisible) {
+					t.Errorf("%s list godo default-visible columns = %v, want reference %v", pin.model, got, pin.defaultVisible)
+				}
 			}
 
 			if got := view001SortedDiff(declared, godoFields); !view001Equal(got, pin.referenceOnly) {
@@ -411,6 +440,126 @@ func view001ArchFieldSet(t *testing.T, arch string) ([]string, map[string]bool) 
 	}
 	sort.Strings(names)
 	return names, hidden
+}
+
+// view001ReferenceDefaultVisible returns the reference list's default-visible
+// columns, in arch order, restricted to the fields godo registers. A column is
+// default-visible when no occurrence of the field carries optional="hide" or a
+// literal column_invisible="True"; a context-dependent column_invisible (for
+// example column_invisible="context.get('default_project_id')") is treated as
+// visible because Odoo resolves it per request. Fields inside an embedded
+// x2many editor belong to the relation and are ignored. view001ArchFieldSet
+// treats a field as statically hidden if any occurrence hides it, so the two
+// helpers agree.
+func view001ReferenceDefaultVisible(t *testing.T, arch string, registry map[string]bool) []string {
+	t.Helper()
+	decoder := xml.NewDecoder(strings.NewReader(arch))
+	var order []string
+	hidden := map[string]bool{}
+	var stack []string
+	depth := 0
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			parent := ""
+			if len(stack) > 0 {
+				parent = stack[len(stack)-1]
+			}
+			local := element.Name.Local
+			if view001EmbedsX2Many(parent, local) {
+				depth++
+			}
+			if local == "field" && depth == 0 {
+				name := ""
+				for _, attr := range element.Attr {
+					if attr.Name.Local == "name" {
+						name = attr.Value
+						break
+					}
+				}
+				if name != "" {
+					if !view001Contains(order, name) {
+						order = append(order, name)
+					}
+					for _, attr := range element.Attr {
+						switch attr.Name.Local {
+						case "optional":
+							if attr.Value == "hide" {
+								hidden[name] = true
+							}
+						case "column_invisible":
+							if view001Truthy(attr.Value) {
+								hidden[name] = true
+							}
+						}
+					}
+				}
+			}
+			stack = append(stack, local)
+		case xml.EndElement:
+			local := element.Name.Local
+			if len(stack) >= 2 && view001EmbedsX2Many(stack[len(stack)-2], local) {
+				depth--
+			}
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+
+	visible := make([]string, 0, len(order))
+	for _, name := range order {
+		if !hidden[name] && registry[name] {
+			visible = append(visible, name)
+		}
+	}
+	return visible
+}
+
+// view001ReferenceDefaultVisibleRenamed is view001ReferenceDefaultVisible with
+// REF-001 generation renames applied: a reference field godo carries under
+// another name (project.task user_ids as user_id, product.product lst_price as
+// list_price) keeps its default visibility under godo's name. Without it the
+// renamed field falls outside godo's registry, and hiding the counterpart
+// column in godo would be demanded instead of caught.
+func view001ReferenceDefaultVisibleRenamed(t *testing.T, arch string, registry map[string]bool, renames map[string]string) []string {
+	t.Helper()
+	if len(renames) == 0 {
+		return view001ReferenceDefaultVisible(t, arch, registry)
+	}
+	widened := make(map[string]bool, len(registry)+len(renames))
+	for name := range registry {
+		widened[name] = true
+	}
+	for from := range renames {
+		widened[from] = true
+	}
+	visible := view001ReferenceDefaultVisible(t, arch, widened)
+	for i, name := range visible {
+		if to, ok := renames[name]; ok {
+			visible[i] = to
+		}
+	}
+	return visible
+}
+
+// view001GodoDefaultVisible returns the columns godo's /api/v1/views endpoint
+// marks visible for a list, in arch order, restricted to the fields godo
+// registers. A list has no user column preferences in the differential harness,
+// so the endpoint's visible flag is the view's default.
+func view001GodoDefaultVisible(t *testing.T, h *diffHarness, model string, registry map[string]bool) []string {
+	t.Helper()
+	var visible []string
+	for _, field := range view001GodoArch(t, h, model, "list").Fields {
+		if field.Visible && registry[field.Name] {
+			visible = append(visible, field.Name)
+		}
+	}
+	return visible
 }
 
 // view001EmbedsX2Many reports whether parent/local opens the editor of an

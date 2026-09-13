@@ -55,7 +55,7 @@ var (
 // godo sets after VIEW-001, in the order a user sees them.
 var (
 	view001GodoListFields = []string{
-		"name", "display_name", "email", "phone", "city", "country",
+		"name", "display_name", "phone", "email", "city", "country",
 		"company_id", "is_company", "active", "create_date", "write_date",
 	}
 	view001GodoFormFields = []string{
@@ -78,6 +78,15 @@ var (
 	view001ListGodoOnly = []string{
 		"active", "country", "create_date", "is_company", "name", "write_date",
 	}
+	// view001ListDefaultVisible is the reference list's default-visible columns
+	// in arch order, restricted to the fields godo registers. It must equal both
+	// the reference arch's default and godo's served default. Comparing field
+	// names alone let godo pass while showing columns the reference hides by
+	// default (the class of bug fixed for sale.order in a0d10ed and for
+	// stock.picking/project.task in 79849ab).
+	view001ListDefaultVisible = []string{
+		"display_name", "phone", "email", "city", "company_id",
+	}
 	view001FormReferenceOnly = []string{
 		"active_lang_count", "avatar_128", "category_id", "child_ids", "color",
 		"comment", "company_name", "company_registry", "company_registry_label",
@@ -98,15 +107,16 @@ func TestDifferentialViewArchResPartner(t *testing.T) {
 	t.Logf("%s: comparing res.partner list/form/search arches against the pinned reference", view001Capability)
 
 	viewTypes := []struct {
-		name          string
-		reference     []string
-		godo          []string
-		referenceOnly []string
-		godoOnly      []string
+		name           string
+		reference      []string
+		godo           []string
+		referenceOnly  []string
+		godoOnly       []string
+		defaultVisible []string
 	}{
-		{"list", view001ReferenceListFields, view001GodoListFields, view001ListReferenceOnly, view001ListGodoOnly},
-		{"form", view001ReferenceFormFields, view001GodoFormFields, view001FormReferenceOnly, view001FormGodoOnly},
-		{"search", view001ReferenceSearchFields, view001GodoSearchFields, view001SearchReferenceOnly, view001SearchGodoOnly},
+		{"list", view001ReferenceListFields, view001GodoListFields, view001ListReferenceOnly, view001ListGodoOnly, view001ListDefaultVisible},
+		{"form", view001ReferenceFormFields, view001GodoFormFields, view001FormReferenceOnly, view001FormGodoOnly, nil},
+		{"search", view001ReferenceSearchFields, view001GodoSearchFields, view001SearchReferenceOnly, view001SearchGodoOnly, nil},
 	}
 
 	registry := view001RegistryFieldNames(t, h, "res.partner")
@@ -133,6 +143,18 @@ func TestDifferentialViewArchResPartner(t *testing.T) {
 			}
 			if got := view001SortedDiff(godoFields, referenceFields); !view001Equal(got, vt.godoOnly) {
 				t.Errorf("%s godo-only fields = %v, want %v", vt.name, got, vt.godoOnly)
+			}
+
+			// A list's columns are only equivalent if the same fields show by
+			// default, in the same order. See view001ListDefaultVisible.
+			if vt.name == "list" {
+				arch := view001ReferenceArch(t, h, "res.partner", "list")
+				if got := view001ReferenceDefaultVisible(t, arch, registry); !view001Equal(got, vt.defaultVisible) {
+					t.Errorf("list reference default-visible columns = %v, want %v", got, vt.defaultVisible)
+				}
+				if got := view001GodoDefaultVisible(t, h, "res.partner", registry); !view001Equal(got, vt.defaultVisible) {
+					t.Errorf("list godo default-visible columns = %v, want reference %v", got, vt.defaultVisible)
+				}
 			}
 
 			// Every field godo's arch names must exist in its registry,
@@ -176,6 +198,7 @@ type view001Field struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	Relation string `json:"relation"`
+	Visible  bool   `json:"visible"`
 }
 
 type view001ViewResponse struct {

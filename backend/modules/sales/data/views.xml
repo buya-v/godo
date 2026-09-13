@@ -10,14 +10,14 @@
             <field name="arch" type="xml">
                 <list string="Sales Orders">
                     <field name="name"/>
+                    <field name="date_order" optional="show"/>
                     <field name="partner_id"/>
-                    <field name="date_order"/>
+                    <field name="user_id" optional="show"/>
+                    <field name="amount_total" optional="show"/>
                     <field name="validity_date" optional="hide"/>
-                    <field name="user_id"/>
                     <field name="amount_untaxed" optional="hide"/>
                     <field name="amount_tax" optional="hide"/>
-                    <field name="amount_total"/>
-                    <field name="state"/>
+                    <field name="state" optional="hide"/>
                 </list>
             </field>
         </record>

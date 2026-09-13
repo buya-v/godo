@@ -144,13 +144,14 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     // sale.order list arch-declared columns, in arch order. The labels come
     // from the arch (Odoo render semantics), not from the field names.
     const headers = (await listHeaders(page).allTextContents()).map((t) => t.trim());
+    // state is optional="hide" in the pinned reference arch, so the default
+    // list shows only these columns, in arch order.
     expect(headers).toEqual([
       'Order Reference',
-      'Customer',
       'Order Date',
+      'Customer',
       'Salesperson',
       'Total',
-      'Status',
       'Actions',
     ]);
     // The generic toolbar carries exactly one model search box.
