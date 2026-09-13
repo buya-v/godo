@@ -151,8 +151,32 @@ func (e *ServerActionExecutor) executeCodeAction(ctx context.Context, action map
 	return handler(ctx, params)
 }
 
+// activeRecordIDs returns the record ids an action runner should act on. It
+// mirrors the reference's object_write/object_create runners: active_ids when
+// present, otherwise the singular active_id, otherwise none. An empty result
+// means the action has no active record.
+func activeRecordIDs(activeCtx *ActionContext) []int64 {
+	if activeCtx == nil {
+		return nil
+	}
+	if len(activeCtx.ActiveIDs) > 0 {
+		return activeCtx.ActiveIDs
+	}
+	if activeCtx.ActiveID > 0 {
+		return []int64{activeCtx.ActiveID}
+	}
+	return nil
+}
+
 // executeObjectCreate creates a new record
 func (e *ServerActionExecutor) executeObjectCreate(ctx context.Context, action map[string]interface{}, activeCtx *ActionContext) (interface{}, error) {
+	// The reference's object_create runner returns without creating anything
+	// when the action has no active record; run() then answers False. Match that
+	// no-op rather than creating a record the reference would not.
+	if len(activeRecordIDs(activeCtx)) == 0 {
+		return false, nil
+	}
+
 	// Get target model
 	crudModelID := coerceInt64(action["crud_model_id"])
 	if crudModelID <= 0 {
@@ -202,8 +226,12 @@ func (e *ServerActionExecutor) executeObjectCreate(ctx context.Context, action m
 
 // executeObjectWrite updates records
 func (e *ServerActionExecutor) executeObjectWrite(ctx context.Context, action map[string]interface{}, activeCtx *ActionContext) (interface{}, error) {
-	if activeCtx == nil || len(activeCtx.ActiveIDs) == 0 {
-		return nil, fmt.Errorf("no active records to update")
+	activeIDs := activeRecordIDs(activeCtx)
+	if len(activeIDs) == 0 {
+		// The reference's object_write runner returns without writing when the
+		// action has no active record; run() then answers False. Match that
+		// no-op instead of raising "no active records to update".
+		return false, nil
 	}
 
 	// Get target model (defaults to active model)
@@ -236,14 +264,14 @@ func (e *ServerActionExecutor) executeObjectWrite(ctx context.Context, action ma
 	}
 
 	// Update records
-	for _, id := range activeCtx.ActiveIDs {
+	for _, id := range activeIDs {
 		if err := operations.WriteOne(ctx, e.dbPool, e.registry, nil, nil, modelName, model.Table(), id, values); err != nil {
 			log.Warn().Err(err).Int64("id", id).Msg("Failed to update record")
 		}
 	}
 
 	return map[string]interface{}{
-		"updated": len(activeCtx.ActiveIDs),
+		"updated": len(activeIDs),
 		"model":   modelName,
 	}, nil
 }

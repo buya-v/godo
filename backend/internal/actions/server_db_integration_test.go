@@ -102,7 +102,8 @@ func TestCoerceInt64_TypedSemantics(t *testing.T) {
 // is read back through operations.ReadOne, so the INTEGER crud_model_id column
 // is surfaced as int32 (pgx default) and exercises the coerceInt64 fallback;
 // before that fix the create path rejected the row with "no crud_model_id
-// defined".
+// defined". The action is given an active record, without which the reference's
+// runner no-ops (see TestServerActionObjectCreate_NoActiveRecordIsNoOp_DBBacked).
 func TestServerActionObjectCreate_DBBacked(t *testing.T) {
 	ctx, pool, reg, suffix := act003Setup(t)
 	modelID := ensureResPartnerModelID(t, ctx, pool)
@@ -119,7 +120,9 @@ func TestServerActionObjectCreate_DBBacked(t *testing.T) {
 	actionID := insertServerAction(t, ctx, pool, "ACT-003 create "+suffix, string(ActionTypeObjectCreate), modelID, string(value))
 
 	executor := NewServerActionExecutor(pool, reg)
-	result, err := executor.Execute(ctx, actionID, &ActionContext{})
+	// object_create only acts when the action carries an active record, so give
+	// it one; the reference resolves the target from the action's crud_model_id.
+	result, err := executor.Execute(ctx, actionID, &ActionContext{ActiveID: 1, ActiveIDs: []int64{1}})
 	if err != nil {
 		t.Fatalf("execute object_create server action: %v", err)
 	}
@@ -147,6 +150,38 @@ func TestServerActionObjectCreate_DBBacked(t *testing.T) {
 	}
 	if persistedName != partnerName {
 		t.Fatalf("persisted name = %q, want %q", persistedName, partnerName)
+	}
+}
+
+// TestServerActionObjectCreate_NoActiveRecordIsNoOp_DBBacked pins the reference's
+// object_create runner on a real action row: with no active record the executor
+// returns false and creates nothing, even though the action is otherwise valid.
+func TestServerActionObjectCreate_NoActiveRecordIsNoOp_DBBacked(t *testing.T) {
+	ctx, pool, reg, suffix := act003Setup(t)
+	modelID := ensureResPartnerModelID(t, ctx, pool)
+
+	partnerName := "ACT-003 NoOp Create " + suffix
+	value, err := json.Marshal(map[string]string{"name": partnerName})
+	if err != nil {
+		t.Fatalf("marshal create value: %v", err)
+	}
+	actionID := insertServerAction(t, ctx, pool, "ACT-003 noop create "+suffix, string(ActionTypeObjectCreate), modelID, string(value))
+
+	executor := NewServerActionExecutor(pool, reg)
+	result, err := executor.Execute(ctx, actionID, &ActionContext{})
+	if err != nil {
+		t.Fatalf("execute object_create without active record: %v", err)
+	}
+	if result != false {
+		t.Fatalf("result = %#v, want false", result)
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_partner WHERE name = $1", partnerName).Scan(&count); err != nil {
+		t.Fatalf("count partners named %q: %v", partnerName, err)
+	}
+	if count != 0 {
+		t.Fatalf("object_create created %d partner(s) without an active record; want 0", count)
 	}
 }
 
@@ -211,5 +246,51 @@ func TestServerActionObjectWrite_DBBacked(t *testing.T) {
 		if got != city {
 			t.Fatalf("partner %d city = %q, want %q", id, got, city)
 		}
+	}
+}
+
+// TestServerActionObjectWrite_NoActiveRecordIsNoOp_DBBacked pins the reference's
+// object_write runner on a real action row: with no active record the executor
+// returns false and leaves the target row untouched, instead of raising
+// "no active records to update".
+func TestServerActionObjectWrite_NoActiveRecordIsNoOp_DBBacked(t *testing.T) {
+	ctx, pool, reg, suffix := act003Setup(t)
+	modelID := ensureResPartnerModelID(t, ctx, pool)
+
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO res_partner (name, city, active)
+		VALUES ($1, $2, TRUE)
+		RETURNING id
+	`, "ACT-003 NoOp Write "+suffix, "before").Scan(&id); err != nil {
+		t.Fatalf("insert write target: %v", err)
+	}
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM res_partner WHERE id = $1", id); err != nil {
+			t.Logf("cleanup write target %d: %v", id, err)
+		}
+	})
+
+	value, err := json.Marshal(map[string]string{"city": "after"})
+	if err != nil {
+		t.Fatalf("marshal write value: %v", err)
+	}
+	actionID := insertServerAction(t, ctx, pool, "ACT-003 noop write "+suffix, string(ActionTypeObjectWrite), modelID, string(value))
+
+	executor := NewServerActionExecutor(pool, reg)
+	result, err := executor.Execute(ctx, actionID, &ActionContext{})
+	if err != nil {
+		t.Fatalf("execute object_write without active record: %v", err)
+	}
+	if result != false {
+		t.Fatalf("result = %#v, want false", result)
+	}
+
+	var got string
+	if err := pool.QueryRow(ctx, "SELECT city FROM res_partner WHERE id = $1", id).Scan(&got); err != nil {
+		t.Fatalf("read partner %d after no-op write: %v", id, err)
+	}
+	if got != "before" {
+		t.Fatalf("partner %d city = %q, want it untouched (\"before\")", id, got)
 	}
 }

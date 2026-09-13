@@ -25,6 +25,11 @@ import (
 // the method and the cron row is left untouched, so godo reports the action's
 // error as UserError and stamps lastcall only after a successful run.
 //
+// The reference replaces the caller's context with {lastcall: ...} before
+// run(), so the linked action sees no active record; cronTriggerActionContext
+// mirrors that and godo's object_write/object_create runners no-op, matching the
+// reference instead of writing the caller's records.
+//
 // godo cannot execute a Python `code` action (the executor has no Python
 // engine), so that state stays a recorded divergence in
 // internal/compatdiff/ir_cron_direct_trigger_differential_test.go. The states
@@ -99,8 +104,14 @@ func cronStampLastCall(ctx context.Context, pool *db.Pool, id int64) error {
 	return err
 }
 
-// cronTriggerActionContext carries the caller's active-record context into the
-// action, matching the run() contract (active_id / active_model / active_ids).
+// cronTriggerActionContext builds the action context for a manual cron trigger.
+//
+// The reference's ir.cron.method_direct_trigger replaces the caller's context
+// with {lastcall: ...} before calling run(), so the linked action never sees the
+// caller's active_id/active_ids/active_model. Only the caller's user and company
+// survive. godo mirrors that by leaving the active-record fields empty: an
+// object_write or object_create action then no-ops exactly as the reference's
+// non-multi runners do, instead of writing the caller's records.
 func cronTriggerActionContext(ctx context.Context) *actions.ActionContext {
 	actionCtx := &actions.ActionContext{}
 	envObj, ok := env.FromContext(ctx)
@@ -109,58 +120,5 @@ func cronTriggerActionContext(ctx context.Context) *actions.ActionContext {
 	}
 	actionCtx.UserID = envObj.UID()
 	actionCtx.CompanyID = envObj.Company()
-	actionCtx.ActiveModel = envObj.GetContextString("active_model")
-	actionCtx.ActiveID = cronContextInt64(envObj, "active_id")
-	actionCtx.ActiveIDs = cronContextInt64Slice(envObj, "active_ids")
-	if actionCtx.ActiveID == 0 && len(actionCtx.ActiveIDs) > 0 {
-		actionCtx.ActiveID = actionCtx.ActiveIDs[0]
-	}
-	// The reference defaults active_ids to [active_id] when only the singular
-	// key is present.
-	if len(actionCtx.ActiveIDs) == 0 && actionCtx.ActiveID > 0 {
-		actionCtx.ActiveIDs = []int64{actionCtx.ActiveID}
-	}
 	return actionCtx
-}
-
-func cronContextInt64(envObj *env.Environment, key string) int64 {
-	value, ok := envObj.GetContext(key)
-	if !ok {
-		return 0
-	}
-	return cronCoerceInt64(value)
-}
-
-func cronContextInt64Slice(envObj *env.Environment, key string) []int64 {
-	value, ok := envObj.GetContext(key)
-	if !ok {
-		return nil
-	}
-	raw, ok := value.([]interface{})
-	if !ok {
-		return nil
-	}
-	ids := make([]int64, 0, len(raw))
-	for _, item := range raw {
-		if id := cronCoerceInt64(item); id > 0 {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-func cronCoerceInt64(value interface{}) int64 {
-	switch typed := value.(type) {
-	case int64:
-		return typed
-	case int:
-		return int64(typed)
-	case int32:
-		return int64(typed)
-	case float64:
-		return int64(typed)
-	case float32:
-		return int64(typed)
-	}
-	return 0
 }

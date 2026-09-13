@@ -116,26 +116,87 @@ func TestExecuteCodeAction_NoCode(t *testing.T) {
 	}
 }
 
-func TestExecuteObjectWrite_NoActiveIDs(t *testing.T) {
+func TestExecuteObjectWrite_NoActiveRecordIsNoOp(t *testing.T) {
 	t.Parallel()
 	executor := NewServerActionExecutor(nil, nil)
 	ctx := context.Background()
 
 	action := map[string]interface{}{}
 
-	// nil context
-	_, err := executor.executeObjectWrite(ctx, action, nil)
-	if err == nil {
-		t.Error("Expected error with nil activeCtx")
+	// The reference's object_write runner returns without writing when the
+	// action has no active record; run() then answers False.
+	for name, activeCtx := range map[string]*ActionContext{
+		"nil context":   nil,
+		"empty records": {ActiveIDs: []int64{}},
+	} {
+		result, err := executor.executeObjectWrite(ctx, action, activeCtx)
+		if err != nil {
+			t.Errorf("%s: expected no-op, got error %v", name, err)
+			continue
+		}
+		if result != false {
+			t.Errorf("%s: result = %#v, want false", name, result)
+		}
 	}
-	if err.Error() != "no active records to update" {
-		t.Errorf("Unexpected error: %v", err)
-	}
+}
 
-	// empty ActiveIDs
-	_, err = executor.executeObjectWrite(ctx, action, &ActionContext{ActiveIDs: []int64{}})
-	if err == nil {
-		t.Error("Expected error with empty ActiveIDs")
+// TestActiveRecordIDs pins the fallback the reference runners use: active_ids
+// when present, otherwise the singular active_id, otherwise none.
+func TestActiveRecordIDs(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		context *ActionContext
+		want    []int64
+	}{
+		{"nil context", nil, nil},
+		{"empty", &ActionContext{}, nil},
+		{"active_ids", &ActionContext{ActiveID: 9, ActiveIDs: []int64{1, 2}}, []int64{1, 2}},
+		{"singular active_id", &ActionContext{ActiveID: 7}, []int64{7}},
+		{"zero active_id", &ActionContext{ActiveID: 0, ActiveIDs: []int64{}}, nil},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := activeRecordIDs(tc.context)
+			if len(got) != len(tc.want) {
+				t.Fatalf("activeRecordIDs(%+v) = %v, want %v", tc.context, got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Fatalf("activeRecordIDs(%+v) = %v, want %v", tc.context, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// TestExecuteObjectCreate_NoActiveRecordIsNoOp pins the reference's
+// object_create runner: with no active record it does not create, even when the
+// action is otherwise fully configured, and run() answers False.
+func TestExecuteObjectCreate_NoActiveRecordIsNoOp(t *testing.T) {
+	t.Parallel()
+	executor := NewServerActionExecutor(nil, nil)
+	ctx := context.Background()
+
+	action := map[string]interface{}{
+		"state":         "object_create",
+		"crud_model_id": int64(42),
+		"value":         `{"name": "should not be created"}`,
+	}
+	for name, activeCtx := range map[string]*ActionContext{
+		"nil context":   nil,
+		"empty records": {ActiveIDs: []int64{}},
+	} {
+		result, err := executor.executeObjectCreate(ctx, action, activeCtx)
+		if err != nil {
+			t.Errorf("%s: expected no-op, got error %v", name, err)
+			continue
+		}
+		if result != false {
+			t.Errorf("%s: result = %#v, want false", name, result)
+		}
 	}
 }
 
@@ -281,7 +342,10 @@ func TestExecuteObjectCreate_NoCrudModelID(t *testing.T) {
 		"name":  "Create without crud_model_id",
 	}
 
-	_, err := executor.executeObjectCreate(ctx, action, nil)
+	// An active record is required for the runner to do any work at all; with
+	// one present the missing crud_model_id is still a configuration error.
+	activeCtx := &ActionContext{ActiveID: 1, ActiveIDs: []int64{1}}
+	_, err := executor.executeObjectCreate(ctx, action, activeCtx)
 	if err == nil {
 		t.Error("Expected error when crud_model_id is missing")
 	}
@@ -367,18 +431,19 @@ func TestExecuteAction_ObjectWriteDispatch(t *testing.T) {
 	executor := NewServerActionExecutor(nil, nil)
 	ctx := context.Background()
 
-	// object_write with nil activeCtx should error through dispatch
+	// object_write with no active record is a no-op through dispatch, matching
+	// the reference's run() returning False.
 	action := map[string]interface{}{
 		"state": "object_write",
 		"name":  "Write Dispatch",
 	}
 
-	_, err := executor.executeAction(ctx, action, nil)
-	if err == nil {
-		t.Error("Expected error for object_write with nil activeCtx")
+	result, err := executor.executeAction(ctx, action, nil)
+	if err != nil {
+		t.Errorf("Expected no-op for object_write with nil activeCtx, got error %v", err)
 	}
-	if err.Error() != "no active records to update" {
-		t.Errorf("Unexpected error: %v", err)
+	if result != false {
+		t.Errorf("result = %#v, want false", result)
 	}
 }
 
@@ -387,13 +452,15 @@ func TestExecuteAction_ObjectCreateDispatch(t *testing.T) {
 	executor := NewServerActionExecutor(nil, nil)
 	ctx := context.Background()
 
-	// object_create without crud_model_id should error through dispatch
+	// object_create without crud_model_id should error through dispatch, but
+	// only once an active record lets the runner reach that check.
 	action := map[string]interface{}{
 		"state": "object_create",
 		"name":  "Create Dispatch",
 	}
 
-	_, err := executor.executeAction(ctx, action, nil)
+	activeCtx := &ActionContext{ActiveID: 1, ActiveIDs: []int64{1}}
+	_, err := executor.executeAction(ctx, action, activeCtx)
 	if err == nil {
 		t.Error("Expected error for object_create without crud_model_id")
 	}
@@ -541,7 +608,8 @@ func TestExecuteObjectCreate_InvalidJSON(t *testing.T) {
 		"crud_model_id": "not_an_int64",
 	}
 
-	_, err := executor.executeObjectCreate(ctx, action, nil)
+	activeCtx := &ActionContext{ActiveID: 1, ActiveIDs: []int64{1}}
+	_, err := executor.executeObjectCreate(ctx, action, activeCtx)
 	if err == nil {
 		t.Error("Expected error for non-int64 crud_model_id")
 	}

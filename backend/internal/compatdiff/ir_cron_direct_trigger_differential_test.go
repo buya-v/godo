@@ -20,14 +20,12 @@ import (
 // through godo's action executor (the REST route's path) instead of the
 // scheduler, so the comparable parts of the contract are pinned as equivalent:
 // the return value, the lastcall stamp, the untouched nextcall, the untouched
-// failure bookkeeping, and the UserError a failing action surfaces. Two real
-// divergences are recorded rather than imitated. First, the reference's
-// method_direct_trigger replaces the caller's context with {lastcall: ...}
-// before run(), so its non-multi object_write runner sees no active_id and
-// does nothing, while godo forwards the caller's active context and runs the
-// action. Second, godo has no Python engine, so a state=code action it cannot
-// execute surfaces as UserError where the reference runs it. Both are asserted
-// so they cannot silently drift into a different shape.
+// failure bookkeeping, the caller-context replacement that turns a non-multi
+// object_write runner into a no-op, and the UserError a failing action surfaces.
+// One real divergence is recorded rather than imitated: godo has no Python
+// engine, so a state=code action it cannot execute surfaces as UserError where
+// the reference runs it. It is asserted so it cannot silently drift into a
+// different shape.
 const (
 	cronTriggerPrefix = "ZQ7CronTrig"
 	cronTriggerRan    = cronTriggerPrefix + "-ran"
@@ -309,15 +307,11 @@ func (h *diffHarness) cronTriggerObjectWriteSuccess(t *testing.T, godoRec, odooR
 
 	refPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "reference", "res.partner", refPartner, []string{"phone"})["phone"])
 	godoPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "godo", "res.partner", godoPartner, []string{"phone"})["phone"])
-	if godoPhone != cronTriggerRan {
-		t.Errorf("godo did not run the linked object_write action: phone=%q want %q", godoPhone, cronTriggerRan)
+	if refPhone != "before" || godoPhone != "before" {
+		t.Errorf("a direct trigger of an object_write action modified the target: reference=%q godo=%q, want both %q",
+			refPhone, godoPhone, "before")
 	} else {
-		t.Logf("godo ran the linked object_write action through its executor and set phone=%q", godoPhone)
-	}
-	if refPhone != "before" {
-		t.Errorf("reference ran the linked object_write action (phone=%q); the recorded context-replacement divergence is stale", refPhone)
-	} else {
-		t.Logf("divergence: the reference replaced the caller context with {lastcall: ...} before run(), so its non-multi object_write runner saw no active_id and left phone=%q; godo forwards active_id/active_model and wrote it", refPhone)
+		t.Logf("equivalent: both sides replaced the caller context before run(), so the non-multi object_write runner saw no active record and left phone=%q", "before")
 	}
 }
 
