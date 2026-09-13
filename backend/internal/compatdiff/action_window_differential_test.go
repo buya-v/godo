@@ -242,9 +242,13 @@ func actWindowActionPairs() []actWindowActionPair {
 		{
 			label:     "stock-transfers",
 			refModule: "stock", refName: "action_picking_tree_all",
-			godoMissing:  true,
-			missingModel: "stock.picking",
-			equivalent:   nil,
+			godoModule: "inventory", godoName: "action_picking_tree_all",
+			equivalent: []string{"res_model", "domain", "target", "limit"},
+			divergenceNotes: map[string]string{
+				"view_mode": "the reference exposes list,kanban,form,calendar; godo exposes list,form because it has no kanban/calendar stock.picking views",
+				"context":   "the reference seeds contact_display=partner_address and default_company_id=allowed_company_ids[0]; godo's generic Transfers action carries no context",
+				"views":     "godo does not link views to the action (views reads back false)",
+			},
 		},
 	}
 }

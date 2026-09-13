@@ -16,6 +16,15 @@
             <field name="active" eval="True"/>
         </record>
 
+        <!-- Transfers Menu (reference stock.menu_stock_transfers) -->
+        <record id="menu_stock_transfers" model="ir.ui.menu">
+            <field name="name">Transfers</field>
+            <field name="parent_id" ref="menu_inventory_operations"/>
+            <field name="action" ref="action_picking_tree_all"/>
+            <field name="sequence" eval="1"/>
+            <field name="active" eval="True"/>
+        </record>
+
         <!-- Stock Moves Menu -->
         <record id="menu_stock_moves" model="ir.ui.menu">
             <field name="name">Stock Moves</field>

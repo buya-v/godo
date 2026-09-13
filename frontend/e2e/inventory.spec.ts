@@ -73,4 +73,42 @@ test.describe('Inventory', () => {
     await page.waitForURL(/\/stock\/warehouse$/);
     await expect(page.getByText(warehouseName)).toBeVisible({ timeout: 5000 });
   });
+
+  test('should open Transfers from the Inventory operations menu', async ({ page }) => {
+    await login(page);
+
+    // The sidebar renders each nesting level as a MUI Collapse with
+    // unmountOnExit, so a child is only in the DOM once its parent is
+    // expanded. MUI marks a collapsed node with an ExpandMoreIcon, so clicking
+    // every such button repeatedly expands the whole tree without depending on
+    // menu names (which repeat across module roots).
+    const drawer = page.locator('.MuiDrawer-root').first();
+    await expect(drawer).toBeVisible({ timeout: 5000 });
+    for (let pass = 0; pass < 20; pass += 1) {
+      const collapsed = drawer.locator(
+        'div[role="button"]:has(svg[data-testid="ExpandMoreIcon"])',
+      );
+      const count = await collapsed.count();
+      if (count === 0) break;
+      for (let i = count - 1; i >= 0; i -= 1) {
+        await collapsed.nth(i).click();
+      }
+    }
+
+    // The Transfers entry lives under Inventory > Operations and executes the
+    // stock.action_picking_tree_all window action, which routes to the
+    // stock.picking list at /stock/picking.
+    const transfers = drawer
+      .getByRole('button', { name: 'Transfers', exact: true })
+      .first();
+    await expect(transfers).toBeVisible({ timeout: 5000 });
+    await transfers.click();
+
+    await page.waitForURL(/\/stock\/picking$/, { timeout: 5000 });
+    // The generic model view renders the model display name ("Transfer").
+    await expect(
+      page.getByRole('heading', { name: /^transfer$/i }).first(),
+    ).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('table').first()).toBeVisible({ timeout: 5000 });
+  });
 });
