@@ -935,21 +935,27 @@ func createReturnPicking(ctx context.Context, pool *db.Pool, wizardID int64) (in
 
 	src, dst := returnPickingLocations(returnTypeCode, refIDOrZero(returnTypeDest), origSrc, origDst)
 
+	// The wizard line points at the original move; the return move copies that
+	// move's sale_line_id, as the reference's return does, so a returned
+	// delivery stays linked to the order line whose qty_delivered it reduces.
 	rows, err := pool.Query(ctx,
-		`SELECT COALESCE(move_id, 0), product_id, COALESCE(quantity, 0)::float8
-		 FROM stock_return_picking_line WHERE wizard_id = $1 ORDER BY id`, wizardID)
+		`SELECT COALESCE(l.move_id, 0), l.product_id, COALESCE(l.quantity, 0)::float8,
+		        COALESCE(m.sale_line_id, 0)
+		 FROM stock_return_picking_line l
+		 LEFT JOIN stock_move m ON m.id = l.move_id
+		 WHERE l.wizard_id = $1 ORDER BY l.id`, wizardID)
 	if err != nil {
 		return 0, fmt.Errorf("load return lines of wizard %d: %w", wizardID, err)
 	}
 	type returnLine struct {
-		moveID, productID int64
-		quantity          float64
+		moveID, productID, saleLineID int64
+		quantity                      float64
 	}
 	var lines []returnLine
 	var anyQuantity bool
 	for rows.Next() {
 		var line returnLine
-		if err := rows.Scan(&line.moveID, &line.productID, &line.quantity); err != nil {
+		if err := rows.Scan(&line.moveID, &line.productID, &line.quantity, &line.saleLineID); err != nil {
 			rows.Close()
 			return 0, fmt.Errorf("scan return line of wizard %d: %w", wizardID, err)
 		}
@@ -1005,9 +1011,9 @@ func createReturnPicking(ctx context.Context, pool *db.Pool, wizardID int64) (in
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO stock_move
 			   (name, product_id, product_uom_qty, quantity, location_id, location_dest_id,
-			    picking_id, state, date, origin_returned_move_id, company_id, create_date, write_date)
-			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'draft', $7, $8, $9, $7, $7)`,
-			origName, line.productID, line.quantity, src, dst, returnID, now, nullableRefID(line.moveID), companyID); err != nil {
+			    picking_id, state, date, origin_returned_move_id, sale_line_id, company_id, create_date, write_date)
+			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'draft', $7, $8, $9, $10, $7, $7)`,
+			origName, line.productID, line.quantity, src, dst, returnID, now, nullableRefID(line.moveID), nullableRefID(line.saleLineID), companyID); err != nil {
 			return 0, fmt.Errorf("create return move for picking %d: %w", returnID, err)
 		}
 	}

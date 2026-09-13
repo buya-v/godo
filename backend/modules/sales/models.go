@@ -72,6 +72,13 @@ func init() {
 		"price_tax":      registry.NewField("price_tax", "float", "Total Tax", false, true, true, "", "", "", "_compute_amount", []string{}),
 		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"price_subtotal", "price_tax"}),
 		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit", "discount"}),
+		// qty_delivered is sale_stock's stored computed field: the quantity the
+		// line's done stock moves actually delivered, minus returned quantities.
+		// godo computes it on read instead of storing it (sale_stock adds it in
+		// an extension) and treats every godo return as the return wizard's
+		// default to_refund, so the compute is derived from the moves rather than
+		// from a column that would need a migration.
+		"qty_delivered": registry.NewField("qty_delivered", "float", "Delivered Quantity", false, true, false, "", "", "", "_compute_qty_delivered", []string{}),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)

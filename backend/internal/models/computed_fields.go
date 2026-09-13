@@ -503,6 +503,50 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 				return fmt.Errorf("failed to register sale.order.line price_total compute: %w", err)
 			}
 		}
+
+		// qty_delivered mirrors sale_stock's _compute_qty_delivered /
+		// _get_outgoing_incoming_moves for a line whose qty_delivered_method is
+		// stock_move: it sums the line's done moves, adding a done outgoing move
+		// to a customer location and subtracting a done return move that comes
+		// back from the customer. Cancelled moves and moves of another product
+		// are excluded, as the reference filters them; godo has no scrapped
+		// column or inter-company transit location, so neither can appear in the
+		// sum. The reference distinguishes returns by to_refund, which the return
+		// wizard defaults to True; godo's only returns are the wizard's, so a
+		// move that reverses another (origin_returned_move_id set) is treated as
+		// to_refund and subtracted rather than added. The line's product is
+		// compared in SQL so a move that was re-pointed at another product cannot
+		// count, matching the reference's `self.product_id == r.product_id`.
+		if field, ok := saleLineModel.Fields()["qty_delivered"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				const sql = `SELECT COALESCE(SUM(
+					CASE
+						WHEN COALESCE(dst.usage, '') = 'customer' THEN m.quantity
+						WHEN m.origin_returned_move_id IS NOT NULL AND COALESCE(src.usage, '') = 'customer' THEN -m.quantity
+						ELSE 0
+					END
+				), 0)::float8
+				FROM stock_move m
+				LEFT JOIN stock_location dst ON dst.id = m.location_dest_id
+				LEFT JOIN stock_location src ON src.id = m.location_id
+				WHERE m.sale_line_id = $1
+				  AND m.state = 'done'
+				  AND m.product_id = (SELECT product_id FROM sale_order_line WHERE id = $1)`
+				var delivered float64
+				if err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&delivered); err != nil {
+					return 0.0, fmt.Errorf("failed to compute qty_delivered: %w", err)
+				}
+				return delivered, nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "qty_delivered", "_compute_qty_delivered", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line qty_delivered compute: %w", err)
+			}
+		}
 	}
 
 	// Register computed fields for sale.order

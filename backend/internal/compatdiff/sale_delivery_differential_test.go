@@ -59,6 +59,13 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		gPartner, gProduct, gOrder, gLine int64
 		oPartner, oProduct, oOrder, oLine int64
 		gOrderName, oOrderName            string
+		// A second order carries the delivery/return/qty_delivered legs; the
+		// first order keeps the existing cancellation coverage.
+		gOrder2, gLine2, gWizard2    int64
+		oOrder2, oLine2, oWizard2    int64
+		gOrderName2, oOrderName2     string
+		gDeliveryOutName, oDeliveryOutName string
+		gReturn2, oReturn2           int64
 	)
 	t.Cleanup(func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
@@ -95,6 +102,48 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 			model string
 			id    int64
 		}{{"sale.order.line", oLine}, {"sale.order", oOrder}} {
+			if record.id != 0 {
+				h.odooUnlinkModel(t, record.model, record.id)
+			}
+		}
+		// The second order's delivery and return end up done, so they cannot be
+		// unlinked (their documents would have to be opened and cancelled in the
+		// UI). Everything that is still removable is removed: the wizards, the
+		// order lines and the orders.
+		if gOrder2 != 0 {
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder2}}, nil)
+		}
+		if oOrder2 != 0 {
+			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder2}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+		}
+		if gOrderName2 != "" {
+			for _, p := range h.godoSearchRecords(t, "stock.picking", []interface{}{[]interface{}{"origin", "=", gOrderName2}}, []interface{}{"id"}, 10, "id asc") {
+				h.godoDeleteModel(t, "stock.picking", asInt64(p["id"]))
+			}
+		}
+		if oOrderName2 != "" {
+			for _, p := range h.odooSaleDeliveries(t, oOrderName2) {
+				h.odooUnlinkModel(t, "stock.picking", asInt64(p["id"]))
+			}
+		}
+		if gWizard2 != 0 {
+			h.godoDeleteModel(t, "stock.return.picking", gWizard2)
+		}
+		// The reference wizard is a TransientModel whose ACL denies unlink; it
+		// is left to Odoo's autovacuum, as TestStockReturnDifferential does.
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", gLine2}, {"sale.order", gOrder2}} {
+			if record.id != 0 {
+				h.godoDeleteModel(t, record.model, record.id)
+			}
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", oLine2}, {"sale.order", oOrder2}} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -236,6 +285,136 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	}
 	h.compareReceiptState(t, "sale order action_cancel", gPickingID, oPickingID, "cancel")
 	h.compareMoveStates(t, "sale order action_cancel", gPickingID, oPickingID, []string{"cancel"})
+
+	// Step 3: validate the delivery and read the computed qty_delivered. A second
+	// order reuses the same partner and product. The transfer is confirmed but
+	// nothing is on hand, so the reference's button_validate would refuse a
+	// transfer that reserved nothing; both systems encode the delivered quantity
+	// on the move first, which is what the transfer form and the reference's
+	// _set_quantity_done do.
+	gOrder2 = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrder2 = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLine2 = h.godoCreateModel(t, "sale.order.line", lineValues(gOrder2, gProduct))
+	oLine2 = h.odooCreateModel(t, "sale.order.line", lineValues(oOrder2, oProduct))
+	gOrderName2 = h.godoOrderName(t, gOrder2)
+	oOrderName2 = h.odooOrderName(t, oOrder2)
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder2, oOrder2)
+
+	gPicks2 := h.godoSaleDeliveries(t, gOrderName2)
+	oPicks2 := h.odooSaleDeliveries(t, oOrderName2)
+	if len(gPicks2) != 1 || len(oPicks2) != 1 {
+		t.Fatalf("second order transfers after action_confirm: godo %d, reference %d, want 1 each", len(gPicks2), len(oPicks2))
+	}
+	gPicking2, oPicking2 := asInt64(gPicks2[0]["id"]), asInt64(oPicks2[0]["id"])
+
+	// Rename the reference's auto-sequenced transfers so the records this suite
+	// leaves in the shared reference are identifiable as its seed.
+	gDeliveryOutName = productName + "-OUT"
+	oDeliveryOutName = productName + "-OUT"
+	h.writeModelRPC(t, "godo", "stock.picking", gPicking2, map[string]interface{}{"name": gDeliveryOutName})
+	h.writeModelRPC(t, "reference", "stock.picking", oPicking2, map[string]interface{}{"name": oDeliveryOutName})
+
+	gMoveID2 := h.firstMoveID(t, "godo", gPicking2)
+	oMoveID2 := h.firstMoveID(t, "reference", oPicking2)
+	h.writeModelRPC(t, "godo", "stock.move", gMoveID2, map[string]interface{}{"quantity": 2.0})
+	h.writeModelRPC(t, "reference", "stock.move", oMoveID2, map[string]interface{}{"quantity": 2.0})
+	h.runPickingMethod(t, "stock.picking", "button_validate", gPicking2, oPicking2)
+	h.compareReceiptState(t, "sale delivery button_validate", gPicking2, oPicking2, "done")
+	h.compareMoveStates(t, "sale delivery button_validate", gPicking2, oPicking2, []string{"done"})
+
+	gDelivered := h.godoRecordField(t, "sale.order.line", gLine2, "qty_delivered")
+	oDelivered := h.odooRecordField(t, "sale.order.line", oLine2, "qty_delivered")
+	if g, _ := numericFrom(gDelivered); g != 2 {
+		t.Errorf("godo sale.order.line %d qty_delivered = %v, want 2", gLine2, gDelivered)
+	}
+	if o, _ := numericFrom(oDelivered); o != 2 {
+		t.Errorf("reference sale.order.line %d qty_delivered = %v, want 2", oLine2, oDelivered)
+	}
+	t.Logf("equivalent: sale delivery button_validate -> qty_delivered 2 (godo %v, reference %v)", gDelivered, oDelivered)
+
+	// Step 4: return the delivered units. Both wizards default their line to
+	// zero quantity, so the 2 units are written before action_create_returns
+	// builds and assigns the incoming transfer.
+	gWizard2 = h.godoCreateModel(t, "stock.return.picking", map[string]interface{}{"picking_id": gPicking2})
+	oWizard2 = h.odooCreateModel(t, "stock.return.picking", map[string]interface{}{"picking_id": oPicking2})
+	gReturnLines := h.returnWizardLineIDs(t, true, gWizard2)
+	oReturnLines := h.returnWizardLineIDs(t, false, oWizard2)
+	if len(gReturnLines) != 1 || len(oReturnLines) != 1 {
+		t.Fatalf("return wizard lines: godo %d, reference %d, want 1 each", len(gReturnLines), len(oReturnLines))
+	}
+	h.writeReturnLineQuantity(t, true, gReturnLines[0], 2.0)
+	h.writeReturnLineQuantity(t, false, oReturnLines[0], 2.0)
+
+	gResult2, gClass2, err := h.godoExecuteKW(t, "stock.return.picking", "action_create_returns",
+		[]interface{}{[]interface{}{gWizard2}}, nil)
+	if err != nil {
+		t.Fatalf("godo action_create_returns transport failure: %v", err)
+	}
+	if gClass2 != nil {
+		t.Fatalf("godo action_create_returns failed: %s: %s", gClass2.Name, gClass2.Message)
+	}
+	gAction2, ok := gResult2.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo action_create_returns returned %T (%v), want the return action mapping", gResult2, gResult2)
+	}
+	gReturn2 = asInt64(gAction2["res_id"])
+	oResult2, oClass2, err := h.odooExecuteKW(t, "stock.return.picking", "action_create_returns",
+		[]interface{}{[]interface{}{oWizard2}}, nil)
+	if err != nil {
+		t.Fatalf("reference action_create_returns transport failure: %v", err)
+	}
+	if oClass2 != nil {
+		t.Fatalf("reference action_create_returns failed: %s: %s", oClass2.Name, oClass2.Message)
+	}
+	oAction2, ok := oResult2.(map[string]interface{})
+	if !ok {
+		t.Fatalf("reference action_create_returns returned %T (%v), want the return action mapping", oResult2, oResult2)
+	}
+	oReturn2 = asInt64(oAction2["res_id"])
+	if gReturn2 == 0 || oReturn2 == 0 {
+		t.Fatalf("action_create_returns res_id: godo %d, reference %d, want the new transfer on both", gReturn2, oReturn2)
+	}
+	h.compareReturnAction(t, gAction2, oAction2, gReturn2, oReturn2)
+	h.writeModelRPC(t, "godo", "stock.picking", gReturn2, map[string]interface{}{"name": gDeliveryOutName + "-RET"})
+	h.writeModelRPC(t, "reference", "stock.picking", oReturn2, map[string]interface{}{"name": oDeliveryOutName + "-RET"})
+	h.compareReceiptState(t, "sale return action_create_returns", gReturn2, oReturn2, "assigned")
+	h.compareMoveStates(t, "sale return action_create_returns", gReturn2, oReturn2, []string{"assigned"})
+
+	// Step 4b: the return move reverses the delivery move and, through the
+	// sale_line_id createReturnPicking now copies, still links to the order line.
+	gDeliveryMove2, _ := h.singleMoveLink(t, true, gPicking2)
+	oDeliveryMove2, _ := h.singleMoveLink(t, false, oPicking2)
+	gReturnMove2, gReturned2 := h.singleMoveLink(t, true, gReturn2)
+	oReturnMove2, oReturned2 := h.singleMoveLink(t, false, oReturn2)
+	if gReturned2 != gDeliveryMove2 {
+		t.Errorf("godo return move origin_returned_move_id = %d, want the delivery move %d", gReturned2, gDeliveryMove2)
+	}
+	if oReturned2 != oDeliveryMove2 {
+		t.Errorf("reference return move origin_returned_move_id = %d, want the delivery move %d", oReturned2, oDeliveryMove2)
+	}
+	if got := m2oIDOrZero(h.godoRecordField(t, "stock.move", gReturnMove2, "sale_line_id")); got != gLine2 {
+		t.Errorf("godo return move %d sale_line_id = %d, want the order line %d", gReturnMove2, got, gLine2)
+	}
+	if got := m2oIDOrZero(h.odooRecordField(t, "stock.move", oReturnMove2, "sale_line_id")); got != oLine2 {
+		t.Errorf("reference return move %d sale_line_id = %d, want the order line %d", oReturnMove2, got, oLine2)
+	}
+
+	// Step 5: validate the return; the done return move subtracts, so the line's
+	// qty_delivered drops back to 0 on both systems.
+	h.runPickingMethod(t, "stock.picking", "button_validate", gReturn2, oReturn2)
+	h.compareReceiptState(t, "sale return button_validate", gReturn2, oReturn2, "done")
+	h.compareMoveStates(t, "sale return button_validate", gReturn2, oReturn2, []string{"done"})
+	gDeliveredAfter := h.godoRecordField(t, "sale.order.line", gLine2, "qty_delivered")
+	oDeliveredAfter := h.odooRecordField(t, "sale.order.line", oLine2, "qty_delivered")
+	if g, _ := numericFrom(gDeliveredAfter); g != 0 {
+		t.Errorf("godo sale.order.line %d qty_delivered after return = %v, want 0", gLine2, gDeliveredAfter)
+	}
+	if o, _ := numericFrom(oDeliveredAfter); o != 0 {
+		t.Errorf("reference sale.order.line %d qty_delivered after return = %v, want 0", oLine2, oDeliveredAfter)
+	}
+	t.Logf("equivalent: sale return button_validate -> qty_delivered 0 (godo %v, reference %v)", gDeliveredAfter, oDeliveredAfter)
+	t.Logf("ZQ7 leftovers in the pinned reference: done delivery %d (%s), done return %d (%s) and archived product %d (%s)",
+		oPicking2, oDeliveryOutName, oReturn2, oDeliveryOutName+"-RET", oProduct, productName)
 }
 
 // outgoingNamePattern is the name form both systems give a transfer of the
