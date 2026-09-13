@@ -77,6 +77,11 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		gPicking3, oPicking3      int64
 		gBackorder3, oBackorder3  int64
 		receipt3Done              bool
+		// A to_refund-false return against the third order's backorder: the
+		// wizard line defaults true but can be cleared, and a return move with
+		// to_refund false does not lower the delivered quantity.
+		gWizard3b, oWizard3b int64
+		gReturn3, oReturn3   int64
 	)
 	t.Cleanup(func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
@@ -182,6 +187,9 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		}
 		if gWizard3 != 0 {
 			h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard3)
+		}
+		if gWizard3b != 0 {
+			h.godoDeleteModel(t, "stock.return.picking", gWizard3b)
 		}
 		if !receipt3Done {
 			if gReceipt3 != 0 {
@@ -401,6 +409,14 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	if len(gReturnLines) != 1 || len(oReturnLines) != 1 {
 		t.Fatalf("return wizard lines: godo %d, reference %d, want 1 each", len(gReturnLines), len(oReturnLines))
 	}
+	// stock_account's StockReturnPickingLine defaults to_refund true, so the
+	// wizard offers a refunding return unless the operator clears it.
+	if got, ok := h.godoRecordField(t, "stock.return.picking.line", gReturnLines[0], "to_refund").(bool); !ok || !got {
+		t.Errorf("godo return wizard line %d to_refund = %v, want the default true", gReturnLines[0], got)
+	}
+	if got, ok := h.odooRecordField(t, "stock.return.picking.line", oReturnLines[0], "to_refund").(bool); !ok || !got {
+		t.Errorf("reference return wizard line %d to_refund = %v, want the default true", oReturnLines[0], got)
+	}
 	h.writeReturnLineQuantity(t, true, gReturnLines[0], 2.0)
 	h.writeReturnLineQuantity(t, false, oReturnLines[0], 2.0)
 
@@ -456,6 +472,14 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	}
 	if got := m2oIDOrZero(h.odooRecordField(t, "stock.move", oReturnMove2, "sale_line_id")); got != oLine2 {
 		t.Errorf("reference return move %d sale_line_id = %d, want the order line %d", oReturnMove2, got, oLine2)
+	}
+	// The default return move carries the wizard line's true to_refund, so it
+	// subtracts from qty_delivered when it is done.
+	if got, ok := h.godoRecordField(t, "stock.move", gReturnMove2, "to_refund").(bool); !ok || !got {
+		t.Errorf("godo return move %d to_refund = %v, want true copied from the wizard line", gReturnMove2, got)
+	}
+	if got, ok := h.odooRecordField(t, "stock.move", oReturnMove2, "to_refund").(bool); !ok || !got {
+		t.Errorf("reference return move %d to_refund = %v, want true copied from the wizard line", oReturnMove2, got)
 	}
 
 	// Step 5: validate the return; the done return move subtracts, so the line's
@@ -612,11 +636,93 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	}
 	t.Logf("equivalent: backorder button_validate -> qty_delivered 5 (godo %v, reference %v)", gDeliveredFinal, oDeliveredFinal)
 
+	// Step 8: a return that only corrects stock. stock_account defaults the
+	// wizard line to_refund true, but the operator may clear it so the goods
+	// come back without adjusting the order; the return move then carries
+	// to_refund false and must not lower qty_delivered. Return the backorder's
+	// 3 units.
+	gWizard3b = h.godoCreateModel(t, "stock.return.picking", map[string]interface{}{"picking_id": gBackorder3})
+	oWizard3b = h.odooCreateModel(t, "stock.return.picking", map[string]interface{}{"picking_id": oBackorder3})
+	gNoRefundLines := h.returnWizardLineIDs(t, true, gWizard3b)
+	oNoRefundLines := h.returnWizardLineIDs(t, false, oWizard3b)
+	if len(gNoRefundLines) != 1 || len(oNoRefundLines) != 1 {
+		t.Fatalf("to_refund false return wizard lines: godo %d, reference %d, want 1 each", len(gNoRefundLines), len(oNoRefundLines))
+	}
+	// The wizard line still defaults true; the operator clears it on both sides.
+	if got, ok := h.godoRecordField(t, "stock.return.picking.line", gNoRefundLines[0], "to_refund").(bool); !ok || !got {
+		t.Errorf("godo to_refund false wizard line %d to_refund = %v, want the default true", gNoRefundLines[0], got)
+	}
+	if got, ok := h.odooRecordField(t, "stock.return.picking.line", oNoRefundLines[0], "to_refund").(bool); !ok || !got {
+		t.Errorf("reference to_refund false wizard line %d to_refund = %v, want the default true", oNoRefundLines[0], got)
+	}
+	h.writeReturnLineQuantity(t, true, gNoRefundLines[0], 3.0)
+	h.writeReturnLineQuantity(t, false, oNoRefundLines[0], 3.0)
+	h.writeModelRPC(t, "godo", "stock.return.picking.line", gNoRefundLines[0], map[string]interface{}{"to_refund": false})
+	h.writeModelRPC(t, "reference", "stock.return.picking.line", oNoRefundLines[0], map[string]interface{}{"to_refund": false})
+
+	gResult3, gClass3, err := h.godoExecuteKW(t, "stock.return.picking", "action_create_returns",
+		[]interface{}{[]interface{}{gWizard3b}}, nil)
+	if err != nil {
+		t.Fatalf("godo action_create_returns (to_refund false) transport failure: %v", err)
+	}
+	if gClass3 != nil {
+		t.Fatalf("godo action_create_returns (to_refund false) failed: %s: %s", gClass3.Name, gClass3.Message)
+	}
+	gAction3, ok := gResult3.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo action_create_returns (to_refund false) returned %T (%v), want the return action mapping", gResult3, gResult3)
+	}
+	gReturn3 = asInt64(gAction3["res_id"])
+	oResult3, oClass3, err := h.odooExecuteKW(t, "stock.return.picking", "action_create_returns",
+		[]interface{}{[]interface{}{oWizard3b}}, nil)
+	if err != nil {
+		t.Fatalf("reference action_create_returns (to_refund false) transport failure: %v", err)
+	}
+	if oClass3 != nil {
+		t.Fatalf("reference action_create_returns (to_refund false) failed: %s: %s", oClass3.Name, oClass3.Message)
+	}
+	oAction3, ok := oResult3.(map[string]interface{})
+	if !ok {
+		t.Fatalf("reference action_create_returns (to_refund false) returned %T (%v), want the return action mapping", oResult3, oResult3)
+	}
+	oReturn3 = asInt64(oAction3["res_id"])
+	if gReturn3 == 0 || oReturn3 == 0 {
+		t.Fatalf("to_refund false action_create_returns res_id: godo %d, reference %d, want the new transfer on both", gReturn3, oReturn3)
+	}
+	h.writeModelRPC(t, "godo", "stock.picking", gReturn3, map[string]interface{}{"name": partialName + "-BACK-RET"})
+	h.writeModelRPC(t, "reference", "stock.picking", oReturn3, map[string]interface{}{"name": partialName + "-BACK-RET"})
+
+	// The created return move carries the cleared flag on both systems, even
+	// though it copies a delivery move whose to_refund is false.
+	gReturnMove3, _ := h.singleMoveLink(t, true, gReturn3)
+	oReturnMove3, _ := h.singleMoveLink(t, false, oReturn3)
+	if got, ok := h.godoRecordField(t, "stock.move", gReturnMove3, "to_refund").(bool); !ok || got {
+		t.Errorf("godo to_refund false return move %d to_refund = %v, want false", gReturnMove3, got)
+	}
+	if got, ok := h.odooRecordField(t, "stock.move", oReturnMove3, "to_refund").(bool); !ok || got {
+		t.Errorf("reference to_refund false return move %d to_refund = %v, want false", oReturnMove3, got)
+	}
+
+	h.runPickingMethod(t, "stock.picking", "button_validate", gReturn3, oReturn3)
+	h.compareReceiptState(t, "sale return to_refund false button_validate", gReturn3, oReturn3, "done")
+	h.compareMoveStates(t, "sale return to_refund false button_validate", gReturn3, oReturn3, []string{"done"})
+
+	gDeliveredNoRefund := h.godoRecordField(t, "sale.order.line", gLine3, "qty_delivered")
+	oDeliveredNoRefund := h.odooRecordField(t, "sale.order.line", oLine3, "qty_delivered")
+	if g, _ := numericFrom(gDeliveredNoRefund); g != 5 {
+		t.Errorf("godo sale.order.line %d qty_delivered after a to_refund false return = %v, want 5", gLine3, gDeliveredNoRefund)
+	}
+	if o, _ := numericFrom(oDeliveredNoRefund); o != 5 {
+		t.Errorf("reference sale.order.line %d qty_delivered after a to_refund false return = %v, want 5", oLine3, oDeliveredNoRefund)
+	}
+	t.Logf("equivalent: to_refund false return -> qty_delivered stays 5 (godo %v, reference %v)", gDeliveredNoRefund, oDeliveredNoRefund)
+
 	t.Logf("ZQ7 leftovers in the pinned reference: done delivery %d (%s), done return %d (%s), "+
-		"done partial receipt %d (%s), done partial delivery %d (%s), done backorder %d (%s) "+
-		"and archived product %d (%s)",
+		"done partial receipt %d (%s), done partial delivery %d (%s), done backorder %d (%s), "+
+		"done to_refund false return %d (%s) and archived product %d (%s)",
 		oPicking2, oDeliveryOutName, oReturn2, oDeliveryOutName+"-RET",
-		oReceipt3, receipt3Name, oPicking3, partialName, oBackorder3, partialName+"-BACK", oProduct, productName)
+		oReceipt3, receipt3Name, oPicking3, partialName, oBackorder3, partialName+"-BACK",
+		oReturn3, partialName+"-BACK-RET", oProduct, productName)
 }
 
 // outgoingNamePattern is the name form both systems give a transfer of the

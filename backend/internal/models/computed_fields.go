@@ -506,23 +506,27 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 		// qty_delivered mirrors sale_stock's _compute_qty_delivered /
 		// _get_outgoing_incoming_moves for a line whose qty_delivered_method is
-		// stock_move: it sums the line's done moves, adding a done outgoing move
-		// to a customer location and subtracting a done return move that comes
-		// back from the customer. Cancelled moves and moves of another product
-		// are excluded, as the reference filters them; godo has no scrapped
-		// column or inter-company transit location, so neither can appear in the
-		// sum. The reference distinguishes returns by to_refund, which the return
-		// wizard defaults to True; godo's only returns are the wizard's, so a
-		// move that reverses another (origin_returned_move_id set) is treated as
-		// to_refund and subtracted rather than added. The line's product is
-		// compared in SQL so a move that was re-pointed at another product cannot
-		// count, matching the reference's `self.product_id == r.product_id`.
+		// stock_move: it sums the line's done moves. A done move out to a
+		// customer adds; a done move back from the customer subtracts only when
+		// to_refund is set, since a return that merely puts stock back does not
+		// lower the delivered quantity. A move that reverses another
+		// (origin_returned_move_id set) is only outgoing itself when to_refund
+		// is set, matching the reference's `not origin_returned_move_id or
+		// to_refund` guard. Cancelled moves and moves of another product are
+		// excluded, as the reference filters them; godo has no scrapped column
+		// or inter-company transit location, so neither can appear in the sum.
+		// The line's product is compared in SQL so a move that was re-pointed
+		// at another product cannot count, matching the reference's
+		// `self.product_id == r.product_id`.
 		if field, ok := saleLineModel.Fields()["qty_delivered"]; ok && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 				const sql = `SELECT COALESCE(SUM(
 					CASE
-						WHEN COALESCE(dst.usage, '') = 'customer' THEN m.quantity
-						WHEN m.origin_returned_move_id IS NOT NULL AND COALESCE(src.usage, '') = 'customer' THEN -m.quantity
+						WHEN COALESCE(dst.usage, '') = 'customer'
+						     AND (m.origin_returned_move_id IS NULL OR m.to_refund) THEN m.quantity
+						WHEN m.origin_returned_move_id IS NOT NULL
+						     AND m.to_refund
+						     AND COALESCE(src.usage, '') = 'customer' THEN -m.quantity
 						ELSE 0
 					END
 				), 0)::float8

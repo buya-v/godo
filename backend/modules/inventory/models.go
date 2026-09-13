@@ -55,6 +55,11 @@ func init() {
 		// field in sale_stock. Its column is added by migration 000006, with
 		// the sale_order_line foreign key guarded on that table existing.
 		"sale_line_id": registry.NewField("sale_line_id", "many2one", "Sale Line", false, false, true, "sale.order.line", "", "", "", []string{}),
+		// stock_account adds to_refund to stock.move: a return move that
+		// refunds a delivered quantity subtracts from qty_delivered, one that
+		// merely corrects stock does not. It is copy=True and defaults false,
+		// so an ordinary move never lowers the delivered quantity.
+		"to_refund": registry.NewField("to_refund", "boolean", "Update quantities on SO/PO", false, false, true, "", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("stock.move", "stock_move", "Stock Move", "inventory", moveFields)
 	reg.Register(moveModel)
@@ -145,6 +150,9 @@ func init() {
 		"product_id": registry.NewField("product_id", "many2one", "Product", true, false, true, "product.product", "", "", "", []string{}),
 		"move_id":    registry.NewField("move_id", "many2one", "Move", false, false, true, "stock.move", "", "", "", []string{}),
 		"quantity":   registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+		// Defaults true (stock_account): a wizard line refunds the delivered
+		// quantity unless the operator clears it.
+		"to_refund": registry.NewField("to_refund", "boolean", "Update quantities on SO/PO", false, false, true, "", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewModel("stock.return.picking.line", "stock_return_picking_line", "Return Picking Line", "inventory", returnLineFields))
 

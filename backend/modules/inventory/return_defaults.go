@@ -66,6 +66,9 @@ func defaultStockReturnPickingMoves(ctx context.Context, dbPool *db.Pool, reg *r
 			"product_id": *productID,
 			"move_id":    moveID,
 			"quantity":   0.0,
+			// stock_account's StockReturnPickingLine defaults to_refund true,
+			// so a wizard line subtracts from qty_delivered unless cleared.
+			"to_refund": true,
 		}})
 	}
 	if err := rows.Err(); err != nil {
