@@ -60,6 +60,11 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		return nil, traversalErr
 	}
 	domain = resolvedDomain
+	nameResolvedDomain, nameErr := resolveComputedNameDomain(ctx, dbPool, model, table, domain)
+	if nameErr != nil {
+		return nil, nameErr
+	}
+	domain = nameResolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
@@ -167,6 +172,11 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 		return 0, traversalErr
 	}
 	domain = resolvedDomain
+	nameResolvedDomain, nameErr := resolveComputedNameDomain(ctx, dbPool, model, table, domain)
+	if nameErr != nil {
+		return 0, nameErr
+	}
+	domain = nameResolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	securityService, hasSecurity := security.FromContext(ctx)
@@ -223,6 +233,11 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		return false, traversalErr
 	}
 	domain = resolvedDomain
+	nameResolvedDomain, nameErr := resolveComputedNameDomain(ctx, dbPool, model, table, domain)
+	if nameErr != nil {
+		return false, nameErr
+	}
+	domain = nameResolvedDomain
 	domain = applyActiveTest(ctx, model, domain)
 
 	// Apply record rules to domain
