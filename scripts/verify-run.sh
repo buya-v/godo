@@ -157,7 +157,11 @@ fi
 lean="${VERIFY_LEAN:-}"
 if [[ -z "$lean" ]]; then
   lean=0
-  "$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1 | grep -q ACTIVE && lean=1
+  # Capture first: under pipefail, `status | head -1 | grep -q` fails when
+  # head closes the pipe early and status dies of SIGPIPE, so lean mode never
+  # switched on (the gate after run 72 ran full-width beside an active run).
+  run_state="$("$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1)"
+  [[ "$run_state" == *ACTIVE* ]] && lean=1
 fi
 vitest_width=()
 (( lean )) && vitest_width=(--poolOptions.threads.maxThreads=1 --poolOptions.threads.minThreads=1)
