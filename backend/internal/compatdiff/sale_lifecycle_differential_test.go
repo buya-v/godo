@@ -72,6 +72,8 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 		oPartner, oProduct, oOrder, oLineA, oLineB int64
 		gDraftOrder, oDraftOrder                   int64
 		gDraftLine, oDraftLine                     int64
+		gDirectOrder, oDirectOrder                 int64
+		gDirectLine, oDirectLine                   int64
 	)
 	t.Cleanup(func() {
 		// The test context is canceled by the time cleanups run, so use a fresh
@@ -82,14 +84,18 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 
 		// A confirmed order cannot be unlinked (on either side) until it is
 		// cancelled, so cancel whatever is still open before deleting.
-		for _, id := range []int64{gOrder, gDraftOrder} {
+		for _, id := range []int64{gOrder, gDraftOrder, gDirectOrder} {
 			if id != 0 {
-				h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}}, nil)
+				h.godoExecuteKW(t, "sale.order", "action_cancel",
+					[]interface{}{[]interface{}{id}},
+					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 			}
 		}
-		for _, id := range []int64{oOrder, oDraftOrder} {
+		for _, id := range []int64{oOrder, oDraftOrder, oDirectOrder} {
 			if id != 0 {
-				h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}}, nil)
+				h.odooExecuteKW(t, "sale.order", "action_cancel",
+					[]interface{}{[]interface{}{id}},
+					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 			}
 		}
 
@@ -98,7 +104,8 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 			id    int64
 		}{
 			{"sale.order.line", gLineA}, {"sale.order.line", gLineB}, {"sale.order.line", gDraftLine},
-			{"sale.order", gOrder}, {"sale.order", gDraftOrder},
+			{"sale.order.line", gDirectLine},
+			{"sale.order", gOrder}, {"sale.order", gDraftOrder}, {"sale.order", gDirectOrder},
 			{"product.product", gProduct}, {"res.partner", gPartner},
 		} {
 			if record.id != 0 {
@@ -110,7 +117,8 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 			id    int64
 		}{
 			{"sale.order.line", oLineA}, {"sale.order.line", oLineB}, {"sale.order.line", oDraftLine},
-			{"sale.order", oOrder}, {"sale.order", oDraftOrder},
+			{"sale.order.line", oDirectLine},
+			{"sale.order", oOrder}, {"sale.order", oDraftOrder}, {"sale.order", oDirectOrder},
 			{"product.product", oProduct}, {"res.partner", oPartner},
 		} {
 			if record.id != 0 {
@@ -258,13 +266,13 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 		t.Errorf("reference order %d did not survive the refused unlink", oOrder)
 	}
 
-	// --- Step 4: action_cancel then unlink succeeds ------------------------
-	// godo's action_cancel writes state=cancel directly. Odoo 18's returns the
-	// sale.order.cancel wizard instead; the state write lives in the wizard's
-	// action_cancel, reached with disable_cancel_warning. Record the surface
-	// divergence, then perform the same state write on the reference so the
-	// lifecycle can continue to the cancel + unlink checks below.
-	gCancelResult, _, gCancelErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
+	// --- Step 4: action_cancel on a confirmed order returns the cancel wizard
+	// The reference's action_cancel does not write state for a non-draft order:
+	// it returns the sale.order.cancel form act_window and leaves the state
+	// alone. The state write happens only when that wizard's action_cancel is
+	// confirmed. godo reproduces that, and keeps the direct write for callers
+	// passing disable_cancel_warning (Step 4b).
+	gCancelResult, gCancelClass, gCancelErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
 		[]interface{}{[]interface{}{gOrder}}, nil)
 	if gCancelErr != nil {
 		t.Fatalf("godo action_cancel failed at the transport level: %v", gCancelErr)
@@ -274,19 +282,80 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 	if oCancelErr != nil {
 		t.Fatalf("reference action_cancel failed at the transport level: %v", oCancelErr)
 	}
-	if oCancelClass != nil {
-		t.Fatalf("reference action_cancel raised %s: %s", oCancelClass.Name, oCancelClass.Message)
+	if gCancelClass != nil || oCancelClass != nil {
+		t.Fatalf("action_cancel raised an error: godo=%+v reference=%+v", gCancelClass, oCancelClass)
 	}
-	if wizard, ok := oCancelResult.(map[string]interface{}); ok && wizard["res_model"] == "sale.order.cancel" {
-		t.Logf("divergent: godo action_cancel writes state=cancel directly (returned %v); "+
-			"the reference returns the sale.order.cancel wizard -- recorded, not fixed", gCancelResult)
+	gWizardAction, gIsAction := gCancelResult.(map[string]interface{})
+	oWizardAction, oIsAction := oCancelResult.(map[string]interface{})
+	if !gIsAction || !oIsAction {
+		t.Fatalf("action_cancel did not return an action: godo=%#v reference=%#v", gCancelResult, oCancelResult)
+	}
+	h.compareStringField(t, "cancel wizard action type", gWizardAction["type"], oWizardAction["type"])
+	h.compareStringField(t, "cancel wizard action res_model", gWizardAction["res_model"], oWizardAction["res_model"])
+	h.compareStringField(t, "cancel wizard action view_mode", gWizardAction["view_mode"], oWizardAction["view_mode"])
+	h.compareStringField(t, "cancel wizard action target", gWizardAction["target"], oWizardAction["target"])
+	h.compareStringField(t, "cancel wizard action name", gWizardAction["name"], oWizardAction["name"])
+	if got, _ := gWizardAction["res_model"].(string); got != "sale.order.cancel" {
+		t.Errorf("godo action_cancel res_model = %q, want %q", got, "sale.order.cancel")
+	}
+	gWizardCtx, _ := gWizardAction["context"].(map[string]interface{})
+	oWizardCtx, _ := oWizardAction["context"].(map[string]interface{})
+	if gWizardCtx == nil || oWizardCtx == nil {
+		t.Fatalf("cancel wizard action context missing: godo=%#v reference=%#v", gWizardAction["context"], oWizardAction["context"])
+	}
+	if got, _ := gWizardCtx["default_order_id"].(float64); int64(got) != gOrder {
+		t.Errorf("godo cancel wizard context default_order_id = %v, want the order %d", gWizardCtx["default_order_id"], gOrder)
+	}
+	if got, _ := oWizardCtx["default_order_id"].(float64); int64(got) != oOrder {
+		t.Errorf("reference cancel wizard context default_order_id = %v, want the order %d", oWizardCtx["default_order_id"], oOrder)
+	}
+	if gWizardCtx["mark_so_as_canceled"] != true || oWizardCtx["mark_so_as_canceled"] != true {
+		t.Errorf("cancel wizard context mark_so_as_canceled diverges: godo %v, reference %v",
+			gWizardCtx["mark_so_as_canceled"], oWizardCtx["mark_so_as_canceled"])
+	}
+	h.compareStringField(t, "cancel wizard context model_description", gWizardCtx["model_description"], oWizardCtx["model_description"])
+	// Recorded divergences: the reference action also carries view_id and, from
+	// its mail subsystem, default_template_id/default_email_layout_xmlid. godo
+	// has no mail module, so it returns neither; the keys are absent rather
+	// than invented empty.
+	if _, ok := gWizardAction["view_id"]; !ok {
+		t.Logf("recorded divergence: godo's cancel wizard action has no view_id (reference %v)", oWizardAction["view_id"])
+	}
+	if _, ok := gWizardCtx["default_template_id"]; !ok {
+		t.Logf("recorded divergence: godo has no mail subsystem, so the cancel wizard action carries no "+
+			"default_template_id (reference %v) or default_email_layout_xmlid (reference %v)",
+			oWizardCtx["default_template_id"], oWizardCtx["default_email_layout_xmlid"])
+	}
+
+	// The action itself must not cancel: the state is still confirmed on both.
+	gPending := h.rpcReadFields(t, true, "sale.order", gOrder, "state")
+	oPending := h.rpcReadFields(t, false, "sale.order", oOrder, "state")
+	h.compareStringField(t, "state after cancel wizard action", gPending["state"], oPending["state"])
+	if got, _ := gPending["state"].(string); got != "sale" {
+		t.Errorf("godo state = %q after the wizard action, want %q (only the wizard's confirm cancels)", got, "sale")
+	}
+
+	// Only the wizard's action_cancel writes state=cancel. Its order_id is the
+	// default the action carried.
+	gWizard := h.godoCreateModel(t, "sale.order.cancel", map[string]interface{}{"order_id": gOrder})
+	oWizard := h.odooCreateModel(t, "sale.order.cancel", map[string]interface{}{"order_id": oOrder})
+	gConfirmResult, gConfirmClass, gConfirmErr := h.godoExecuteKW(t, "sale.order.cancel", "action_cancel",
+		[]interface{}{[]interface{}{gWizard}}, nil)
+	if gConfirmErr != nil {
+		t.Fatalf("godo sale.order.cancel action_cancel failed at the transport level: %v", gConfirmErr)
+	}
+	oConfirmResult, oConfirmClass, oConfirmErr := h.odooExecuteKW(t, "sale.order.cancel", "action_cancel",
+		[]interface{}{[]interface{}{oWizard}}, nil)
+	if oConfirmErr != nil {
+		t.Fatalf("reference sale.order.cancel action_cancel failed at the transport level: %v", oConfirmErr)
+	}
+	if gConfirmClass != nil || oConfirmClass != nil {
+		t.Fatalf("sale.order.cancel action_cancel raised an error: godo=%+v reference=%+v", gConfirmClass, oConfirmClass)
+	}
+	if gConfirmResult != true || oConfirmResult != true {
+		t.Errorf("cancel wizard confirm result diverges: godo %v, reference %v", gConfirmResult, oConfirmResult)
 	} else {
-		t.Logf("note: reference action_cancel returned %#v (no cancel wizard)", oCancelResult)
-	}
-	if err := h.odoo.ExecuteKW(h.ctx, "sale.order", "action_cancel",
-		[]interface{}{[]interface{}{oOrder}},
-		map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}, nil); err != nil {
-		t.Fatalf("reference action_cancel through the cancel-wizard write failed: %v", err)
+		h.logf("equivalent: the cancel wizard's action_cancel returns true on both systems")
 	}
 
 	gCancelled := h.rpcReadFields(t, true, "sale.order", gOrder, "state")
@@ -309,7 +378,60 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 	gLineA, gLineB, oLineA, oLineB = 0, 0, 0, 0
 	gOrder, oOrder = 0, 0
 
-	// --- Step 5: a draft order can be unlinked on both sides ---------------
+	// --- Step 4b: disable_cancel_warning cancels directly, no wizard --------
+	// This is the flag the reference's own cancel wizard sends, and the path a
+	// caller that does not want a prompt uses; it must write state=cancel and
+	// return true rather than an action.
+	gDirectOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oDirectOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gDirectLine = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gDirectOrder, "product_id": gProduct, "product_uom_qty": 1.0, "price_unit": 1.0,
+	})
+	oDirectLine = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oDirectOrder, "product_id": oProduct, "product_uom_qty": 1.0, "price_unit": 1.0,
+		"tax_id": noReferenceTax,
+	})
+	h.godoConfirm(t, gDirectOrder)
+	h.odooConfirm(t, oDirectOrder)
+
+	directCtx := map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}
+	gDirectResult, gDirectClass, gDirectErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{gDirectOrder}}, directCtx)
+	if gDirectErr != nil {
+		t.Fatalf("godo action_cancel(disable_cancel_warning) failed at the transport level: %v", gDirectErr)
+	}
+	oDirectResult, oDirectClass, oDirectErr := h.odooExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{oDirectOrder}}, directCtx)
+	if oDirectErr != nil {
+		t.Fatalf("reference action_cancel(disable_cancel_warning) failed at the transport level: %v", oDirectErr)
+	}
+	if gDirectClass != nil || oDirectClass != nil {
+		t.Fatalf("action_cancel(disable_cancel_warning) raised an error: godo=%+v reference=%+v", gDirectClass, oDirectClass)
+	}
+	if gDirectResult != true || oDirectResult != true {
+		t.Errorf("action_cancel(disable_cancel_warning) result diverges: godo %v, reference %v", gDirectResult, oDirectResult)
+	} else {
+		h.logf("equivalent: action_cancel(disable_cancel_warning) returns true and skips the wizard on both systems")
+	}
+	gDirectState := h.rpcReadFields(t, true, "sale.order", gDirectOrder, "state")
+	oDirectState := h.rpcReadFields(t, false, "sale.order", oDirectOrder, "state")
+	h.compareStringField(t, "disable_cancel_warning cancelled state", gDirectState["state"], oDirectState["state"])
+	if got, _ := gDirectState["state"].(string); got != "cancel" {
+		t.Errorf("godo state = %q after action_cancel(disable_cancel_warning), want %q", got, "cancel")
+	}
+	h.godoUnlinkOrder(t, gDirectOrder)
+	h.odooUnlinkOrder(t, oDirectOrder)
+	if h.godoRecordCount(t, "sale.order", gDirectOrder) != 0 {
+		t.Errorf("godo order %d still exists after the direct cancel + unlink", gDirectOrder)
+	}
+	if h.odooRecordCount(t, "sale.order", oDirectOrder) != 0 {
+		t.Errorf("reference order %d still exists after the direct cancel + unlink", oDirectOrder)
+	}
+	gDirectLine, oDirectLine, gDirectOrder, oDirectOrder = 0, 0, 0, 0
+
+	// --- Step 5: a draft order cancels directly (no wizard) then unlinks ----
+	// _show_cancel_wizard is False for a draft, so action_cancel writes cancel
+	// immediately even without disable_cancel_warning and returns true.
 	gDraftOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
 	oDraftOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
 	gDraftLine = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
@@ -318,6 +440,29 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 	oDraftLine = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
 		"order_id": oDraftOrder, "product_id": oProduct, "product_uom_qty": 1.0, "price_unit": 1.0,
 	})
+
+	gDraftResult, gDraftClass, gDraftErr := h.godoExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{gDraftOrder}}, nil)
+	if gDraftErr != nil {
+		t.Fatalf("godo action_cancel of a draft failed at the transport level: %v", gDraftErr)
+	}
+	oDraftResult, oDraftClass, oDraftErr := h.odooExecuteKW(t, "sale.order", "action_cancel",
+		[]interface{}{[]interface{}{oDraftOrder}}, nil)
+	if oDraftErr != nil {
+		t.Fatalf("reference action_cancel of a draft failed at the transport level: %v", oDraftErr)
+	}
+	if gDraftClass != nil || oDraftClass != nil {
+		t.Fatalf("draft action_cancel raised an error: godo=%+v reference=%+v", gDraftClass, oDraftClass)
+	}
+	if gDraftResult != true || oDraftResult != true {
+		t.Errorf("draft action_cancel result diverges: godo %v, reference %v", gDraftResult, oDraftResult)
+	}
+	gDraftState := h.rpcReadFields(t, true, "sale.order", gDraftOrder, "state")
+	oDraftState := h.rpcReadFields(t, false, "sale.order", oDraftOrder, "state")
+	h.compareStringField(t, "draft direct cancel state", gDraftState["state"], oDraftState["state"])
+	if got, _ := gDraftState["state"].(string); got != "cancel" {
+		t.Errorf("godo draft state = %q after action_cancel, want %q", got, "cancel")
+	}
 
 	h.godoUnlinkOrder(t, gDraftOrder)
 	h.odooUnlinkOrder(t, oDraftOrder)

@@ -107,4 +107,17 @@ func init() {
 			SetSelection("delivered", "Regular invoice", "percentage", "Down payment (percentage)", "fixed", "Down payment (fixed amount)"),
 	}
 	reg.Register(registry.NewModel("sale.advance.payment.inv", "sale_advance_payment_inv", "Invoice Order", "base", wizardFields))
+
+	// sale.order.cancel wizard
+	//
+	// Core sale shows this wizard when action_cancel is called on a non-draft
+	// order without disable_cancel_warning, and only the wizard's action_cancel
+	// performs the state write. godo registers the order_id the wizard reads;
+	// the reference's mail.composer.mixin fields and its computed
+	// display_invoice_alert have no godo counterpart and are recorded
+	// divergences, so they are not invented here.
+	cancelFields := map[string]*registry.Field{
+		"order_id": registry.NewField("order_id", "many2one", "Sale Order", true, false, true, "sale.order", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("sale.order.cancel", "sale_order_cancel", "Sales Order Cancel", "base", cancelFields))
 }

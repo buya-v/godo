@@ -341,9 +341,11 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	// Step 2: cancelling the order cancels its open transfer. The reference's
 	// action_cancel opens the sale.order.cancel wizard for a confirmed order;
 	// its confirm button calls action_cancel with disable_cancel_warning, which
-	// is what the reference call passes here. godo has no wizard (recorded
-	// divergence) and cancels directly.
-	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}}, nil); err != nil || class != nil {
+	// is what both calls pass here so both take the direct cancel path and the
+	// transfers are cancelled. TestSaleLifecycleDifferential pins the wizard
+	// path itself.
+	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}},
+		map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}); err != nil || class != nil {
 		t.Fatalf("godo sale.order action_cancel: %v %+v", err, class)
 	}
 	if _, class, err := h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}},

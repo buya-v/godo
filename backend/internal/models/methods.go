@@ -18,6 +18,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	registerCRMMethods(dbPool, reg)
 	registerInventoryMethods(dbPool, reg)
 	registerSaleInvoiceMethods(dbPool, reg)
+	registerSaleCancelMethods(dbPool, reg)
 	registerPickingNameDefaults(reg)
 
 	// Register methods for sale.order
@@ -56,23 +57,27 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 			if len(ids) == 0 {
 				return nil, nil
 			}
+			pool := poolFor(ctx, dbPool)
 
-			// sale_stock: cancelling the order cancels its transfers that are not
-			// done, which frees what they reserved.
-			if err := cancelSaleOrderDeliveries(ctx, poolFor(ctx, dbPool), reg, ids); err != nil {
-				return nil, fmt.Errorf("failed to cancel sale order deliveries: %w", err)
+			// Core sale shows the cancel wizard for any non-draft order unless
+			// the caller passes disable_cancel_warning; only the wizard's
+			// confirm then writes state 'cancel'. A draft order (or any call
+			// with the flag) cancels directly, which is also where sale_stock
+			// cancels the order's transfers that are not done.
+			if !saleCancelWarningDisabled(kwargs) {
+				states, err := saleOrderStates(ctx, pool, ids)
+				if err != nil {
+					return nil, err
+				}
+				if saleOrderCancelWizardNeeded(states) {
+					if err := saleOrderEnsureOne(ids); err != nil {
+						return nil, err
+					}
+					return saleOrderCancelAction(ids[0]), nil
+				}
 			}
 
-			values := map[string]interface{}{
-				"state": "cancel",
-			}
-
-			err := operations.Write(ctx, poolFor(ctx, dbPool), reg, nil, nil, "sale.order", "sale_order", ids, values)
-			if err != nil {
-				return nil, fmt.Errorf("failed to cancel sale orders: %w", err)
-			}
-
-			return true, nil
+			return cancelSaleOrders(ctx, pool, reg, ids)
 		})
 	}
 
