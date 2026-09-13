@@ -9,9 +9,13 @@
         <field name="arch" type="xml">
             <list string="Leads" default_order="create_date desc">
                 <field name="name"/>
+                <field name="partner_id" optional="hide"/>
                 <field name="contact_name" optional="show"/>
                 <field name="email_from" optional="show"/>
                 <field name="phone" optional="hide"/>
+                <field name="city" optional="hide"/>
+                <field name="state_id" optional="hide"/>
+                <field name="country_id" optional="hide"/>
                 <field name="stage_id"/>
                 <field name="user_id" optional="show"/>
                 <field name="team_id" optional="hide"/>
@@ -19,6 +23,13 @@
                 <field name="probability" avg="Avg. Probability" optional="hide"/>
                 <field name="priority" widget="priority" optional="hide"/>
                 <field name="date_deadline" optional="show"/>
+                <field name="lost_reason_id" optional="hide"/>
+                <field name="source_id" optional="hide"/>
+                <field name="medium_id" optional="hide"/>
+                <field name="campaign_id" optional="hide"/>
+                <field name="tag_ids" widget="many2many_tags" optional="hide"/>
+                <field name="activity_ids" optional="hide"/>
+                <field name="create_date" optional="hide"/>
             </list>
         </field>
     </record>
@@ -71,6 +82,13 @@
                             <field name="medium_id"/>
                             <field name="campaign_id"/>
                             <field name="referred"/>
+                            <field name="lost_reason_id"/>
+                        </group>
+                        <group string="Dates">
+                            <field name="date_open"/>
+                            <field name="date_closed"/>
+                            <field name="day_open"/>
+                            <field name="day_close"/>
                         </group>
                     </group>
                     <notebook>

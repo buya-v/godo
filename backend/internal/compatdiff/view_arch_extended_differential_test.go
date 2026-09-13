@@ -38,11 +38,10 @@ const (
 	view001ProductModel   = "product.product"
 )
 
-// Reference sets captured from the pinned Odoo 18 reference (godo_ref_apps) via
-// get_views. reference is the sorted top-level declared set; registeredHidden is
-// the subset of it that godo registers and the arch statically hides, so the
-// gap assertion must not demand it.
-var view001ExtendedArches = []struct {
+// view001ArchPin pins one model/view arch comparison: the reference's declared
+// top-level field set, the registered subset of it the reference still hides,
+// godo's exact served set, and the recorded differences in both directions.
+type view001ArchPin struct {
 	model            string
 	viewType         string
 	reference        []string
@@ -50,7 +49,13 @@ var view001ExtendedArches = []struct {
 	godo             []string
 	referenceOnly    []string
 	godoOnly         []string
-}{
+}
+
+// Reference sets captured from the pinned Odoo 18 reference (godo_ref_apps) via
+// get_views. reference is the sorted top-level declared set; registeredHidden is
+// the subset of it that godo registers and the arch statically hides, so the
+// gap assertion must not demand it.
+var view001ExtendedArches = []view001ArchPin{
 
 	{
 		model:    "sale.order",
@@ -266,15 +271,28 @@ func TestDifferentialViewArchSaleOrderAndProduct(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	t.Logf("%s: comparing sale.order and product.product list/form/search arches against the pinned reference", view001Capability)
 
+	view001RunArchPins(t, h, []string{view001SaleOrderModel, view001ProductModel}, view001ExtendedArches)
+}
+
+// view001RunArchPins runs the differential arch comparison for each pin,
+// asserting per view that the reference's declared set matches its pin, that
+// the registered-hidden subset matches, that godo's served set matches its pin,
+// that the recorded differences hold in both directions, that every godo arch
+// field exists in godo's fields_get registry, and that every reference field
+// godo registers and does not statically hide is shown by godo. It is shared by
+// the sale.order/product.product and crm/project/stock fixtures.
+func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []view001ArchPin) {
+	t.Helper()
+
 	registries := map[string]map[string]bool{}
-	for _, model := range []string{view001SaleOrderModel, view001ProductModel} {
+	for _, model := range models {
 		registries[model] = view001RegistryFieldNames(t, h, model)
 		if len(registries[model]) == 0 {
 			t.Fatalf("godo fields_get returned no %s fields", model)
 		}
 	}
 
-	for _, pin := range view001ExtendedArches {
+	for _, pin := range pins {
 		t.Run(pin.model+"/"+pin.viewType, func(t *testing.T) {
 			registry := registries[pin.model]
 
@@ -308,7 +326,7 @@ func TestDifferentialViewArchSaleOrderAndProduct(t *testing.T) {
 
 			// Conversely, any field the reference shows that godo registers and
 			// does not statically hide must be shown by godo. This is the gap
-			// VIEW-001 closes for these two models.
+			// VIEW-001 closes for these models.
 			hiddenRegistered := make(map[string]bool, len(pin.registeredHidden))
 			for _, name := range pin.registeredHidden {
 				hiddenRegistered[name] = true
