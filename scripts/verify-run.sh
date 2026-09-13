@@ -187,7 +187,25 @@ else
   # count produced firefox "Target page ... has been closed" failures that
   # passed when re-run alone. Fewer workers means the same specs on the same
   # browsers with less self-inflicted load -- nothing is skipped or retried.
-  if npx playwright test "${specs[@]}" --reporter=line --workers="${VERIFY_E2E_WORKERS:-$(( lean ? 1 : 2 ))}" >"$out/e2e.log" 2>&1; then
+  # The browser specs are the gate's memory peak: even on one worker they
+  # launch three browser engines and the frontend server. Beside an active
+  # OpenHands run the gate was killed there twice on 2026-09-13, lean mode or
+  # not, so while a run is active this step waits for it to finish (up to an
+  # hour) and then runs at full width. Every spec still runs.
+  # VERIFY_NO_WAIT=1 skips the wait.
+  e2e_workers="${VERIFY_E2E_WORKERS:-$(( lean ? 1 : 2 ))}"
+  if (( lean )) && [[ -z "${VERIFY_NO_WAIT:-}" ]]; then
+    waited=0
+    run_state="$("$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1)"
+    [[ "$run_state" == *ACTIVE* ]] && echo "== browser specs wait for the OpenHands run to finish: $run_state"
+    while [[ "$run_state" == *ACTIVE* ]] && (( waited < 3600 )); do
+      sleep 30; waited=$(( waited + 30 ))
+      run_state="$("$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1)"
+    done
+    [[ "$run_state" == *ACTIVE* ]] || e2e_workers="${VERIFY_E2E_WORKERS:-2}"
+    echo "== browser specs start after ${waited}s wait, ${e2e_workers} worker(s)"
+  fi
+  if npx playwright test "${specs[@]}" --reporter=line --workers="$e2e_workers" >"$out/e2e.log" 2>&1; then
     record "browser specs" "ok: $(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$out/e2e.log" | grep -E '[0-9]+ passed' | tail -1 | tr -s ' ')"
   else
     record "browser specs" "FAILED: $(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$out/e2e.log" | grep -E '[0-9]+ (failed|passed)' | tr -s ' ' | tr '\n' ' ') (see $out/e2e.log)"
