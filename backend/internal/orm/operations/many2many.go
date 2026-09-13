@@ -87,7 +87,8 @@ func processMany2manyField(
 		return fmt.Errorf("relation model %s not found", relationModel)
 	}
 
-	store, err := many2manyStoreFor(modelTable, relationModelDef.Table(), field)
+	relationTable := relationModelDef.Table()
+	store, err := many2manyStoreFor(modelTable, relationTable, field)
 	if err != nil {
 		return err
 	}

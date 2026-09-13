@@ -74,15 +74,15 @@ func HandleOne2manyFields(
 }
 
 // processOne2manyField processes a single one2many field
-// Value format: [[0, 0, {...}], [1, id, {...}], [2, id], [3, id], [4, id, {...}], [5, id], [6, 0, [ids]]]
+// Value format: [[0, 0, {...}], [1, id, {...}], [2, id], [3, id], [4, id, {...}], [5], [6, 0, [ids]]]
 // Where:
 //   - [0, 0, {...}] = create new record
 //   - [1, id, {...}] = update existing record
 //   - [2, id] = delete record
-//   - [3, id] = unlink record (detach, set inverse to NULL)
+//   - [3, id] = remove record, honoring the inverse many2one's ondelete policy
 //   - [4, id, {...}] = link existing record
-//   - [5, id] = unlink record (legacy alias for detach)
-//   - [6, 0, [ids]] = replace all linked records
+//   - [5] = clear all linked records (Odoo Command.CLEAR; any payload is ignored)
+//   - [6, 0, [ids]] = replace all linked records (diff against current links)
 func processOne2manyField(
 	ctx context.Context,
 	dbPool *db.Pool,
@@ -173,7 +173,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to delete one2many record: %w", err)
 			}
 
-		case 3: // UNLINK (detach existing record, set inverse to NULL)
+		case 3: // UNLINK (remove an existing record from the parent)
 			if len(cmd) < 2 {
 				return fmt.Errorf("unlink command requires id")
 			}
@@ -182,13 +182,16 @@ func processOne2manyField(
 				return fmt.Errorf("unlink command requires a valid id")
 			}
 
-			// Enforce multi-company isolation before detaching an existing record.
+			// Enforce multi-company isolation before removing an existing record.
 			if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, recordID); err != nil {
 				return fmt.Errorf("failed to unlink one2many record: %w", err)
 			}
 
-			values := map[string]interface{}{inverseFieldName: nil}
-			if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), recordID, values); err != nil {
+			// Odoo's (3, id) removes the child according to the inverse
+			// many2one's ondelete policy. sale.order.line.order_id is
+			// required ondelete='cascade', so the reference deletes the line
+			// rather than nulling a NOT NULL column.
+			if err := removeOne2manyChild(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), inverseFieldName, recordID, onDeleteCascade(inverseField)); err != nil {
 				return fmt.Errorf("failed to unlink one2many record: %w", err)
 			}
 
@@ -215,19 +218,22 @@ func processOne2manyField(
 				return fmt.Errorf("failed to link one2many record: %w", err)
 			}
 
-		case 5: // UNLINK (unlink record, set inverse to NULL)
-			if len(cmd) < 2 {
-				return fmt.Errorf("unlink command requires id")
+		case 5: // CLEAR (remove every child currently linked to the parent)
+			// Odoo's Command.CLEAR ignores any payload and removes all of the
+			// parent's children. It is not a one-id alias for command 3: the
+			// previous handler rejected (5,) and misread (5, id) as a detach,
+			// both of which diverge from the reference.
+			currentIDs, err := linkedOne2manyChildIDs(ctx, dbPool, relationModelDef.Table(), inverseFieldName, parentID)
+			if err != nil {
+				return fmt.Errorf("failed to clear one2many links: %w", err)
 			}
-			recordID, validID := coerceInt64(cmd[1])
-			if !validID || recordID <= 0 {
-				return fmt.Errorf("unlink command requires a valid id")
-			}
-
-			// Update record to clear inverse field using WriteOne
-			values := map[string]interface{}{inverseFieldName: nil}
-			if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), recordID, values); err != nil {
-				return fmt.Errorf("failed to unlink one2many record: %w", err)
+			for _, recordID := range currentIDs {
+				if err := validateRelationTargetCompanyAccess(ctx, dbPool, reg, relationModel, recordID); err != nil {
+					return fmt.Errorf("failed to clear one2many links: %w", err)
+				}
+				if err := removeOne2manyChild(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), inverseFieldName, recordID, onDeleteCascade(inverseField)); err != nil {
+					return fmt.Errorf("failed to clear one2many links: %w", err)
+				}
 			}
 
 		case 6: // SET (replace all linked records)
@@ -258,15 +264,42 @@ func processOne2manyField(
 				}
 			}
 
-			// Detach all currently linked children, then link the requested set.
-			if err := unlinkAllOne2manyChildren(ctx, dbPool, relationModelDef.Table(), inverseFieldName, parentID); err != nil {
-				return fmt.Errorf("failed to clear one2many links: %w", err)
+			// Diff the requested set against the current links. Children no
+			// longer requested are removed according to the inverse ondelete
+			// policy, children already linked are left alone, and new ones are
+			// linked. Clearing every link first would null a required inverse
+			// (sale.order.line.order_id) and fails exactly where the reference
+			// succeeds.
+			currentIDs, err := linkedOne2manyChildIDs(ctx, dbPool, relationModelDef.Table(), inverseFieldName, parentID)
+			if err != nil {
+				return fmt.Errorf("failed to read one2many links: %w", err)
+			}
+			linked := make(map[int64]bool, len(currentIDs))
+			for _, id := range currentIDs {
+				linked[id] = true
+			}
+			requested := make(map[int64]bool, len(relatedIDs))
+			for _, id := range relatedIDs {
+				requested[id] = true
+			}
+			cascade := onDeleteCascade(inverseField)
+			for _, currentID := range currentIDs {
+				if requested[currentID] {
+					continue
+				}
+				if err := removeOne2manyChild(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), inverseFieldName, currentID, cascade); err != nil {
+					return fmt.Errorf("failed to remove one2many record: %w", err)
+				}
 			}
 			for _, relatedID := range relatedIDs {
+				if linked[relatedID] {
+					continue
+				}
 				values := map[string]interface{}{inverseFieldName: parentID}
 				if err := WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, relationModelDef.Table(), relatedID, values); err != nil {
 					return fmt.Errorf("failed to set one2many record: %w", err)
 				}
+				linked[relatedID] = true
 			}
 
 		default:
@@ -288,13 +321,50 @@ func inferInverseFieldName(fieldName string) string {
 	return fieldName + "_id"
 }
 
-// unlinkAllOne2manyChildren clears the inverse many2one link for every child
-// currently pointing at the parent, leaving the child records in place. The
-// inverse field is a many2one, so its column name is the field name with an
-// "_id" suffix (already present from inferInverseFieldName).
-func unlinkAllOne2manyChildren(ctx context.Context, dbPool *db.Pool, table, inverseFieldName string, parentID int64) error {
-	_, err := dbPool.Exec(ctx, fmt.Sprintf(`UPDATE "%s" SET "%s" = NULL WHERE "%s" = $1`, table, inverseFieldName, inverseFieldName), parentID)
-	return err
+// onDeleteCascade reports whether removing the inverse many2one deletes the
+// child. Odoo declares sale.order.line.order_id required, ondelete='cascade'.
+func onDeleteCascade(inverseField *registry.Field) bool {
+	return inverseField != nil && inverseField.OnDelete() == "cascade"
+}
+
+// removeOne2manyChild applies the inverse many2one's ondelete policy to a
+// single child. A cascade inverse deletes the child; anything else clears the
+// inverse so the record survives unlinked. A required non-cascade inverse is
+// cleared too, which surfaces the same NOT NULL violation the reference raises.
+func removeOne2manyChild(
+	ctx context.Context,
+	dbPool *db.Pool,
+	reg *registry.Registry,
+	recomputeMgr *computed.RecomputeManager,
+	constraintValidator *constraint.Validator,
+	relationModel, table, inverseFieldName string,
+	recordID int64,
+	cascade bool,
+) error {
+	if cascade {
+		return Unlink(ctx, dbPool, reg, recomputeMgr, relationModel, table, []int64{recordID})
+	}
+	values := map[string]interface{}{inverseFieldName: nil}
+	return WriteOne(ctx, dbPool, reg, recomputeMgr, constraintValidator, relationModel, table, recordID, values)
+}
+
+// linkedOne2manyChildIDs returns the ids currently linked to parentID through
+// the inverse column, in a stable order so command processing is deterministic.
+func linkedOne2manyChildIDs(ctx context.Context, dbPool *db.Pool, table, inverseFieldName string, parentID int64) ([]int64, error) {
+	rows, err := dbPool.Query(ctx, fmt.Sprintf(`SELECT id FROM "%s" WHERE "%s" = $1 ORDER BY id`, table, inverseFieldName), parentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // parseOne2manyCommands parses one2many value into command array

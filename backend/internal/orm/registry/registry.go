@@ -79,7 +79,13 @@ type Field struct {
 	// arrayStored marks a many2many field that godo stores in a PostgreSQL
 	// array column instead of a junction table (ir.ui.menu.groups_id). Such a
 	// field is read as a plain column and must not be treated as a junction.
-	arrayStored      bool
+	arrayStored bool
+	// ondelete records Odoo's many2one `ondelete` option. A one2many command
+	// that removes a child deletes it when the inverse many2one is declared
+	// ondelete='cascade' (sale.order.line.order_id) and otherwise clears the
+	// inverse, Odoo's default 'set null'. It is a string because the command
+	// handler keeps only the cascade case distinct.
+	ondelete         string
 	index            string
 	help             string
 	compute          string
@@ -131,6 +137,7 @@ func NewField(name, typ, description string, required, readonly, store bool, rel
 		depends:     depends,
 		translate:   false,
 		copy:        true,
+		ondelete:    "set null",
 	}
 }
 
@@ -322,6 +329,23 @@ func (f *Field) ArrayStored() bool { return f.arrayStored }
 // is exempt from the declared-junction requirement.
 func (f *Field) SetArrayStored() *Field {
 	f.arrayStored = true
+	return f
+}
+
+// OnDelete returns the many2one field's Odoo ondelete policy. The zero value
+// resolves to Odoo's default, "set null".
+func (f *Field) OnDelete() string {
+	if f.ondelete == "" {
+		return "set null"
+	}
+	return f.ondelete
+}
+
+// SetOnDelete records Odoo's many2one ondelete option. Only "cascade" changes
+// the one2many command handler's behavior; every other policy clears the
+// inverse link instead of deleting the child.
+func (f *Field) SetOnDelete(policy string) *Field {
+	f.ondelete = policy
 	return f
 }
 

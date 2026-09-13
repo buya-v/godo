@@ -2,10 +2,12 @@ package operations
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // many2manyStore links and unlinks the records of one many2many field.
@@ -45,6 +47,15 @@ func junctionFor(field *registry.Field) (declaredJunction, bool) {
 func (j declaredJunction) add(ctx context.Context, dbPool *db.Pool, recordID, relatedID int64) error {
 	_, err := dbPool.Exec(ctx, fmt.Sprintf(`INSERT INTO "%s" ("%s", "%s") VALUES ($1, $2) ON CONFLICT DO NOTHING`, j.table, j.own, j.other), recordID, relatedID)
 	if err != nil {
+		// A junction with a foreign key to the relation raises SQLSTATE 23503
+		// when the command names an id that does not exist. The reference
+		// validates the target first and raises ValidationError, so reclassify
+		// the constraint violation into the same class instead of letting a raw
+		// server error (-32000) reach the client.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return relationTargetValidationError(relatedID, j.table)
+		}
 		return fmt.Errorf("failed to link %s %d to %d: %w", j.table, recordID, relatedID, err)
 	}
 	return nil
@@ -109,12 +120,52 @@ type arrayStoredMany2many struct {
 // has none, so it is checked explicitly and the write fails like the
 // reference's ValidationError instead of storing a dangling id.
 func (a arrayStoredMany2many) ensureRelatedExists(ctx context.Context, dbPool *db.Pool, relatedID int64) error {
-	var exists bool
-	if err := dbPool.QueryRow(ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM "%s" WHERE id = $1)`, a.relatedTable), relatedID).Scan(&exists); err != nil {
-		return fmt.Errorf("failed to check %s %d: %w", a.relatedTable, relatedID, err)
+	return ensureRelationTargetsExist(ctx, dbPool, a.relatedTable, a.relatedTable, []int64{relatedID})
+}
+
+// relationTargetValidationError reports a command that names a target id absent
+// from the relation's table. The reference raises ValidationError here rather
+// than letting a foreign key (or an unrelated SQL failure) surface as a server
+// error, so the class travels to JSON-RPC error.data.name where a client
+// branches on it. label names the storage the failure is attributed to: a
+// declared junction table, or the relation's own table for an array-stored
+// field.
+func relationTargetValidationError(relatedID int64, label string) error {
+	return &ClassifiedError{
+		Class:   OdooValidationError,
+		Message: fmt.Sprintf("related record %d does not exist in %s", relatedID, label),
 	}
-	if !exists {
-		return fmt.Errorf("related record %d does not exist in %s", relatedID, a.relatedTable)
+}
+
+// ensureRelationTargetsExist rejects any id in relatedIDs missing from table,
+// raising the reference's ValidationError before any write runs, so the command
+// is atomic. A declared junction's foreign key would otherwise raise a raw
+// server error (-32000) where the reference raises ValidationError.
+func ensureRelationTargetsExist(ctx context.Context, dbPool *db.Pool, table, label string, relatedIDs []int64) error {
+	if len(relatedIDs) == 0 {
+		return nil
+	}
+	inClause, args := buildInClause(relatedIDs, 1)
+	rows, err := dbPool.Query(ctx, fmt.Sprintf(`SELECT id FROM "%s" WHERE id IN (%s)`, table, inClause), args...)
+	if err != nil {
+		return fmt.Errorf("failed to validate %s targets: %w", label, err)
+	}
+	defer rows.Close()
+	existing := make(map[int64]bool, len(relatedIDs))
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("failed to scan %s target id: %w", label, err)
+		}
+		existing[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("failed to validate %s targets: %w", label, err)
+	}
+	for _, relatedID := range relatedIDs {
+		if !existing[relatedID] {
+			return relationTargetValidationError(relatedID, label)
+		}
 	}
 	return nil
 }

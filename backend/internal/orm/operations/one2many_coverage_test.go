@@ -474,9 +474,10 @@ func TestProcessOne2manyFieldUnlinkCommandTooShort(t *testing.T) {
 
 	field := parentModel.Fields()["line_ids"]
 
-	// Unlink command with too few elements
+	// Command 3 (unlink one child) with too few elements. Command 5 is CLEAR
+	// and takes no id, so it is no longer an error path.
 	value := []interface{}{
-		[]interface{}{5}, // UNLINK command missing id
+		[]interface{}{3}, // UNLINK command missing id
 	}
 
 	err := processOne2manyField(ctx, pool, reg, nil, nil, "test.parent", "line_ids", field, childModel, 1, value)

@@ -600,8 +600,9 @@ func TestProcessOne2manyFieldUnlinkMissingID(t *testing.T) {
 	lineModel, _ := reg.Get("sale.order.line")
 	field := parentModel.Fields()["line_ids"]
 
-	// Unlink command without ID (command 5 needs at least 2 elements)
-	value := []interface{}{[]interface{}{5}} // Missing ID
+	// Command 3 (unlink one child) without an id. Command 5 is CLEAR and
+	// accepts an empty payload, so it no longer errors here.
+	value := []interface{}{[]interface{}{3}} // Missing ID
 
 	err := processOne2manyField(nil, nil, reg, nil, nil, "sale.order", "line_ids", field, lineModel, 1, value)
 	if err == nil {

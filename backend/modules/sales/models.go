@@ -60,7 +60,10 @@ func init() {
 		// Odoo 18 labels this many2one "Order Reference" (fields_get on the
 		// pinned reference), not "Order". The list arch declares the field
 		// without a string override, so the label comes from here.
-		"order_id":   registry.NewField("order_id", "many2one", "Order Reference", true, false, true, "sale.order", "", "", "", []string{}),
+		// order_id is required ondelete='cascade' in the reference: removing a
+		// line from order_line (commands 3/5/6) deletes the line there, it does
+		// not orphan it, so the one2many handler must delete rather than detach.
+		"order_id":   registry.NewField("order_id", "many2one", "Order Reference", true, false, true, "sale.order", "", "", "", []string{}).SetOnDelete("cascade"),
 		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
 		"name":       registry.NewField("name", "char", "Description", true, false, true, "", "", "", "", []string{}),
 		// The reference calls the ordered quantity product_uom_qty.

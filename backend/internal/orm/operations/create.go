@@ -237,10 +237,11 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 
 	// Process one2many fields after parent record is created
 	if len(one2manyValues) > 0 {
-		_, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues)
-		if err != nil {
-			// Log error - parent record is already created
-			log.Warn().Err(err).Str("model", model).Int64("id", id).Msg("Failed to process one2many fields after create")
+		// A one2many command that cannot be applied is an error, as in the
+		// reference. It used to be logged and the create reported success with
+		// the commands silently dropped.
+		if _, err := HandleOne2manyFields(ctx, dbPool, reg, recomputeMgr, constraintValidator, model, id, one2manyValues); err != nil {
+			return 0, err
 		}
 	}
 
