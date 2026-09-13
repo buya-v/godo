@@ -80,10 +80,33 @@ check_setup() {
   model="$(primary_model)"
   [[ "$model" == deepseek/* ]] \
     || die "OpenHands primary model is '${model:-unknown}', not DeepSeek (~/.openhands/agent_settings.json llm.model)"
+  local balance
+  balance="$(deepseek_balance)"
+  [[ "$balance" != empty* ]] \
+    || die "DeepSeek balance is exhausted (${balance#* } USD): top up before launching"
 }
 
 primary_model() {
   python3 -c 'import json,os; print(json.load(open(os.path.expanduser("~/.openhands/agent_settings.json")))["llm"]["model"])' 2>/dev/null
+}
+
+# deepseek_balance prints "<state> <USD balance>": ok, low (under 3 USD, about
+# two hours of continuous runs at ~0.30 USD a run), empty (DeepSeek reports the
+# account unavailable) or unknown (the query failed). An empty balance ended run
+# 66 after 22 messages and then held the pipeline for 9.6 hours overnight
+# (2026-09-12/13). The key is read from the shared OpenHands settings and sent
+# only to DeepSeek; it is never printed.
+deepseek_balance() {
+  python3 - <<'BALANCE' 2>/dev/null || echo "unknown ?"
+import json, os, urllib.request
+llm = json.load(open(os.path.expanduser("~/.openhands/agent_settings.json")))["llm"]
+req = urllib.request.Request("https://api.deepseek.com/user/balance",
+                             headers={"Authorization": "Bearer " + (llm.get("api_key") or "")})
+data = json.load(urllib.request.urlopen(req, timeout=15))
+usd = next((float(b["total_balance"]) for b in data.get("balance_infos", []) if b.get("currency") == "USD"), None)
+state = "empty" if not data.get("is_available") else ("low" if usd is not None and usd < 3 else "ok")
+print(state, "?" if usd is None else f"{usd:.2f}")
+BALANCE
 }
 
 cmd_status() {
@@ -236,6 +259,7 @@ cmd_stop() {
 case "${1:-status}" in
   status)  cmd_status ;;
   next)    item="$(pick_item "${2:-}")"; echo "${item:-no unclaimed item}" ;;
+  balance) deepseek_balance ;;
   launch)  cmd_launch "${2:-}" ;;
   harvest) cmd_harvest ;;
   stop)    cmd_stop ;;
