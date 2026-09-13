@@ -184,7 +184,10 @@ func postAccountMove(ctx context.Context, pool *db.Pool, reg *registry.Registry,
 		"not_paid", move.amountTotal, move.id); err != nil {
 		return fmt.Errorf("failed to store the payment state of journal entry %d: %w", move.id, err)
 	}
-	return nil
+	// Posting does not change whether a line counts as invoiced (draft and
+	// posted are both non-cancelled), but it is a state change on the move, so
+	// the order lines it is linked to are recomputed from their invoice lines.
+	return recomputeSaleLineQtyInvoicedForMoves(ctx, pool, []int64{move.id})
 }
 
 // isInvoiceMoveType reports whether a move type is one of the reference's
@@ -280,7 +283,10 @@ func cancelAccountMoves(ctx context.Context, pool *db.Pool, reg *registry.Regist
 		map[string]interface{}{"state": "cancel"}); err != nil {
 		return fmt.Errorf("failed to cancel journal entries: %w", err)
 	}
-	return nil
+	// A cancelled invoice no longer counts as invoiced, so the order lines it
+	// is linked to are recomputed from their remaining non-cancelled invoice
+	// lines. This replaces the wholesale reset the order-cancel path used to do.
+	return recomputeSaleLineQtyInvoicedForMoves(ctx, pool, ids)
 }
 
 // accountMoveStates reads the state of each id. A missing id contributes no

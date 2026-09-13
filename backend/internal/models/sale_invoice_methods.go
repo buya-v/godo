@@ -43,7 +43,10 @@ const (
 // amount_total -- so the move's debits equal its credits.
 //
 // qty_invoiced is the stored counterpart on sale.order.line that
-// invoice_status reads; both are set from the same invoice lines.
+// invoice_status reads. It is not bumped in place: each invoice line is linked
+// to its order line through sale_order_line_invoice_rel and qty_invoiced is
+// recomputed from the linked non-cancelled invoice lines, so cancelling the
+// invoice later drops the quantity again.
 func registerSaleInvoiceMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg == nil || !reg.Exists(saleWizardModel) || !reg.Exists(accountMoveModel) ||
 		!reg.Exists(accountMoveLineModel) || !reg.Exists(saleOrderLineModel) {
@@ -212,13 +215,22 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		if order.companyID != 0 {
 			lineValues["company_id"] = order.companyID
 		}
-		if _, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, lineValues); err != nil {
+		invoiceLineID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, lineValues)
+		if err != nil {
 			return fmt.Errorf("failed to create a line of the invoice for sale order %d: %w", orderID.Int64, err)
 		}
+		// The reference creates the invoice line with sale_line_ids pointing at
+		// the order line, so an invoice line's link exists from draft time and
+		// sale.order.line.invoice_lines reads it back. qty_invoiced is then
+		// recomputed from the linked non-cancelled lines rather than bumped, so
+		// a later button_cancel on this invoice can drop the quantity again.
 		if _, err := pool.Exec(ctx,
-			`UPDATE `+saleOrderLineTable+` SET qty_invoiced = COALESCE(qty_invoiced, 0) + $1 WHERE id = $2`,
-			line.quantity, line.orderLineID); err != nil {
-			return fmt.Errorf("failed to record qty_invoiced on sale.order.line %d: %w", line.orderLineID, err)
+			`INSERT INTO `+saleOrderLineInvoiceRelTable+` (invoice_line_id, order_line_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+			invoiceLineID, line.orderLineID); err != nil {
+			return fmt.Errorf("failed to link invoice line %d to sale.order.line %d: %w", invoiceLineID, line.orderLineID, err)
+		}
+		if err := RecomputeSaleLineQtyInvoiced(ctx, pool, line.orderLineID); err != nil {
+			return err
 		}
 	}
 

@@ -101,6 +101,13 @@ func init() {
 		// 'order' (godo does not model invoice_policy).
 		"invoice_status": registry.NewField("invoice_status", "selection", "Invoice Status", false, true, false, "", "", "", "_compute_invoice_status", []string{}).
 			SetSelection("no", "Nothing to Invoice", "to invoice", "To Invoice", "invoiced", "Fully Invoiced", "upselling", "Upselling Opportunity"),
+		// invoice_lines is the reference's many2many inverse of an invoice
+		// line's sale_line_ids (relation sale_order_line_invoice_rel, order
+		// line first, invoice line second). create_invoices writes the
+		// junction, and the invoice state-change recompute reads it to keep
+		// qty_invoiced current from the non-cancelled invoice lines.
+		"invoice_lines": registry.NewField("invoice_lines", "many2many", "Invoice Lines", false, false, true, "account.move.line", "", "", "", []string{}).
+			SetRelationTable("sale_order_line_invoice_rel", "order_line_id", "invoice_line_id"),
 	}
 	lineModel := registry.NewModel("sale.order.line", "sale_order_line", "Sales Order Line", "base", lineFields)
 	reg.Register(lineModel)

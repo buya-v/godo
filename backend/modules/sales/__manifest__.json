@@ -1,10 +1,10 @@
 {
     "name": "Sales",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "description": "Sales orders and quotations management",
     "author": "GODO",
     "category": "Sales",
-    "depends": ["base", "product"],
+    "depends": ["base", "product", "accounting"],
     "auto_install": false,
     "installable": true,
     "application": true,

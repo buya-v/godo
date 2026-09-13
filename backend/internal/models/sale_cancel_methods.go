@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
@@ -92,10 +91,12 @@ func cancelSaleOrders(ctx context.Context, pool *db.Pool, reg *registry.Registry
 
 // cancelSaleOrderDraftInvoices is the first half of the reference's
 // sale.order._action_cancel: `self.invoice_ids.filtered(lambda inv: inv.state
-// == 'draft'); inv.button_cancel()`. godo links an invoice to its order through
-// the invoice_origin create_invoices wrote, because it has no sale_line_ids
-// link. Only draft invoices are selected, so a posted invoice keeps its state
-// and the quantity it invoiced stays on the order lines.
+// == 'draft'); inv.button_cancel()`. Only draft invoices are selected, so a
+// posted invoice keeps its state and the quantity it invoiced stays on the
+// order lines. cancelAccountMoves recomputes qty_invoiced on the order lines
+// each cancelled invoice was linked to, so a draft invoice's quantity drops
+// while a posted contribution on another invoice of the same order remains; no
+// wholesale reset is needed.
 func cancelSaleOrderDraftInvoices(ctx context.Context, pool *db.Pool, reg *registry.Registry, orderIDs []int64) error {
 	if reg == nil || !reg.Exists(accountMoveModel) || len(orderIDs) == 0 {
 		return nil
@@ -105,64 +106,22 @@ func cancelSaleOrderDraftInvoices(ctx context.Context, pool *db.Pool, reg *regis
 		return err
 	}
 	names := make([]string, 0, len(namesByOrder))
-	ordersByName := make(map[string][]int64, len(namesByOrder))
-	for id, name := range namesByOrder {
-		if name == "" {
-			continue
+	for _, name := range namesByOrder {
+		if name != "" {
+			names = append(names, name)
 		}
-		names = append(names, name)
-		ordersByName[name] = append(ordersByName[name], id)
 	}
 	if len(names) == 0 {
 		return nil
 	}
-	moveIDs, draftOrigins, err := saleOrderDraftInvoiceIDs(ctx, pool, names)
+	moveIDs, err := saleOrderDraftInvoiceIDs(ctx, pool, names)
 	if err != nil {
 		return err
 	}
 	if len(moveIDs) == 0 {
 		return nil
 	}
-	if err := cancelAccountMoves(ctx, pool, reg, moveIDs); err != nil {
-		return err
-	}
-	// The reference recomputes qty_invoiced from the remaining (non-cancelled)
-	// invoice lines. A godo invoice carries no link back to the order line, so
-	// the quantity a cancelled draft invoice recorded is dropped by zeroing the
-	// lines of the orders it covered. An order that also has a posted invoice is
-	// skipped: without the link godo cannot tell which lines that invoice
-	// covered, and zeroing them would discard a posted contribution.
-	postedOrigins, err := saleOrderPostedInvoiceOrigins(ctx, pool, names)
-	if err != nil {
-		return err
-	}
-	resetIDs := saleOrdersToResetQtyInvoiced(ordersByName, draftOrigins, postedOrigins)
-	if len(resetIDs) == 0 {
-		return nil
-	}
-	if _, err := pool.Exec(ctx,
-		`UPDATE `+saleOrderLineTable+` SET qty_invoiced = 0 WHERE order_id = ANY($1)`, resetIDs); err != nil {
-		return fmt.Errorf("failed to reset qty_invoiced on the cancelled orders' lines: %w", err)
-	}
-	return nil
-}
-
-// saleOrdersToResetQtyInvoiced returns the ids of the orders whose cancelled
-// draft invoices should drop their lines' qty_invoiced. An order that also has
-// a posted invoice is left out: without an invoice-to-order-line link godo
-// cannot tell which lines that invoice covered, and zeroing them would discard
-// a posted contribution. The result is sorted so callers and tests see a stable
-// order.
-func saleOrdersToResetQtyInvoiced(ordersByName map[string][]int64, draftOrigins, postedOrigins map[string]bool) []int64 {
-	var ids []int64
-	for name := range draftOrigins {
-		if postedOrigins[name] {
-			continue
-		}
-		ids = append(ids, ordersByName[name]...)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return cancelAccountMoves(ctx, pool, reg, moveIDs)
 }
 
 // saleOrderNamesByID reads each order's name, which is what its invoices carry
@@ -186,49 +145,24 @@ func saleOrderNamesByID(ctx context.Context, pool *db.Pool, ids []int64) (map[in
 }
 
 // saleOrderDraftInvoiceIDs returns the ids of the orders' draft customer
-// invoices and the set of order names that have at least one of them.
-func saleOrderDraftInvoiceIDs(ctx context.Context, pool *db.Pool, names []string) ([]int64, map[string]bool, error) {
+// invoices.
+func saleOrderDraftInvoiceIDs(ctx context.Context, pool *db.Pool, names []string) ([]int64, error) {
 	rows, err := pool.Query(ctx,
-		`SELECT id, COALESCE(invoice_origin, '') FROM `+accountMoveTable+`
+		`SELECT id FROM `+accountMoveTable+`
 		 WHERE move_type = 'out_invoice' AND state = 'draft' AND invoice_origin = ANY($1)`, names)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read draft sale order invoices: %w", err)
+		return nil, fmt.Errorf("failed to read draft sale order invoices: %w", err)
 	}
 	defer rows.Close()
 	var ids []int64
-	origins := map[string]bool{}
 	for rows.Next() {
 		var id int64
-		var origin string
-		if err := rows.Scan(&id, &origin); err != nil {
-			return nil, nil, fmt.Errorf("failed to scan draft sale order invoice: %w", err)
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("failed to scan draft sale order invoice: %w", err)
 		}
 		ids = append(ids, id)
-		origins[origin] = true
 	}
-	return ids, origins, rows.Err()
-}
-
-// saleOrderPostedInvoiceOrigins returns the order names that have an invoice
-// that is neither draft nor cancelled (a posted invoice in the reference
-// vocabulary, including any state the reference adds upstream).
-func saleOrderPostedInvoiceOrigins(ctx context.Context, pool *db.Pool, names []string) (map[string]bool, error) {
-	rows, err := pool.Query(ctx,
-		`SELECT DISTINCT COALESCE(invoice_origin, '') FROM `+accountMoveTable+`
-		 WHERE move_type = 'out_invoice' AND state NOT IN ('draft', 'cancel') AND invoice_origin = ANY($1)`, names)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read posted sale order invoices: %w", err)
-	}
-	defer rows.Close()
-	origins := map[string]bool{}
-	for rows.Next() {
-		var origin string
-		if err := rows.Scan(&origin); err != nil {
-			return nil, fmt.Errorf("failed to scan posted sale order invoice: %w", err)
-		}
-		origins[origin] = true
-	}
-	return origins, rows.Err()
+	return ids, rows.Err()
 }
 
 // saleCancelWarningDisabled reports whether the call context carries the

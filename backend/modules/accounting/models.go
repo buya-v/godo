@@ -104,6 +104,15 @@ func init() {
 				"rounding", "Rounding",
 			),
 		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// sale_line_ids is the reference's many2many link from an invoice line
+		// to the sale.order.line(s) it invoices (relation
+		// sale_order_line_invoice_rel, invoice line first, order line second).
+		// sale.advance.payment.inv writes it when it creates the draft invoice,
+		// and sale.order.line.invoice_lines is its inverse. The reference
+		// declares it readonly; godo's operations.Write drops readonly keys, so
+		// the sale invoice flow is the only writer of the junction.
+		"sale_line_ids": registry.NewField("sale_line_ids", "many2many", "Sales Order Lines", false, true, true, "sale.order.line", "", "", "", []string{}).
+			SetRelationTable("sale_order_line_invoice_rel", "invoice_line_id", "order_line_id"),
 	}
 	lineModel := registry.NewModel("account.move.line", "account_move_line", "Journal Item", "accounting", lineFields)
 	reg.Register(lineModel)

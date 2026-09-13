@@ -40,6 +40,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		oPartner, oProduct, oOrder, oLine                                  int64
 		gInvoices, oInvoices                                               []int64
 		gOrderB, gLineB, oOrderB, oLineB                                   int64
+		gOrderC, gLineC, oOrderC, oLineC                                   int64
 	)
 	t.Cleanup(func() {
 		for _, id := range gInvoices {
@@ -51,13 +52,13 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		}
 		// A confirmed order's plain action_cancel returns the cancel wizard on
 		// both systems, so cleanup takes the direct path.
-		for _, id := range []int64{gOrder, gOrderB} {
+		for _, id := range []int64{gOrder, gOrderB, gOrderC} {
 			if id != 0 {
 				h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
 					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 			}
 		}
-		for _, id := range []int64{oOrder, oOrderB} {
+		for _, id := range []int64{oOrder, oOrderB, oOrderC} {
 			if id != 0 {
 				h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
 					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
@@ -66,7 +67,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"sale.order.line", gLineB}, {"sale.order", gOrderB}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
+		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"sale.order.line", gLineB}, {"sale.order", gOrderB}, {"sale.order.line", gLineC}, {"sale.order", gOrderC}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
 			if record.id != 0 {
 				h.godoDeleteModel(t, record.model, record.id)
 			}
@@ -74,7 +75,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"sale.order.line", oLineB}, {"sale.order", oOrderB}} {
+		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"sale.order.line", oLineB}, {"sale.order", oOrderB}, {"sale.order.line", oLineC}, {"sale.order", oOrderC}} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -479,17 +480,14 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	if gCancelled != oCancelled {
 		t.Errorf("button_cancel on a posted invoice: godo state %q, reference %q", gCancelled, oCancelled)
 	}
-	// The reference's qty_invoiced is recomputed when the invoice's move state
-	// changes, so cancelling the invoice drops the order line back to 0 / 'no'.
-	// godo has no such stored-compute trigger; it only recomputes through the
-	// sale.order cancel path, so its qty_invoiced stays. Recorded divergence,
-	// not compared here.
-	oQtyAfterCancel, _ := numericFrom(h.odooRecordField(t, "sale.order.line", oLine, "qty_invoiced"))
-	oStatusAfterCancel := h.odooRecordField(t, "sale.order.line", oLine, "invoice_status")
-	gQtyAfterCancel, _ := numericFrom(h.godoRecordField(t, "sale.order.line", gLine, "qty_invoiced"))
-	gStatusAfterCancel := h.godoRecordField(t, "sale.order.line", gLine, "invoice_status")
-	t.Logf("divergence (recorded): after button_cancel on the posted invoice, reference qty_invoiced=%v / invoice_status=%v; godo %v / %v",
-		oQtyAfterCancel, oStatusAfterCancel, gQtyAfterCancel, gStatusAfterCancel)
+	// Cancelling the invoice is a move state change, so the reference's stored
+	// compute recomputes the order line from its remaining non-cancelled linked
+	// invoice lines: qty_invoiced drops to 0. The order was already cancelled,
+	// so invoice_status is 'no' rather than 'to invoice'. godo recomputes the
+	// same way from the sale_order_line_invoice_rel link its create_invoices
+	// wrote.
+	h.compareInvoiceLineState(t, "cancelled invoice", gLine, oLine, 0, "no")
+	t.Logf("equivalent: button_cancel on a posted invoice drops the linked order line's qty_invoiced on both systems")
 
 	// Step 8: the registered account.move.button_cancel keeps the reference's
 	// guard: a move that is no longer a draft is refused with the same UserError
@@ -581,6 +579,140 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	}
 	h.compareInvoiceLineState(t, "cancelled draft-invoiced order", gLineB, oLineB, 0, "no")
 	t.Logf("equivalent: cancelling an order cancels its draft invoice and clears qty_invoiced / invoice_status on both systems")
+
+	// Step 10: cancelling an invoice directly while its order stays confirmed,
+	// then invoicing again. The reference's button_cancel is a move state change,
+	// so its stored compute recomputes the order line from its linked
+	// non-cancelled invoice lines: the cancelled invoice's quantity leaves
+	// qty_invoiced and the line reads 0 / 'to invoice'. create_invoices then
+	// finds the quantity invoiceable again and links a fresh draft invoice,
+	// restoring 2 / 'invoiced' while the cancelled link stays in place. godo
+	// writes the link in create_invoices and recomputes on button_cancel, so the
+	// same sequence holds.
+	gOrderC = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrderC = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLineC = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gOrderC, "product_id": gProduct, "product_uom_qty": 2.0, "price_unit": 10.0,
+	})
+	oLineC = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oOrderC, "product_id": oProduct, "product_uom_qty": 2.0, "price_unit": 10.0, "tax_id": []interface{}{[]interface{}{6, 0, []interface{}{}}},
+	})
+	gOrderCName, oOrderCName := h.godoOrderName(t, gOrderC), h.odooOrderName(t, oOrderC)
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrderC, oOrderC)
+	h.compareInvoiceLineState(t, "direct-cancel order confirmed", gLineC, oLineC, 0, "to invoice")
+
+	// (a) invoice the confirmed order.
+	gWizardC := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrderC, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardC}}, nil); err != nil || class != nil {
+		t.Fatalf("godo create_invoices for the direct-cancel order: %v %+v", err, class)
+	}
+	odooContextC := map[string]interface{}{"context": map[string]interface{}{"active_model": "sale.order", "active_ids": []interface{}{oOrderC}, "active_id": oOrderC}}
+	var oWizardC int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, odooContextC); err != nil || class != nil {
+		t.Fatalf("reference sale.advance.payment.inv create for the direct-cancel order: %v %+v", err, class)
+	} else {
+		oWizardC = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizardC}}, odooContextC); err != nil || class != nil {
+		t.Fatalf("reference create_invoices for the direct-cancel order: %v %+v", err, class)
+	}
+	gMovesC := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderCName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMovesC []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderCName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMovesC); err != nil {
+		t.Fatalf("reference search_read account.move for the direct-cancel order: %v", err)
+	}
+	if len(gMovesC) != 1 || len(oMovesC) != 1 {
+		t.Fatalf("invoices for the direct-cancel order: godo %d, reference %d, want 1 each", len(gMovesC), len(oMovesC))
+	}
+	gInvoiceC, oInvoiceC := asInt64(gMovesC[0]["id"]), asInt64(oMovesC[0]["id"])
+	gInvoices = append(gInvoices, gInvoiceC)
+	oInvoices = append(oInvoices, oInvoiceC)
+	if _, class, err := h.godoExecuteKW(t, "account.move", "action_post", []interface{}{[]interface{}{gInvoiceC}}, nil); err != nil || class != nil {
+		t.Fatalf("godo action_post for the direct-cancel order: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "account.move", "action_post", []interface{}{[]interface{}{oInvoiceC}}, nil); err != nil || class != nil {
+		t.Fatalf("reference action_post for the direct-cancel order: %v %+v", err, class)
+	}
+	h.compareInvoiceLineState(t, "direct-cancel order invoiced", gLineC, oLineC, 2, "invoiced")
+
+	// (b) cancel that invoice directly, with the order still confirmed.
+	if _, class, err := h.godoExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{gInvoiceC}}, nil); err != nil || class != nil {
+		t.Fatalf("godo button_cancel for the direct-cancel order: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{oInvoiceC}}, nil); err != nil || class != nil {
+		t.Fatalf("reference button_cancel for the direct-cancel order: %v %+v", err, class)
+	}
+	h.compareInvoiceLineState(t, "directly cancelled invoice", gLineC, oLineC, 0, "to invoice")
+
+	// (c) invoice again: the cancelled invoice no longer counts, so the ordered
+	// quantity is invoiceable once more and a new draft is linked.
+	gWizardC2 := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrderC, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardC2}}, nil); err != nil || class != nil {
+		t.Fatalf("godo re-invoice for the direct-cancel order: %v %+v", err, class)
+	}
+	var oWizardC2 int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, odooContextC); err != nil || class != nil {
+		t.Fatalf("reference re-invoice wizard create for the direct-cancel order: %v %+v", err, class)
+	} else {
+		oWizardC2 = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizardC2}}, odooContextC); err != nil || class != nil {
+		t.Fatalf("reference re-invoice for the direct-cancel order: %v %+v", err, class)
+	}
+	gMovesC2 := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderCName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMovesC2 []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderCName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMovesC2); err != nil {
+		t.Fatalf("reference search_read account.move after re-invoicing: %v", err)
+	}
+	if len(gMovesC2) != 2 || len(oMovesC2) != 2 {
+		t.Fatalf("invoices after re-invoicing the direct-cancel order: godo %d, reference %d, want 2 each", len(gMovesC2), len(oMovesC2))
+	}
+	for _, m := range gMovesC2 {
+		if id := asInt64(m["id"]); id != gInvoiceC {
+			gInvoices = append(gInvoices, id)
+		}
+	}
+	for _, m := range oMovesC2 {
+		if id := asInt64(m["id"]); id != oInvoiceC {
+			oInvoices = append(oInvoices, id)
+		}
+	}
+	h.compareInvoiceLineState(t, "direct-cancel order re-invoiced", gLineC, oLineC, 2, "invoiced")
+
+	// The link is the many2many behind both directions: the cancelled
+	// invoice's product line still points at the order line through
+	// sale_line_ids, and the order line lists both the cancelled and the new
+	// invoice line through invoice_lines. The link is read per line rather than
+	// searched by sale_line_ids: godo's ORM cannot filter a many2many domain
+	// (a recorded gap outside this capability).
+	gCancelledProduct := h.godoInvoiceLineIDs(t, gInvoiceC, true)
+	oCancelledProduct := h.odooInvoiceLineIDs(t, oInvoiceC, true)
+	if len(gCancelledProduct) != 1 || len(oCancelledProduct) != 1 {
+		t.Errorf("cancelled invoice product lines: godo %d, reference %d, want 1 each", len(gCancelledProduct), len(oCancelledProduct))
+	} else {
+		gLinks := linkedCount(h.godoRecordField(t, "account.move.line", asInt64(gCancelledProduct[0]), "sale_line_ids"))
+		oLinks := linkedCount(h.odooRecordField(t, "account.move.line", asInt64(oCancelledProduct[0]), "sale_line_ids"))
+		if gLinks != 1 || oLinks != 1 {
+			t.Errorf("cancelled invoice product line sale_line_ids: godo %d, reference %d, want the order line on each", gLinks, oLinks)
+		}
+	}
+	if n := linkedCount(h.godoRecordField(t, "sale.order.line", gLineC, "invoice_lines")); n != 2 {
+		t.Errorf("godo sale.order.line invoice_lines after re-invoicing = %d entries, want the cancelled and the new line", n)
+	}
+	if n := linkedCount(h.odooRecordField(t, "sale.order.line", oLineC, "invoice_lines")); n != 2 {
+		t.Errorf("reference sale.order.line invoice_lines after re-invoicing = %d entries, want the cancelled and the new line", n)
+	}
+	t.Logf("equivalent: directly cancelling an invoice while its order stays confirmed recomputes qty_invoiced and re-invoicing links a fresh draft on both systems")
 }
 
 // compareInvoiceLineState asserts an order line's qty_invoiced and
@@ -609,6 +741,26 @@ func (h *diffHarness) godoInvoiceLineIDs(t *testing.T, moveID int64, productOnly
 	}
 	ids := []interface{}{}
 	for _, row := range h.godoSearchRecords(t, "account.move.line", domain, []interface{}{"id"}, 100, "id asc") {
+		ids = append(ids, asInt64(row["id"]))
+	}
+	return ids
+}
+
+// odooInvoiceLineIDs lists a reference invoice's lines, optionally only the
+// product lines, matching godoInvoiceLineIDs.
+func (h *diffHarness) odooInvoiceLineIDs(t *testing.T, moveID int64, productOnly bool) []interface{} {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"move_id", "=", moveID}}
+	if productOnly {
+		domain = append(domain, []interface{}{"display_type", "=", "product"})
+	}
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move.line", "search_read",
+		[]interface{}{domain}, map[string]interface{}{"fields": []interface{}{"id"}}, &rows); err != nil {
+		t.Fatalf("reference search_read account.move.line for move %d: %v", moveID, err)
+	}
+	ids := []interface{}{}
+	for _, row := range rows {
 		ids = append(ids, asInt64(row["id"]))
 	}
 	return ids
@@ -663,4 +815,15 @@ func (h *diffHarness) odooMoveFields(t *testing.T, id int64, fields []string) ma
 		t.Fatalf("reference read account.move %d: %v (%d rows)", id, err, len(rows))
 	}
 	return rows[0]
+}
+
+// linkedCount is the number of ids a many2many field read carries, accepting
+// both godo's list of ids and the reference's list of [id, display_name] pairs.
+// A missing value reads as 0.
+func linkedCount(value interface{}) int {
+	list, ok := value.([]interface{})
+	if !ok {
+		return 0
+	}
+	return len(list)
 }

@@ -67,36 +67,6 @@ func TestSaleOrderCancelAction(t *testing.T) {
 	}
 }
 
-func TestSaleOrdersToResetQtyInvoiced(t *testing.T) {
-	ordersByName := map[string][]int64{"SO1": {10}, "SO2": {20, 21}, "SO3": {30}}
-	tests := []struct {
-		name    string
-		draft   map[string]bool
-		posted  map[string]bool
-		want    []int64
-		wantNil bool
-	}{
-		{"no draft invoices", map[string]bool{}, map[string]bool{}, nil, true},
-		{"one draft order", map[string]bool{"SO1": true}, map[string]bool{}, []int64{10}, false},
-		{"multiple lines on one order", map[string]bool{"SO2": true}, map[string]bool{}, []int64{20, 21}, false},
-		{"draft orders are sorted", map[string]bool{"SO3": true, "SO1": true}, map[string]bool{}, []int64{10, 30}, false},
-		// The order with the posted invoice is skipped even though it also has a
-		// cancelled draft: zeroing its lines would drop the posted contribution.
-		{"posted invoice is left untouched", map[string]bool{"SO1": true, "SO2": true}, map[string]bool{"SO2": true}, []int64{10}, false},
-		{"only posted", map[string]bool{"SO2": true}, map[string]bool{"SO2": true}, nil, true},
-	}
-	for _, tt := range tests {
-		got := saleOrdersToResetQtyInvoiced(ordersByName, tt.draft, tt.posted)
-		if tt.wantNil && len(got) != 0 {
-			t.Errorf("%s: saleOrdersToResetQtyInvoiced = %v, want empty", tt.name, got)
-			continue
-		}
-		if !reflect.DeepEqual(got, tt.want) {
-			t.Errorf("%s: saleOrdersToResetQtyInvoiced = %v, want %v", tt.name, got, tt.want)
-		}
-	}
-}
-
 func TestSaleOrderEnsureOne(t *testing.T) {
 	if err := saleOrderEnsureOne([]int64{7}); err != nil {
 		t.Fatalf("saleOrderEnsureOne([7]) = %v, want nil", err)
