@@ -550,6 +550,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		priority INTEGER DEFAULT 10,
 		user_id INTEGER,
 		active BOOLEAN DEFAULT TRUE,
+		failure_count INTEGER DEFAULT 0,
+		first_failure_date TIMESTAMP,
+		ir_actions_server_id INTEGER,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
 		write_uid INTEGER

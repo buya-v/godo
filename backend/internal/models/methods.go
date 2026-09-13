@@ -27,6 +27,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	}
 	registerPickingNameDefaults(reg)
 	registerAttachmentMethods(dbPool, reg)
+	registerCronMethods(dbPool, reg)
 
 	// Register methods for sale.order
 	if reg.Exists("sale.order") {
