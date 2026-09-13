@@ -14,11 +14,15 @@ import (
 // quantity on the order line. A second call finds nothing left to invoice and
 // raises UserError instead of invoicing again.
 //
+// Every invoice line is compared, including the reference's balancing
+// payment_term line: it lands on the receivable account and debits the invoice
+// total, while the product line credits the income account with its subtotal,
+// so the move's debits equal its credits.
+//
 // Services keep the scenario free of stock moves, and the reference line's
 // default tax is cleared as TestSaleLifecycleDifferential does, because godo
 // has no account.tax. godo's wizard takes its order in sale_order_id where the
-// reference reads the call context's active_ids (recorded divergence), and the
-// reference's balancing payment_term line is a separate follow-up.
+// reference reads the call context's active_ids (recorded divergence).
 func TestSaleInvoiceDifferential(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	if !h.godoHasModel(t, "sale.advance.payment.inv") || !h.godoHasModel(t, "account.move") {
@@ -30,9 +34,9 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	productName := fmt.Sprintf("%s-SaleInvoice-Service-%s", seedPrefix, suffix)
 
 	var (
-		gPartner, gProduct, gOrder, gLine, gAccount, gJournal int64
-		oPartner, oProduct, oOrder, oLine                     int64
-		gInvoices, oInvoices                                  []int64
+		gPartner, gProduct, gOrder, gLine, gAccount, gJournal, gReceivable int64
+		oPartner, oProduct, oOrder, oLine                                  int64
+		gInvoices, oInvoices                                               []int64
 	)
 	t.Cleanup(func() {
 		for _, id := range gInvoices {
@@ -52,7 +56,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"account.journal", gJournal}, {"account.account", gAccount}} {
+		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
 			if record.id != 0 {
 				h.godoDeleteModel(t, record.model, record.id)
 			}
@@ -80,14 +84,24 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	})
 
 	// godo's dev database may carry no chart: seed an income account and a sale
-	// journal pointing at it, which create_invoices uses for the product lines.
+	// journal pointing at it for the product lines, and a receivable account
+	// for the invoice's balancing payment_term line.
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7" + suffix[len(suffix)-6:], "name": seedPrefix + " Product Sales " + suffix,
+			"internal_type": "income",
 		})
 		gJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " Customer Invoices " + suffix, "code": "Z" + suffix[len(suffix)-4:],
 			"type": "sale", "default_account_id": gAccount,
+		})
+	}
+	if len(h.godoSearchRecords(t, "account.account",
+		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{"id"}, 1, "id asc")) == 0 {
+		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
+			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Account Receivable " + suffix,
+			"internal_type": "receivable",
 		})
 	}
 
@@ -163,30 +177,82 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		}
 	}
 
-	// Step 2: one product line carrying the order line's product, quantity and
-	// unit price on both systems.
+	// Step 2: every invoice line, including the reference's balancing
+	// payment_term line on the receivable account. The product line carries
+	// the order line's product, quantity and unit price and credits the income
+	// account with its subtotal; the payment_term line carries no product and
+	// debits the receivable account with the invoice total, so the move's
+	// debits equal its credits.
+	lineFields := []interface{}{"display_type", "account_id", "debit", "credit", "balance", "product_id", "quantity", "price_unit"}
 	gLines := h.godoSearchRecords(t, "account.move.line",
-		[]interface{}{[]interface{}{"move_id", "=", gInvoices[0]}, []interface{}{"display_type", "=", "product"}},
-		[]interface{}{"product_id", "quantity", "price_unit"}, 10, "id asc")
+		[]interface{}{[]interface{}{"move_id", "=", gInvoices[0]}},
+		lineFields, 10, "id asc")
 	var oLines []map[string]interface{}
 	if err := h.odoo.ExecuteKW(h.ctx, "account.move.line", "search_read",
-		[]interface{}{[]interface{}{[]interface{}{"move_id", "=", oInvoices[0]}, []interface{}{"display_type", "=", "product"}}},
-		map[string]interface{}{"fields": []interface{}{"product_id", "quantity", "price_unit"}}, &oLines); err != nil {
+		[]interface{}{[]interface{}{[]interface{}{"move_id", "=", oInvoices[0]}}},
+		map[string]interface{}{"fields": lineFields}, &oLines); err != nil {
 		t.Fatalf("reference search_read account.move.line: %v", err)
 	}
-	if len(gLines) != 1 || len(oLines) != 1 {
-		t.Fatalf("invoice product lines: godo %d, reference %d, want 1 each", len(gLines), len(oLines))
+	wantTypes := []string{"product", "payment_term"}
+	if len(gLines) != len(wantTypes) || len(oLines) != len(wantTypes) {
+		t.Fatalf("invoice lines: godo %d, reference %d, want %d (product + payment term)", len(gLines), len(oLines), len(wantTypes))
 	}
+	gDebits, gCredits, oDebits, oCredits := 0.0, 0.0, 0.0, 0.0
+	for i, wantType := range wantTypes {
+		g, o := gLines[i], oLines[i]
+		if g["display_type"] != wantType || o["display_type"] != wantType {
+			t.Errorf("invoice line %d display_type: godo %v, reference %v, want %s", i, g["display_type"], o["display_type"], wantType)
+			continue
+		}
+		for _, field := range []string{"debit", "credit", "balance", "quantity", "price_unit"} {
+			gv, gok := numericFrom(g[field])
+			ov, ook := numericFrom(o[field])
+			if !gok || !ook || gv != ov {
+				t.Errorf("invoice %s line %s diverges: godo %v, reference %v", wantType, field, g[field], o[field])
+			}
+			switch field {
+			case "debit":
+				gDebits += gv
+				oDebits += ov
+			case "credit":
+				gCredits += gv
+				oCredits += ov
+			}
+		}
+	}
+	if gDebits != gCredits {
+		t.Errorf("godo invoice does not balance: debits %v != credits %v", gDebits, gCredits)
+	}
+	if oDebits != oCredits {
+		t.Errorf("reference invoice does not balance: debits %v != credits %v", oDebits, oCredits)
+	}
+	// The product line references the order line's product; the payment-term
+	// line references none on either side.
 	if m2oIDOrZero(gLines[0]["product_id"]) != gProduct || m2oIDOrZero(oLines[0]["product_id"]) != oProduct {
 		t.Errorf("invoice line product: godo %v (want %d), reference %v (want %d)", gLines[0]["product_id"], gProduct, oLines[0]["product_id"], oProduct)
 	}
-	for _, field := range []string{"quantity", "price_unit"} {
-		gv, _ := numericFrom(gLines[0][field])
-		ov, _ := numericFrom(oLines[0][field])
-		if gv != ov {
-			t.Errorf("invoice line %s diverges: godo %v, reference %v", field, gLines[0][field], oLines[0][field])
-		}
+	if pid := m2oIDOrZero(gLines[1]["product_id"]); pid != 0 {
+		t.Errorf("godo payment-term line carries product %d, want none", pid)
 	}
+	if pid := m2oIDOrZero(oLines[1]["product_id"]); pid != 0 {
+		t.Errorf("reference payment-term line carries product %d, want none", pid)
+	}
+	// The product line credits the income account; the payment-term line
+	// debits the receivable account. godo's older-generation internal_type
+	// values are normalised onto the reference's Odoo 18 account_type names.
+	if got := h.godoAccountRole(t, gLines[0]["account_id"]); got != "income" {
+		t.Errorf("godo product line account internal_type = %q, want income", got)
+	}
+	if got := h.odooAccountRole(t, oLines[0]["account_id"]); got != "income" {
+		t.Errorf("reference product line account_type = %q, want income", got)
+	}
+	if got := h.godoAccountRole(t, gLines[1]["account_id"]); got != "asset_receivable" {
+		t.Errorf("godo payment-term line account internal_type = %q, want receivable", got)
+	}
+	if got := h.odooAccountRole(t, oLines[1]["account_id"]); got != "asset_receivable" {
+		t.Errorf("reference payment-term line account_type = %q, want asset_receivable", got)
+	}
+	t.Logf("equivalent: draft invoice carries the product line plus the receivable payment_term line and balances on both systems")
 	h.compareInvoiceLineState(t, "invoiced order", gLine, oLine, 2, "invoiced")
 
 	// Step 3: nothing is left to invoice, so a second wizard is refused on both
@@ -251,4 +317,32 @@ func (h *diffHarness) godoInvoiceLineIDs(t *testing.T, moveID int64, productOnly
 		ids = append(ids, asInt64(row["id"]))
 	}
 	return ids
+}
+
+// godoAccountRole reads the account a move line points at and normalises its
+// older-generation internal_type (receivable/income) onto the reference's Odoo
+// 18 account_type names.
+func (h *diffHarness) godoAccountRole(t *testing.T, accountCell interface{}) string {
+	t.Helper()
+	id := m2oIDOrZero(accountCell)
+	if id == 0 {
+		return ""
+	}
+	value, _ := h.godoRecordField(t, "account.account", id, "internal_type").(string)
+	if value == "receivable" {
+		return "asset_receivable"
+	}
+	return value
+}
+
+// odooAccountRole reads the account_type of the account a reference move line
+// points at.
+func (h *diffHarness) odooAccountRole(t *testing.T, accountCell interface{}) string {
+	t.Helper()
+	id := m2oIDOrZero(accountCell)
+	if id == 0 {
+		return ""
+	}
+	value, _ := h.odooRecordField(t, "account.account", id, "account_type").(string)
+	return value
 }

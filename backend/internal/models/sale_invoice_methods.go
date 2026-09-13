@@ -37,9 +37,10 @@ const (
 // invoice_date False) with the order's name as invoice_origin, the order
 // partner, the untaxed total, and one account.move.line per invoiceable order
 // line carrying product_id, quantity and price_unit. godo has no tax model, so
-// amount_tax is 0 and amount_total equals amount_untaxed. The receivable
-// payment-term line the reference adds is a separate follow-up item and is not
-// created here.
+// amount_tax is 0 and amount_total equals amount_untaxed. Each product line is
+// credited with its own subtotal, and the invoice is balanced by the
+// reference's payment-term line -- a receivable-account line debiting
+// amount_total -- so the move's debits equal its credits.
 //
 // qty_invoiced is the stored counterpart on sale.order.line that
 // invoice_status reads; both are set from the same invoice lines.
@@ -141,6 +142,20 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		return fmt.Errorf("no income account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
 	}
 
+	// The payment-term line lands on the customer's receivable account, the
+	// account the reference's res.partner.property_account_receivable_id
+	// points at. godo has no partner property, so it takes the first
+	// receivable account. Both the older-generation `receivable` value and
+	// Odoo 18's `asset_receivable` are accepted.
+	receivableAccountID, err := firstAccountID(ctx, pool,
+		`SELECT id FROM account_account WHERE internal_type IN ('receivable', 'asset_receivable') ORDER BY id LIMIT 1`)
+	if err != nil {
+		return err
+	}
+	if receivableAccountID == 0 {
+		return fmt.Errorf("no receivable account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
+	}
+
 	var untaxed float64
 	for _, line := range lines {
 		untaxed += line.quantity * line.priceUnit
@@ -171,14 +186,23 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		return fmt.Errorf("failed to create the invoice for sale order %d: %w", orderID.Int64, err)
 	}
 
+	// credited sums the rounded product-line credits, so the payment-term
+	// debit matches them to the cent.
+	var credited float64
 	for _, line := range lines {
+		credit := roundCurrency(line.quantity * line.priceUnit)
+		credited += credit
 		lineValues := map[string]interface{}{
-			"move_id":      moveID,
-			"account_id":   incomeAccountID,
-			"name":         line.description,
-			"product_id":   line.productID,
-			"quantity":     line.quantity,
-			"price_unit":   line.priceUnit,
+			"move_id":    moveID,
+			"account_id": incomeAccountID,
+			"name":       line.description,
+			"product_id": line.productID,
+			"quantity":   line.quantity,
+			"price_unit": line.priceUnit,
+			// The income account is credited with the line's own subtotal;
+			// the payment-term line below debits the total and balances the
+			// move.
+			"credit":       credit,
 			"display_type": "product",
 			"date":         today,
 		}
@@ -196,6 +220,27 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 			line.quantity, line.orderLineID); err != nil {
 			return fmt.Errorf("failed to record qty_invoiced on sale.order.line %d: %w", line.orderLineID, err)
 		}
+	}
+
+	// The reference balances a customer invoice with a payment_term line on
+	// the receivable account: it debits the invoice total (amount_total) and
+	// carries no product. Without it the debits would not equal the credits.
+	paymentTermValues := map[string]interface{}{
+		"move_id":      moveID,
+		"account_id":   receivableAccountID,
+		"debit":        roundCurrency(credited),
+		"credit":       0.0,
+		"display_type": "payment_term",
+		"date":         today,
+	}
+	if order.partnerID != 0 {
+		paymentTermValues["partner_id"] = order.partnerID
+	}
+	if order.companyID != 0 {
+		paymentTermValues["company_id"] = order.companyID
+	}
+	if _, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, paymentTermValues); err != nil {
+		return fmt.Errorf("failed to create the receivable line of the invoice for sale order %d: %w", orderID.Int64, err)
 	}
 	return nil
 }
