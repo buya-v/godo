@@ -280,6 +280,16 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 			ALTER TABLE ir_config_parameter ADD COLUMN active BOOLEAN DEFAULT TRUE;
 		END IF;
 	END $$;
+
+	-- Add implementation to ir_sequence if it doesn't exist
+	-- (mirrors production migration 000001_initial_schema)
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'ir_sequence' AND column_name = 'implementation') THEN
+			ALTER TABLE ir_sequence ADD COLUMN implementation VARCHAR(50) DEFAULT 'standard';
+		END IF;
+	END $$;
 	`
 
 	// Try to run alter statements (may fail if tables don't exist yet, that's OK)
@@ -497,6 +507,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		code VARCHAR(255) UNIQUE NOT NULL,
+		implementation VARCHAR(50) DEFAULT 'standard',
 		prefix VARCHAR(255),
 		suffix VARCHAR(255),
 		padding INTEGER DEFAULT 0,
@@ -509,6 +520,19 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
 		write_uid INTEGER
+	);
+
+	CREATE TABLE IF NOT EXISTS ir_sequence_date_range (
+		id SERIAL PRIMARY KEY,
+		sequence_id INTEGER NOT NULL REFERENCES ir_sequence(id) ON DELETE CASCADE,
+		date_from DATE NOT NULL,
+		date_to DATE NOT NULL,
+		number_next INTEGER NOT NULL DEFAULT 1,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER,
+		write_uid INTEGER,
+		UNIQUE (sequence_id, date_from, date_to)
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_cron (

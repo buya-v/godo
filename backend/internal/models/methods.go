@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -154,7 +155,27 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 					companyID = &id
 				}
 			}
-			return seqService.NextByCodeForCompany(ctx, code, companyID)
+			number, err := seqService.NextByCodeForCompany(ctx, code, companyID)
+			if err != nil {
+				var notFound *sequence.SequenceNotFoundError
+				if errors.As(err, &notFound) {
+					// Odoo's next_by_code returns False for an unknown code.
+					return false, nil
+				}
+				return nil, err
+			}
+			return number, nil
+		})
+
+		methodRegistry.Register("ir.sequence", "next_by_id", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			seqService := sequence.GetSequenceServiceOrNil()
+			if seqService == nil {
+				return nil, fmt.Errorf("sequence service not initialized")
+			}
+			if len(ids) == 0 {
+				return nil, fmt.Errorf("sequence id is required")
+			}
+			return seqService.NextByID(ctx, ids[0])
 		})
 
 		methodRegistry.Register("ir.sequence", "next", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {

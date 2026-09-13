@@ -7,6 +7,7 @@ func init() {
 		"id":               registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 		"name":             registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
 		"code":             registry.NewField("code", "char", "Sequence Code", true, false, false, "", "", "", "", nil),
+		"implementation":   registry.NewField("implementation", "selection", "Implementation", false, false, false, "", "", "", "", nil).SetSelection("standard", "Standard", "no_gap", "No gap"),
 		"prefix":           registry.NewField("prefix", "char", "Prefix", false, false, false, "", "", "", "", nil),
 		"suffix":           registry.NewField("suffix", "char", "Suffix", false, false, false, "", "", "", "", nil),
 		"padding":          registry.NewField("padding", "integer", "Padding", false, false, false, "", "", "", "", nil),

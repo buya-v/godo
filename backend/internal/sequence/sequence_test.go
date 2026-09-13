@@ -2,6 +2,7 @@ package sequence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -1348,3 +1349,233 @@ func TestIntegration_PackageLevelFunctions(t *testing.T) {
 		t.Error("ListSequences() helper returned empty list")
 	}
 }
+
+// TestIntegration_NextByCodeDateRange pins TECH-002's date-range leg: the first
+// call has to create the current-year subsequence before consuming a number
+// from it, and later calls must draw from (and advance) that subsequence rather
+// than the parent ir.sequence row.
+func TestIntegration_NextByCodeDateRange(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.daterange.%d", time.Now().UnixNano())
+	year := time.Now().UTC().Format("2006")
+	seq := &SequenceInfo{
+		Name:            "Date Range Test",
+		Code:            code,
+		Prefix:          "ZQ7/%(range_year)s/",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 2,
+		UseDateRange:    true,
+		Active:          true,
+	}
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	// First call: no range covers today yet, so it is created and consumed.
+	num1, err := svc.NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() first date-range call error = %v", err)
+	}
+	if want := "ZQ7/" + year + "/0001"; num1 != want {
+		t.Errorf("first date-range number = %q, want %q", num1, want)
+	}
+
+	// Second call must read the range's own counter (3 after the step of 2),
+	// not the parent sequence row's (still 1).
+	num2, err := svc.NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() second date-range call error = %v", err)
+	}
+	if want := "ZQ7/" + year + "/0003"; num2 != want {
+		t.Errorf("second date-range number = %q, want %q", num2, want)
+	}
+
+	var seqNext int64
+	if err := pool.QueryRow(ctx, "SELECT number_next FROM ir_sequence WHERE id = $1", id).Scan(&seqNext); err != nil {
+		t.Fatalf("read sequence number_next: %v", err)
+	}
+	if seqNext != 1 {
+		t.Errorf("sequence number_next = %d, want 1 (the date range owns the counter)", seqNext)
+	}
+
+	var rangeCount int
+	var rangeFrom, rangeTo time.Time
+	var rangeNext int64
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*), MIN(date_from), MAX(date_to), COALESCE(MAX(number_next), 0)
+		FROM ir_sequence_date_range WHERE sequence_id = $1`, id,
+	).Scan(&rangeCount, &rangeFrom, &rangeTo, &rangeNext); err != nil {
+		t.Fatalf("read date range: %v", err)
+	}
+	if rangeCount != 1 {
+		t.Errorf("date range rows = %d, want 1", rangeCount)
+	}
+	if want := fmt.Sprintf("%04d-01-01", time.Now().UTC().Year()); rangeFrom.Format("2006-01-02") != want {
+		t.Errorf("date range from = %s, want %s", rangeFrom.Format("2006-01-02"), want)
+	}
+	if want := fmt.Sprintf("%04d-12-31", time.Now().UTC().Year()); rangeTo.Format("2006-01-02") != want {
+		t.Errorf("date range to = %s, want %s", rangeTo.Format("2006-01-02"), want)
+	}
+	if rangeNext != 5 {
+		t.Errorf("date range number_next = %d, want 5", rangeNext)
+	}
+}
+
+// TestIntegration_NextByIDDateRange covers the next_by_id entry point for a
+// date-range sequence. year/month come from today while range_* come from the
+// owning range's date_from (Jan 1 of the current year), which is the same split
+// Odoo 18 makes in ir_sequence._get_prefix_suffix.
+func TestIntegration_NextByIDDateRange(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.byid.daterange.%d", time.Now().UnixNano())
+	now := time.Now().UTC()
+	seq := &SequenceInfo{
+		Name:            "NextByID Date Range Test",
+		Code:            code,
+		Prefix:          "ZQ7/%(year)s%(month)s/%(range_year)s-%(range_month)s-",
+		Suffix:          "-%(day)s",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 2,
+		UseDateRange:    true,
+		Active:          true,
+	}
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	num1, err := svc.NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() first date-range call error = %v", err)
+	}
+	want := fmt.Sprintf("ZQ7/%s/%s-01-0001-%s", now.Format("200601"), now.Format("2006"), now.Format("02"))
+	if num1 != want {
+		t.Errorf("NextByID() first date-range number = %q, want %q", num1, want)
+	}
+
+	num2, err := svc.NextByID(ctx, id)
+	if err != nil {
+		t.Fatalf("NextByID() second date-range call error = %v", err)
+	}
+	want = fmt.Sprintf("ZQ7/%s/%s-01-0003-%s", now.Format("200601"), now.Format("2006"), now.Format("02"))
+	if num2 != want {
+		t.Errorf("NextByID() second date-range number = %q, want %q", num2, want)
+	}
+}
+
+// TestIntegration_NextByCodeDateRangeExistingSubsequence uses an explicit
+// Jan 1 - Dec 31 range with a non-default starting counter to pin that godo
+// reads the range's number_next and its date_from for range_* interpolation.
+func TestIntegration_NextByCodeDateRangeExistingSubsequence(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.daterange.existing.%d", time.Now().UnixNano())
+	now := time.Now().UTC()
+	seq := &SequenceInfo{
+		Name:            "Date Range Existing Test",
+		Code:            code,
+		Prefix:          "ZQ7/%(range_year)s/%(range_month)s-%(month)s/",
+		Padding:         4,
+		NumberNext:      1,
+		NumberIncrement: 2,
+		UseDateRange:    true,
+		Active:          true,
+	}
+	id, err := svc.CreateSequence(ctx, seq)
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	from := time.Date(now.Year(), time.January, 1, 0, 0, 0, 0, time.UTC)
+	to := time.Date(now.Year(), time.December, 31, 0, 0, 0, 0, time.UTC)
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ir_sequence_date_range (sequence_id, date_from, date_to, number_next)
+		VALUES ($1, $2, $3, 42)`, id, from, to); err != nil {
+		t.Fatalf("insert explicit date range: %v", err)
+	}
+
+	num1, err := svc.NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() explicit range error = %v", err)
+	}
+	want := fmt.Sprintf("ZQ7/%s/01-%s/0042", now.Format("2006"), now.Format("01"))
+	if num1 != want {
+		t.Errorf("explicit-range number = %q, want %q", num1, want)
+	}
+
+	num2, err := svc.NextByCode(ctx, code)
+	if err != nil {
+		t.Fatalf("NextByCode() explicit range second call error = %v", err)
+	}
+	want = fmt.Sprintf("ZQ7/%s/01-%s/0044", now.Format("2006"), now.Format("01"))
+	if num2 != want {
+		t.Errorf("explicit-range second number = %q, want %q", num2, want)
+	}
+
+	var rangeCount int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM ir_sequence_date_range WHERE sequence_id = $1", id).Scan(&rangeCount); err != nil {
+		t.Fatalf("count date ranges: %v", err)
+	}
+	if rangeCount != 1 {
+		t.Errorf("date range rows = %d, want 1 (the existing range must be reused)", rangeCount)
+	}
+}
+
+// TestIntegration_NextByCodeUnknownIsTyped pins the error the RPC layer maps to
+// Odoo's False: an unknown code must surface as *SequenceNotFoundError so
+// ir.sequence.next_by_code can answer false instead of raising.
+func TestIntegration_NextByCodeUnknownIsTyped(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.unknown.%d", time.Now().UnixNano())
+	_, err := svc.NextByCode(ctx, code)
+	if err == nil {
+		t.Fatalf("NextByCode(%q) = nil error, want SequenceNotFoundError", code)
+	}
+	var notFound *SequenceNotFoundError
+	if !errors.As(err, &notFound) {
+		t.Fatalf("NextByCode(%q) error = %T (%v), want *SequenceNotFoundError", code, err, err)
+	}
+	if notFound.Code != code {
+		t.Errorf("SequenceNotFoundError.Code = %q, want %q", notFound.Code, code)
+	}
+}
+
