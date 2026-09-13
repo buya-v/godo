@@ -20,6 +20,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	registerSaleInvoiceMethods(dbPool, reg)
 	registerSaleCancelMethods(dbPool, reg)
 	registerAccountMoveCancelMethods(dbPool, reg)
+	registerAccountMovePostMethods(dbPool, reg)
 	registerPickingNameDefaults(reg)
 
 	// Register methods for sale.order

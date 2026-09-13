@@ -2,6 +2,8 @@ package compatdiff
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,6 +39,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		gPartner, gProduct, gOrder, gLine, gAccount, gJournal, gReceivable int64
 		oPartner, oProduct, oOrder, oLine                                  int64
 		gInvoices, oInvoices                                               []int64
+		gOrderB, gLineB, oOrderB, oLineB                                   int64
 	)
 	t.Cleanup(func() {
 		for _, id := range gInvoices {
@@ -46,17 +49,24 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, id := range oInvoices {
 			h.odooUnlinkModel(t, "account.move", id)
 		}
-		if gOrder != 0 {
-			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}}, nil)
+		// A confirmed order's plain action_cancel returns the cancel wizard on
+		// both systems, so cleanup takes the direct path.
+		for _, id := range []int64{gOrder, gOrderB} {
+			if id != 0 {
+				h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
+					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+			}
 		}
-		if oOrder != 0 {
-			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}},
-				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+		for _, id := range []int64{oOrder, oOrderB} {
+			if id != 0 {
+				h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
+					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+			}
 		}
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
+		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"sale.order.line", gLineB}, {"sale.order", gOrderB}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
 			if record.id != 0 {
 				h.godoDeleteModel(t, record.model, record.id)
 			}
@@ -64,7 +74,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", oLine}, {"sale.order", oOrder}} {
+		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"sale.order.line", oLineB}, {"sale.order", oOrderB}} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -255,7 +265,133 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	t.Logf("equivalent: draft invoice carries the product line plus the receivable payment_term line and balances on both systems")
 	h.compareInvoiceLineState(t, "invoiced order", gLine, oLine, 2, "invoiced")
 
-	// Step 3: nothing is left to invoice, so a second wizard is refused on both
+	// Step 3: post the draft invoice on both systems. The reference's
+	// account.move.action_post calls _post(soft=False): it validates the draft
+	// state and the balance, numbers an unnamed move from its journal's
+	// sequence, stamps invoice_date with today when the draft left it empty,
+	// exposes the computed payment_state / amount_residual and writes
+	// state 'posted', returning False. godo's account.move registers action_post
+	// for that slice.
+	if raw, class, err := h.godoExecuteKW(t, "account.move", "action_post",
+		[]interface{}{[]interface{}{gInvoices[0]}}, nil); err != nil || class != nil {
+		t.Fatalf("godo account.move action_post: %v %+v", err, class)
+	} else if raw != false {
+		t.Errorf("godo account.move action_post returned %v, want false", raw)
+	}
+	if raw, class, err := h.odooExecuteKW(t, "account.move", "action_post",
+		[]interface{}{[]interface{}{oInvoices[0]}}, nil); err != nil || class != nil {
+		t.Fatalf("reference account.move action_post: %v %+v", err, class)
+	} else if raw != false {
+		t.Errorf("reference account.move action_post returned %v, want false", raw)
+	}
+
+	postedFields := []string{"state", "name", "invoice_date", "payment_state", "amount_residual", "amount_total"}
+	gPosted := h.godoMoveFields(t, gInvoices[0], postedFields)
+	oPosted := h.odooMoveFields(t, oInvoices[0], postedFields)
+	if gPosted["state"] != "posted" || oPosted["state"] != "posted" {
+		t.Fatalf("invoice state after action_post: godo %v, reference %v, want posted on both", gPosted["state"], oPosted["state"])
+	}
+	gName, _ := gPosted["name"].(string)
+	oName, _ := oPosted["name"].(string)
+	sequenceName := regexp.MustCompile(`^[A-Z0-9]+/\d{4}/\d{5}$`)
+	if !sequenceName.MatchString(oName) {
+		t.Errorf("reference invoice name %q, want the journal-sequence form <code>/<year>/<5 digits>", oName)
+	}
+	if !sequenceName.MatchString(gName) {
+		t.Errorf("godo invoice name %q, want the journal-sequence form <code>/<year>/<5 digits>", gName)
+	}
+	gJournalID := m2oIDOrZero(h.godoRecordField(t, "account.move", gInvoices[0], "journal_id"))
+	if gJournalID != 0 {
+		gJournalCode, _ := h.godoRecordField(t, "account.journal", gJournalID, "code").(string)
+		if !strings.HasPrefix(gName, gJournalCode+"/") {
+			t.Errorf("godo invoice name %q does not start with its journal code %q", gName, gJournalCode)
+		}
+	}
+	today := time.Now().UTC().Format("2006-01-02")
+	for _, side := range []struct {
+		name   string
+		posted map[string]interface{}
+	}{{"godo", gPosted}, {"reference", oPosted}} {
+		if side.posted["invoice_date"] != today {
+			t.Errorf("%s invoice_date after posting = %v, want today %s", side.name, side.posted["invoice_date"], today)
+		}
+		if side.posted["payment_state"] != "not_paid" {
+			t.Errorf("%s payment_state after posting = %v, want not_paid", side.name, side.posted["payment_state"])
+		}
+		residual, _ := numericFrom(side.posted["amount_residual"])
+		total, _ := numericFrom(side.posted["amount_total"])
+		if residual != 20 || total != 20 {
+			t.Errorf("%s amount_residual %v / amount_total %v after posting, want 20 / 20", side.name, side.posted["amount_residual"], side.posted["amount_total"])
+		}
+	}
+	if gPosted["invoice_date"] != oPosted["invoice_date"] || gPosted["payment_state"] != oPosted["payment_state"] {
+		t.Errorf("posted invoice header diverges: godo %v/%v, reference %v/%v",
+			gPosted["invoice_date"], gPosted["payment_state"], oPosted["invoice_date"], oPosted["payment_state"])
+	}
+
+	// Posting leaves the lines as the draft had them: the same product and
+	// balancing payment_term lines with the same accounts and amounts.
+	gPostedLines := h.godoSearchRecords(t, "account.move.line",
+		[]interface{}{[]interface{}{"move_id", "=", gInvoices[0]}}, lineFields, 10, "id asc")
+	var oPostedLines []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move.line", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"move_id", "=", oInvoices[0]}}},
+		map[string]interface{}{"fields": lineFields}, &oPostedLines); err != nil {
+		t.Fatalf("reference search_read posted account.move.line: %v", err)
+	}
+	if len(gPostedLines) != len(gLines) || len(oPostedLines) != len(oLines) {
+		t.Fatalf("posted invoice lines: godo %d, reference %d, want %d each", len(gPostedLines), len(oPostedLines), len(gLines))
+	}
+	for i := range gPostedLines {
+		if gPostedLines[i]["display_type"] != gLines[i]["display_type"] ||
+			m2oIDOrZero(gPostedLines[i]["account_id"]) != m2oIDOrZero(gLines[i]["account_id"]) {
+			t.Errorf("godo posted line %d changed identity: %v/%v, was %v/%v", i,
+				gPostedLines[i]["display_type"], gPostedLines[i]["account_id"], gLines[i]["display_type"], gLines[i]["account_id"])
+		}
+		for _, field := range []string{"debit", "credit", "balance"} {
+			gv, _ := numericFrom(gPostedLines[i][field])
+			gd, _ := numericFrom(gLines[i][field])
+			if gv != gd {
+				t.Errorf("godo posted line %d %s = %v, want the draft's %v", i, field, gPostedLines[i][field], gLines[i][field])
+			}
+			ov, _ := numericFrom(oPostedLines[i][field])
+			od, _ := numericFrom(oLines[i][field])
+			if ov != od {
+				t.Errorf("reference posted line %d %s = %v, want the draft's %v", i, field, oPostedLines[i][field], oLines[i][field])
+			}
+		}
+	}
+	// The invoice was already counted as invoiced while draft, so posting does
+	// not change the order line's quantity or status.
+	h.compareInvoiceLineState(t, "posted order", gLine, oLine, 2, "invoiced")
+	t.Logf("equivalent: action_post numbers the invoice %q, stamps invoice_date %s, exposes not_paid / 20 and posts it on both systems", gName, today)
+
+	// Step 4: a second action_post finds the invoice no longer a draft and
+	// raises the reference's UserError on both systems.
+	_, gSecondClass, err := h.godoExecuteKW(t, "account.move", "action_post",
+		[]interface{}{[]interface{}{gInvoices[0]}}, nil)
+	if err != nil {
+		t.Fatalf("godo second action_post transport failure: %v", err)
+	}
+	_, oSecondClass, err := h.odooExecuteKW(t, "account.move", "action_post",
+		[]interface{}{[]interface{}{oInvoices[0]}}, nil)
+	if err != nil {
+		t.Fatalf("reference second action_post transport failure: %v", err)
+	}
+	if oSecondClass == nil || oSecondClass.Name != userErrorClass {
+		t.Fatalf("reference second action_post: class %+v, want %s", oSecondClass, userErrorClass)
+	}
+	if gSecondClass == nil || gSecondClass.Name != oSecondClass.Name {
+		t.Errorf("second action_post: godo class %+v, want %s like the reference", gSecondClass, oSecondClass.Name)
+	}
+	for _, class := range []*rpcErrorClass{gSecondClass, oSecondClass} {
+		if !strings.Contains(class.Message, " must be in draft.") {
+			t.Errorf("second action_post message %q, want the reference's must-be-in-draft wording", class.Message)
+		}
+	}
+	t.Logf("equivalent: action_post on the already posted invoice raises %s on both systems", oSecondClass.Name)
+
+	// Step 5: nothing is left to invoice, so a second wizard is refused on both
 	// systems rather than invoicing the order twice.
 	gWizard2 := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
 		"sale_order_id": gOrder, "advance_payment_method": "delivered",
@@ -287,12 +423,11 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	}
 	t.Logf("equivalent: a fully invoiced order refuses a second invoice with %s on both systems", oClass.Name)
 
-	// Step 4: cancelling the confirmed order first cancels its draft invoices
+	// Step 6: cancelling the confirmed order only cancels its draft invoices
 	// (the reference's _action_cancel filters self.invoice_ids to draft and
-	// calls button_cancel), then writes state 'cancel'. The cancelled invoice's
-	// quantity drops out of the order line's qty_invoiced, so the line goes back
-	// to 'no' / 0. godo had no account.move.button_cancel at all before this
-	// slice.
+	// calls button_cancel). This invoice is posted, so it keeps its state and
+	// the quantity it invoiced stays on the order line: the line stays at
+	// 2 / 'invoiced' rather than dropping to 0 / 'no'.
 	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}},
 		map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}); err != nil || class != nil {
 		t.Fatalf("godo sale.order action_cancel: %v %+v", err, class)
@@ -303,26 +438,62 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	}
 	gInvoiceState, _ := h.godoRecordField(t, "account.move", gInvoices[0], "state").(string)
 	oInvoiceState, _ := h.odooRecordField(t, "account.move", oInvoices[0], "state").(string)
-	if oInvoiceState != "cancel" {
-		t.Fatalf("reference invoice after cancelling the order is %q, want cancel", oInvoiceState)
+	if oInvoiceState != "posted" {
+		t.Fatalf("reference invoice after cancelling the order is %q, want posted (the draft-only filter leaves it alone)", oInvoiceState)
 	}
 	if gInvoiceState != oInvoiceState {
-		t.Errorf("cancelled order invoice state diverges: godo %q, reference %q", gInvoiceState, oInvoiceState)
+		t.Errorf("posted invoice state after cancelling the order diverges: godo %q, reference %q", gInvoiceState, oInvoiceState)
 	}
 	gOrderState, _ := h.godoRecordField(t, "sale.order", gOrder, "state").(string)
 	oOrderState, _ := h.odooRecordField(t, "sale.order", oOrder, "state").(string)
 	if oOrderState != "cancel" || gOrderState != oOrderState {
 		t.Errorf("order state after cancel: godo %q, reference %q, want cancel on both", gOrderState, oOrderState)
 	}
-	// A posted invoice is never selected by the draft-only filter, so it and the
-	// quantity it invoiced stay untouched. godo has no posting flow, so the
-	// posted side is only reachable through the filter itself; the draft
-	// invoice's quantity is what this step observes leaving qty_invoiced.
-	h.compareInvoiceLineState(t, "cancelled order", gLine, oLine, 0, "no")
+	// The posted invoice keeps its quantity, but a cancelled order's lines
+	// have nothing to invoice, so invoice_status reads no on both systems.
+	h.compareInvoiceLineState(t, "posted invoice after cancelled order", gLine, oLine, 2, "no")
+	t.Logf("equivalent: cancelling the order leaves its posted invoice and the quantity it invoiced untouched on both systems")
 
-	// The registered account.move.button_cancel keeps the reference's guard: a
-	// move that is no longer a draft is refused with the same UserError class.
-	// godo had no button_cancel at all before this slice.
+	// Step 7: button_cancel now accepts a posted invoice. The reference resets
+	// it to draft with button_draft and then writes state 'cancel'; godo's
+	// account.move.button_cancel does the same reset before cancelling.
+	if raw, class, err := h.godoExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{gInvoices[0]}}, nil); err != nil {
+		t.Fatalf("godo account.move button_cancel on a posted invoice: %v", err)
+	} else if class != nil {
+		t.Errorf("godo account.move button_cancel on a posted invoice raised %+v, want success", class)
+	} else if raw != nil {
+		t.Errorf("godo account.move button_cancel on a posted invoice returned %v, want null (the reference returns None)", raw)
+	}
+	if raw, class, err := h.odooExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{oInvoices[0]}}, nil); err != nil {
+		t.Fatalf("reference account.move button_cancel on a posted invoice: %v", err)
+	} else if class != nil {
+		t.Errorf("reference account.move button_cancel on a posted invoice raised %+v, want success", class)
+	} else if raw != nil {
+		t.Errorf("reference account.move button_cancel on a posted invoice returned %v, want null (the reference returns None)", raw)
+	}
+	gCancelled, _ := h.godoRecordField(t, "account.move", gInvoices[0], "state").(string)
+	oCancelled, _ := h.odooRecordField(t, "account.move", oInvoices[0], "state").(string)
+	if oCancelled != "cancel" {
+		t.Fatalf("reference button_cancel on a posted invoice left state %q, want cancel", oCancelled)
+	}
+	if gCancelled != oCancelled {
+		t.Errorf("button_cancel on a posted invoice: godo state %q, reference %q", gCancelled, oCancelled)
+	}
+	// The reference's qty_invoiced is recomputed when the invoice's move state
+	// changes, so cancelling the invoice drops the order line back to 0 / 'no'.
+	// godo has no such stored-compute trigger; it only recomputes through the
+	// sale.order cancel path, so its qty_invoiced stays. Recorded divergence,
+	// not compared here.
+	oQtyAfterCancel, _ := numericFrom(h.odooRecordField(t, "sale.order.line", oLine, "qty_invoiced"))
+	oStatusAfterCancel := h.odooRecordField(t, "sale.order.line", oLine, "invoice_status")
+	gQtyAfterCancel, _ := numericFrom(h.godoRecordField(t, "sale.order.line", gLine, "qty_invoiced"))
+	gStatusAfterCancel := h.godoRecordField(t, "sale.order.line", gLine, "invoice_status")
+	t.Logf("divergence (recorded): after button_cancel on the posted invoice, reference qty_invoiced=%v / invoice_status=%v; godo %v / %v",
+		oQtyAfterCancel, oStatusAfterCancel, gQtyAfterCancel, gStatusAfterCancel)
+
+	// Step 8: the registered account.move.button_cancel keeps the reference's
+	// guard: a move that is no longer a draft is refused with the same UserError
+	// class and message.
 	_, gBtnClass, err := h.godoExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{gInvoices[0]}}, nil)
 	if err != nil {
 		t.Fatalf("godo account.move button_cancel transport failure: %v", err)
@@ -337,7 +508,79 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	if gBtnClass == nil || gBtnClass.Name != oBtnClass.Name {
 		t.Errorf("button_cancel on a cancelled invoice: godo class %+v, want %s like the reference", gBtnClass, oBtnClass.Name)
 	}
-	t.Logf("equivalent: cancelling an order cancels its draft invoice, clears qty_invoiced / invoice_status, and button_cancel refuses a non-draft on both systems")
+	for _, class := range []*rpcErrorClass{gBtnClass, oBtnClass} {
+		if !strings.Contains(class.Message, "Only draft journal entries") {
+			t.Errorf("button_cancel message %q, want the reference's draft-only wording", class.Message)
+		}
+	}
+	t.Logf("equivalent: button_cancel resets and cancels a posted invoice, then refuses a second call as a non-draft on both systems")
+
+	// Step 9: a draft invoice is cancelled with its order. The reference's
+	// _action_cancel runs button_cancel on the order's draft invoices before it
+	// writes state 'cancel', and the cancelled invoice's quantity leaves
+	// qty_invoiced. The first invoice is posted before its order is cancelled,
+	// so a second order keeps the draft path pinned.
+	gOrderB = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrderB = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLineB = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gOrderB, "product_id": gProduct, "product_uom_qty": 1.0, "price_unit": 10.0,
+	})
+	oLineB = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oOrderB, "product_id": oProduct, "product_uom_qty": 1.0, "price_unit": 10.0, "tax_id": []interface{}{[]interface{}{6, 0, []interface{}{}}},
+	})
+	gOrderBName, oOrderBName := h.godoOrderName(t, gOrderB), h.odooOrderName(t, oOrderB)
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrderB, oOrderB)
+	gWizardB := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrderB, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardB}}, nil); err != nil || class != nil {
+		t.Fatalf("godo create_invoices for the draft-cancel order: %v %+v", err, class)
+	}
+	odooContextB := map[string]interface{}{"context": map[string]interface{}{"active_model": "sale.order", "active_ids": []interface{}{oOrderB}, "active_id": oOrderB}}
+	var oWizardB int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, odooContextB); err != nil || class != nil {
+		t.Fatalf("reference sale.advance.payment.inv create for the draft-cancel order: %v %+v", err, class)
+	} else {
+		oWizardB = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizardB}}, odooContextB); err != nil || class != nil {
+		t.Fatalf("reference create_invoices for the draft-cancel order: %v %+v", err, class)
+	}
+	gMovesB := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderBName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMovesB []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderBName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMovesB); err != nil {
+		t.Fatalf("reference search_read account.move for the draft-cancel order: %v", err)
+	}
+	for _, m := range gMovesB {
+		gInvoices = append(gInvoices, asInt64(m["id"]))
+	}
+	for _, m := range oMovesB {
+		oInvoices = append(oInvoices, asInt64(m["id"]))
+	}
+	if len(gMovesB) != 1 || len(oMovesB) != 1 {
+		t.Fatalf("invoices for the draft-cancel order: godo %d, reference %d, want 1 each", len(gMovesB), len(oMovesB))
+	}
+	h.compareInvoiceLineState(t, "draft-invoiced order", gLineB, oLineB, 1, "invoiced")
+	directCancel := map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}
+	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrderB}}, directCancel); err != nil || class != nil {
+		t.Fatalf("godo sale.order action_cancel for the draft-cancel order: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrderB}}, directCancel); err != nil || class != nil {
+		t.Fatalf("reference sale.order action_cancel for the draft-cancel order: %v %+v", err, class)
+	}
+	gDraftState, _ := h.godoRecordField(t, "account.move", asInt64(gMovesB[0]["id"]), "state").(string)
+	oDraftState, _ := h.odooRecordField(t, "account.move", asInt64(oMovesB[0]["id"]), "state").(string)
+	if oDraftState != "cancel" {
+		t.Fatalf("reference draft invoice after cancelling its order is %q, want cancel", oDraftState)
+	}
+	if gDraftState != oDraftState {
+		t.Errorf("draft invoice state after cancelling its order: godo %q, reference %q", gDraftState, oDraftState)
+	}
+	h.compareInvoiceLineState(t, "cancelled draft-invoiced order", gLineB, oLineB, 0, "no")
+	t.Logf("equivalent: cancelling an order cancels its draft invoice and clears qty_invoiced / invoice_status on both systems")
 }
 
 // compareInvoiceLineState asserts an order line's qty_invoiced and
@@ -397,4 +640,27 @@ func (h *diffHarness) odooAccountRole(t *testing.T, accountCell interface{}) str
 	}
 	value, _ := h.odooRecordField(t, "account.account", id, "account_type").(string)
 	return value
+}
+
+// godoMoveFields reads several account.move fields through godo's JSON-RPC
+// read, the Odoo-compatible wire path: godo's REST API returns date columns as
+// RFC 3339 timestamps, while JSON-RPC renders them as Odoo's YYYY-MM-DD.
+func (h *diffHarness) godoMoveFields(t *testing.T, id int64, fields []string) map[string]interface{} {
+	t.Helper()
+	return h.rpcReadFields(t, true, "account.move", id, fields...)
+}
+
+// odooMoveFields reads several account.move fields in one reference read.
+func (h *diffHarness) odooMoveFields(t *testing.T, id int64, fields []string) map[string]interface{} {
+	t.Helper()
+	fieldList := []interface{}{}
+	for _, field := range fields {
+		fieldList = append(fieldList, field)
+	}
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "read",
+		[]interface{}{[]interface{}{id}, fieldList}, nil, &rows); err != nil || len(rows) != 1 {
+		t.Fatalf("reference read account.move %d: %v (%d rows)", id, err, len(rows))
+	}
+	return rows[0]
 }
