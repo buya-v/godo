@@ -16,10 +16,18 @@ import (
 // cron row because its scheduler drives from them, but the three reference
 // columns were added so the field surface matches.
 //
-// method_direct_trigger is exercised against both systems. What is comparable
-// is pinned as equivalent; what godo cannot do yet (run the linked action,
-// leave nextcall untouched, report the action's error) is asserted as the
-// recorded divergence so it cannot silently drift into a different shape.
+// method_direct_trigger now dispatches the cron's linked ir.actions.server
+// through godo's action executor (the REST route's path) instead of the
+// scheduler, so the comparable parts of the contract are pinned as equivalent:
+// the return value, the lastcall stamp, the untouched nextcall, the untouched
+// failure bookkeeping, and the UserError a failing action surfaces. Two real
+// divergences are recorded rather than imitated. First, the reference's
+// method_direct_trigger replaces the caller's context with {lastcall: ...}
+// before run(), so its non-multi object_write runner sees no active_id and
+// does nothing, while godo forwards the caller's active context and runs the
+// action. Second, godo has no Python engine, so a state=code action it cannot
+// execute surfaces as UserError where the reference runs it. Both are asserted
+// so they cannot silently drift into a different shape.
 const (
 	cronTriggerPrefix = "ZQ7CronTrig"
 	cronTriggerRan    = cronTriggerPrefix + "-ran"
@@ -77,11 +85,14 @@ func TestDifferentialCronDirectTrigger(t *testing.T) {
 	})
 
 	t.Run("field-surface", h.cronTriggerFieldSurface)
-	t.Run("success-runs-linked-action", func(t *testing.T) {
-		h.cronTriggerSuccess(t, &godoRec, &odooRec)
+	t.Run("success-object-write", func(t *testing.T) {
+		h.cronTriggerObjectWriteSuccess(t, &godoRec, &odooRec)
 	})
-	t.Run("raising-linked-action", func(t *testing.T) {
+	t.Run("failure-code-raises", func(t *testing.T) {
 		h.cronTriggerRaising(t, &godoRec, &odooRec)
+	})
+	t.Run("code-state-divergence", func(t *testing.T) {
+		h.cronTriggerCodeState(t, &godoRec, &odooRec)
 	})
 }
 
@@ -89,13 +100,20 @@ func TestDifferentialCronDirectTrigger(t *testing.T) {
 // result and any domain error envelope. Transport failures are fatal.
 func (h *diffHarness) cronTriggerCall(t *testing.T, side, model, method string, args []interface{}) (interface{}, *rpcErrorClass) {
 	t.Helper()
+	return h.cronTriggerCallCtx(t, side, model, method, args, nil)
+}
+
+// cronTriggerCallCtx is cronTriggerCall with a JSON-RPC context object, which
+// method_direct_trigger reads for a manual run's active record.
+func (h *diffHarness) cronTriggerCallCtx(t *testing.T, side, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+	t.Helper()
 	var result interface{}
 	var class *rpcErrorClass
 	var err error
 	if side == "godo" {
-		result, class, err = h.godoExecuteKW(t, model, method, args, nil)
+		result, class, err = h.godoExecuteKW(t, model, method, args, kwargs)
 	} else {
-		result, class, err = h.odooExecuteKW(t, model, method, args, nil)
+		result, class, err = h.odooExecuteKW(t, model, method, args, kwargs)
 	}
 	if err != nil {
 		t.Fatalf("%s %s.%s transport error: %v", side, model, method, err)
@@ -206,21 +224,23 @@ func (h *diffHarness) cronTriggerFieldSurface(t *testing.T) {
 	t.Logf("divergence: godo keeps legacy scheduler columns %s; the reference removed them", strings.Join(godoOnly, ", "))
 }
 
-// cronTriggerSuccess creates one cron per side linked to a code action that
-// writes a partner phone, triggers it directly, and compares the observable
-// state changes.
-func (h *diffHarness) cronTriggerSuccess(t *testing.T, godoRec, odooRec *cronTriggerRecords) {
+// cronTriggerObjectWriteSuccess creates one cron per side linked to an
+// object_write action on a ZQ7 partner, triggers it directly with the active
+// record context a manual run carries, and compares the observable state
+// changes. Both systems share the success lifecycle contract; the reference's
+// context replacement is recorded as the reason it does not run the write.
+func (h *diffHarness) cronTriggerObjectWriteSuccess(t *testing.T, godoRec, odooRec *cronTriggerRecords) {
 	t.Helper()
 	stamp := time.Now().UnixNano()
 	partnerName := fmt.Sprintf("%s-%d-partner", cronTriggerPrefix, stamp)
-	cronName := fmt.Sprintf("%s-%d-cron", cronTriggerPrefix, stamp)
+	cronName := fmt.Sprintf("%s-%d-owcron", cronTriggerPrefix, stamp)
 
 	refPartner := h.cronTriggerCreate(t, "reference", "res.partner", map[string]interface{}{
 		"name": partnerName, "phone": "before"})
 	odooRec.add("res.partner", refPartner)
 	refAction := h.cronTriggerCreate(t, "reference", "ir.actions.server", map[string]interface{}{
 		"name": cronName + "-action", "model_id": h.cronTriggerModelID(t, "reference", "res.partner"),
-		"state": "code", "code": cronTriggerWritePhone(refPartner)})
+		"state": "object_write", "update_path": "phone", "evaluation_type": "value", "value": cronTriggerRan})
 	odooRec.add("ir.actions.server", refAction)
 	refCron := h.cronTriggerCreate(t, "reference", "ir.cron", map[string]interface{}{
 		"name": cronName, "ir_actions_server_id": refAction, "interval_number": 1,
@@ -230,23 +250,31 @@ func (h *diffHarness) cronTriggerSuccess(t *testing.T, godoRec, odooRec *cronTri
 	godoPartner := h.cronTriggerCreate(t, "godo", "res.partner", map[string]interface{}{
 		"name": partnerName, "phone": "before"})
 	godoRec.add("res.partner", godoPartner)
+	godoModelID := h.cronTriggerModelID(t, "godo", "res.partner")
+	// godo's object_write runner reads the target from the active context and
+	// the values from a JSON `value`; it has no update_path column.
 	godoAction := h.cronTriggerCreate(t, "godo", "ir.actions.server", map[string]interface{}{
-		"name": cronName + "-action", "model_id": h.cronTriggerModelID(t, "godo", "res.partner"),
-		"state": "code", "code": cronTriggerWritePhone(godoPartner)})
+		"name": cronName + "-action", "model_id": godoModelID, "crud_model_id": godoModelID,
+		"state": "object_write", "value": fmt.Sprintf(`{"phone": %q}`, cronTriggerRan)})
 	godoRec.add("ir.actions.server", godoAction)
-	// godo's scheduler dispatches on model_name + code, not the linked action,
-	// so the cron is shaped the way godo's own runtime consumes it.
 	godoCron := h.cronTriggerCreate(t, "godo", "ir.cron", map[string]interface{}{
 		"name": cronName, "ir_actions_server_id": godoAction, "model_name": "res.partner",
-		"code": cronTriggerPrefix + "-no-handler", "interval_number": 1, "interval_type": "days",
+		"code": cronTriggerPrefix + "-ow", "interval_number": 1, "interval_type": "days",
 		"priority": 5, "nextcall": cronTriggerFuture, "numbercall": -1})
 	godoRec.add("ir.cron", godoCron)
 
-	refResult, refClass := h.cronTriggerCall(t, "reference", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{refCron}})
+	refContext := map[string]interface{}{"context": map[string]interface{}{
+		"active_id": refPartner, "active_model": "res.partner"}}
+	godoContext := map[string]interface{}{"context": map[string]interface{}{
+		"active_id": godoPartner, "active_model": "res.partner"}}
+
+	refResult, refClass := h.cronTriggerCallCtx(t, "reference", "ir.cron", "method_direct_trigger",
+		[]interface{}{[]interface{}{refCron}}, refContext)
 	if refClass != nil {
 		t.Fatalf("reference method_direct_trigger failed: %s (%s)", refClass.Name, refClass.Message)
 	}
-	godoResult, godoClass := h.cronTriggerCall(t, "godo", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{godoCron}})
+	godoResult, godoClass := h.cronTriggerCallCtx(t, "godo", "ir.cron", "method_direct_trigger",
+		[]interface{}{[]interface{}{godoCron}}, godoContext)
 	if godoClass != nil {
 		t.Fatalf("godo method_direct_trigger failed: %s (%s)", godoClass.Name, godoClass.Message)
 	}
@@ -260,53 +288,43 @@ func (h *diffHarness) cronTriggerSuccess(t *testing.T, godoRec, odooRec *cronTri
 	refAfter := h.cronTriggerRead(t, "reference", "ir.cron", refCron, readFields)
 	godoAfter := h.cronTriggerRead(t, "godo", "ir.cron", godoCron, readFields)
 
-	if cronTriggerUnset(refAfter["lastcall"]) {
-		t.Errorf("reference lastcall was not set after trigger: %v", refAfter["lastcall"])
-	}
-	if cronTriggerUnset(godoAfter["lastcall"]) {
-		t.Errorf("godo lastcall was not set after trigger: %v", godoAfter["lastcall"])
-	}
-	if !cronTriggerUnset(refAfter["lastcall"]) && !cronTriggerUnset(godoAfter["lastcall"]) {
+	if cronTriggerUnset(refAfter["lastcall"]) || cronTriggerUnset(godoAfter["lastcall"]) {
+		t.Errorf("lastcall was not stamped on a successful direct trigger: reference=%v godo=%v",
+			refAfter["lastcall"], godoAfter["lastcall"])
+	} else {
 		t.Logf("equivalent: lastcall advanced on both sides")
 	}
-
-	if asInt64(refAfter["failure_count"]) != 0 || asInt64(godoAfter["failure_count"]) != 0 {
-		t.Errorf("failure_count changed on a successful direct trigger: reference=%v godo=%v",
-			refAfter["failure_count"], godoAfter["failure_count"])
+	if fmt.Sprintf("%v", refAfter["nextcall"]) != cronTriggerFuture || fmt.Sprintf("%v", godoAfter["nextcall"]) != cronTriggerFuture {
+		t.Errorf("nextcall changed on a direct trigger: reference=%v godo=%v, want %q",
+			refAfter["nextcall"], godoAfter["nextcall"], cronTriggerFuture)
+	} else {
+		t.Logf("equivalent: nextcall stayed %q on both sides", cronTriggerFuture)
 	}
-	if !cronTriggerFalse(refAfter["first_failure_date"]) || !cronTriggerFalse(godoAfter["first_failure_date"]) {
-		t.Errorf("first_failure_date set on a successful direct trigger: reference=%v godo=%v",
-			refAfter["first_failure_date"], godoAfter["first_failure_date"])
-	}
-	if asInt64(refAfter["failure_count"]) == 0 && asInt64(godoAfter["failure_count"]) == 0 &&
-		cronTriggerFalse(refAfter["first_failure_date"]) && cronTriggerFalse(godoAfter["first_failure_date"]) {
+	if asInt64(refAfter["failure_count"]) != 0 || asInt64(godoAfter["failure_count"]) != 0 ||
+		!cronTriggerFalse(refAfter["first_failure_date"]) || !cronTriggerFalse(godoAfter["first_failure_date"]) {
+		t.Errorf("failure bookkeeping changed on a successful direct trigger: reference=%v godo=%v", refAfter, godoAfter)
+	} else {
 		t.Logf("equivalent: failure_count stayed 0 and first_failure_date stayed unset on both sides")
 	}
 
 	refPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "reference", "res.partner", refPartner, []string{"phone"})["phone"])
 	godoPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "godo", "res.partner", godoPartner, []string{"phone"})["phone"])
-	if refPhone != cronTriggerRan {
-		t.Errorf("reference did not run the linked action code: phone=%q want %q", refPhone, cronTriggerRan)
-	}
-	if godoPhone != "before" {
-		t.Errorf("godo ran the linked action code (phone=%q); the recorded ir.actions.server delegation divergence is stale", godoPhone)
+	if godoPhone != cronTriggerRan {
+		t.Errorf("godo did not run the linked object_write action: phone=%q want %q", godoPhone, cronTriggerRan)
 	} else {
-		t.Logf("divergence: reference ran the linked action and set phone=%q; godo left phone=%q (no ir.actions.server dispatch in its scheduler)",
-			cronTriggerRan, godoPhone)
+		t.Logf("godo ran the linked object_write action through its executor and set phone=%q", godoPhone)
 	}
-
-	if fmt.Sprintf("%v", refAfter["nextcall"]) != cronTriggerFuture {
-		t.Errorf("reference nextcall changed on a direct trigger: %v want %q", refAfter["nextcall"], cronTriggerFuture)
-	}
-	if fmt.Sprintf("%v", godoAfter["nextcall"]) == cronTriggerFuture || cronTriggerUnset(godoAfter["nextcall"]) {
-		t.Errorf("godo nextcall was not recomputed on a direct trigger: %v", godoAfter["nextcall"])
+	if refPhone != "before" {
+		t.Errorf("reference ran the linked object_write action (phone=%q); the recorded context-replacement divergence is stale", refPhone)
 	} else {
-		t.Logf("divergence: reference kept nextcall=%s; godo recomputed nextcall=%v from interval_number/interval_type",
-			cronTriggerFuture, godoAfter["nextcall"])
+		t.Logf("divergence: the reference replaced the caller context with {lastcall: ...} before run(), so its non-multi object_write runner saw no active_id and left phone=%q; godo forwards active_id/active_model and wrote it", refPhone)
 	}
 }
 
-// cronTriggerRaising pins what each side does when the action code raises.
+// cronTriggerRaising pins the failure path. godo cannot execute Python, so its
+// failure comes from the missing handler rather than the code itself; what the
+// contract pins is that both surface UserError and leave the cron row untouched,
+// exactly as the reference aborts before stamping anything.
 func (h *diffHarness) cronTriggerRaising(t *testing.T, godoRec, odooRec *cronTriggerRecords) {
 	t.Helper()
 	stamp := time.Now().UnixNano()
@@ -340,37 +358,93 @@ func (h *diffHarness) cronTriggerRaising(t *testing.T, godoRec, odooRec *cronTri
 	refResult, refClass := h.cronTriggerCall(t, "reference", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{refCron}})
 	if refClass == nil || refClass.Name != cronTriggerUser {
 		t.Errorf("reference method_direct_trigger did not raise %s: result=%v class=%+v", cronTriggerUser, refResult, refClass)
-	} else {
-		t.Logf("reference behavior: method_direct_trigger raised %s for a failing action", cronTriggerUser)
 	}
-
 	godoResult, godoClass := h.cronTriggerCall(t, "godo", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{godoCron}})
-	if godoClass != nil {
-		t.Errorf("godo method_direct_trigger raised %s (%s); the recorded no-handler divergence is stale",
-			godoClass.Name, godoClass.Message)
-	} else if godoResult != true {
-		t.Errorf("godo method_direct_trigger returned %v, want true", godoResult)
-	} else {
-		t.Logf("divergence: godo returned true for a cron whose linked action would raise (no handler registered)")
+	if godoClass == nil || godoClass.Name != cronTriggerUser {
+		t.Errorf("godo method_direct_trigger did not raise %s: result=%v class=%+v", cronTriggerUser, godoResult, godoClass)
+	}
+	if refClass != nil && godoClass != nil && refClass.Name == cronTriggerUser && godoClass.Name == cronTriggerUser {
+		t.Logf("equivalent: both sides surfaced %s and neither returned a value", cronTriggerUser)
 	}
 
 	readFields := []string{"lastcall", "nextcall", "failure_count", "first_failure_date"}
 	refAfter := h.cronTriggerRead(t, "reference", "ir.cron", refCron, readFields)
 	godoAfter := h.cronTriggerRead(t, "godo", "ir.cron", godoCron, readFields)
 
-	// The reference aborts before recording anything: no lastcall, unchanged
+	// Both sides abort before recording anything: no lastcall, unchanged
 	// nextcall, no failure bookkeeping.
-	if !cronTriggerUnset(refAfter["lastcall"]) || fmt.Sprintf("%v", refAfter["nextcall"]) != cronTriggerFuture ||
-		asInt64(refAfter["failure_count"]) != 0 || !cronTriggerFalse(refAfter["first_failure_date"]) {
-		t.Errorf("reference cron row changed after a raising direct trigger: %v", refAfter)
+	if !cronTriggerUnset(refAfter["lastcall"]) || !cronTriggerUnset(godoAfter["lastcall"]) ||
+		fmt.Sprintf("%v", refAfter["nextcall"]) != cronTriggerFuture || fmt.Sprintf("%v", godoAfter["nextcall"]) != cronTriggerFuture ||
+		asInt64(refAfter["failure_count"]) != 0 || asInt64(godoAfter["failure_count"]) != 0 ||
+		!cronTriggerFalse(refAfter["first_failure_date"]) || !cronTriggerFalse(godoAfter["first_failure_date"]) {
+		t.Errorf("a failing direct trigger changed the cron row: reference=%v godo=%v", refAfter, godoAfter)
 	} else {
-		t.Logf("reference behavior: a raising direct trigger leaves lastcall/nextcall/failure_count/first_failure_date untouched")
+		t.Logf("equivalent: both sides left lastcall/nextcall/failure_count/first_failure_date untouched")
 	}
-	// godo's scheduler has no failing handler to surface, so it records the run.
-	if cronTriggerUnset(godoAfter["lastcall"]) {
-		t.Errorf("godo lastcall was not set after triggering a cron with no handler: %v", godoAfter["lastcall"])
-	} else {
-		t.Logf("divergence: godo recorded lastcall=%v even though nothing ran", godoAfter["lastcall"])
+
+	if refClass != nil && godoClass != nil {
+		t.Logf("divergence: the reference executed the Python code and raised on it (%q); godo has no Python engine, so its executor reports %q as %s",
+			refClass.Message, godoClass.Message, cronTriggerUser)
+	}
+}
+
+// cronTriggerCodeState records the state godo cannot execute. The reference's
+// executor is a Python interpreter: it runs the linked code and writes the
+// partner phone. godo has no engine, so the same action is an unregistered
+// handler and surfaces as UserError. This is the recorded divergence the task
+// leaves open, kept honest by failing if either side's shape changes.
+func (h *diffHarness) cronTriggerCodeState(t *testing.T, godoRec, odooRec *cronTriggerRecords) {
+	t.Helper()
+	stamp := time.Now().UnixNano()
+	partnerName := fmt.Sprintf("%s-%d-partner", cronTriggerPrefix, stamp)
+	cronName := fmt.Sprintf("%s-%d-codecron", cronTriggerPrefix, stamp)
+
+	refPartner := h.cronTriggerCreate(t, "reference", "res.partner", map[string]interface{}{
+		"name": partnerName, "phone": "before"})
+	odooRec.add("res.partner", refPartner)
+	refAction := h.cronTriggerCreate(t, "reference", "ir.actions.server", map[string]interface{}{
+		"name": cronName + "-action", "model_id": h.cronTriggerModelID(t, "reference", "res.partner"),
+		"state": "code", "code": cronTriggerWritePhone(refPartner)})
+	odooRec.add("ir.actions.server", refAction)
+	refCron := h.cronTriggerCreate(t, "reference", "ir.cron", map[string]interface{}{
+		"name": cronName, "ir_actions_server_id": refAction, "interval_number": 1,
+		"interval_type": "days", "priority": 5, "nextcall": cronTriggerFuture})
+	odooRec.add("ir.cron", refCron)
+
+	godoPartner := h.cronTriggerCreate(t, "godo", "res.partner", map[string]interface{}{
+		"name": partnerName, "phone": "before"})
+	godoRec.add("res.partner", godoPartner)
+	godoAction := h.cronTriggerCreate(t, "godo", "ir.actions.server", map[string]interface{}{
+		"name": cronName + "-action", "model_id": h.cronTriggerModelID(t, "godo", "res.partner"),
+		"state": "code", "code": cronTriggerWritePhone(godoPartner)})
+	godoRec.add("ir.actions.server", godoAction)
+	godoCron := h.cronTriggerCreate(t, "godo", "ir.cron", map[string]interface{}{
+		"name": cronName, "ir_actions_server_id": godoAction, "model_name": "res.partner",
+		"code": cronTriggerPrefix + "-no-handler", "interval_number": 1, "interval_type": "days",
+		"priority": 5, "nextcall": cronTriggerFuture, "numbercall": -1})
+	godoRec.add("ir.cron", godoCron)
+
+	refResult, refClass := h.cronTriggerCall(t, "reference", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{refCron}})
+	if refClass != nil || refResult != true {
+		t.Fatalf("reference method_direct_trigger did not run the code action: result=%v class=%+v", refResult, refClass)
+	}
+	godoResult, godoClass := h.cronTriggerCall(t, "godo", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{godoCron}})
+	if godoClass == nil || godoClass.Name != cronTriggerUser {
+		t.Errorf("godo method_direct_trigger did not surface %s for a code action: result=%v class=%+v",
+			cronTriggerUser, godoResult, godoClass)
+	}
+
+	refPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "reference", "res.partner", refPartner, []string{"phone"})["phone"])
+	godoPhone := fmt.Sprintf("%v", h.cronTriggerRead(t, "godo", "res.partner", godoPartner, []string{"phone"})["phone"])
+	if refPhone != cronTriggerRan {
+		t.Errorf("reference did not run the linked code action: phone=%q want %q", refPhone, cronTriggerRan)
+	}
+	if godoPhone != "before" {
+		t.Errorf("godo ran a state=code action (phone=%q); the recorded no-Python-engine divergence is stale", godoPhone)
+	}
+	if refPhone == cronTriggerRan && godoPhone == "before" {
+		t.Logf("divergence: the reference ran the linked code action and set phone=%q; godo has no Python engine, so the same action is an unregistered handler and method_direct_trigger answers %s",
+			cronTriggerRan, cronTriggerUser)
 	}
 }
 
