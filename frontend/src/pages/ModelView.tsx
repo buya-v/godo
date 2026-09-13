@@ -26,6 +26,7 @@ import {
   BarChart,
   ViewKanban,
   TableChart,
+  CalendarMonth,
   Search as SearchIcon,
   Clear as ClearIcon,
   FilterList as FilterListIcon,
@@ -47,6 +48,7 @@ import { readListState, usePersistListState } from '../hooks/useListStatePersist
 const GraphView = lazy(() => import('../views/graph/GraphView'));
 const KanbanView = lazy(() => import('../views/kanban/KanbanView'));
 const PivotView = lazy(() => import('../views/pivot/PivotView'));
+const CalendarView = lazy(() => import('../views/calendar/CalendarView'));
 
 // Loading fallback for lazy-loaded views
 const ViewLoader = () => (
@@ -55,7 +57,7 @@ const ViewLoader = () => (
   </Box>
 );
 
-type ViewType = 'list' | 'kanban' | 'graph' | 'pivot';
+type ViewType = 'list' | 'kanban' | 'graph' | 'pivot' | 'calendar';
 
 interface ModelViewProps {
   modelPath: string;
@@ -104,6 +106,8 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   // records can arrive first and would otherwise repaint the headers until the
   // arch lands (VIEW-001).
   const [viewDefinitionSettled, setViewDefinitionSettled] = useState(false);
+  // date_start from the calendar arch; drives CalendarView without guessing.
+  const [calendarDateField, setCalendarDateField] = useState<string>('');
   const [visibleColumnNames, setVisibleColumnNames] = useState<Set<string>>(new Set());
   const [modelDisplayName, setModelDisplayName] = useState<string>('');
   const [sortBy, setSortBy] = useState<string>('id');
@@ -154,6 +158,7 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   }), [kanbanGroupField]);
   const graphContext = useMemo(() => ({ chart_type: 'bar' }), []);
   const pivotContext = useMemo(() => ({}), []);
+  const calendarContext = useMemo(() => ({ date_field: calendarDateField || undefined }), [calendarDateField]);
 
   // Compute groupable fields (selection-like fields that make sense for grouping)
   const groupableFields = useMemo(() => {
@@ -241,6 +246,26 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
     };
     loadViewDefinition();
   }, [model]);
+
+  // Load the calendar arch once the calendar view is opened, to learn its
+  // date_start field (VIEW-003).
+  useEffect(() => {
+    if (viewType !== 'calendar' || !model) return;
+    let cancelled = false;
+    const loadCalendarDefinition = async () => {
+      try {
+        const viewDef = await apiClient.getViewDefinition(model, 'calendar');
+        if (!cancelled && viewDef.date_field) {
+          setCalendarDateField(viewDef.date_field);
+        }
+      } catch (err) {
+        // No calendar arch: CalendarView falls back to its default date field.
+        console.log('Calendar view definition not available');
+      }
+    };
+    loadCalendarDefinition();
+    return () => { cancelled = true; };
+  }, [viewType, model]);
 
   // Fall back to deriving columns from the first record only once the view
   // request has settled with no arch. With an arch present it is authoritative:
@@ -569,6 +594,11 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
                 <TableChart />
               </Tooltip>
             </ToggleButton>
+            <ToggleButton value="calendar">
+              <Tooltip title="Calendar View">
+                <CalendarMonth />
+              </Tooltip>
+            </ToggleButton>
           </ToggleButtonGroup>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -782,6 +812,16 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
             model={model}
             domain={effectiveDomain}
             context={pivotContext}
+          />
+        </Suspense>
+      )}
+
+      {viewType === 'calendar' && (
+        <Suspense fallback={<ViewLoader />}>
+          <CalendarView
+            model={model}
+            domain={effectiveDomain}
+            context={calendarContext}
           />
         </Suspense>
       )}

@@ -141,6 +141,80 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		godoOnly: []string{},
 	},
 
+	// VIEW-003: the reference defines a calendar, graph and pivot arch for
+	// crm.lead; godo now defines them in modules/crm/data/views.xml from the
+	// registered subset of the reference fields. The calendar's date field is
+	// godo's registered date_deadline; the reference's activity_date_deadline
+	// belongs to the mail module, which godo does not have (recorded
+	// divergence). lead_properties, automated_probability, message_bounce and
+	// the recurring_revenue_* fields are reference fields godo does not
+	// register.
+	{
+		model:    view001CRMLeadModel,
+		viewType: "calendar",
+		reference: []string{
+			"expected_revenue", "lead_properties", "partner_id", "team_id",
+			"user_id",
+		},
+		registeredHidden: []string{
+			"team_id", "user_id",
+		},
+		godo: []string{
+			"expected_revenue", "partner_id", "team_id", "user_id",
+		},
+		referenceOnly: []string{
+			"lead_properties",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    view001CRMLeadModel,
+		viewType: "graph",
+		reference: []string{
+			"automated_probability", "color", "message_bounce",
+			"recurring_revenue", "recurring_revenue_monthly",
+			"recurring_revenue_monthly_prorated", "recurring_revenue_prorated",
+			"stage_id", "user_id",
+		},
+		registeredHidden: []string{
+			"color",
+		},
+		godo: []string{
+			"color", "stage_id", "user_id",
+		},
+		referenceOnly: []string{
+			"automated_probability", "message_bounce", "recurring_revenue",
+			"recurring_revenue_monthly", "recurring_revenue_monthly_prorated",
+			"recurring_revenue_prorated",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    view001CRMLeadModel,
+		viewType: "pivot",
+		reference: []string{
+			"automated_probability", "color", "create_date", "expected_revenue",
+			"message_bounce", "probability", "recurring_revenue",
+			"recurring_revenue_monthly", "recurring_revenue_monthly_prorated",
+			"recurring_revenue_prorated", "stage_id",
+		},
+		registeredHidden: []string{
+			"color", "probability",
+		},
+		godo: []string{
+			"color", "create_date", "expected_revenue", "probability",
+			"stage_id",
+		},
+		referenceOnly: []string{
+			"automated_probability", "message_bounce", "recurring_revenue",
+			"recurring_revenue_monthly", "recurring_revenue_monthly_prorated",
+			"recurring_revenue_prorated",
+		},
+		godoOnly: []string{},
+	},
+
 	{
 		model:    view001ProjectTaskModel,
 		viewType: "list",

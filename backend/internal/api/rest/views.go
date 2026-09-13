@@ -63,6 +63,9 @@ type ViewDefinition struct {
 	Fields      []ViewField `json:"fields"`
 	Layout      *FormLayout `json:"layout,omitempty"` // structured layout for form views
 	HasOptional bool        `json:"has_optional"`     // true if view has any optional fields
+	// DateField is the calendar arch's date_start attribute, so a calendar
+	// client renders the model's own date field instead of guessing "date".
+	DateField string `json:"date_field,omitempty"`
 }
 
 // UserViewPreference represents user's column visibility preferences
@@ -277,6 +280,11 @@ func getViewDefinition(ctx context.Context, pool *db.Pool, model, viewType strin
 		layout, _ = parseFormLayout(ctx, pool, model, arch)
 	}
 
+	dateField := ""
+	if viewType == "calendar" {
+		dateField = parseViewDateStart(arch)
+	}
+
 	return &ViewDefinition{
 		ViewID:      viewID,
 		Model:       model,
@@ -285,7 +293,35 @@ func getViewDefinition(ctx context.Context, pool *db.Pool, model, viewType strin
 		Fields:      fields,
 		Layout:      layout,
 		HasOptional: hasOptional,
+		DateField:   dateField,
 	}, nil
+}
+
+// parseViewDateStart returns the date_start attribute of a calendar view's
+// root element, or "" when the arch is not a calendar. Clients use it to drive
+// the calendar from the view's own date field (Odoo's calendar date_start)
+// instead of guessing a field name.
+func parseViewDateStart(arch string) string {
+	decoder := xml.NewDecoder(strings.NewReader(arch))
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return ""
+		}
+		start, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if start.Name.Local != "calendar" {
+			return ""
+		}
+		for _, attr := range start.Attr {
+			if attr.Name.Local == "date_start" {
+				return attr.Value
+			}
+		}
+		return ""
+	}
 }
 
 // parseViewFields parses field elements from view arch XML

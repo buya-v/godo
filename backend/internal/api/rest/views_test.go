@@ -627,3 +627,50 @@ func TestParseFormLayout_NestedX2ManyFieldsAttachToParent(t *testing.T) {
 		t.Errorf("nested quantity = %+v, want type float", orderLine.Fields[1])
 	}
 }
+
+func TestParseViewDateStart(t *testing.T) {
+	tests := []struct {
+		name string
+		arch string
+		want string
+	}{
+		{
+			name: "calendar with date_start",
+			arch: `<calendar string="Sales Orders" create="0" mode="month" date_start="activity_date_deadline" color="state"><field name="partner_id"/></calendar>`,
+			want: "activity_date_deadline",
+		},
+		{
+			name: "calendar without date_start",
+			arch: `<calendar string="Leads" mode="month"><field name="name"/></calendar>`,
+			want: "",
+		},
+		{
+			name: "non-calendar arch",
+			arch: `<graph string="Sales Orders"><field name="amount_total" type="measure"/></graph>`,
+			want: "",
+		},
+		{
+			name: "pivot arch with date_start",
+			arch: `<pivot string="Pipeline" date_start="create_date"><field name="stage_id"/></pivot>`,
+			want: "",
+		},
+		{
+			name: "whitespace and xml declaration",
+			arch: "<?xml version=\"1.0\"?>\n  <calendar date_start=\"date_order\"/>\n",
+			want: "date_order",
+		},
+		{
+			name: "empty arch",
+			arch: "",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := parseViewDateStart(tt.arch); got != tt.want {
+				t.Errorf("parseViewDateStart(%q) = %q, want %q", tt.arch, got, tt.want)
+			}
+		})
+	}
+}

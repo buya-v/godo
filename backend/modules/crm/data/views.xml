@@ -122,6 +122,51 @@
         </field>
     </record>
 
+    <!-- CRM Lead Calendar View -->
+    <record id="crm_lead_view_calendar" model="ir.ui.view">
+        <field name="name">crm.lead.calendar</field>
+        <field name="model">crm.lead</field>
+        <field name="type">calendar</field>
+        <field name="arch" type="xml">
+            <calendar string="Leads Generation" create="0" mode="month" date_start="date_deadline" color="user_id" hide_time="true" event_limit="5">
+                <field name="expected_revenue"/>
+                <field name="partner_id" avatar_field="avatar_128"/>
+                <field name="user_id" filters="1" invisible="1"/>
+                <field name="team_id" invisible="1"/>
+            </calendar>
+        </field>
+    </record>
+
+    <!-- CRM Lead Graph View -->
+    <record id="crm_lead_view_graph" model="ir.ui.view">
+        <field name="name">crm.lead.graph</field>
+        <field name="model">crm.lead</field>
+        <field name="type">graph</field>
+        <field name="arch" type="xml">
+            <graph string="Opportunities" sample="1">
+                <field name="stage_id"/>
+                <field name="user_id"/>
+                <field name="color" invisible="1"/>
+            </graph>
+        </field>
+    </record>
+
+    <!-- CRM Lead Pivot View -->
+    <record id="crm_lead_view_pivot" model="ir.ui.view">
+        <field name="name">crm.lead.pivot</field>
+        <field name="model">crm.lead</field>
+        <field name="type">pivot</field>
+        <field name="arch" type="xml">
+            <pivot string="Pipeline Analysis" sample="1">
+                <field name="create_date" interval="month" type="row"/>
+                <field name="stage_id" type="col"/>
+                <field name="expected_revenue" type="measure"/>
+                <field name="color" invisible="1"/>
+                <field name="probability" invisible="1"/>
+            </pivot>
+        </field>
+    </record>
+
     <!-- CRM Stage Views -->
     <record id="crm_stage_view_list" model="ir.ui.view">
         <field name="name">crm.stage.list</field>
@@ -334,7 +379,7 @@
     <record id="crm_lead_action_pipeline" model="ir.actions.act_window">
         <field name="name">Pipeline</field>
         <field name="res_model">crm.lead</field>
-        <field name="view_mode">kanban,list,form</field>
+        <field name="view_mode">kanban,list,form,calendar,pivot,graph</field>
         <field name="domain">[("type", "=", "opportunity")]</field>
         <!-- ACT-001: default_type targets crm.lead.type, a registered godo
              field, so it is seeded. The reference also seeds

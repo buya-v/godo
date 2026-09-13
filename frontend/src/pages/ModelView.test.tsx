@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const { mockApiClient } = vi.hoisted(() => ({
@@ -28,6 +28,14 @@ vi.mock('../components/ListView', () => ({
 }));
 
 vi.mock('../components/GroupedListView', () => ({ default: () => null }));
+
+// Surface the context ModelView passes to the calendar so the test can pin the
+// arch-derived date_start the calendar is driven by (VIEW-003).
+vi.mock('../views/calendar/CalendarView', () => ({
+  default: ({ context }: any) => (
+    <div data-testid="calendar-context">{JSON.stringify(context ?? {})}</div>
+  ),
+}));
 vi.mock('../components/AdvancedSearchDialog', () => ({ default: () => null }));
 vi.mock('../components/ImportDialog', () => ({ default: () => null }));
 vi.mock('../components/KeyboardShortcutsDialog', () => ({ default: () => null }));
@@ -126,6 +134,32 @@ describe('ModelView list columns vs view definition ordering (VIEW-001)', () => 
     });
     await waitFor(() =>
       expect(screen.getByTestId('column-labels')).toHaveTextContent('Order Id|Product Uom Qty')
+    );
+  });
+});
+
+describe('ModelView calendar date field (VIEW-003)', () => {
+  beforeEach(() => {
+    mockApiClient.getModelInfo.mockResolvedValue({ model: 'sale.order', name: 'Sales Order' });
+    mockApiClient.searchRead.mockResolvedValue(records);
+    mockApiClient.getViewDefinition.mockReset();
+  });
+
+  it("passes the calendar arch's date_start to CalendarView", async () => {
+    mockApiClient.getViewDefinition.mockImplementation((_model: string, viewType: string) =>
+      viewType === 'calendar'
+        ? Promise.resolve({ ...viewDefinition, type: 'calendar', date_field: 'date_order', fields: [] })
+        : Promise.resolve(viewDefinition)
+    );
+
+    renderModelView();
+    await waitFor(() => expect(screen.getByTestId('record-count')).toHaveTextContent('1'));
+
+    fireEvent.click(screen.getByTestId('CalendarMonthIcon').closest('button')!);
+
+    expect(mockApiClient.getViewDefinition).toHaveBeenCalledWith('sale.order', 'calendar');
+    await waitFor(() =>
+      expect(screen.getByTestId('calendar-context')).toHaveTextContent('date_order')
     );
   });
 });

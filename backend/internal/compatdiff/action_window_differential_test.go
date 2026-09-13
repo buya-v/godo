@@ -188,9 +188,9 @@ func actWindowActionPairs() []actWindowActionPair {
 			godoModule: "sales", godoName: "action_sale_orders",
 			equivalent: []string{"res_model", "context", "target", "limit"},
 			divergenceNotes: map[string]string{
-				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
+				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban,calendar,pivot,graph (activity needs the mail module, see VIEW-003)",
 				"domain":    "the reference hides draft/sent/cancelled orders; godo filters on active",
-				"views":     "godo computes views from its own list,form,kanban view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
+				"views":     "godo computes views from its own list,form,kanban,calendar,pivot,graph view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
 		{
@@ -199,10 +199,10 @@ func actWindowActionPairs() []actWindowActionPair {
 			godoModule: "sales", godoName: "action_quotations",
 			equivalent: []string{"res_model", "target", "limit"},
 			divergenceNotes: map[string]string{
-				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
+				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban,calendar,pivot,graph (activity needs the mail module, see VIEW-003)",
 				"domain":    "the reference has no domain; godo restricts to draft/sent quotations",
 				"context":   "the reference seeds search_default_my_quotation; that names a filter in sale.order's search view, and godo's sale.order search view registers only fields (no filter elements), so the key cannot be honoured",
-				"views":     "godo computes views from its own list,form,kanban view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
+				"views":     "godo computes views from its own list,form,kanban,calendar,pivot,graph view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
 		{
@@ -211,9 +211,9 @@ func actWindowActionPairs() []actWindowActionPair {
 			godoModule: "crm", godoName: "crm_lead_action_pipeline",
 			equivalent: []string{"res_model", "domain", "target", "limit"},
 			divergenceNotes: map[string]string{
-				"view_mode": "the reference exposes kanban,list,graph,pivot,form,calendar,activity; godo exposes kanban,list,form",
+				"view_mode": "the reference exposes kanban,list,graph,pivot,form,calendar,activity; godo exposes kanban,list,form,calendar,pivot,graph (activity needs the mail module, see VIEW-003)",
 				"context":   "godo now seeds default_type='opportunity' (crm.lead.type is a registered field), but cannot honour search_default_assigned_to_me: that names a filter in crm.lead's search view, which godo registers with fields only, so the full context still differs",
-				"views":     "godo computes views from its own kanban,list,form view_mode, so its mode sequence stops there while the reference's follows kanban,list,graph,pivot,form,calendar,activity",
+				"views":     "godo computes views from its own kanban,list,form,calendar,pivot,graph view_mode, so its mode sequence stops there while the reference's follows kanban,list,graph,pivot,form,calendar,activity",
 			},
 		},
 		{

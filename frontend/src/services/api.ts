@@ -755,6 +755,7 @@ export interface ViewDefinition {
   fields: ViewField[];
   layout?: FormLayout;     // structured layout (for form views)
   has_optional: boolean;
+  date_field?: string;     // calendar arch date_start
 }
 
 // Read group response types

@@ -173,6 +173,60 @@ var view001ExtendedArches = []view001ArchPin{
 		godoOnly: []string{},
 	},
 
+	// VIEW-003: the reference defines a calendar, graph and pivot arch for
+	// sale.order; godo now defines them in modules/sales/data/views.xml from
+	// the registered subset of the reference fields. The calendar's date field
+	// is godo's registered date_order; the reference's activity_date_deadline
+	// belongs to the mail module, which godo does not have (recorded
+	// divergence). activity_ids, currency_id and payment_term_id are reference
+	// fields godo does not register.
+	{
+		model:    "sale.order",
+		viewType: "calendar",
+		reference: []string{
+			"activity_ids", "amount_total", "currency_id", "partner_id",
+			"payment_term_id", "state",
+		},
+		registeredHidden: []string{
+			"state",
+		},
+		godo: []string{
+			"amount_total", "partner_id", "state",
+		},
+		referenceOnly: []string{
+			"activity_ids", "currency_id", "payment_term_id",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    "sale.order",
+		viewType: "graph",
+		reference: []string{
+			"amount_total", "partner_id",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"amount_total", "partner_id",
+		},
+		referenceOnly: []string{},
+		godoOnly:      []string{},
+	},
+
+	{
+		model:    "sale.order",
+		viewType: "pivot",
+		reference: []string{
+			"amount_total", "date_order",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"amount_total", "date_order",
+		},
+		referenceOnly: []string{},
+		godoOnly:      []string{},
+	},
+
 	{
 		model:    "product.product",
 		viewType: "list",
