@@ -336,6 +336,12 @@
         <field name="res_model">crm.lead</field>
         <field name="view_mode">kanban,list,form</field>
         <field name="domain">[("type", "=", "opportunity")]</field>
+        <!-- ACT-001: default_type targets crm.lead.type, a registered godo
+             field, so it is seeded. The reference also seeds
+             search_default_assigned_to_me, which needs a filter named
+             assigned_to_me in crm.lead's search view; godo's search view has
+             only fields, so it is deliberately left out. -->
+        <field name="context">{'default_type': 'opportunity'}</field>
         <field name="active">true</field>
     </record>
 

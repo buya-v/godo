@@ -176,10 +176,9 @@ func actWindowActionPairs() []actWindowActionPair {
 			label:     "contacts-partners",
 			refModule: "contacts", refName: "action_contacts",
 			godoModule: "base", godoName: "action_partners",
-			equivalent: []string{"res_model", "domain", "target", "limit"},
+			equivalent: []string{"res_model", "domain", "context", "target", "limit"},
 			divergenceNotes: map[string]string{
 				"view_mode": "godo's partner action exposes list,form; the reference adds kanban and activity views",
-				"context":   "the reference seeds default_is_company=True; godo's generic Partners action carries no context",
 				"views":     "godo computes views from its own list,form view_mode, so the mode sequence is list,form rather than the reference's kanban,list,form,activity",
 			},
 		},
@@ -202,7 +201,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
 				"domain":    "the reference has no domain; godo restricts to draft/sent quotations",
-				"context":   "the reference seeds search_default_my_quotation; godo's action carries no context",
+				"context":   "the reference seeds search_default_my_quotation; that names a filter in sale.order's search view, and godo's sale.order search view registers only fields (no filter elements), so the key cannot be honoured",
 				"views":     "godo computes views from its own list,form,kanban view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
@@ -213,7 +212,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			equivalent: []string{"res_model", "domain", "target", "limit"},
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes kanban,list,graph,pivot,form,calendar,activity; godo exposes kanban,list,form",
-				"context":   "the reference seeds default_type and search_default_assigned_to_me; godo carries no context",
+				"context":   "godo now seeds default_type='opportunity' (crm.lead.type is a registered field), but cannot honour search_default_assigned_to_me: that names a filter in crm.lead's search view, which godo registers with fields only, so the full context still differs",
 				"views":     "godo computes views from its own kanban,list,form view_mode, so its mode sequence stops there while the reference's follows kanban,list,graph,pivot,form,calendar,activity",
 			},
 		},
@@ -223,7 +222,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			godoModule: "project", godoName: "action_projects",
 			equivalent: []string{"res_model", "view_mode", "domain", "target", "limit", "views"},
 			divergenceNotes: map[string]string{
-				"context": "the reference seeds default_allow_billable and the sale display flags; godo carries no context",
+				"context": "the reference seeds default_allow_billable (a field sale_timesheet provides; godo has no sale_timesheet), plus sale_show_partner_name and display_milestone_deadline (sale/project display controls godo does not model), so godo carries no context",
 			},
 		},
 		{
@@ -234,7 +233,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes kanban,list,form,calendar,gantt",
 				"domain":    "the reference filters on display_in_project; godo filters on active",
-				"context":   "the reference seeds search_default_open_tasks and default_user_ids; godo carries no context",
+				"context":   "the reference seeds search_default_open_tasks (a filter godo's project.task search view does not register), default_user_ids [(4, uid)] (godo has no project.task user_ids field, and the bare uid is not representable) and sale_show_partner_name (a display flag godo does not model), so godo carries no context",
 				"views":     "godo computes views from its own kanban,list,form,calendar,gantt view_mode; the reference's mode sequence follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
