@@ -12,7 +12,10 @@
                     <field name="name"/>
                     <field name="partner_id"/>
                     <field name="date_order"/>
+                    <field name="validity_date" optional="hide"/>
                     <field name="user_id"/>
+                    <field name="amount_untaxed" optional="hide"/>
+                    <field name="amount_tax" optional="hide"/>
                     <field name="amount_total"/>
                     <field name="state"/>
                 </list>
@@ -35,6 +38,7 @@
                             <group>
                                 <field name="name"/>
                                 <field name="partner_id"/>
+                                <field name="opportunity_id"/>
                                 <field name="date_order"/>
                             </group>
                             <group>
@@ -59,6 +63,7 @@
                             </page>
                             <page string="Other Info">
                                 <group>
+                                    <field name="origin"/>
                                     <field name="note"/>
                                 </group>
                             </page>

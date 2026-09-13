@@ -1,0 +1,430 @@
+package compatdiff
+
+import (
+	"encoding/xml"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// VIEW-001 extension: the same differential arch comparison the res.partner
+// fixture applies is extended to sale.order and product.product. For each
+// model the list, form and search view is fetched from the pinned Odoo 18
+// reference with get_views and from godo's GET /api/v1/views/<model>/<type>.
+//
+// The fixture pins, per view:
+//   - the reference's top-level declared field set (children of an x2many field
+//     belong to the relation's model and are not part of this view's set);
+//   - which of those fields the reference arch statically hides
+//     (invisible="1"/column_invisible="1"), restricted to fields godo registers;
+//   - godo's exact served field set;
+//   - the recorded differences in both directions.
+//
+// It then asserts the two contracts VIEW-001 owns: every godo arch field exists
+// in godo's fields_get registry, and every field the reference shows that godo
+// registers and does not statically hide is shown by godo. Fields the reference
+// shows but godo does not register (mobile, tag_ids, qty_available, ...) are
+// recorded as reference-only and are REF-001/other-capability work, not a
+// VIEW-001 gap; fields godo registers but the reference does not declare are
+// recorded as godo-only extensions.
+//
+// Nothing is created on either side, so there is nothing to clean up in the
+// shared reference database. The godo URL defaults to http://localhost:8081 in
+// setupAppsRecordAPIHarness like every other differential suite; run it against
+// the isolated dev server with GODO_URL=http://localhost:8082.
+
+const (
+	view001SaleOrderModel = "sale.order"
+	view001ProductModel   = "product.product"
+)
+
+// Reference sets captured from the pinned Odoo 18 reference (godo_ref_apps) via
+// get_views. reference is the sorted top-level declared set; registeredHidden is
+// the subset of it that godo registers and the arch statically hides, so the
+// gap assertion must not demand it.
+var view001ExtendedArches = []struct {
+	model            string
+	viewType         string
+	reference        []string
+	registeredHidden []string
+	godo             []string
+	referenceOnly    []string
+	godoOnly         []string
+}{
+
+	{
+		model:    "sale.order",
+		viewType: "list",
+		reference: []string{
+			"activity_ids", "amount_tax", "amount_total", "amount_untaxed",
+			"client_order_ref", "commitment_date", "company_id", "currency_id",
+			"date_order", "delivery_status", "effective_date", "expected_date",
+			"invoice_status", "message_needaction", "name", "partner_id",
+			"state", "tag_ids", "team_id", "user_id", "validity_date",
+		},
+		registeredHidden: []string{
+			"company_id",
+		},
+		godo: []string{
+			"amount_tax", "amount_total", "amount_untaxed", "date_order",
+			"name", "partner_id", "state", "user_id", "validity_date",
+		},
+		referenceOnly: []string{
+			"activity_ids", "client_order_ref", "commitment_date", "company_id",
+			"currency_id", "delivery_status", "effective_date", "expected_date",
+			"invoice_status", "message_needaction", "tag_ids", "team_id",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    "sale.order",
+		viewType: "form",
+		reference: []string{
+			"authorized_transaction_ids", "campaign_id", "client_order_ref",
+			"closed_task_count", "commitment_date", "company_id",
+			"company_price_include", "completed_task_percentage",
+			"country_code", "currency_id", "customizable_pdf_form_fields",
+			"date_order", "delivery_count", "delivery_status",
+			"duplicated_order_ids", "effective_date", "expected_date",
+			"fiscal_position_id", "has_active_pricelist",
+			"has_archived_products", "incoterm", "incoterm_location",
+			"invoice_count", "invoice_status", "is_pdf_quote_builder_available",
+			"is_product_milestone", "json_popover", "locked", "medium_id",
+			"name", "note", "opportunity_id", "order_line", "origin",
+			"partner_credit_warning", "partner_id", "partner_invoice_id",
+			"payment_term_id", "picking_policy", "prepayment_percent",
+			"pricelist_id", "project_count", "project_id", "project_ids",
+			"quotation_document_ids", "reference", "require_payment",
+			"require_signature", "sale_order_option_ids",
+			"show_create_project_button", "show_json_popover",
+			"show_project_button", "show_task_button", "show_update_fpos",
+			"show_update_pricelist", "source_id", "state", "tag_ids",
+			"tasks_count", "tax_calculation_rounding_method", "tax_country_id",
+			"tax_totals", "team_id", "user_id", "validity_date", "warehouse_id",
+		},
+		registeredHidden: []string{
+			"company_id",
+		},
+		godo: []string{
+			"amount_tax", "amount_total", "amount_untaxed", "company_id",
+			"date_order", "name", "note", "opportunity_id", "order_line",
+			"origin", "partner_id", "state", "user_id", "validity_date",
+		},
+		referenceOnly: []string{
+			"authorized_transaction_ids", "campaign_id", "client_order_ref",
+			"closed_task_count", "commitment_date", "company_price_include",
+			"completed_task_percentage", "country_code", "currency_id",
+			"customizable_pdf_form_fields", "delivery_count", "delivery_status",
+			"duplicated_order_ids", "effective_date", "expected_date",
+			"fiscal_position_id", "has_active_pricelist",
+			"has_archived_products", "incoterm", "incoterm_location",
+			"invoice_count", "invoice_status", "is_pdf_quote_builder_available",
+			"is_product_milestone", "json_popover", "locked", "medium_id",
+			"partner_credit_warning", "partner_invoice_id", "payment_term_id",
+			"picking_policy", "prepayment_percent", "pricelist_id",
+			"project_count", "project_id", "project_ids",
+			"quotation_document_ids", "reference", "require_payment",
+			"require_signature", "sale_order_option_ids",
+			"show_create_project_button", "show_json_popover",
+			"show_project_button", "show_task_button", "show_update_fpos",
+			"show_update_pricelist", "source_id", "tag_ids", "tasks_count",
+			"tax_calculation_rounding_method", "tax_country_id", "tax_totals",
+			"team_id", "warehouse_id",
+		},
+		godoOnly: []string{
+			"amount_tax", "amount_total", "amount_untaxed",
+		},
+	},
+
+	{
+		model:    "sale.order",
+		viewType: "search",
+		reference: []string{
+			"name", "order_line", "partner_id", "project_id", "team_id",
+			"user_id",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"name", "order_line", "partner_id", "user_id",
+		},
+		referenceOnly: []string{
+			"project_id", "team_id",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    "product.product",
+		viewType: "list",
+		reference: []string{
+			"active", "additional_product_tag_ids", "barcode", "categ_id",
+			"default_code", "is_favorite", "is_storable", "lst_price", "name",
+			"product_tag_ids", "product_tmpl_id", "qty_available",
+			"standard_price", "type", "virtual_available",
+		},
+		registeredHidden: []string{
+			"active", "is_storable",
+		},
+		godo: []string{
+			"active", "barcode", "categ_id", "default_code", "list_price",
+			"name", "standard_price", "type", "uom_id",
+		},
+		referenceOnly: []string{
+			"additional_product_tag_ids", "is_favorite", "is_storable",
+			"lst_price", "product_tag_ids", "product_tmpl_id", "qty_available",
+			"virtual_available",
+		},
+		godoOnly: []string{
+			"list_price", "uom_id",
+		},
+	},
+
+	{
+		model:    "product.product",
+		viewType: "form",
+		reference: []string{
+			"active", "additional_product_tag_ids", "attribute_line_ids",
+			"barcode", "categ_id", "combo_ids", "company_id",
+			"cost_currency_id", "currency_id", "default_code", "description",
+			"description_pickingin", "description_pickingout",
+			"description_sale", "expense_policy", "fiscal_country_codes",
+			"has_available_route_ids", "id", "image_1920", "invoice_policy",
+			"is_favorite", "is_product_variant", "is_storable", "list_price",
+			"lot_valuated", "lst_price", "name", "nbr_moves_in",
+			"nbr_moves_out", "nbr_reordering_rules", "optional_product_ids",
+			"product_document_count", "product_tag_ids", "product_tmpl_id",
+			"product_tooltip", "product_variant_count", "product_variant_id",
+			"project_id", "project_template_id", "purchase_ok", "qty_available",
+			"reordering_max_qty", "reordering_min_qty", "route_from_categ_ids",
+			"route_ids", "sale_delay", "sale_ok", "sales_count",
+			"service_policy", "service_tracking", "service_type",
+			"show_forecasted_qty_status_button",
+			"show_on_hand_qty_status_button", "standard_price",
+			"supplier_taxes_id", "tax_string", "taxes_id", "tracking", "type",
+			"virtual_available", "visible_expense_policy", "volume",
+			"volume_uom_name", "weight", "weight_uom_name",
+		},
+		registeredHidden: []string{
+			"active", "id", "list_price",
+		},
+		godo: []string{
+			"active", "barcode", "categ_id", "default_code", "description",
+			"description_sale", "is_storable", "list_price", "name",
+			"purchase_ok", "sale_ok", "standard_price", "type", "uom_id",
+		},
+		referenceOnly: []string{
+			"additional_product_tag_ids", "attribute_line_ids", "combo_ids",
+			"company_id", "cost_currency_id", "currency_id",
+			"description_pickingin", "description_pickingout", "expense_policy",
+			"fiscal_country_codes", "has_available_route_ids", "id",
+			"image_1920", "invoice_policy", "is_favorite", "is_product_variant",
+			"lot_valuated", "lst_price", "nbr_moves_in", "nbr_moves_out",
+			"nbr_reordering_rules", "optional_product_ids",
+			"product_document_count", "product_tag_ids", "product_tmpl_id",
+			"product_tooltip", "product_variant_count", "product_variant_id",
+			"project_id", "project_template_id", "qty_available",
+			"reordering_max_qty", "reordering_min_qty", "route_from_categ_ids",
+			"route_ids", "sale_delay", "sales_count", "service_policy",
+			"service_tracking", "service_type",
+			"show_forecasted_qty_status_button",
+			"show_on_hand_qty_status_button", "supplier_taxes_id", "tax_string",
+			"taxes_id", "tracking", "virtual_available",
+			"visible_expense_policy", "volume", "volume_uom_name", "weight",
+			"weight_uom_name",
+		},
+		godoOnly: []string{
+			"uom_id",
+		},
+	},
+
+	{
+		model:    "product.product",
+		viewType: "search",
+		reference: []string{
+			"all_product_tag_ids", "categ_id", "location_id", "name",
+			"product_tmpl_id", "warehouse_id",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"categ_id", "name",
+		},
+		referenceOnly: []string{
+			"all_product_tag_ids", "location_id", "product_tmpl_id",
+			"warehouse_id",
+		},
+		godoOnly: []string{},
+	},
+}
+
+// TestDifferentialViewArchSaleOrderAndProduct extends the res.partner arch
+// fixture to sale.order and product.product: list, form and search are fetched
+// live from both sides, each side's field set is pinned, the recorded
+// differences are pinned, and the registered-reference visible fields must all
+// be present in godo's arch.
+func TestDifferentialViewArchSaleOrderAndProduct(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+	t.Logf("%s: comparing sale.order and product.product list/form/search arches against the pinned reference", view001Capability)
+
+	registries := map[string]map[string]bool{}
+	for _, model := range []string{view001SaleOrderModel, view001ProductModel} {
+		registries[model] = view001RegistryFieldNames(t, h, model)
+		if len(registries[model]) == 0 {
+			t.Fatalf("godo fields_get returned no %s fields", model)
+		}
+	}
+
+	for _, pin := range view001ExtendedArches {
+		t.Run(pin.model+"/"+pin.viewType, func(t *testing.T) {
+			registry := registries[pin.model]
+
+			declared, hidden := view001ArchFieldSet(t, view001ReferenceArch(t, h, pin.model, pin.viewType))
+			if diff := view001DiffSorted(declared, pin.reference); len(diff) != 0 {
+				t.Fatalf("reference %s %s arch fields drift from the pinned Odoo 18 reference: %v", pin.model, pin.viewType, diff)
+			}
+			if got := view001RegisteredNames(hidden, registry); !view001Equal(got, pin.registeredHidden) {
+				t.Errorf("%s %s reference registered-hidden fields = %v, want %v", pin.model, pin.viewType, got, pin.registeredHidden)
+			}
+
+			godoFields := view001GodoArchFields(t, h, pin.model, pin.viewType)
+			if diff := view001DiffSorted(godoFields, pin.godo); len(diff) != 0 {
+				t.Fatalf("godo %s %s arch fields changed: %v", pin.model, pin.viewType, diff)
+			}
+
+			if got := view001SortedDiff(declared, godoFields); !view001Equal(got, pin.referenceOnly) {
+				t.Errorf("%s %s reference-only fields = %v, want %v", pin.model, pin.viewType, got, pin.referenceOnly)
+			}
+			if got := view001SortedDiff(godoFields, declared); !view001Equal(got, pin.godoOnly) {
+				t.Errorf("%s %s godo-only fields = %v, want %v", pin.model, pin.viewType, got, pin.godoOnly)
+			}
+
+			// Every field godo's arch names must exist in its registry,
+			// otherwise the view silently renders a dangling name.
+			for _, name := range godoFields {
+				if _, ok := registry[name]; !ok {
+					t.Errorf("godo %s %s arch names unregistered field %q", pin.model, pin.viewType, name)
+				}
+			}
+
+			// Conversely, any field the reference shows that godo registers and
+			// does not statically hide must be shown by godo. This is the gap
+			// VIEW-001 closes for these two models.
+			hiddenRegistered := make(map[string]bool, len(pin.registeredHidden))
+			for _, name := range pin.registeredHidden {
+				hiddenRegistered[name] = true
+			}
+			for _, name := range declared {
+				if _, ok := registry[name]; !ok {
+					continue
+				}
+				if hiddenRegistered[name] {
+					continue
+				}
+				if !view001Contains(godoFields, name) {
+					t.Errorf("godo %s %s arch omits registered reference field %q", pin.model, pin.viewType, name)
+				}
+			}
+		})
+	}
+}
+
+// view001ArchFieldSet parses an arch and returns the top-level declared field
+// names sorted, plus the set of those names that any occurrence statically
+// hides. Only fields whose enclosing x2many chain is empty count: a child of an
+// order_line or attribute_line_ids editor belongs to the relation's model, not
+// to this view's field set.
+func view001ArchFieldSet(t *testing.T, arch string) ([]string, map[string]bool) {
+	t.Helper()
+	decoder := xml.NewDecoder(strings.NewReader(arch))
+	declared := map[string]bool{}
+	hidden := map[string]bool{}
+	var stack []string
+	depth := 0
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			parent := ""
+			if len(stack) > 0 {
+				parent = stack[len(stack)-1]
+			}
+			local := element.Name.Local
+			if view001EmbedsX2Many(parent, local) {
+				depth++
+			}
+			if local == "field" && depth == 0 {
+				name := ""
+				for _, attr := range element.Attr {
+					if attr.Name.Local == "name" {
+						name = attr.Value
+						break
+					}
+				}
+				if name != "" {
+					declared[name] = true
+					for _, attr := range element.Attr {
+						switch attr.Name.Local {
+						case "invisible", "column_invisible":
+							if view001Truthy(attr.Value) {
+								hidden[name] = true
+							}
+						}
+					}
+				}
+			}
+			stack = append(stack, local)
+		case xml.EndElement:
+			local := element.Name.Local
+			if len(stack) >= 2 && view001EmbedsX2Many(stack[len(stack)-2], local) {
+				depth--
+			}
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+
+	names := make([]string, 0, len(declared))
+	for name := range declared {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names, hidden
+}
+
+// view001EmbedsX2Many reports whether parent/local opens the editor of an
+// x2many field, which means the fields inside it belong to the relation.
+func view001EmbedsX2Many(parent, local string) bool {
+	if parent != "field" {
+		return false
+	}
+	switch local {
+	case "list", "tree", "form", "kanban":
+		return true
+	}
+	return false
+}
+
+func view001Truthy(value string) bool {
+	switch strings.ToLower(value) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// view001RegisteredNames returns, sorted, the members of names that model
+// registers.
+func view001RegisteredNames(names map[string]bool, registry map[string]bool) []string {
+	out := make([]string, 0, len(names))
+	for name := range names {
+		if registry[name] {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}

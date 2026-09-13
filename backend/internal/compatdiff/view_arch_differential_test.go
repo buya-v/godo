@@ -109,15 +109,15 @@ func TestDifferentialViewArchResPartner(t *testing.T) {
 		{"search", view001ReferenceSearchFields, view001GodoSearchFields, view001SearchReferenceOnly, view001SearchGodoOnly},
 	}
 
-	registry := view001RegistryFieldNames(t, h)
+	registry := view001RegistryFieldNames(t, h, "res.partner")
 	if len(registry) == 0 {
 		t.Fatalf("godo fields_get returned no res.partner fields")
 	}
 
 	for _, vt := range viewTypes {
 		t.Run(vt.name, func(t *testing.T) {
-			referenceFields := view001ReferenceArchFields(t, h, vt.name)
-			godoFields := view001GodoArchFields(t, h, vt.name)
+			referenceFields := view001ReferenceArchFields(t, h, "res.partner", vt.name)
+			godoFields := view001GodoArchFields(t, h, "res.partner", vt.name)
 
 			if diff := view001DiffSorted(referenceFields, vt.reference); len(diff) != 0 {
 				t.Fatalf("reference %s arch fields drift from the pinned Odoo 18 reference: %v", vt.name, diff)
@@ -163,7 +163,7 @@ func TestDifferentialViewArchResPartner(t *testing.T) {
 		}
 		for viewType, relations := range want {
 			for name, relation := range relations {
-				field := view001GodoArchField(t, h, viewType, name)
+				field := view001GodoArchField(t, h, "res.partner", viewType, name)
 				if field.Relation != relation {
 					t.Errorf("godo %s %s relation = %q, want %q", viewType, name, field.Relation, relation)
 				}
@@ -183,31 +183,38 @@ type view001ViewResponse struct {
 	Fields []view001Field `json:"fields"`
 }
 
-func view001ReferenceArchFields(t *testing.T, h *diffHarness, viewType string) []string {
+func view001ReferenceArchFields(t *testing.T, h *diffHarness, model, viewType string) []string {
+	t.Helper()
+	return view001ArchFieldNames(view001ReferenceArch(t, h, model, viewType))
+}
+
+// view001ReferenceArch fetches the raw arch the pinned reference serves for one
+// model/view, through get_views (Odoo 18 removed fields_view_get, see REF-001).
+func view001ReferenceArch(t *testing.T, h *diffHarness, model, viewType string) string {
 	t.Helper()
 	args := []interface{}{[]interface{}{[]interface{}{false, viewType}}}
 	var result map[string]interface{}
-	if err := h.odoo.ExecuteKW(h.ctx, "res.partner", "get_views", args, nil, &result); err != nil {
-		t.Fatalf("reference get_views(%s) failed: %v", viewType, err)
+	if err := h.odoo.ExecuteKW(h.ctx, model, "get_views", args, nil, &result); err != nil {
+		t.Fatalf("reference get_views(%s/%s) failed: %v", model, viewType, err)
 	}
 	views, ok := result["views"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("reference get_views(%s) returned no views object: %#v", viewType, result)
+		t.Fatalf("reference get_views(%s/%s) returned no views object: %#v", model, viewType, result)
 	}
 	entry, ok := views[viewType].(map[string]interface{})
 	if !ok {
-		t.Fatalf("reference get_views(%s) returned no %s view: %#v", viewType, viewType, views)
+		t.Fatalf("reference get_views(%s/%s) returned no %s view: %#v", model, viewType, viewType, views)
 	}
 	arch, _ := entry["arch"].(string)
 	if strings.TrimSpace(arch) == "" {
-		t.Fatalf("reference get_views(%s) returned an empty arch", viewType)
+		t.Fatalf("reference get_views(%s/%s) returned an empty arch", model, viewType)
 	}
-	return view001ArchFieldNames(arch)
+	return arch
 }
 
-func view001GodoArchFields(t *testing.T, h *diffHarness, viewType string) []string {
+func view001GodoArchFields(t *testing.T, h *diffHarness, model, viewType string) []string {
 	t.Helper()
-	response := view001GodoArch(t, h, viewType)
+	response := view001GodoArch(t, h, model, viewType)
 	names := make([]string, 0, len(response.Fields))
 	for _, field := range response.Fields {
 		names = append(names, field.Name)
@@ -215,21 +222,21 @@ func view001GodoArchFields(t *testing.T, h *diffHarness, viewType string) []stri
 	return names
 }
 
-func view001GodoArchField(t *testing.T, h *diffHarness, viewType, name string) view001Field {
+func view001GodoArchField(t *testing.T, h *diffHarness, model, viewType, name string) view001Field {
 	t.Helper()
-	for _, field := range view001GodoArch(t, h, viewType).Fields {
+	for _, field := range view001GodoArch(t, h, model, viewType).Fields {
 		if field.Name == name {
 			return field
 		}
 	}
-	t.Fatalf("godo %s arch has no field %q", viewType, name)
+	t.Fatalf("godo %s/%s arch has no field %q", model, viewType, name)
 	return view001Field{}
 }
 
-func view001GodoArch(t *testing.T, h *diffHarness, viewType string) view001ViewResponse {
+func view001GodoArch(t *testing.T, h *diffHarness, model, viewType string) view001ViewResponse {
 	t.Helper()
 	var response view001ViewResponse
-	path := fmt.Sprintf("/api/v1/views/res.partner/%s", viewType)
+	path := fmt.Sprintf("/api/v1/views/%s/%s", model, viewType)
 	if err := h.godo.ModelRequest(h.ctx, http.MethodGet, path, nil, &response); err != nil {
 		t.Fatalf("godo view endpoint %s failed: %v", path, err)
 	}
@@ -239,13 +246,13 @@ func view001GodoArch(t *testing.T, h *diffHarness, viewType string) view001ViewR
 	return response
 }
 
-// view001RegistryFieldNames returns the fields godo's res.partner model declares
-// over the same JSON-RPC surface a client uses for fields_get.
-func view001RegistryFieldNames(t *testing.T, h *diffHarness) map[string]bool {
+// view001RegistryFieldNames returns the fields godo's model declares over the
+// same JSON-RPC surface a client uses for fields_get.
+func view001RegistryFieldNames(t *testing.T, h *diffHarness, model string) map[string]bool {
 	t.Helper()
-	raw, err := h.godoRPC(t, "res.partner", "fields_get", []interface{}{}, nil)
+	raw, err := h.godoRPC(t, model, "fields_get", []interface{}{}, nil)
 	if err != nil {
-		t.Fatalf("godo fields_get(res.partner) failed: %v", err)
+		t.Fatalf("godo fields_get(%s) failed: %v", model, err)
 	}
 	fields, ok := raw.(map[string]interface{})
 	if !ok {
