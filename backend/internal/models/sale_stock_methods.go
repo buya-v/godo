@@ -27,8 +27,9 @@ import (
 // also stamps each move with a sale_line_id link. godo's
 // stock.move.sale_line_id is declared by the inventory module (migration
 // 000006) and set here, so a delivery move links back to the sale.order.line
-// it fulfils. sale.order.line.qty_delivered, the reader of that link, is not
-// computed yet and remains a recorded sub-gap.
+// it fulfils. sale.order.line.qty_delivered reads that link: it is a stored
+// column (sales migration 000007) that RecomputeSaleLineQtyDelivered refreshes
+// when the move's transfer is validated, cancelled or returned.
 func createSaleOrderDeliveries(ctx context.Context, pool *db.Pool, reg *registry.Registry, orderIDs []int64) error {
 	if pool == nil || reg == nil || !reg.Exists("sale.order") || !reg.Exists("sale.order.line") ||
 		!reg.Exists("product.product") || !reg.Exists("stock.picking") ||

@@ -505,53 +505,10 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 		}
 
-		// qty_delivered mirrors sale_stock's _compute_qty_delivered /
-		// _get_outgoing_incoming_moves for a line whose qty_delivered_method is
-		// stock_move: it sums the line's done moves. A done move out to a
-		// customer adds; a done move back from the customer subtracts only when
-		// to_refund is set, since a return that merely puts stock back does not
-		// lower the delivered quantity. A move that reverses another
-		// (origin_returned_move_id set) is only outgoing itself when to_refund
-		// is set, matching the reference's `not origin_returned_move_id or
-		// to_refund` guard. Cancelled moves and moves of another product are
-		// excluded, as the reference filters them; godo has no scrapped column
-		// or inter-company transit location, so neither can appear in the sum.
-		// The line's product is compared in SQL so a move that was re-pointed
-		// at another product cannot count, matching the reference's
-		// `self.product_id == r.product_id`.
-		if field, ok := saleLineModel.Fields()["qty_delivered"]; ok && field.Compute() != "" {
-			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				const sql = `SELECT COALESCE(SUM(
-					CASE
-						WHEN COALESCE(dst.usage, '') = 'customer'
-						     AND (m.origin_returned_move_id IS NULL OR m.to_refund) THEN m.quantity
-						WHEN m.origin_returned_move_id IS NOT NULL
-						     AND m.to_refund
-						     AND COALESCE(src.usage, '') = 'customer' THEN -m.quantity
-						ELSE 0
-					END
-				), 0)::float8
-				FROM stock_move m
-				LEFT JOIN stock_location dst ON dst.id = m.location_dest_id
-				LEFT JOIN stock_location src ON src.id = m.location_id
-				WHERE m.sale_line_id = $1
-				  AND m.state = 'done'
-				  AND m.product_id = (SELECT product_id FROM sale_order_line WHERE id = $1)`
-				var delivered float64
-				if err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&delivered); err != nil {
-					return 0.0, fmt.Errorf("failed to compute qty_delivered: %w", err)
-				}
-				return delivered, nil
-			}
-			depends := field.Depends()
-			if len(depends) == 0 {
-				depends = []string{}
-			}
-			err := computed.RegisterComputedField(saleLineModel, "qty_delivered", "_compute_qty_delivered", depends, computeFunc)
-			if err != nil {
-				return fmt.Errorf("failed to register sale.order.line qty_delivered compute: %w", err)
-			}
-		}
+		// qty_delivered is a stored column maintained by
+		// RecomputeSaleLineQtyDelivered (see sale_delivered.go) rather than a
+		// compute registered here: the reference stores it, and a stored column
+		// is what lets a domain filter, group and sort on it.
 
 		// invoice_status mirrors core sale's _compute_invoice_status for a line
 		// whose product uses the default invoice_policy 'order': qty_to_invoice

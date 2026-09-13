@@ -72,13 +72,15 @@ func init() {
 		"price_tax":      registry.NewField("price_tax", "float", "Total Tax", false, true, true, "", "", "", "_compute_amount", []string{}),
 		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"price_subtotal", "price_tax"}),
 		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit", "discount"}),
-		// qty_delivered is sale_stock's stored computed field: the quantity the
-		// line's done stock moves actually delivered, minus returned quantities.
-		// godo computes it on read instead of storing it (sale_stock adds it in
-		// an extension) and treats every godo return as the return wizard's
-		// default to_refund, so the compute is derived from the moves rather than
-		// from a column that would need a migration.
-		"qty_delivered": registry.NewField("qty_delivered", "float", "Delivered Quantity", false, true, false, "", "", "", "_compute_qty_delivered", []string{}),
+		// qty_delivered is sale_stock's stored quantity: the quantity the line's
+		// done stock moves actually delivered, minus returned quantities. The
+		// reference stores it, so a domain can filter, group and sort on it; godo
+		// used to compute it on read, which forced every reader to recompute and
+		// made the column unsearchable (APP-SALE-001). It is now a plain stored
+		// float, backfilled by migration 000007 and kept current by
+		// RecomputeSaleLineQtyDelivered when a linked transfer is validated,
+		// cancelled or returned.
+		"qty_delivered": registry.NewField("qty_delivered", "float", "Delivered Quantity", false, true, true, "", "", "", "", []string{}),
 		// qty_invoiced is core sale's stored quantity already invoiced for the
 		// line. It is maintained by the invoice step rather than recomputed on
 		// read, so it is a plain stored float here.

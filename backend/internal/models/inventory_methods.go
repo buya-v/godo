@@ -425,6 +425,44 @@ func cancelPicking(ctx context.Context, pool *db.Pool, id int64) error {
 		`UPDATE stock_picking SET state = 'cancel', write_date = $2 WHERE id = $1`, id, now); err != nil {
 		return fmt.Errorf("cancel picking %d: %w", id, err)
 	}
+	// The reference recomputes a sale.order.line's stored qty_delivered when a
+	// linked move's state changes. A cancelled open move contributes nothing, so
+	// this is normally a no-op, but doing it here keeps the stored value correct
+	// for every line the transfer touched (APP-SALE-001).
+	if err := recomputePickingSaleLines(ctx, pool, id); err != nil {
+		return err
+	}
+	return nil
+}
+
+// recomputePickingSaleLines refreshes sale.order.line.qty_delivered for every
+// line that a transfer's moves link to. A transfer whose moves carry no sale
+// line (a plain inventory transfer) is a no-op.
+func recomputePickingSaleLines(ctx context.Context, pool *db.Pool, pickingID int64) error {
+	rows, err := pool.Query(ctx,
+		`SELECT DISTINCT sale_line_id FROM stock_move
+		 WHERE picking_id = $1 AND sale_line_id IS NOT NULL`, pickingID)
+	if err != nil {
+		return fmt.Errorf("load sale lines of picking %d: %w", pickingID, err)
+	}
+	var lineIDs []int64
+	for rows.Next() {
+		var lineID int64
+		if err := rows.Scan(&lineID); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan sale line of picking %d: %w", pickingID, err)
+		}
+		lineIDs = append(lineIDs, lineID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate sale lines of picking %d: %w", pickingID, err)
+	}
+	for _, lineID := range lineIDs {
+		if err := RecomputeSaleLineQtyDelivered(ctx, pool, lineID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -665,6 +703,13 @@ func completePicking(ctx context.Context, pool *db.Pool, id int64, companyID int
 	if _, err := pool.Exec(ctx,
 		`UPDATE stock_picking SET state = 'done', date_done = $2, write_date = $2 WHERE id = $1`, id, now); err != nil {
 		return fmt.Errorf("done picking %d: %w", id, err)
+	}
+	// Sale_stock's stored qty_delivered is maintained when a linked move is
+	// written. Validating a delivery, completing a backorder and validating a
+	// return all funnel through completePicking, so refresh the lines now
+	// (APP-SALE-001).
+	if err := recomputePickingSaleLines(ctx, pool, id); err != nil {
+		return err
 	}
 	return nil
 }

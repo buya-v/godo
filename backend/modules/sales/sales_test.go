@@ -304,3 +304,24 @@ func TestProductDisplayName(t *testing.T) {
 		})
 	}
 }
+
+// TestQtyDeliveredIsStored covers APP-SALE-001: sale_stock stores
+// sale.order.line.qty_delivered, so a domain can filter, group and sort on it.
+// A computed field is not searchable, so the registry must declare it stored
+// with no compute method.
+func TestQtyDeliveredIsStored(t *testing.T) {
+	lineModel, ok := registry.GetRegistry().Get("sale.order.line")
+	if !ok {
+		t.Fatal("sale.order.line is not registered")
+	}
+	field, ok := lineModel.Fields()["qty_delivered"]
+	if !ok {
+		t.Fatal("sale.order.line.qty_delivered is not registered")
+	}
+	if !field.Store() {
+		t.Error("qty_delivered is not stored; a domain cannot filter on it")
+	}
+	if field.Compute() != "" {
+		t.Errorf("qty_delivered has compute %q; a computed read is not searchable", field.Compute())
+	}
+}

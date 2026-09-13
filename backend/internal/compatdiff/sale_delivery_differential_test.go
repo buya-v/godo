@@ -401,6 +401,34 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 	}
 	t.Logf("equivalent: sale delivery button_validate -> qty_delivered 2 (godo %v, reference %v)", gDelivered, oDelivered)
 
+	// Step 3b: qty_delivered is stored, so a domain can filter on it. The
+	// reference has always stored it; godo used to compute it on read, which let
+	// a caller read the value but not search, group or sort by it. Filtering the
+	// line's own order on qty_delivered must return it on both systems, and a
+	// value the line does not carry must return nothing, so the domain is
+	// applied rather than ignored.
+	gDeliveredSearch := h.godoSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", gOrder2}, []interface{}{"qty_delivered", "=", 2}})
+	oDeliveredSearch := h.odooSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", oOrder2}, []interface{}{"qty_delivered", "=", 2}})
+	if len(gDeliveredSearch) != 1 || asInt64(gDeliveredSearch[0]["id"]) != gLine2 {
+		t.Errorf("godo search_read sale.order.line qty_delivered = 2 for order %d returned %v, want just line %d", gOrder2, gDeliveredSearch, gLine2)
+	}
+	if len(oDeliveredSearch) != 1 || asInt64(oDeliveredSearch[0]["id"]) != oLine2 {
+		t.Errorf("reference search_read sale.order.line qty_delivered = 2 for order %d returned %v, want just line %d", oOrder2, oDeliveredSearch, oLine2)
+	}
+	gNoDelivered := h.godoSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", gOrder2}, []interface{}{"qty_delivered", "=", 7}})
+	oNoDelivered := h.odooSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", oOrder2}, []interface{}{"qty_delivered", "=", 7}})
+	if len(gNoDelivered) != 0 {
+		t.Errorf("godo search_read sale.order.line qty_delivered = 7 returned %v, want no rows so the domain is applied", gNoDelivered)
+	}
+	if len(oNoDelivered) != 0 {
+		t.Errorf("reference search_read sale.order.line qty_delivered = 7 returned %v, want no rows so the domain is applied", oNoDelivered)
+	}
+	t.Logf("equivalent: search_read sale.order.line qty_delivered = 2 finds line %d on both (godo %d rows, reference %d rows)", gLine2, len(gDeliveredSearch), len(oDeliveredSearch))
+
 	// Step 4: return the delivered units. Both wizards default their line to
 	// zero quantity, so the 2 units are written before action_create_returns
 	// builds and assigns the incoming transfer.
@@ -498,6 +526,32 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		t.Errorf("reference sale.order.line %d qty_delivered after return = %v, want 0", oLine2, oDeliveredAfter)
 	}
 	t.Logf("equivalent: sale return button_validate -> qty_delivered 0 (godo %v, reference %v)", gDeliveredAfter, oDeliveredAfter)
+
+	// Step 5b: the done return recomputed the stored column, so the filter now
+	// finds the line at 0 and no longer at 2 on both systems. This is the
+	// recompute-on-return half of APP-SALE-001: the column must track the moves,
+	// not just hold the value written when the delivery was validated.
+	gZeroSearch := h.godoSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", gOrder2}, []interface{}{"qty_delivered", "=", 0}})
+	oZeroSearch := h.odooSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", oOrder2}, []interface{}{"qty_delivered", "=", 0}})
+	if len(gZeroSearch) != 1 || asInt64(gZeroSearch[0]["id"]) != gLine2 {
+		t.Errorf("godo search_read sale.order.line qty_delivered = 0 after the return returned %v, want just line %d", gZeroSearch, gLine2)
+	}
+	if len(oZeroSearch) != 1 || asInt64(oZeroSearch[0]["id"]) != oLine2 {
+		t.Errorf("reference search_read sale.order.line qty_delivered = 0 after the return returned %v, want just line %d", oZeroSearch, oLine2)
+	}
+	gStaleSearch := h.godoSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", gOrder2}, []interface{}{"qty_delivered", "=", 2}})
+	oStaleSearch := h.odooSearchSaleLines(t, []interface{}{
+		[]interface{}{"order_id", "=", oOrder2}, []interface{}{"qty_delivered", "=", 2}})
+	if len(gStaleSearch) != 0 {
+		t.Errorf("godo search_read sale.order.line qty_delivered = 2 after the return returned %v, want no rows", gStaleSearch)
+	}
+	if len(oStaleSearch) != 0 {
+		t.Errorf("reference search_read sale.order.line qty_delivered = 2 after the return returned %v, want no rows", oStaleSearch)
+	}
+	t.Logf("equivalent: search_read sale.order.line qty_delivered = 0 after the return finds line %d on both (godo %d rows, reference %d rows)", gLine2, len(gZeroSearch), len(oZeroSearch))
 
 	// Step 6: partial delivery through the backorder wizard. A third order
 	// demands 5 while only 2 are on hand, so both systems reserve the 2 and read
@@ -747,6 +801,27 @@ func (h *diffHarness) odooSaleDeliveries(t *testing.T, orderName string) []map[s
 		[]interface{}{[]interface{}{[]interface{}{"origin", "=", orderName}}},
 		map[string]interface{}{"fields": []interface{}{"id", "name", "state", "partner_id", "picking_type_id", "location_id", "location_dest_id"}}, &rows); err != nil {
 		t.Fatalf("reference search_read stock.picking by origin %q: %v", orderName, err)
+	}
+	return rows
+}
+
+// godoSearchSaleLines runs a search on godo sale.order.line with the given
+// domain. The suite uses it to prove qty_delivered is a stored column a domain
+// can filter on, not a value only a read materialises.
+func (h *diffHarness) godoSearchSaleLines(t *testing.T, domain []interface{}) []map[string]interface{} {
+	t.Helper()
+	return h.godoSearchRecords(t, "sale.order.line", domain,
+		[]interface{}{"id", "qty_delivered"}, 10, "id asc")
+}
+
+// odooSearchSaleLines is the reference counterpart of godoSearchSaleLines.
+func (h *diffHarness) odooSearchSaleLines(t *testing.T, domain []interface{}) []map[string]interface{} {
+	t.Helper()
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "sale.order.line", "search_read",
+		[]interface{}{domain},
+		map[string]interface{}{"fields": []interface{}{"id", "qty_delivered"}}, &rows); err != nil {
+		t.Fatalf("reference search_read sale.order.line: %v", err)
 	}
 	return rows
 }
