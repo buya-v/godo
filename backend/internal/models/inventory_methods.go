@@ -435,9 +435,9 @@ func ReleasePickingReservations(ctx context.Context, pool *db.Pool, pickingIDs [
 // carries the move state so a done or cancelled move is not counted as an open
 // move that still needs reserved quantities.
 type pickingMove struct {
-	id, productID, srcID, destID int64
-	quantity, demand             float64
-	state                        string
+	id, productID, srcID, destID, saleLineID int64
+	quantity, demand                         float64
+	state                                    string
 }
 
 // withoutReservedQuantitiesError is the reference's _get_without_quantities_error_message
@@ -554,7 +554,8 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{},
 func loadPickingMoves(ctx context.Context, pool *db.Pool, id int64) ([]pickingMove, error) {
 	rows, err := pool.Query(ctx,
 		`SELECT id, COALESCE(quantity, 0)::float8, COALESCE(product_uom_qty, 0)::float8,
-		        product_id, location_id, location_dest_id, COALESCE(state, '')
+		        product_id, location_id, location_dest_id, COALESCE(state, ''),
+		        COALESCE(sale_line_id, 0)
 		 FROM stock_move WHERE picking_id = $1 ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("load moves for picking %d: %w", id, err)
@@ -563,7 +564,7 @@ func loadPickingMoves(ctx context.Context, pool *db.Pool, id int64) ([]pickingMo
 	var moves []pickingMove
 	for rows.Next() {
 		var m pickingMove
-		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID, &m.state); err != nil {
+		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID, &m.state, &m.saleLineID); err != nil {
 			return nil, fmt.Errorf("scan move for picking %d: %w", id, err)
 		}
 		moves = append(moves, m)
@@ -789,8 +790,8 @@ func contextPickingIDs(kwargs map[string]interface{}) []int64 {
 // It returns the new transfer's id, or 0 when nothing was left over.
 func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64, companyID interface{}, moves []pickingMove) (int64, error) {
 	type remainder struct {
-		productID, srcID, destID int64
-		quantity                 float64
+		productID, srcID, destID, saleLineID int64
+		quantity                             float64
 	}
 	var rest []remainder
 	for _, m := range moves {
@@ -798,7 +799,7 @@ func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64,
 			continue
 		}
 		if remaining := m.demand - m.quantity; remaining > 0 {
-			rest = append(rest, remainder{m.productID, m.srcID, m.destID, remaining})
+			rest = append(rest, remainder{m.productID, m.srcID, m.destID, m.saleLineID, remaining})
 		}
 	}
 	if len(rest) == 0 {
@@ -842,12 +843,16 @@ func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64,
 	}
 
 	for _, r := range rest {
+		// The reference copies the unfulfilled move, so the backorder move keeps
+		// the sale.order.line link the original carried (_create_backorder). That
+		// link is what sale.order.line.qty_delivered sums once the backorder is
+		// delivered too.
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO stock_move
 			   (name, product_id, product_uom_qty, quantity, location_id, location_dest_id,
-			    picking_id, state, date, company_id, create_date, write_date)
-			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'confirmed', $7, $8, $7, $7)`,
-			name, r.productID, r.quantity, r.srcID, r.destID, backorderID, now, companyID); err != nil {
+			    picking_id, state, date, sale_line_id, company_id, create_date, write_date)
+			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'confirmed', $7, $8, $9, $7, $7)`,
+			name, r.productID, r.quantity, r.srcID, r.destID, backorderID, now, nullableRefID(r.saleLineID), companyID); err != nil {
 			return 0, fmt.Errorf("create backorder move for picking %d: %w", backorderID, err)
 		}
 	}

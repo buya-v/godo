@@ -61,11 +61,22 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		gOrderName, oOrderName            string
 		// A second order carries the delivery/return/qty_delivered legs; the
 		// first order keeps the existing cancellation coverage.
-		gOrder2, gLine2, gWizard2    int64
-		oOrder2, oLine2, oWizard2    int64
-		gOrderName2, oOrderName2     string
+		gOrder2, gLine2, gWizard2          int64
+		oOrder2, oLine2, oWizard2          int64
+		gOrderName2, oOrderName2           string
 		gDeliveryOutName, oDeliveryOutName string
-		gReturn2, oReturn2           int64
+		gReturn2, oReturn2                 int64
+		// A third order carries the partial-delivery/backorder leg: a demand of
+		// 5 against the 2 units put on hand, so the delivery reserves only 2 and
+		// qty_delivered must read 2 after the backorder wizard completes the
+		// reserved part and 5 after the backorder itself is delivered.
+		gOrder3, gLine3, gWizard3 int64
+		oOrder3, oLine3, oWizard3 int64
+		gOrderName3, oOrderName3  string
+		gReceipt3, oReceipt3      int64
+		gPicking3, oPicking3      int64
+		gBackorder3, oBackorder3  int64
+		receipt3Done              bool
 	)
 	t.Cleanup(func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
@@ -144,6 +155,54 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 			model string
 			id    int64
 		}{{"sale.order.line", oLine2}, {"sale.order", oOrder2}} {
+			if record.id != 0 {
+				h.odooUnlinkModel(t, record.model, record.id)
+			}
+		}
+		// The third order's delivery and its backorder end up done, so they
+		// cannot be unlinked; they stay behind prefixed ZQ7. Cancel the order to
+		// drop any still-open transfer, then remove the wizard, the order line
+		// and the order. The receipt of 2 is done as well and stays behind.
+		if gOrder3 != 0 {
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder3}}, nil)
+		}
+		if oOrder3 != 0 {
+			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder3}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+		}
+		if gOrderName3 != "" {
+			for _, p := range h.godoSearchRecords(t, "stock.picking", []interface{}{[]interface{}{"origin", "=", gOrderName3}}, []interface{}{"id"}, 10, "id asc") {
+				h.godoDeleteModel(t, "stock.picking", asInt64(p["id"]))
+			}
+		}
+		if oOrderName3 != "" {
+			for _, p := range h.odooSaleDeliveries(t, oOrderName3) {
+				h.odooUnlinkModel(t, "stock.picking", asInt64(p["id"]))
+			}
+		}
+		if gWizard3 != 0 {
+			h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard3)
+		}
+		if !receipt3Done {
+			if gReceipt3 != 0 {
+				h.godoDeleteModel(t, "stock.picking", gReceipt3)
+			}
+			if oReceipt3 != 0 {
+				h.odooUnlinkModel(t, "stock.picking", oReceipt3)
+			}
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", gLine3}, {"sale.order", gOrder3}} {
+			if record.id != 0 {
+				h.godoDeleteModel(t, record.model, record.id)
+			}
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", oLine3}, {"sale.order", oOrder3}} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -413,8 +472,151 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		t.Errorf("reference sale.order.line %d qty_delivered after return = %v, want 0", oLine2, oDeliveredAfter)
 	}
 	t.Logf("equivalent: sale return button_validate -> qty_delivered 0 (godo %v, reference %v)", gDeliveredAfter, oDeliveredAfter)
-	t.Logf("ZQ7 leftovers in the pinned reference: done delivery %d (%s), done return %d (%s) and archived product %d (%s)",
-		oPicking2, oDeliveryOutName, oReturn2, oDeliveryOutName+"-RET", oProduct, productName)
+
+	// Step 6: partial delivery through the backorder wizard. A third order
+	// demands 5 while only 2 are on hand, so both systems reserve the 2 and read
+	// the delivery partially available with qty_delivered still 0.
+	// button_validate returns the backorder wizard action, and the wizard's
+	// process choice completes the reserved 2 and leaves a confirmed backorder
+	// for the remaining 3. qty_delivered then reads 2. Delivering the backorder
+	// drives it to 5 on both systems, which the reference does because its
+	// backorder move copies the original move's sale_line_id
+	// (_create_backorder); godo's backorder move had dropped that link, so its
+	// qty_delivered stayed at 2.
+	oInType := h.odooPickingType(t, "incoming")
+	oInSrc := m2oIDOrZero(oInType["default_location_src_id"])
+	oInDst := m2oIDOrZero(oInType["default_location_dest_id"])
+	gInType := h.godoPickingType(t, "incoming")
+	gInSrc := m2oIDOrZero(gInType["default_location_src_id"])
+	if gInSrc == 0 {
+		gInSrc = h.godoLocationByUsage(t, "supplier")
+	}
+	gInDst := m2oIDOrZero(gInType["default_location_dest_id"])
+	if gInDst == 0 {
+		gInDst = h.godoLocationByUsage(t, "internal")
+	}
+	if oInSrc == 0 || oInDst == 0 || gInSrc == 0 || gInDst == 0 {
+		t.Fatalf("could not resolve receipt locations: odoo(%d->%d) godo(%d->%d)", oInSrc, oInDst, gInSrc, gInDst)
+	}
+	receipt3Name := fmt.Sprintf("%s/PARTIAL-IN/%s", seedPrefix, suffix)
+	oReceipt3 = h.odooCreatePickingWithMove(t, receipt3Name, m2oIDOrZero(oInType["id"]), oInSrc, oInDst, oProduct, 2.0)
+	gReceipt3 = h.godoCreatePickingWithMove(t, receipt3Name, m2oIDOrZero(gInType["id"]), gInSrc, gInDst, gProduct, 2.0)
+	h.runPickingMethod(t, "stock.picking", "action_confirm", gReceipt3, oReceipt3)
+	h.runPickingMethod(t, "stock.picking", "button_validate", gReceipt3, oReceipt3)
+	receipt3Done = true
+	h.compareReceiptState(t, "partial receipt button_validate", gReceipt3, oReceipt3, "done")
+	h.compareOnHand(t, "partial receipt button_validate", gProduct, oProduct, 2.0)
+
+	gOrder3 = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrder3 = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	fiveLine := func(order, product int64) map[string]interface{} {
+		return map[string]interface{}{"order_id": order, "product_id": product, "product_uom_qty": 5.0, "price_unit": 10.0}
+	}
+	gLine3 = h.godoCreateModel(t, "sale.order.line", fiveLine(gOrder3, gProduct))
+	oLine3 = h.odooCreateModel(t, "sale.order.line", fiveLine(oOrder3, oProduct))
+	gOrderName3 = h.godoOrderName(t, gOrder3)
+	oOrderName3 = h.odooOrderName(t, oOrder3)
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder3, oOrder3)
+
+	gPicks3 := h.godoSaleDeliveries(t, gOrderName3)
+	oPicks3 := h.odooSaleDeliveries(t, oOrderName3)
+	if len(gPicks3) != 1 || len(oPicks3) != 1 {
+		t.Fatalf("third order transfers after action_confirm: godo %d, reference %d, want 1 each", len(gPicks3), len(oPicks3))
+	}
+	gPicking3, oPicking3 = asInt64(gPicks3[0]["id"]), asInt64(oPicks3[0]["id"])
+	partialName := fmt.Sprintf("%s/PARTIAL-OUT/%s", seedPrefix, suffix)
+	h.writeModelRPC(t, "godo", "stock.picking", gPicking3, map[string]interface{}{"name": partialName})
+	h.writeModelRPC(t, "reference", "stock.picking", oPicking3, map[string]interface{}{"name": partialName})
+
+	h.compareReceiptState(t, "partial order action_confirm", gPicking3, oPicking3, "assigned")
+	h.compareMoveStates(t, "partial order action_confirm", gPicking3, oPicking3, []string{"partially_available"})
+	h.compareReserved(t, "partial order action_confirm", gProduct, oProduct, 2.0)
+	h.compareOnHand(t, "partial order action_confirm", gProduct, oProduct, 2.0)
+	for side, line := range map[string]int64{"godo": gLine3, "reference": oLine3} {
+		var delivered interface{}
+		if side == "godo" {
+			delivered = h.godoRecordField(t, "sale.order.line", line, "qty_delivered")
+		} else {
+			delivered = h.odooRecordField(t, "sale.order.line", line, "qty_delivered")
+		}
+		if v, _ := numericFrom(delivered); v != 0 {
+			t.Errorf("%s sale.order.line %d qty_delivered before the partial delivery = %v, want 0", side, line, delivered)
+		}
+	}
+
+	// button_validate opens the backorder wizard on both systems and leaves the
+	// transfer ready with its reservation intact.
+	h.compareButtonValidateBackorderAction(t, "partial order button_validate", gPicking3, oPicking3)
+	h.compareReceiptState(t, "partial order button_validate", gPicking3, oPicking3, "assigned")
+	h.compareMoveStates(t, "partial order button_validate", gPicking3, oPicking3, []string{"partially_available"})
+	h.compareReserved(t, "partial order button_validate", gProduct, oProduct, 2.0)
+
+	// The wizard's process choice completes the reserved 2 and leaves a 3-unit
+	// backorder holding the rest, with nothing on hand.
+	gWizard3 = h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gPicking3})
+	oWizard3 = h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oPicking3}}})
+	gProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{gPicking3}}}
+	oProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{oPicking3}}}
+	if _, gClass, err := h.godoExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{gWizard3}}, gProcessKwargs); err != nil || gClass != nil {
+		t.Fatalf("godo backorder confirmation process failed: %v %+v", err, gClass)
+	}
+	if _, oClass, err := h.odooExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{oWizard3}}, oProcessKwargs); err != nil || oClass != nil {
+		t.Fatalf("reference backorder confirmation process failed: %v %+v", err, oClass)
+	}
+	gBackorder3 = h.godoBackorderOf(t, gPicking3)
+	oBackorder3 = h.odooBackorderOf(t, oPicking3)
+	// Rename the backorder so the leftover in the shared reference carries the
+	// ZQ7 seed prefix rather than the outgoing sequence.
+	h.writeModelRPC(t, "godo", "stock.picking", gBackorder3, map[string]interface{}{"name": partialName + "-BACK"})
+	h.writeModelRPC(t, "reference", "stock.picking", oBackorder3, map[string]interface{}{"name": partialName + "-BACK"})
+	h.compareReceiptState(t, "partial order backorder process", gPicking3, oPicking3, "done")
+	h.compareMoveStates(t, "partial order backorder process", gPicking3, oPicking3, []string{"done"})
+	h.compareOnHand(t, "partial order backorder process", gProduct, oProduct, 0.0)
+	h.compareReserved(t, "partial order backorder process", gProduct, oProduct, 0.0)
+	h.compareBackorder(t, gBackorder3, oBackorder3, gPicking3, oPicking3, 3.0)
+
+	gDeliveredPartial := h.godoRecordField(t, "sale.order.line", gLine3, "qty_delivered")
+	oDeliveredPartial := h.odooRecordField(t, "sale.order.line", oLine3, "qty_delivered")
+	if g, _ := numericFrom(gDeliveredPartial); g != 2 {
+		t.Errorf("godo sale.order.line %d qty_delivered after the partial delivery = %v, want 2", gLine3, gDeliveredPartial)
+	}
+	if o, _ := numericFrom(oDeliveredPartial); o != 2 {
+		t.Errorf("reference sale.order.line %d qty_delivered after the partial delivery = %v, want 2", oLine3, oDeliveredPartial)
+	}
+	t.Logf("equivalent: partial delivery through the backorder wizard -> qty_delivered 2 (godo %v, reference %v)", gDeliveredPartial, oDeliveredPartial)
+
+	// Step 7: the backorder move keeps the order-line link, so delivering it
+	// adds to qty_delivered. Nothing is on hand, so both sides take the written
+	// quantity as the done amount and complete.
+	gBackorderMove := h.firstMoveID(t, "godo", gBackorder3)
+	oBackorderMove := h.firstMoveID(t, "reference", oBackorder3)
+	if got := m2oIDOrZero(h.godoRecordField(t, "stock.move", gBackorderMove, "sale_line_id")); got != gLine3 {
+		t.Errorf("godo backorder move %d sale_line_id = %d, want the order line %d", gBackorderMove, got, gLine3)
+	}
+	if got := m2oIDOrZero(h.odooRecordField(t, "stock.move", oBackorderMove, "sale_line_id")); got != oLine3 {
+		t.Errorf("reference backorder move %d sale_line_id = %d, want the order line %d", oBackorderMove, got, oLine3)
+	}
+	h.writeModelRPC(t, "godo", "stock.move", gBackorderMove, map[string]interface{}{"quantity": 3.0})
+	h.writeModelRPC(t, "reference", "stock.move", oBackorderMove, map[string]interface{}{"quantity": 3.0})
+	h.runPickingMethod(t, "stock.picking", "button_validate", gBackorder3, oBackorder3)
+	h.compareReceiptState(t, "backorder button_validate", gBackorder3, oBackorder3, "done")
+	h.compareMoveStates(t, "backorder button_validate", gBackorder3, oBackorder3, []string{"done"})
+
+	gDeliveredFinal := h.godoRecordField(t, "sale.order.line", gLine3, "qty_delivered")
+	oDeliveredFinal := h.odooRecordField(t, "sale.order.line", oLine3, "qty_delivered")
+	if g, _ := numericFrom(gDeliveredFinal); g != 5 {
+		t.Errorf("godo sale.order.line %d qty_delivered after the backorder delivery = %v, want 5", gLine3, gDeliveredFinal)
+	}
+	if o, _ := numericFrom(oDeliveredFinal); o != 5 {
+		t.Errorf("reference sale.order.line %d qty_delivered after the backorder delivery = %v, want 5", oLine3, oDeliveredFinal)
+	}
+	t.Logf("equivalent: backorder button_validate -> qty_delivered 5 (godo %v, reference %v)", gDeliveredFinal, oDeliveredFinal)
+
+	t.Logf("ZQ7 leftovers in the pinned reference: done delivery %d (%s), done return %d (%s), "+
+		"done partial receipt %d (%s), done partial delivery %d (%s), done backorder %d (%s) "+
+		"and archived product %d (%s)",
+		oPicking2, oDeliveryOutName, oReturn2, oDeliveryOutName+"-RET",
+		oReceipt3, receipt3Name, oPicking3, partialName, oBackorder3, partialName+"-BACK", oProduct, productName)
 }
 
 // outgoingNamePattern is the name form both systems give a transfer of the
