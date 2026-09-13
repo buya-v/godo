@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
@@ -466,5 +467,54 @@ func TestOnchangeMany2oneSubfieldsObjectIntegration(t *testing.T) {
 	}
 	if object["display_name"] != name {
 		t.Errorf("object display_name = %#v, want %q", object["display_name"], name)
+	}
+}
+
+func TestApplyCallContext(t *testing.T) {
+	base := env.New(context.Background(), nil, 106).WithCompany(7)
+
+	// A call with no context leaves the environment untouched.
+	if got := applyCallContext(base, map[string]interface{}{}); got != base {
+		t.Fatal("expected the same environment when no context is supplied")
+	}
+
+	// The reference's context keys reach the ORM: active_test suspends the
+	// archive filter, and lang/tz update the environment's dedicated fields as
+	// well as the context map.
+	merged := applyCallContext(base, map[string]interface{}{"context": map[string]interface{}{
+		"active_test": false,
+		"lang":        "am_ET",
+		"tz":          "Africa/Addis_Ababa",
+		"custom":      "kept",
+	}})
+	if value, ok := merged.GetContext("active_test"); !ok || value != false {
+		t.Errorf("active_test = %#v (present=%v), want false", value, ok)
+	}
+	if merged.Lang() != "am_ET" {
+		t.Errorf("Lang() = %q, want am_ET", merged.Lang())
+	}
+	if merged.Tz() != "Africa/Addis_Ababa" {
+		t.Errorf("Tz() = %q, want Africa/Addis_Ababa", merged.Tz())
+	}
+	if value, ok := merged.GetContext("custom"); !ok || value != "kept" {
+		t.Errorf("custom context entry = %#v (present=%v), want kept", value, ok)
+	}
+	if _, ok := base.GetContext("active_test"); ok {
+		t.Error("applyCallContext mutated the source environment")
+	}
+
+	// Client-supplied identity keys must not override the authenticated
+	// request's identity.
+	spoofed := applyCallContext(base, map[string]interface{}{"context": map[string]interface{}{
+		"uid": int64(1), "user_id": int64(1), "su": true, "company_id": int64(999),
+	}})
+	if spoofed.UID() != 106 {
+		t.Errorf("UID() = %d, want the authenticated 106", spoofed.UID())
+	}
+	if spoofed.Company() != 7 {
+		t.Errorf("Company() = %d, want 7", spoofed.Company())
+	}
+	if spoofed.IsSuperuser() {
+		t.Error("client context granted superuser mode")
 	}
 }

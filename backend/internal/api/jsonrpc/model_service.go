@@ -111,7 +111,7 @@ func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Re
 	txPool := tx.Pool()
 	callCtx, effects := operations.WithAfterCommit(ctx)
 	if envObj, ok := env.FromContext(callCtx); ok && envObj != nil {
-		callCtx = env.WithEnv(callCtx, envObj.WithDB(txPool))
+		callCtx = env.WithEnv(callCtx, applyCallContext(envObj, call.Kwargs).WithDB(txPool))
 	}
 	// A JSON-RPC caller may name the companies it wants to read, mirroring the
 	// reference's context.allowed_company_ids; the ORM restricts matching reads
@@ -935,6 +935,46 @@ func intKeyword(kwargs map[string]interface{}, key string) int {
 func stringKeyword(kwargs map[string]interface{}, key string) string {
 	value, _ := kwargs[key].(string)
 	return value
+}
+
+// identityContextKeys are the context entries that describe who the call runs
+// as. They are set from the authenticated request, never from the client's
+// context: Odoo keeps env.uid, env.company and superuser mode independent of
+// the context object a caller sends, so a client cannot escalate by passing
+// uid/company/su in context.
+var identityContextKeys = map[string]bool{
+	"uid": true, "user_id": true, "company": true, "company_id": true, "su": true,
+}
+
+// applyCallContext merges a JSON-RPC call's Odoo-style context object into the
+// ORM environment. The reference treats that object as the effective
+// environment context: active_test=False suspends the implicit archive filter,
+// lang selects the translation, tz shifts date rendering, and arbitrary keys
+// are visible to model methods. lang and tz also flow through WithLang/WithTz
+// because the ORM reads them from the environment's dedicated fields rather
+// than the context map. Identity keys are dropped.
+func applyCallContext(envObj *env.Environment, kwargs map[string]interface{}) *env.Environment {
+	callContext, ok := kwargs["context"].(map[string]interface{})
+	if !ok || len(callContext) == 0 {
+		return envObj
+	}
+	merged := make(map[string]interface{}, len(callContext))
+	for key, value := range callContext {
+		if identityContextKeys[key] {
+			continue
+		}
+		merged[key] = value
+	}
+	if len(merged) > 0 {
+		envObj = envObj.WithContexts(merged)
+	}
+	if lang, ok := callContext["lang"].(string); ok && lang != "" {
+		envObj = envObj.WithLang(lang)
+	}
+	if tz, ok := callContext["tz"].(string); ok && tz != "" {
+		envObj = envObj.WithTz(tz)
+	}
+	return envObj
 }
 
 // contextAllowedCompanyIDs reads context.allowed_company_ids from a call's
