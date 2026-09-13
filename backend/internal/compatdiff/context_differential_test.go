@@ -345,8 +345,11 @@ func (h *contextHarness) activeLanguages(t *testing.T, side string) ([]string, e
 
 // languageComparison reproduces the reference's translatable-field behaviour
 // under context.lang only when a second language is already active on both
-// sides. Otherwise it records the scenario as not comparable, exactly as the
-// task requires, instead of inventing a comparison.
+// sides. godo now has a res.lang table, so the active-language set itself is
+// comparable even though there is still no second active language to select:
+// the reference keeps its other 91 locales inactive and godo seeds the ten other
+// locales its i18n layer supports inactive too. It records that as the reason
+// instead of inventing a context.lang switch that neither side can demonstrate.
 func (h *contextHarness) languageComparison(t *testing.T) {
 	t.Helper()
 	godoLangs, godoErr := h.activeLanguages(t, "godo")
@@ -355,8 +358,16 @@ func (h *contextHarness) languageComparison(t *testing.T) {
 		t.Logf("lang context not comparable: active-language lookup failed (godo=%v reference=%v)", godoErr, odooErr)
 		return
 	}
+	// Both sides expose res.lang now, so the active set is a real comparison
+	// even when it cannot drive a context.lang switch.
+	h.compare(t, "context-active-language-set", "search_read", godoLangs, odooLangs)
 	if len(godoLangs) < 2 || len(odooLangs) < 2 {
-		t.Logf("lang context not comparable: a second language is not active on both sides (godo=%v reference=%v)", godoLangs, odooLangs)
+		t.Logf("lang context not comparable: no second active language on either side "+
+			"(godo=%v reference=%v); the reference keeps its other 91 locales inactive and "+
+			"godo seeds its ten other supported locales inactive, so there is nothing to "+
+			"switch context.lang to and a context.lang read would only re-exercise the "+
+			"default active language. See TestDifferentialResLang for the res.lang row comparison.",
+			godoLangs, odooLangs)
 		return
 	}
 	shared := []string{}
