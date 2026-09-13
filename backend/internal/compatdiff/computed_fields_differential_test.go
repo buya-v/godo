@@ -62,14 +62,27 @@ func TestComputedFieldsDifferential(t *testing.T) {
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	const prefix = "ZQ7ORM6"
 	companyName := prefix + "-Company-" + suffix
+	company2Name := prefix + "-Company2-" + suffix
 	contactName := prefix + "-Contact-" + suffix
 	productName := prefix + "-Product-" + suffix
 	orderName := prefix + "-Order-" + suffix
 	lineAName := prefix + "-LineA-" + suffix
 	lineBName := prefix + "-LineB-" + suffix
+	addrName := prefix + "-Addr-" + suffix
+	personName := prefix + "-Person-" + suffix
+	vatName := prefix + "-Vat-" + suffix
+	emailFragment := "zq7email" + suffix
+	refFragment := "ZQ7REF" + suffix
+	vatFragment := "ZQ7VAT" + suffix
+	registryFragment := "ZQ7REG" + suffix
 
 	var gCompany, gContact, gProduct, gOrder, gLineA, gLineB int64
 	var oCompany, oContact, oProduct, oOrder, oLineA, oLineB int64
+	// res.partner display_name-search fixtures: a two-level chain (company >
+	// address > person) and a standalone partner carrying the vat and
+	// company_registry search columns.
+	var gAddr, gPerson, gVat, gCompany2 int64
+	var oAddr, oPerson, oVat, oCompany2 int64
 	t.Cleanup(func() {
 		// The test context is canceled by the time cleanups run, so use a fresh
 		// one to actually remove the records. Lines before their order,
@@ -84,7 +97,9 @@ func TestComputedFieldsDifferential(t *testing.T) {
 		}{
 			{"sale.order.line", gLineA}, {"sale.order.line", gLineB},
 			{"sale.order", gOrder}, {"product.product", gProduct},
-			{"res.partner", gContact}, {"res.partner", gCompany},
+			{"res.partner", gPerson}, {"res.partner", gAddr},
+			{"res.partner", gVat}, {"res.partner", gContact}, {"res.partner", gCompany},
+			{"res.partner", gCompany2},
 		} {
 			if record.id != 0 {
 				h.godoDeleteModel(t, record.model, record.id)
@@ -96,7 +111,9 @@ func TestComputedFieldsDifferential(t *testing.T) {
 		}{
 			{"sale.order.line", oLineA}, {"sale.order.line", oLineB},
 			{"sale.order", oOrder}, {"product.product", oProduct},
-			{"res.partner", oContact}, {"res.partner", oCompany},
+			{"res.partner", oPerson}, {"res.partner", oAddr},
+			{"res.partner", oVat}, {"res.partner", oContact}, {"res.partner", oCompany},
+			{"res.partner", oCompany2},
 		} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
@@ -196,12 +213,114 @@ func TestComputedFieldsDifferential(t *testing.T) {
 	// The reference resolves a display_name search through _rec_names_search,
 	// whose complete_name is the stored "Company, Contact" form, so the parent's
 	// name matches the contact even though the contact's own name lacks it.
-	// godo's declared mapping (name ilike OR parent_id.name ilike) must return
-	// the same set: the company by its own name and the child via its parent.
+	// godo's declared mapping searches its stored complete_name, so the same set
+	// comes back: the company by its own name and the child via its prefix.
 	cfCheckIDSets(t, "display_name ilike parent name",
 		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
 		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
 		[]int64{gCompany, gContact}, []int64{oCompany, oContact})
+
+	// The stored complete_name is the column the reference searches. Read it
+	// directly so a divergence in the stored value is reported, not only in a
+	// search that happens to agree.
+	gContactComplete := cfString(cfRead(t, h, "godo", "res.partner", gContact, []string{"complete_name"})["complete_name"])
+	oContactComplete := cfString(cfRead(t, h, "odoo", "res.partner", oContact, []string{"complete_name"})["complete_name"])
+	if gContactComplete != wantDisplay {
+		t.Errorf("godo contact complete_name = %q, want %q", gContactComplete, wantDisplay)
+	}
+	if oContactComplete != wantDisplay {
+		t.Errorf("reference contact complete_name = %q, want %q", oContactComplete, wantDisplay)
+	}
+
+	// Two-level chain: company > address > person. The reference prefixes the
+	// person with its commercial company (the grandparent), not the direct
+	// parent, and stores that in complete_name. The old SQL path matched only
+	// parent_id.name, i.e. the address, so the person was missed.
+	gAddr = h.godoCreateModel(t, "res.partner", map[string]interface{}{"name": addrName, "parent_id": gCompany})
+	oAddr = h.odooCreateModel(t, "res.partner", map[string]interface{}{"name": addrName, "parent_id": oCompany})
+	gPerson = h.godoCreateModel(t, "res.partner", map[string]interface{}{"name": personName, "parent_id": gAddr})
+	oPerson = h.odooCreateModel(t, "res.partner", map[string]interface{}{"name": personName, "parent_id": oAddr})
+
+	wantPerson := companyName + ", " + personName
+	wantAddr := companyName + ", " + addrName
+	if got := cfString(cfRead(t, h, "godo", "res.partner", gPerson, []string{"complete_name"})["complete_name"]); got != wantPerson {
+		t.Errorf("godo two-level person complete_name = %q, want %q", got, wantPerson)
+	}
+	if got := cfString(cfRead(t, h, "odoo", "res.partner", oPerson, []string{"complete_name"})["complete_name"]); got != wantPerson {
+		t.Errorf("reference two-level person complete_name = %q, want %q", got, wantPerson)
+	}
+	if got := cfString(cfRead(t, h, "godo", "res.partner", gAddr, []string{"display_name"})["display_name"]); got != wantAddr {
+		t.Errorf("godo two-level address display_name = %q, want %q", got, wantAddr)
+	}
+	if got := cfString(cfRead(t, h, "odoo", "res.partner", oAddr, []string{"display_name"})["display_name"]); got != wantAddr {
+		t.Errorf("reference two-level address display_name = %q, want %q", got, wantAddr)
+	}
+	cfCheckIDs(t, "display_name ilike two-level person name",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", personName}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", personName}}, []string{"id"}),
+		gPerson, oPerson)
+	// The company name now prefixes the company, its contact, the address and
+	// the person, so all four match; the person must be found through its
+	// grandparent's name, which parent_id.name alone would not return.
+	cfCheckIDSets(t, "display_name ilike company of a two-level contact",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
+		[]int64{gCompany, gContact, gAddr, gPerson}, []int64{oCompany, oContact, oAddr, oPerson})
+
+	// complete_name is stored and its compute depends on name and parent_id,
+	// so the reference recomputes it on a name write and on a parent change.
+	// godo must refresh the column, not keep the create-time string.
+	renamedPerson := personName + "-Renamed"
+	cfWrite(t, h, "godo", "res.partner", gPerson, map[string]interface{}{"name": renamedPerson})
+	cfWrite(t, h, "odoo", "res.partner", oPerson, map[string]interface{}{"name": renamedPerson})
+	wantRenamed := companyName + ", " + renamedPerson
+	if got := cfString(cfRead(t, h, "godo", "res.partner", gPerson, []string{"complete_name"})["complete_name"]); got != wantRenamed {
+		t.Errorf("godo complete_name after name write = %q, want %q", got, wantRenamed)
+	}
+	if got := cfString(cfRead(t, h, "odoo", "res.partner", oPerson, []string{"complete_name"})["complete_name"]); got != wantRenamed {
+		t.Errorf("reference complete_name after name write = %q, want %q", got, wantRenamed)
+	}
+
+	// A parent change to a different commercial company must move the prefix
+	// with it. godo's stored column and the reference's must both follow.
+	gCompany2 = h.godoCreateModel(t, "res.partner", map[string]interface{}{"name": company2Name, "is_company": true})
+	oCompany2 = h.odooCreateModel(t, "res.partner", map[string]interface{}{"name": company2Name, "is_company": true})
+	cfWrite(t, h, "godo", "res.partner", gPerson, map[string]interface{}{"parent_id": gCompany2})
+	cfWrite(t, h, "odoo", "res.partner", oPerson, map[string]interface{}{"parent_id": oCompany2})
+	wantReparented := company2Name + ", " + renamedPerson
+	if got := cfString(cfRead(t, h, "godo", "res.partner", gPerson, []string{"complete_name"})["complete_name"]); got != wantReparented {
+		t.Errorf("godo complete_name after parent write = %q, want %q", got, wantReparented)
+	}
+	if got := cfString(cfRead(t, h, "odoo", "res.partner", oPerson, []string{"complete_name"})["complete_name"]); got != wantReparented {
+		t.Errorf("reference complete_name after parent write = %q, want %q", got, wantReparented)
+	}
+
+	// The remaining _rec_names_search columns. An email and a ref fragment must
+	// reach the contact; a vat and a company_registry fragment must reach a
+	// standalone partner (set on a standalone partner so the reference's
+	// commercial-field sync does not copy them onto children, which godo does
+	// not model).
+	cfWrite(t, h, "godo", "res.partner", gContact, map[string]interface{}{"email": emailFragment + "@example.com", "ref": refFragment})
+	cfWrite(t, h, "odoo", "res.partner", oContact, map[string]interface{}{"email": emailFragment + "@example.com", "ref": refFragment})
+	cfCheckIDs(t, "display_name ilike email fragment",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", emailFragment}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", emailFragment}}, []string{"id"}),
+		gContact, oContact)
+	cfCheckIDs(t, "display_name ilike ref fragment",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", refFragment}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", refFragment}}, []string{"id"}),
+		gContact, oContact)
+
+	gVat = h.godoCreateModel(t, "res.partner", map[string]interface{}{"name": vatName, "vat": vatFragment, "company_registry": registryFragment})
+	oVat = h.odooCreateModel(t, "res.partner", map[string]interface{}{"name": vatName, "vat": vatFragment, "company_registry": registryFragment})
+	cfCheckIDs(t, "display_name ilike vat fragment",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", vatFragment}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", vatFragment}}, []string{"id"}),
+		gVat, oVat)
+	cfCheckIDs(t, "display_name ilike company_registry fragment",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", registryFragment}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", registryFragment}}, []string{"id"}),
+		gVat, oVat)
 
 	// Leg 4: a related field both systems expose. fields_get is consulted first:
 	// the reference declares product.product.name as related to

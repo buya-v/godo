@@ -17,7 +17,7 @@ import (
 // The reference arch is pinned by content: if the shared reference gains a view
 // change, the pinned set below fails and the fixture must be re-captured. The
 // recorded differences at the bottom are the fields that legitimately differ,
-// either because godo does not register them (mobile, vat, category_id, ...) or
+// either because godo does not register them (mobile, category_id, ...) or
 // because REF-001 records a generation rename/type change (country -> country_id,
 // street vs the address field). Fixing those is REF-001 work, not VIEW-001, so
 // the test pins the gap instead of hiding it.
@@ -55,12 +55,13 @@ var (
 // godo sets after VIEW-001, in the order a user sees them.
 var (
 	view001GodoListFields = []string{
-		"name", "display_name", "phone", "email", "city", "country",
-		"company_id", "is_company", "active", "create_date", "write_date",
+		"active", "city", "company_id", "complete_name", "country",
+		"create_date", "display_name", "email", "is_company", "name", "phone",
+		"vat", "write_date",
 	}
 	view001GodoFormFields = []string{
-		"name", "is_company", "email", "phone", "website", "city",
-		"company_id", "parent_id", "active",
+		"active", "city", "company_id", "company_registry", "email",
+		"is_company", "name", "parent_id", "phone", "ref", "vat", "website",
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
@@ -72,8 +73,8 @@ var (
 // declare (audit columns, godo extensions).
 var (
 	view001ListReferenceOnly = []string{
-		"category_id", "complete_name", "country_id", "mobile", "state_id",
-		"street", "user_id", "vat",
+		"category_id", "country_id", "mobile", "state_id",
+		"street", "user_id",
 	}
 	view001ListGodoOnly = []string{
 		"active", "country", "create_date", "is_company", "name", "write_date",
@@ -89,11 +90,11 @@ var (
 	}
 	view001FormReferenceOnly = []string{
 		"active_lang_count", "avatar_128", "category_id", "child_ids", "color",
-		"comment", "company_name", "company_registry", "company_registry_label",
+		"comment", "company_name", "company_registry_label",
 		"company_type", "country_id", "function", "image_1920", "industry_id",
-		"lang", "mobile", "ref", "same_company_registry_partner_id",
+		"lang", "mobile", "same_company_registry_partner_id",
 		"same_vat_partner_id", "state_id", "street", "street2", "title", "type",
-		"user_id", "user_ids", "vat", "vat_label", "zip",
+		"user_id", "user_ids", "vat_label", "zip",
 	}
 	view001FormGodoOnly        = []string{}
 	view001SearchReferenceOnly = []string{"category_id", "user_id"}

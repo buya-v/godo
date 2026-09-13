@@ -263,6 +263,29 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		END IF;
 	END $$;
 
+	-- Add the _rec_names_search columns and stored complete_name to res_partner
+	-- if they don't exist (mirrors production migration
+	-- 000050_res_partner_complete_name_search).
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'ref') THEN
+			ALTER TABLE res_partner ADD COLUMN ref VARCHAR(255);
+		END IF;
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'vat') THEN
+			ALTER TABLE res_partner ADD COLUMN vat VARCHAR(255);
+		END IF;
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'company_registry') THEN
+			ALTER TABLE res_partner ADD COLUMN company_registry VARCHAR(255);
+		END IF;
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'complete_name') THEN
+			ALTER TABLE res_partner ADD COLUMN complete_name VARCHAR(255);
+		END IF;
+	END $$;
+
 	-- Add write_date to ir_recent if it doesn't exist
 	DO $$
 	BEGIN
@@ -318,6 +341,10 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		email VARCHAR(255),
 		phone VARCHAR(255),
 		city VARCHAR(255),
+		ref VARCHAR(255),
+		vat VARCHAR(255),
+		company_registry VARCHAR(255),
+		complete_name VARCHAR(255),
 		active BOOLEAN DEFAULT true,
 		is_company BOOLEAN DEFAULT false,
 		parent_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,

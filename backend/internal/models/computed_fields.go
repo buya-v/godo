@@ -361,6 +361,20 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		return withPartnerPrefixes(ctx, prefixes), nil
 	})
 
+	// complete_name is the stored form of the same string: the reference keeps
+	// it as a column and searches display_name through it. Recompute supplies
+	// the record read from the table (including is_company/parent_id), so the
+	// same compute function works when it runs outside a Read.
+	if field, ok := partnerModel.Fields()["complete_name"]; ok && field.Compute() != "" {
+		depends := field.Depends()
+		if len(depends) == 0 {
+			depends = []string{"name", "parent_id"}
+		}
+		if err := computed.RegisterComputedField(partnerModel, "complete_name", "_compute_complete_name", depends, computeFunc); err != nil {
+			return fmt.Errorf("failed to register complete_name compute: %w", err)
+		}
+	}
+
 	// Register full_name computed field if it exists
 	if field, ok := partnerModel.Fields()["full_name"]; ok && field.Compute() != "" {
 		computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
