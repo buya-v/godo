@@ -91,3 +91,57 @@ func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
 		t.Errorf("project_task.state default = %q, want it to be the reference's '01_in_progress'", stateDefault)
 	}
 }
+
+// TestProjectInstall_UserAclMatchesReference guards the project user group's
+// model access against the pinned reference: an internal project user may read
+// project.project but not write or create it, and may read/write/create (but
+// not delete) project.task. godo shipped perm_write=1 on project.project,
+// which let a project user rename a project it could see.
+func TestProjectInstall_UserAclMatchesReference(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+
+	discoverer := modules.NewDiscoverer(realModulesDir(t))
+	if err := discoverer.Discover(); err != nil {
+		t.Fatalf("discover real modules: %v", err)
+	}
+	loader := modules.NewLoader(discoverer, reg, pool)
+	installer := modules.NewInstaller(discoverer, loader, pool, reg)
+	sm := modules.NewStateManager(pool)
+
+	// Best-effort cleanup so the ACL rows are deterministic, and restore the
+	// module to an uninstalled state afterwards.
+	_ = installer.Uninstall(ctx, "project")
+	t.Cleanup(func() {
+		_ = installer.Uninstall(ctx, "project")
+	})
+
+	if err := installer.Install(ctx, "project"); err != nil {
+		t.Fatalf("install project: %v", err)
+	}
+	assertInstalled(t, sm, "project")
+
+	want := []struct {
+		name                        string
+		read, write, create, unlink bool
+	}{
+		{"project.project user", true, false, false, false},
+		{"project.task user", true, true, true, false},
+	}
+	for _, exp := range want {
+		var read, write, create, unlink bool
+		if err := pool.QueryRow(ctx, `
+			SELECT perm_read, perm_write, perm_create, perm_unlink
+			FROM ir_model_access
+			WHERE name = $1
+		`, exp.name).Scan(&read, &write, &create, &unlink); err != nil {
+			t.Errorf("read ir.model.access %q: %v", exp.name, err)
+			continue
+		}
+		if read != exp.read || write != exp.write || create != exp.create || unlink != exp.unlink {
+			t.Errorf("%s = read:%v write:%v create:%v unlink:%v, want read:%v write:%v create:%v unlink:%v",
+				exp.name, read, write, create, unlink, exp.read, exp.write, exp.create, exp.unlink)
+		}
+	}
+}
