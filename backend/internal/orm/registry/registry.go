@@ -54,6 +54,14 @@ type Model struct {
 	// `_name`). It is used to reconstruct the model graph and to reject
 	// inheritance cycles.
 	bases []string
+	// nameSearchFields names the stored fields a search on the non-stored
+	// display_name is translated into. Odoo reads the model's
+	// `_rec_names_search` (res.partner: complete_name, email, ref, vat,
+	// company_registry) plus the stored name components; godo has no stored
+	// complete_name, so the mapping lists the columns whose values make up the
+	// computed display_name. It is empty for models that keep the compute
+	// sweep fallback.
+	nameSearchFields []string
 }
 
 // Field represents a field definition
@@ -214,6 +222,20 @@ func (m *Model) SetCopyData(handler CopyDataHandler) *Model {
 
 // CopyData returns the configured copy_data override, if any.
 func (m *Model) CopyData() CopyDataHandler { return m.copyData }
+
+// SetNameSearchFields declares the stored columns a display_name search is
+// translated into. The values are field names (a dotted name traverses a
+// many2one, e.g. res.partner's "parent_id.name"); the rewrite resolves dotted
+// names through the normal traversal path. A model that declares none keeps
+// the compute-sweep fallback for display_name.
+func (m *Model) SetNameSearchFields(fields ...string) *Model {
+	m.nameSearchFields = append([]string(nil), fields...)
+	return m
+}
+
+// NameSearchFields returns the declared display_name search columns, or nil
+// when the model has no mapping.
+func (m *Model) NameSearchFields() []string { return m.nameSearchFields }
 
 // SetTransient marks the model as transient (temporary, for wizards)
 func (m *Model) SetTransient() *Model {

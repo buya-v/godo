@@ -73,6 +73,122 @@ func resolveComputedNameDomain(ctx context.Context, dbPool *db.Pool, model, tabl
 	return dom.Domain(rewritten), nil
 }
 
+// rewriteDisplayNameSearchFields translates a display_name substring search
+// into a disjunction over the model's declared stored name-search columns.
+//
+// godo's display_name is computed and not stored, so a domain leaf on it has
+// no column and resolveComputedNameDomain answers it by computing display_name
+// for every row -- O(table) per search. The reference instead searches stored
+// fields: res.partner searches its `_rec_names_search` (complete_name, email,
+// ref, vat, company_registry) and product.product searches its name and
+// default_code. For a model that declares its stored name components through
+// SetNameSearchFields the bare substring operators like/ilike are translated
+// to SQL over those columns; the fallback still answers everything else.
+//
+// Only a bare substring pattern is translated. An exact ('=') or anchored
+// ('=like'/'=ilike', 'in') pattern cannot be reduced to a column match without
+// a stored complete_name -- a contact display_name is "Company, Contact" and
+// no single column holds it -- so those leaves are left for
+// resolveComputedNameDomain. Negations ('not like'/'not ilike') are left alone
+// too: a row whose stored components are NULL makes the disjunction unknown,
+// so the SQL result and the parse-time negation would diverge.
+func rewriteDisplayNameSearchFields(modelDef *registry.Model, domain dom.Domain) dom.Domain {
+	if len(domain) == 0 || modelDef == nil {
+		return domain
+	}
+	mapped := modelDef.NameSearchFields()
+	if len(mapped) == 0 {
+		return domain
+	}
+	field, ok := modelDef.Fields()["display_name"]
+	if !ok || field.Compute() == "" || field.Store() {
+		return domain
+	}
+	columns := make([]string, 0, len(mapped))
+	for _, name := range mapped {
+		// A dotted mapping traverses a many2one (res.partner's
+		// "parent_id.name"); validate the root field here and leave the
+		// traversal to resolveTraversalDomain.
+		root := name
+		if i := strings.IndexByte(name, '.'); i >= 0 {
+			root = name[:i]
+		}
+		if _, known := modelDef.Fields()[root]; known {
+			columns = append(columns, name)
+		}
+	}
+	if len(columns) == 0 {
+		return domain
+	}
+	return dom.Domain(rewriteDisplayNameItems([]interface{}(domain), columns))
+}
+
+// rewriteDisplayNameItems replaces each translatable display_name leaf with the
+// disjunction over the mapped columns, leaving the rest of the domain (and any
+// leaf the rewrite does not cover) untouched for the fallback.
+func rewriteDisplayNameItems(items []interface{}, columns []string) []interface{} {
+	out := make([]interface{}, 0, len(items))
+	for _, item := range items {
+		switch value := item.(type) {
+		case dom.Domain:
+			out = append(out, rewriteDisplayNameItems([]interface{}(value), columns))
+		case []interface{}:
+			if replacement, ok := displayNameColumnSearch(value, columns); ok {
+				out = append(out, replacement)
+				continue
+			}
+			out = append(out, rewriteDisplayNameItems(value, columns))
+		default:
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// displayNameColumnSearch returns the SQL disjunction for one bare substring
+// display_name leaf, or ok=false when the leaf is not one this rewrite covers.
+func displayNameColumnSearch(leaf []interface{}, columns []string) (interface{}, bool) {
+	if len(leaf) != 3 {
+		return nil, false
+	}
+	if name, ok := leaf[0].(string); !ok || name != "display_name" {
+		return nil, false
+	}
+	operator, ok := leaf[1].(string)
+	if !ok || (operator != "like" && operator != "ilike") {
+		return nil, false
+	}
+	value, ok := leaf[2].(string)
+	if !ok {
+		return nil, false
+	}
+	// A pattern holding a component separator or a LIKE wildcard can span the
+	// stored columns display_name is assembled from ("Company, Contact",
+	// "[CODE] Name"), which no single-column match finds; leave it for the
+	// exact fallback so both paths return the same records.
+	if strings.ContainsAny(value, ",[]%_") {
+		return nil, false
+	}
+	return foldOr(columns, operator, value), true
+}
+
+// foldOr nests Odoo's binary "|" over one leaf per stored column, producing
+// OR(column1 like v, OR(column2 like v, ...)).
+func foldOr(columns []string, operator string, value interface{}) interface{} {
+	leaves := make([]interface{}, len(columns))
+	for i, column := range columns {
+		leaves[i] = []interface{}{column, operator, value}
+	}
+	return foldOrLeaves(leaves)
+}
+
+func foldOrLeaves(leaves []interface{}) interface{} {
+	if len(leaves) == 1 {
+		return leaves[0]
+	}
+	return []interface{}{"|", leaves[0], foldOrLeaves(leaves[1:])}
+}
+
 // domainReferencesField reports whether any leaf of the domain is a comparison
 // on the named field. It is a cheap guard so the resolver only pays for the
 // compute sweep when the domain actually mentions display_name.

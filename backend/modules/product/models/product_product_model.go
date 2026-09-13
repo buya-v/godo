@@ -27,9 +27,12 @@ func init() {
 		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
 		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
 	}
-	if err := registry.GetRegistry().Register(
-		registry.NewModel("product.product", "product_product", "Products", "", productProductFields),
-	); err != nil {
+	productProduct := registry.NewModel("product.product", "product_product", "Products", "", productProductFields)
+	// The reference composes display_name as "[default_code] name" and searches
+	// it through the stored name/default_code columns. Map a display_name search
+	// onto those columns so it stays SQL-side instead of scanning the table.
+	productProduct.SetNameSearchFields("name", "default_code")
+	if err := registry.GetRegistry().Register(productProduct); err != nil {
 		panic(err)
 	}
 }

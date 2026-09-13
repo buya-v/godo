@@ -193,6 +193,16 @@ func TestComputedFieldsDifferential(t *testing.T) {
 		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", contactName}}, []string{"id"}),
 		gContact, oContact)
 
+	// The reference resolves a display_name search through _rec_names_search,
+	// whose complete_name is the stored "Company, Contact" form, so the parent's
+	// name matches the contact even though the contact's own name lacks it.
+	// godo's declared mapping (name ilike OR parent_id.name ilike) must return
+	// the same set: the company by its own name and the child via its parent.
+	cfCheckIDSets(t, "display_name ilike parent name",
+		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
+		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", companyName}}, []string{"id"}),
+		[]int64{gCompany, gContact}, []int64{oCompany, oContact})
+
 	// Leg 4: a related field both systems expose. fields_get is consulted first:
 	// the reference declares product.product.name as related to
 	// product_tmpl_id.name. godo carries the same values on the same field but
@@ -286,6 +296,37 @@ func cfCheckIDs(t *testing.T, scenario string, godoRows, odooRows []map[string]i
 		}
 		if got := asInt64(check.rows[0]["id"]); got != check.id {
 			t.Errorf("%s: %s returned id %d, want %d", scenario, check.side, got, check.id)
+		}
+	}
+}
+
+// cfCheckIDSets asserts each side's search_read returned exactly the expected
+// ids in any order. A display_name search that matches a stored complete_name
+// can legitimately return more than one fixture row (the company and its
+// contact), so the equality is over the whole set.
+func cfCheckIDSets(t *testing.T, scenario string, godoRows, odooRows []map[string]interface{}, godoIDs, odooIDs []int64) {
+	t.Helper()
+	for _, check := range []struct {
+		side string
+		rows []map[string]interface{}
+		ids  []int64
+	}{{"godo", godoRows, godoIDs}, {"reference", odooRows, odooIDs}} {
+		got := make([]int64, 0, len(check.rows))
+		for _, row := range check.rows {
+			got = append(got, asInt64(row["id"]))
+		}
+		want := append([]int64(nil), check.ids...)
+		sort.Slice(got, func(i, j int) bool { return got[i] < got[j] })
+		sort.Slice(want, func(i, j int) bool { return want[i] < want[j] })
+		if len(got) != len(want) {
+			t.Errorf("%s: %s returned ids %v, want %v", scenario, check.side, got, want)
+			continue
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Errorf("%s: %s returned ids %v, want %v", scenario, check.side, got, want)
+				break
+			}
 		}
 	}
 }

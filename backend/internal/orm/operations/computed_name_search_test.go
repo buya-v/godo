@@ -1,9 +1,16 @@
 package operations
 
 import (
+	"context"
+	"sort"
+	"strings"
 	"testing"
 
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 func TestDomainReferencesFieldFindsNestedDisplayName(t *testing.T) {
@@ -188,4 +195,237 @@ func domainsEqual(a, b []interface{}) bool {
 		}
 	}
 	return true
+}
+
+// newNameSearchProbeModel builds an unregistered probe model whose
+// display_name is non-stored and computed, for exercising the pure
+// rewriteDisplayNameSearchFields translation.
+func newNameSearchProbeModel(mapping ...string) *registry.Model {
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"parent_id":    registry.NewField("parent_id", "many2one", "Parent", false, false, false, "probe.name.search", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
+	}
+	return registry.NewModel("probe.name.search", "probe_name_search", "Probe", "", fields).
+		SetNameSearchFields(mapping...)
+}
+
+func TestRewriteDisplayNameSearchFieldsUsesStoredColumns(t *testing.T) {
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	got := rewriteDisplayNameSearchFields(model, dom.Domain{[]interface{}{"display_name", "ilike", "acme"}})
+	want := []interface{}{[]interface{}{
+		"|",
+		[]interface{}{"name", "ilike", "acme"},
+		[]interface{}{"parent_id.name", "ilike", "acme"},
+	}}
+	if !domainsEqual([]interface{}(got), want) {
+		t.Fatalf("rewrite = %#v, want %#v", got, want)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsSingleColumnNoDisjunction(t *testing.T) {
+	model := newNameSearchProbeModel("name")
+	got := rewriteDisplayNameSearchFields(model, dom.Domain{[]interface{}{"display_name", "ilike", "acme"}})
+	want := []interface{}{[]interface{}{"name", "ilike", "acme"}}
+	if !domainsEqual([]interface{}(got), want) {
+		t.Fatalf("rewrite = %#v, want %#v", got, want)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsWithoutMappingLeftAlone(t *testing.T) {
+	model := newNameSearchProbeModel()
+	domain := dom.Domain{[]interface{}{"display_name", "ilike", "acme"}}
+	got := rewriteDisplayNameSearchFields(model, domain)
+	if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+		t.Fatalf("rewrite with no mapping = %#v, want untouched %#v", got, domain)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsDropsUnknownColumns(t *testing.T) {
+	// A mapping naming a field the model does not declare cannot be compiled to
+	// SQL; the leaf must fall back to resolveComputedNameDomain unchanged.
+	model := newNameSearchProbeModel("not_a_field")
+	domain := dom.Domain{[]interface{}{"display_name", "ilike", "acme"}}
+	got := rewriteDisplayNameSearchFields(model, domain)
+	if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+		t.Fatalf("rewrite with unknown column = %#v, want untouched %#v", got, domain)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsLeavesAnchoredOperatorsAlone(t *testing.T) {
+	// "=" cannot be reduced to a substring match over components: an exact
+	// "Company, Contact" display_name has no single stored column.
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	domain := dom.Domain{[]interface{}{"display_name", "=", "Acme, John"}}
+	got := rewriteDisplayNameSearchFields(model, domain)
+	if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+		t.Fatalf("rewrite of '=' = %#v, want untouched %#v", got, domain)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsIgnoresStoredDisplayName(t *testing.T) {
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, true, "", "", "", "", nil),
+	}
+	model := registry.NewModel("probe.stored.display", "probe_stored_display", "Probe", "", fields).
+		SetNameSearchFields("name")
+	domain := dom.Domain{[]interface{}{"display_name", "ilike", "acme"}}
+	got := rewriteDisplayNameSearchFields(model, domain)
+	if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+		t.Fatalf("stored display_name rewrite = %#v, want untouched %#v", got, domain)
+	}
+}
+
+const nameSearchProbeTable = "zq7_name_search_probe"
+
+// nameSearchProbePool backs the probe model's compute closure. Tests set it
+// before calling Search; the compute registry keys closures by model+field and
+// threads no pool through to them.
+var nameSearchProbePool *db.Pool
+
+// nameSearchProbeDisplayName renders "<parent name>, <name>" when the record
+// has a parent, else "<name>" -- the "Company, Contact" shape whose multi-field
+// computation the fallback path has to reproduce.
+func nameSearchProbeDisplayName(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	name, _ := record["name"].(string)
+	if parentID := toInt64(record["parent_id"]); parentID > 0 {
+		var parentName string
+		if err := nameSearchProbePool.QueryRow(ctx, "SELECT name FROM "+nameSearchProbeTable+" WHERE id = $1", parentID).Scan(&parentName); err != nil {
+			return nil, err
+		}
+		return parentName + ", " + name, nil
+	}
+	return name, nil
+}
+
+func registerNameSearchProbeModel(t *testing.T) *registry.Model {
+	t.Helper()
+	reg := registry.GetRegistry()
+	if model, ok := reg.Get("probe.name.search"); ok {
+		return model
+	}
+	fields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", false, false, false, "", "", "", "", nil),
+		"parent_id":    registry.NewField("parent_id", "many2one", "Parent", false, false, false, "probe.name.search", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
+	}
+	model := registry.NewModel("probe.name.search", nameSearchProbeTable, "Probe", "", fields)
+	if err := reg.Register(model); err != nil {
+		t.Fatalf("register probe model: %v", err)
+	}
+	return model
+}
+
+// TestComputedNameSearchSQLPathMatchesFallback pins that translating a
+// display_name substring search into SQL over the declared stored columns
+// returns the same ids as computing display_name for every row, and that the
+// SQL path issues no full-table sweep.
+func TestComputedNameSearchSQLPathMatchesFallback(t *testing.T) {
+	ctx := context.Background()
+	model := registerNameSearchProbeModel(t)
+
+	sweepSQL := "SELECT id FROM " + nameSearchProbeTable
+	sweeps := 0
+	pool := testutil.SharedTestDBWithQueryObserver(t, func(sql string) {
+		if strings.TrimSpace(sql) == sweepSQL {
+			sweeps++
+		}
+	})
+	nameSearchProbePool = pool
+
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS "+nameSearchProbeTable+" CASCADE"); err != nil {
+		t.Fatalf("drop probe table: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `CREATE TABLE `+nameSearchProbeTable+` (
+		id bigserial PRIMARY KEY,
+		name text NOT NULL DEFAULT '',
+		parent_id bigint REFERENCES `+nameSearchProbeTable+`(id))`); err != nil {
+		t.Fatalf("create probe table: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DROP TABLE IF EXISTS "+nameSearchProbeTable+" CASCADE")
+	})
+
+	if err := computed.RegisterComputedField(model, "display_name", "_compute_display_name", []string{"name", "parent_id"}, nameSearchProbeDisplayName); err != nil {
+		t.Fatalf("register probe compute: %v", err)
+	}
+
+	var parentID, childID int64
+	if err := pool.QueryRow(ctx, "INSERT INTO "+nameSearchProbeTable+" (name) VALUES ('ZQ7NAME Parent') RETURNING id").Scan(&parentID); err != nil {
+		t.Fatalf("insert parent: %v", err)
+	}
+	if err := pool.QueryRow(ctx, "INSERT INTO "+nameSearchProbeTable+" (name, parent_id) VALUES ('zz-child-no-needle', $1) RETURNING id", parentID).Scan(&childID); err != nil {
+		t.Fatalf("insert child: %v", err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO "+nameSearchProbeTable+" (name) VALUES ('unrelated')"); err != nil {
+		t.Fatalf("insert unrelated: %v", err)
+	}
+
+	original := model.NameSearchFields()
+	t.Cleanup(func() { model.SetNameSearchFields(original...) })
+	domain := dom.Domain{[]interface{}{"display_name", "ilike", "ZQ7NAME"}}
+
+	model.SetNameSearchFields("name", "parent_id.name")
+	sqlIDs, err := Search(ctx, pool, "probe.name.search", nameSearchProbeTable, domain, 0, 0, "id")
+	if err != nil {
+		t.Fatalf("SQL-path search: %v", err)
+	}
+	if sweeps != 0 {
+		t.Errorf("SQL path issued %d full-table display_name sweeps, want 0", sweeps)
+	}
+
+	model.SetNameSearchFields()
+	fallbackIDs, err := Search(ctx, pool, "probe.name.search", nameSearchProbeTable, domain, 0, 0, "id")
+	if err != nil {
+		t.Fatalf("fallback search: %v", err)
+	}
+	if sweeps == 0 {
+		t.Errorf("fallback path issued no full-table display_name sweep")
+	}
+
+	sortIDs := func(ids []int64) []int64 {
+		out := append([]int64(nil), ids...)
+		sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+		return out
+	}
+	sqlSorted, fallbackSorted := sortIDs(sqlIDs), sortIDs(fallbackIDs)
+	if len(sqlSorted) != len(fallbackSorted) {
+		t.Fatalf("SQL path ids %v != fallback ids %v", sqlSorted, fallbackSorted)
+	}
+	for i := range sqlSorted {
+		if sqlSorted[i] != fallbackSorted[i] {
+			t.Fatalf("SQL path ids %v != fallback ids %v", sqlSorted, fallbackSorted)
+		}
+	}
+	if !namesearchContains(sqlIDs, parentID) || !namesearchContains(sqlIDs, childID) {
+		t.Fatalf("SQL path ids %v should include parent %d (name match) and child %d (parent traversal)", sqlIDs, parentID, childID)
+	}
+}
+
+func namesearchContains(ids []int64, want int64) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestDisplayNameColumnSearchLeavesSpanningPatternsAlone pins the guard that
+// keeps the SQL translation exact: a pattern that can cross a display_name
+// component boundary, or that carries a LIKE wildcard, stays on the fallback.
+func TestDisplayNameColumnSearchLeavesSpanningPatternsAlone(t *testing.T) {
+	columns := []string{"name", "parent_id.name"}
+	for _, pattern := range []string{"Acme, Jo", "[CODE] Na", "CODE]", "Ac%me", "Ac_me"} {
+		if _, ok := displayNameColumnSearch([]interface{}{"display_name", "ilike", pattern}, columns); ok {
+			t.Errorf("pattern %q was translated to column matches, but it can span display_name's components", pattern)
+		}
+	}
+	if _, ok := displayNameColumnSearch([]interface{}{"display_name", "ilike", "Acme"}, columns); !ok {
+		t.Error("a pattern inside one component was not translated")
+	}
 }

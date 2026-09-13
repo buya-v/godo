@@ -32,6 +32,12 @@ func rewriteComputedSearchFields(model string, domain dom.Domain) dom.Domain {
 		return domain
 	}
 
+	// display_name is a multi-column compute on res.partner and
+	// product.product. Translate a bare substring leaf to the stored columns
+	// it is composed from before the generic single-dependency substitution,
+	// so the search stays SQL-side instead of sweeping the table.
+	domain = rewriteDisplayNameSearchFields(modelDef, domain)
+
 	substitutes := map[string]string{}
 	for name, field := range modelDef.Fields() {
 		if field.Compute() == "" || field.Store() {

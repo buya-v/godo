@@ -29,6 +29,12 @@ func init() {
 	// and populate both name and email; the generic write-only-name behaviour is
 	// not enough for the many2one "Create" dialog.
 	resPartner.SetNameCreate(resPartnerNameCreateValues)
+	// The reference searches res.partner through its stored `_rec_names_search`
+	// (complete_name, email, ref, vat, company_registry) plus the name
+	// components. godo has no stored complete_name, so a display_name search is
+	// translated to the columns display_name is composed from: the name, and the
+	// parent's name for the "Company, Contact" prefix.
+	resPartner.SetNameSearchFields("name", "parent_id.name")
 	if err := registry.GetRegistry().Register(resPartner); err != nil {
 		panic(err)
 	}
