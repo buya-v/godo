@@ -149,9 +149,23 @@ else
   record "ledger evidence" "FAILED: earlier evidence was rewritten (see $out/evidence.log)"
 fi
 
+# Lean mode: an OpenHands run in the worktree carries its own agent, dev
+# server and test runs. A full-width gate on top of that was killed for low
+# memory twice (vitest, then the browser specs, 2026-09-13). While a run is
+# active the gate keeps every test but runs vitest on one thread and the
+# browser specs on one worker. VERIFY_LEAN=0 or 1 forces it either way.
+lean="${VERIFY_LEAN:-}"
+if [[ -z "$lean" ]]; then
+  lean=0
+  "$repo_root/scripts/oh-pipeline.sh" status 2>/dev/null | head -1 | grep -q ACTIVE && lean=1
+fi
+vitest_width=()
+(( lean )) && vitest_width=(--poolOptions.threads.maxThreads=1 --poolOptions.threads.minThreads=1)
+(( lean )) && echo "== lean mode: an OpenHands run is active (vitest 1 thread, browser specs 1 worker)"
+
 cd "$repo_root/frontend" || exit 1
 step "frontend tsc" "$out/tsc.log" npx tsc --noEmit
-step "frontend vitest" "$out/vitest.log" env CI=true npx vitest run --reporter=dot
+step "frontend vitest" "$out/vitest.log" env CI=true npx vitest run --reporter=dot ${vitest_width[@]+"${vitest_width[@]}"}
 step "frontend lint" "$out/lint.log" npm run lint
 step "frontend build" "$out/fe-build.log" npm run build
 
@@ -169,7 +183,7 @@ else
   # count produced firefox "Target page ... has been closed" failures that
   # passed when re-run alone. Fewer workers means the same specs on the same
   # browsers with less self-inflicted load -- nothing is skipped or retried.
-  if npx playwright test "${specs[@]}" --reporter=line --workers="${VERIFY_E2E_WORKERS:-2}" >"$out/e2e.log" 2>&1; then
+  if npx playwright test "${specs[@]}" --reporter=line --workers="${VERIFY_E2E_WORKERS:-$(( lean ? 1 : 2 ))}" >"$out/e2e.log" 2>&1; then
     record "browser specs" "ok: $(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$out/e2e.log" | grep -E '[0-9]+ passed' | tail -1 | tr -s ' ')"
   else
     record "browser specs" "FAILED: $(sed 's/\x1b\[[0-9;]*[A-Za-z]//g' "$out/e2e.log" | grep -E '[0-9]+ (failed|passed)' | tr -s ' ' | tr '\n' ' ') (see $out/e2e.log)"
