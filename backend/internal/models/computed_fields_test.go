@@ -1216,3 +1216,142 @@ func TestPartnerDisplayNameReadIsBatched(t *testing.T) {
 		}
 	}
 }
+
+// TestActWindowViews pins Odoo 18's IrActionsActWindow._compute_views: the
+// views list is the ordered specific bindings followed by a (False, mode) entry
+// for each view_mode with no specific view, with a single view_id placed first
+// among the missing modes when its type is one of them.
+func TestActWindowViews(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		viewMode   string
+		specific   []actWindowViewPair
+		viewID     int64
+		viewIDType string
+		want       []interface{}
+	}{
+		{
+			name:     "no specific views falls back to false for every mode",
+			viewMode: "kanban,list,form",
+			want:     []interface{}{[]interface{}{false, "kanban"}, []interface{}{false, "list"}, []interface{}{false, "form"}},
+		},
+		{
+			name:       "view_id binds the mode matching its view type",
+			viewMode:   "list,form",
+			viewID:     7,
+			viewIDType: "list",
+			want:       []interface{}{[]interface{}{int64(7), "list"}, []interface{}{false, "form"}},
+		},
+		{
+			name:       "view_id type absent from view_mode is ignored",
+			viewMode:   "list,form",
+			viewID:     7,
+			viewIDType: "kanban",
+			want:       []interface{}{[]interface{}{false, "list"}, []interface{}{false, "form"}},
+		},
+		{
+			name:     "specific bindings seed the list before the false defaults",
+			viewMode: "kanban,list,form",
+			specific: []actWindowViewPair{{ID: 11, Mode: "list"}},
+			want: []interface{}{
+				[]interface{}{int64(11), "list"},
+				[]interface{}{false, "kanban"},
+				[]interface{}{false, "form"},
+			},
+		},
+		{
+			name:       "view_id follows specific bindings and precedes false defaults",
+			viewMode:   "kanban,list,form",
+			specific:   []actWindowViewPair{{ID: 11, Mode: "list"}},
+			viewID:     7,
+			viewIDType: "kanban",
+			want: []interface{}{
+				[]interface{}{int64(11), "list"},
+				[]interface{}{int64(7), "kanban"},
+				[]interface{}{false, "form"},
+			},
+		},
+		{
+			name:     "fully bound view_mode has no false entries",
+			viewMode: "list,form",
+			specific: []actWindowViewPair{{ID: 11, Mode: "list"}, {ID: 12, Mode: "form"}},
+			want:     []interface{}{[]interface{}{int64(11), "list"}, []interface{}{int64(12), "form"}},
+		},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := actWindowViews(tc.viewMode, tc.specific, tc.viewID, tc.viewIDType)
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("actWindowViews(%q, %v, %d, %q) = %v, want %v",
+					tc.viewMode, tc.specific, tc.viewID, tc.viewIDType, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestActWindowSpecificViews pins the decode of the view_ids column: only
+// [view_id, view_mode] pairs carry a mode, and anything else contributes
+// nothing rather than failing the read.
+func TestActWindowSpecificViews(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		value interface{}
+		want  []actWindowViewPair
+	}{
+		{"json pairs", `[[11, "list"], [12, "form"]]`, []actWindowViewPair{{ID: 11, Mode: "list"}, {ID: 12, Mode: "form"}}},
+		{"json objects", `[{"id": 11}, {"id": 12}]`, nil},
+		{"bare ids", `[11, 12]`, nil},
+		{"invalid json", `not-json`, nil},
+		{"nil", nil, nil},
+		{"empty string", "", nil},
+	}
+
+	for _, tc := range tests {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := actWindowSpecificViews(tc.value)
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Errorf("actWindowSpecificViews(%v) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRegisterComputedFields_ActWindowViews checks the compute is wired to the
+// registered model so a read of ir.actions.act_window.views invokes it.
+func TestRegisterComputedFields_ActWindowViews(t *testing.T) {
+	t.Parallel()
+	reg := registry.NewRegistry()
+
+	partnerFields := map[string]*registry.Field{
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
+	}
+	reg.Register(registry.NewModel("res.partner", "res_partner", "Contact", "", partnerFields))
+
+	actionFields := map[string]*registry.Field{
+		"id":        registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"view_mode": registry.NewField("view_mode", "char", "View Mode", false, false, false, "", "", "", "", nil),
+		"view_id":   registry.NewField("view_id", "integer", "View ID", false, false, false, "", "", "", "", nil),
+		"view_ids":  registry.NewField("view_ids", "text", "View IDs", false, false, false, "", "", "", "", nil),
+		"views":     registry.NewField("views", "text", "Views", false, true, false, "", "", "", "_compute_views", []string{"view_mode", "view_id", "view_ids"}),
+	}
+	actModel := registry.NewModel("ir.actions.act_window", "ir_actions_act_window", "Window Action", "", actionFields)
+	reg.Register(actModel)
+
+	if err := RegisterComputedFields(nil, reg); err != nil {
+		t.Fatalf("RegisterComputedFields() error = %v", err)
+	}
+	if _, ok := computed.GetMethodRegistry().Get("ir.actions.act_window", "views"); !ok {
+		t.Fatal("views compute was not registered for ir.actions.act_window")
+	}
+}

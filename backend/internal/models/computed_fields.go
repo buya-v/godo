@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -300,6 +301,12 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 				}
 			}
 		}
+	}
+
+	// ir.actions.act_window.views is the reference's computed views list; it
+	// does not depend on any other registration below, so register it first.
+	if err := registerActWindowViewsCompute(reg, dbPool); err != nil {
+		return err
 	}
 
 	// Register display_name for res.partner
@@ -648,6 +655,110 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	registerOnchangeHandlers(reg)
 
 	return nil
+}
+
+// actWindowViewPair is one specific view binding on a window action: the view
+// id and the mode it serves, i.e. one ir.actions.act_window.view row.
+type actWindowViewPair struct {
+	ID   int64
+	Mode string
+}
+
+// actWindowViews reproduces Odoo 18's IrActionsActWindow._compute_views
+// (odoo/addons/base/models/ir_actions.py). The reference's `views` field is not
+// stored: it starts from the ordered specific view bindings, then appends a
+// (False, view_mode) entry for every view_mode that has no specific view. A
+// single view_id is placed ahead of those defaults when its view's type is one
+// of the missing modes. false stands for "this mode has no specific view".
+func actWindowViews(viewMode string, specific []actWindowViewPair, viewID int64, viewIDType string) []interface{} {
+	views := make([]interface{}, 0, len(specific)+len(strings.Split(viewMode, ",")))
+	got := make(map[string]bool, len(specific))
+	for _, view := range specific {
+		views = append(views, []interface{}{view.ID, view.Mode})
+		got[view.Mode] = true
+	}
+
+	missingModes := make([]string, 0)
+	for _, mode := range strings.Split(viewMode, ",") {
+		if !got[mode] {
+			missingModes = append(missingModes, mode)
+		}
+	}
+	if len(missingModes) == 0 {
+		return views
+	}
+
+	if viewIDType != "" {
+		for i, mode := range missingModes {
+			if mode != viewIDType {
+				continue
+			}
+			missingModes = append(missingModes[:i], missingModes[i+1:]...)
+			views = append(views, []interface{}{viewID, viewIDType})
+			break
+		}
+	}
+	for _, mode := range missingModes {
+		views = append(views, []interface{}{false, mode})
+	}
+	return views
+}
+
+// actWindowSpecificViews decodes the specific view bindings godo stores in
+// ir.actions.act_window.view_ids. godo has no ir.actions.act_window.view model,
+// so the column holds JSON: when it carries [view_id, view_mode] pairs they seed
+// `views` directly; a bare id array carries no mode and contributes nothing.
+func actWindowSpecificViews(value interface{}) []actWindowViewPair {
+	raw, ok := value.(string)
+	if !ok || raw == "" {
+		return nil
+	}
+	var pairs [][]interface{}
+	if err := json.Unmarshal([]byte(raw), &pairs); err != nil {
+		return nil
+	}
+	specific := make([]actWindowViewPair, 0, len(pairs))
+	for _, pair := range pairs {
+		if len(pair) < 2 {
+			continue
+		}
+		mode, _ := pair[1].(string)
+		if mode == "" {
+			continue
+		}
+		specific = append(specific, actWindowViewPair{ID: relationID(pair[0]), Mode: mode})
+	}
+	return specific
+}
+
+// registerActWindowViewsCompute wires ir.actions.act_window.views to the
+// reference's _compute_views. godo stores no view_id on any module action yet,
+// so in practice the list is every view_mode with a false view id; the view_id
+// branch resolves the stored id's type through ir_ui_view so a future action
+// that names one still reads back like the reference.
+func registerActWindowViewsCompute(reg *registry.Registry, dbPool *db.Pool) error {
+	model, ok := reg.Get("ir.actions.act_window")
+	if !ok {
+		return nil
+	}
+	field, ok := model.Fields()["views"]
+	if !ok || field.Compute() == "" {
+		return nil
+	}
+
+	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+		viewMode, _ := record["view_mode"].(string)
+		viewID := relationID(record["view_id"])
+		viewIDType := ""
+		if viewID > 0 {
+			// A missing row leaves the type empty, which simply keeps the view
+			// unbound rather than failing the whole read.
+			_ = poolFor(ctx, dbPool).QueryRow(ctx, "SELECT type FROM ir_ui_view WHERE id = $1", viewID).Scan(&viewIDType)
+		}
+		return actWindowViews(viewMode, actWindowSpecificViews(record["view_ids"]), viewID, viewIDType), nil
+	}
+	return computed.RegisterComputedField(model, "views", "_compute_views",
+		[]string{"view_mode", "view_id", "view_ids"}, computeFunc)
 }
 
 // registerOnchangeHandlers attaches the generic onchange hook to every

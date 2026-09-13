@@ -15,7 +15,7 @@ func init() {
 		"auto_refresh": registry.NewField("auto_refresh", "integer", "Auto Refresh", false, false, false, "", "", "", "", nil),
 		"view_ids":     registry.NewField("view_ids", "text", "View IDs", false, false, false, "", "", "", "", nil),
 		"view_id":      registry.NewField("view_id", "integer", "View ID", false, false, false, "", "", "", "", nil),
-		"views":        registry.NewField("views", "text", "Views", false, false, false, "", "", "", "", nil),
+		"views":        registry.NewField("views", "text", "Views", false, true, false, "", "", "", "_compute_views", []string{"view_mode", "view_id", "view_ids"}),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
 		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),

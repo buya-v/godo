@@ -180,7 +180,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "godo's partner action exposes list,form; the reference adds kanban and activity views",
 				"context":   "the reference seeds default_is_company=True; godo's generic Partners action carries no context",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own list,form view_mode, so the mode sequence is list,form rather than the reference's kanban,list,form,activity",
 			},
 		},
 		{
@@ -191,7 +191,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
 				"domain":    "the reference hides draft/sent/cancelled orders; godo filters on active",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own list,form,kanban view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
 		{
@@ -203,7 +203,7 @@ func actWindowActionPairs() []actWindowActionPair {
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes list,form,kanban",
 				"domain":    "the reference has no domain; godo restricts to draft/sent quotations",
 				"context":   "the reference seeds search_default_my_quotation; godo's action carries no context",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own list,form,kanban view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
 		{
@@ -214,17 +214,16 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes kanban,list,graph,pivot,form,calendar,activity; godo exposes kanban,list,form",
 				"context":   "the reference seeds default_type and search_default_assigned_to_me; godo carries no context",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own kanban,list,form view_mode, so its mode sequence stops there while the reference's follows kanban,list,graph,pivot,form,calendar,activity",
 			},
 		},
 		{
 			label:     "project-projects",
 			refModule: "project", refName: "open_view_project_all",
 			godoModule: "project", godoName: "action_projects",
-			equivalent: []string{"res_model", "view_mode", "domain", "target", "limit"},
+			equivalent: []string{"res_model", "view_mode", "domain", "target", "limit", "views"},
 			divergenceNotes: map[string]string{
 				"context": "the reference seeds default_allow_billable and the sale display flags; godo carries no context",
-				"views":   "godo does not link views to the action (views reads back false)",
 			},
 		},
 		{
@@ -236,7 +235,7 @@ func actWindowActionPairs() []actWindowActionPair {
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes kanban,list,form,calendar,gantt",
 				"domain":    "the reference filters on display_in_project; godo filters on active",
 				"context":   "the reference seeds search_default_open_tasks and default_user_ids; godo carries no context",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own kanban,list,form,calendar,gantt view_mode; the reference's mode sequence follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},
 		{
@@ -247,7 +246,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes list,kanban,form,calendar; godo exposes list,form because it has no kanban/calendar stock.picking views",
 				"context":   "the reference seeds contact_display=partner_address and default_company_id=allowed_company_ids[0]; godo's generic Transfers action carries no context",
-				"views":     "godo does not link views to the action (views reads back false)",
+				"views":     "godo computes views from its own list,form view_mode, so its mode sequence stops there while the reference's follows list,kanban,form,calendar",
 			},
 		},
 	}
@@ -400,12 +399,46 @@ func (h *diffHarness) assertGodoActionMissing(t *testing.T, pair actWindowAction
 // normalizeActWindowField canonicalizes the two wire forms of domain and
 // context. Odoo returns Python-literal strings (single quotes, True/False,
 // tuples) while godo returns JSON text; parsing both into Go values makes the
-// comparison about the expression, not its spelling. Other fields compare
-// verbatim.
+// comparison about the expression, not its spelling. views is reduced to the
+// view-mode sequence it encodes (see normalizeActWindowViews). Other fields
+// compare verbatim.
 func normalizeActWindowField(field string, value interface{}) interface{} {
 	switch field {
 	case "domain", "context":
 		return normalizeActWindowLiteral(value)
+	case "views":
+		return normalizeActWindowViews(value)
+	default:
+		return value
+	}
+}
+
+// normalizeActWindowViews reduces the reference's and godo's views list to the
+// view-mode sequence it encodes. The view ids are database-local, like the
+// action ids this suite refuses to compare, and the compared actions store no
+// specific view bindings, so the only comparable content is which modes the
+// action exposes and in what order. A value that is not a list of
+// [view_id, view_mode] pairs is returned unchanged so a non-list mismatch still
+// surfaces.
+func normalizeActWindowViews(value interface{}) interface{} {
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case bool:
+		if !typed {
+			return nil
+		}
+		return typed
+	case []interface{}:
+		modes := make([]interface{}, 0, len(typed))
+		for _, entry := range typed {
+			pair, ok := entry.([]interface{})
+			if !ok || len(pair) < 2 {
+				return value
+			}
+			modes = append(modes, pair[1])
+		}
+		return modes
 	default:
 		return value
 	}
