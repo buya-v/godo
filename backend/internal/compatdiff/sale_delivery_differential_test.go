@@ -90,7 +90,8 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		// Cancel first (a confirmed order and its reserved transfer cannot be
 		// removed otherwise), then drop the transfers, the order and the seeds.
 		if gOrder != 0 {
-			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}}, nil)
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 		}
 		if oOrder != 0 {
 			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}},
@@ -127,7 +128,8 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		// UI). Everything that is still removable is removed: the wizards, the
 		// order lines and the orders.
 		if gOrder2 != 0 {
-			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder2}}, nil)
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder2}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 		}
 		if oOrder2 != 0 {
 			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder2}},
@@ -169,7 +171,8 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 		// drop any still-open transfer, then remove the wizard, the order line
 		// and the order. The receipt of 2 is done as well and stays behind.
 		if gOrder3 != 0 {
-			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder3}}, nil)
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder3}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 		}
 		if oOrder3 != 0 {
 			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder3}},
