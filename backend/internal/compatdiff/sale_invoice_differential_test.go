@@ -286,6 +286,58 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		t.Errorf("godo invoices after the refused second call = %d, want 1", n)
 	}
 	t.Logf("equivalent: a fully invoiced order refuses a second invoice with %s on both systems", oClass.Name)
+
+	// Step 4: cancelling the confirmed order first cancels its draft invoices
+	// (the reference's _action_cancel filters self.invoice_ids to draft and
+	// calls button_cancel), then writes state 'cancel'. The cancelled invoice's
+	// quantity drops out of the order line's qty_invoiced, so the line goes back
+	// to 'no' / 0. godo had no account.move.button_cancel at all before this
+	// slice.
+	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}},
+		map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}); err != nil || class != nil {
+		t.Fatalf("godo sale.order action_cancel: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}},
+		map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}); err != nil || class != nil {
+		t.Fatalf("reference sale.order action_cancel: %v %+v", err, class)
+	}
+	gInvoiceState, _ := h.godoRecordField(t, "account.move", gInvoices[0], "state").(string)
+	oInvoiceState, _ := h.odooRecordField(t, "account.move", oInvoices[0], "state").(string)
+	if oInvoiceState != "cancel" {
+		t.Fatalf("reference invoice after cancelling the order is %q, want cancel", oInvoiceState)
+	}
+	if gInvoiceState != oInvoiceState {
+		t.Errorf("cancelled order invoice state diverges: godo %q, reference %q", gInvoiceState, oInvoiceState)
+	}
+	gOrderState, _ := h.godoRecordField(t, "sale.order", gOrder, "state").(string)
+	oOrderState, _ := h.odooRecordField(t, "sale.order", oOrder, "state").(string)
+	if oOrderState != "cancel" || gOrderState != oOrderState {
+		t.Errorf("order state after cancel: godo %q, reference %q, want cancel on both", gOrderState, oOrderState)
+	}
+	// A posted invoice is never selected by the draft-only filter, so it and the
+	// quantity it invoiced stay untouched. godo has no posting flow, so the
+	// posted side is only reachable through the filter itself; the draft
+	// invoice's quantity is what this step observes leaving qty_invoiced.
+	h.compareInvoiceLineState(t, "cancelled order", gLine, oLine, 0, "no")
+
+	// The registered account.move.button_cancel keeps the reference's guard: a
+	// move that is no longer a draft is refused with the same UserError class.
+	// godo had no button_cancel at all before this slice.
+	_, gBtnClass, err := h.godoExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{gInvoices[0]}}, nil)
+	if err != nil {
+		t.Fatalf("godo account.move button_cancel transport failure: %v", err)
+	}
+	_, oBtnClass, err := h.odooExecuteKW(t, "account.move", "button_cancel", []interface{}{[]interface{}{oInvoices[0]}}, nil)
+	if err != nil {
+		t.Fatalf("reference account.move button_cancel transport failure: %v", err)
+	}
+	if oBtnClass == nil || oBtnClass.Name != userErrorClass {
+		t.Fatalf("reference button_cancel on a cancelled invoice: class %+v, want %s", oBtnClass, userErrorClass)
+	}
+	if gBtnClass == nil || gBtnClass.Name != oBtnClass.Name {
+		t.Errorf("button_cancel on a cancelled invoice: godo class %+v, want %s like the reference", gBtnClass, oBtnClass.Name)
+	}
+	t.Logf("equivalent: cancelling an order cancels its draft invoice, clears qty_invoiced / invoice_status, and button_cancel refuses a non-draft on both systems")
 }
 
 // compareInvoiceLineState asserts an order line's qty_invoiced and
