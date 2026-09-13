@@ -35,10 +35,17 @@ func rpcErrorEnvelope(err error) (int, string, interface{}) {
 	}
 	var classified *operations.ClassifiedError
 	if errors.As(err, &classified) {
+		// OdooMessage is the reference-shaped text when the ORM error carries
+		// one; Message is the fallback for classes whose REST-facing text is
+		// already the reference's (MissingError, AccessError, ValueError).
+		message := classified.Message
+		if classified.OdooMessage != "" {
+			message = classified.OdooMessage
+		}
 		return 200, "Odoo Server Error", map[string]interface{}{
 			"name":      classified.Class,
-			"message":   classified.Message,
-			"arguments": []string{classified.Message},
+			"message":   message,
+			"arguments": []string{message},
 			"context":   map[string]interface{}{},
 		}
 	}

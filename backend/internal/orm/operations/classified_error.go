@@ -10,9 +10,19 @@ import "fmt"
 type ClassifiedError struct {
 	Class   string
 	Message string
+	// OdooMessage, when set, is the text the JSON-RPC layer reports in
+	// error.data.message. It lets an ORM error keep Message -- which the REST
+	// layer matches on a prefix -- while presenting the reference's exception
+	// text over JSON-RPC. When empty, Message is used on both transports.
+	OdooMessage string
+	// Cause is the underlying error, kept so transport layers can still
+	// classify by the original database or domain error. Unwrap exposes it.
+	Cause error
 }
 
 func (e *ClassifiedError) Error() string { return e.Message }
+
+func (e *ClassifiedError) Unwrap() error { return e.Cause }
 
 // Odoo exception classes godo reports.
 const (
@@ -24,9 +34,15 @@ const (
 
 // constraintViolation reports a failed model constraint. The reference raises
 // ValidationError; the "constraint validation failed: " prefix is what the REST
-// layer maps to HTTP 400.
+// layer maps to HTTP 400. Over JSON-RPC the reference wraps the constraint's
+// own text in "The operation cannot be completed: ", so OdooMessage carries
+// that shape instead.
 func constraintViolation(err error) error {
-	return &ClassifiedError{Class: OdooValidationError, Message: "constraint validation failed: " + err.Error()}
+	return &ClassifiedError{
+		Class:       OdooValidationError,
+		Message:     "constraint validation failed: " + err.Error(),
+		OdooMessage: "The operation cannot be completed: " + err.Error(),
+	}
 }
 
 // accessDenied is the ORM's refusal of an operation the caller may not

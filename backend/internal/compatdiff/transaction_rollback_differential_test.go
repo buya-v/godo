@@ -80,14 +80,14 @@ func TestDifferentialTransactionRollback(t *testing.T) {
 		})
 	}
 
-	// The required-name variant is pinned for rollback only. godo refuses the
-	// call and keeps no parent row, but it raises an unclassified error
-	// (error.code -32000, no data.name) where the reference raises
-	// odoo.exceptions.ValidationError: required-field validation in a nested
-	// create is not yet mapped to the reference's exception class. That
-	// taxonomy gap is a separate capability; ORM-010 owns the transaction
-	// boundary, so this probe compares the surviving rows and that both sides
-	// rejected the call, not the exception class.
+	// The required-name variant pins the rollback: godo refuses the call and
+	// keeps no parent row. When this probe was written godo raised an
+	// unclassified error (error.code -32000, no data.name) here where the
+	// reference raises odoo.exceptions.ValidationError. That taxonomy gap was
+	// closed separately and is pinned by ORM-002's
+	// TestDifferentialRequiredFieldErrors; ORM-010 owns the transaction
+	// boundary, so this probe still compares the surviving rows and that both
+	// sides rejected the call, not the exception class.
 	t.Run("create with an order_line missing its required name rolls back on both sides", func(t *testing.T) {
 		stamp := time.Now().UnixNano()
 		godo := runTxnCreateMissingRequiredLineName(t, h, "godo", fmt.Sprintf("g-%d", stamp))

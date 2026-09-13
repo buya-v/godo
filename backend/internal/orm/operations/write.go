@@ -360,6 +360,13 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			Int("args_count", len(queryArgs)).
 			Int("placeholder_count", placeholderCount).
 			Msg("Write: Failed to execute UPDATE")
+		if reg != nil {
+			if modelDef, ok := reg.Get(model); ok {
+				if classified := requiredFieldViolation(err, model, modelDef); classified != nil {
+					return classified
+				}
+			}
+		}
 		return fmt.Errorf("failed to update records: %w", err)
 	}
 

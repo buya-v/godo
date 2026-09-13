@@ -240,6 +240,13 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	var id int64
 	err := dbPool.QueryRow(ctx, sql+" RETURNING id", args...).Scan(&id)
 	if err != nil {
+		if reg != nil {
+			if modelDef, ok := reg.Get(model); ok {
+				if classified := requiredFieldViolation(err, model, modelDef); classified != nil {
+					return 0, classified
+				}
+			}
+		}
 		return 0, fmt.Errorf("failed to create record: %w", err)
 	}
 
