@@ -124,6 +124,23 @@ func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 		return fmt.Errorf("cannot delete records: %w", err)
 	}
 
+	// A model's post-delete step may need to capture references that the
+	// DELETE's ON DELETE CASCADE removes -- account.move's link to the order
+	// lines it invoiced is one. Take that snapshot before the DELETE, in the
+	// same transaction, and hand it to the step once the rows are gone.
+	var postDeleteHook unlinkPostDeleteHook
+	var postDeletePre interface{}
+	if hook, ok := unlinkPostDeleteHookFor(model); ok {
+		postDeleteHook = hook
+		if hook.preDelete != nil {
+			pre, err := hook.preDelete(ctx, dbPool, reg, ids)
+			if err != nil {
+				return fmt.Errorf("failed to capture %s unlink pre-delete state: %w", model, err)
+			}
+			postDeletePre = pre
+		}
+	}
+
 	// Build query
 	sql, queryArgs := builder.BuildDelete()
 
@@ -137,6 +154,15 @@ func unlinkRecords(ctx context.Context, dbPool *db.Pool, reg *registry.Registry,
 			return fmt.Errorf("cannot delete records: records are referenced by other records (foreign key constraint)")
 		}
 		return fmt.Errorf("failed to delete records: %w", err)
+	}
+
+	// Run the model's post-delete step now that the rows and their cascades are
+	// gone, still inside the caller's transaction so a failure rolls the delete
+	// back with it.
+	if postDeleteHook.postDelete != nil {
+		if err := postDeleteHook.postDelete(ctx, dbPool, reg, ids, postDeletePre); err != nil {
+			return fmt.Errorf("failed to run %s unlink post-delete step: %w", model, err)
+		}
 	}
 
 	// The reference's BaseModel.unlink deletes the record's ir.attachment rows,

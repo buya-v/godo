@@ -41,6 +41,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		gInvoices, oInvoices                                               []int64
 		gOrderB, gLineB, oOrderB, oLineB                                   int64
 		gOrderC, gLineC, oOrderC, oLineC                                   int64
+		gOrderD, gLineD, oOrderD, oLineD                                   int64
 	)
 	t.Cleanup(func() {
 		for _, id := range gInvoices {
@@ -52,13 +53,13 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		}
 		// A confirmed order's plain action_cancel returns the cancel wizard on
 		// both systems, so cleanup takes the direct path.
-		for _, id := range []int64{gOrder, gOrderB, gOrderC} {
+		for _, id := range []int64{gOrder, gOrderB, gOrderC, gOrderD} {
 			if id != 0 {
 				h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
 					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
 			}
 		}
-		for _, id := range []int64{oOrder, oOrderB, oOrderC} {
+		for _, id := range []int64{oOrder, oOrderB, oOrderC, oOrderD} {
 			if id != 0 {
 				h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{id}},
 					map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
@@ -67,7 +68,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"sale.order.line", gLineB}, {"sale.order", gOrderB}, {"sale.order.line", gLineC}, {"sale.order", gOrderC}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
+		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"sale.order.line", gLineB}, {"sale.order", gOrderB}, {"sale.order.line", gLineC}, {"sale.order", gOrderC}, {"sale.order.line", gLineD}, {"sale.order", gOrderD}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
 			if record.id != 0 {
 				h.godoDeleteModel(t, record.model, record.id)
 			}
@@ -75,7 +76,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		for _, record := range []struct {
 			model string
 			id    int64
-		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"sale.order.line", oLineB}, {"sale.order", oOrderB}, {"sale.order.line", oLineC}, {"sale.order", oOrderC}} {
+		}{{"sale.order.line", oLine}, {"sale.order", oOrder}, {"sale.order.line", oLineB}, {"sale.order", oOrderB}, {"sale.order.line", oLineC}, {"sale.order", oOrderC}, {"sale.order.line", oLineD}, {"sale.order", oOrderD}} {
 			if record.id != 0 {
 				h.odooUnlinkModel(t, record.model, record.id)
 			}
@@ -713,6 +714,88 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		t.Errorf("reference sale.order.line invoice_lines after re-invoicing = %d entries, want the cancelled and the new line", n)
 	}
 	t.Logf("equivalent: directly cancelling an invoice while its order stays confirmed recomputes qty_invoiced and re-invoicing links a fresh draft on both systems")
+
+	// Step 11: unlinking a draft invoice. The move's unlink cascades its
+	// invoice lines and, through sale_order_line_invoice_rel's ON DELETE
+	// CASCADE, the link to the order line. The reference stores qty_invoiced as
+	// the sum over the order line's surviving invoice_lines, so the unlinked
+	// invoice's quantity drops and the order line returns to 0 / 'to invoice'.
+	// godo's unlink hooks were pre-delete guards only, so its qty_invoiced used
+	// to stay stale here -- account.move now has a post-delete recompute.
+	gOrderD = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrderD = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLineD = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gOrderD, "product_id": gProduct, "product_uom_qty": 2.0, "price_unit": 10.0,
+	})
+	oLineD = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oOrderD, "product_id": oProduct, "product_uom_qty": 2.0, "price_unit": 10.0, "tax_id": []interface{}{[]interface{}{6, 0, []interface{}{}}},
+	})
+	gOrderDName, oOrderDName := h.godoOrderName(t, gOrderD), h.odooOrderName(t, oOrderD)
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrderD, oOrderD)
+	h.compareInvoiceLineState(t, "unlink-order confirmed", gLineD, oLineD, 0, "to invoice")
+
+	gWizardD := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrderD, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardD}}, nil); err != nil || class != nil {
+		t.Fatalf("godo create_invoices for the unlink order: %v %+v", err, class)
+	}
+	odooContextD := map[string]interface{}{"context": map[string]interface{}{"active_model": "sale.order", "active_ids": []interface{}{oOrderD}, "active_id": oOrderD}}
+	var oWizardD int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, odooContextD); err != nil || class != nil {
+		t.Fatalf("reference sale.advance.payment.inv create for the unlink order: %v %+v", err, class)
+	} else {
+		oWizardD = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizardD}}, odooContextD); err != nil || class != nil {
+		t.Fatalf("reference create_invoices for the unlink order: %v %+v", err, class)
+	}
+	gMovesD := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderDName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMovesD []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderDName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMovesD); err != nil {
+		t.Fatalf("reference search_read account.move for the unlink order: %v", err)
+	}
+	if len(gMovesD) != 1 || len(oMovesD) != 1 {
+		t.Fatalf("invoices for the unlink order: godo %d, reference %d, want 1 each", len(gMovesD), len(oMovesD))
+	}
+	gInvoiceD, oInvoiceD := asInt64(gMovesD[0]["id"]), asInt64(oMovesD[0]["id"])
+	if gMovesD[0]["state"] != "draft" || oMovesD[0]["state"] != "draft" {
+		t.Fatalf("unlink-order invoice state: godo %v, reference %v, want draft on both", gMovesD[0]["state"], oMovesD[0]["state"])
+	}
+	h.compareInvoiceLineState(t, "unlink-order invoiced", gLineD, oLineD, 2, "invoiced")
+
+	// Unlink the draft invoice directly on both systems, through the
+	// transaction-wrapped JSON-RPC unlink that also runs the post-delete step.
+	if raw, class, err := h.godoExecuteKW(t, "account.move", "unlink", []interface{}{[]interface{}{gInvoiceD}}, nil); err != nil || class != nil {
+		t.Fatalf("godo account.move unlink for the unlink order: %v %+v", err, class)
+	} else if raw != true {
+		t.Errorf("godo account.move unlink returned %v, want true", raw)
+	}
+	if raw, class, err := h.odooExecuteKW(t, "account.move", "unlink", []interface{}{[]interface{}{oInvoiceD}}, nil); err != nil || class != nil {
+		t.Fatalf("reference account.move unlink for the unlink order: %v %+v", err, class)
+	} else if raw != true {
+		t.Errorf("reference account.move unlink returned %v, want true", raw)
+	}
+	if left := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderDName}}, []interface{}{"id"}, 10, "id asc"); len(left) != 0 {
+		t.Errorf("godo still has %d moves for the unlink order after unlink, want 0", len(left))
+	}
+	var oLeft []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderDName}}},
+		map[string]interface{}{"fields": []interface{}{"id"}}, &oLeft); err != nil || len(oLeft) != 0 {
+		t.Errorf("reference still has %d moves for the unlink order after unlink, want 0 (%v)", len(oLeft), err)
+	}
+	h.compareInvoiceLineState(t, "draft invoice unlinked", gLineD, oLineD, 0, "to invoice")
+	if n := linkedCount(h.godoRecordField(t, "sale.order.line", gLineD, "invoice_lines")); n != 0 {
+		t.Errorf("godo sale.order.line invoice_lines after unlinking its draft invoice = %d entries, want none", n)
+	}
+	if n := linkedCount(h.odooRecordField(t, "sale.order.line", oLineD, "invoice_lines")); n != 0 {
+		t.Errorf("reference sale.order.line invoice_lines after unlinking its draft invoice = %d entries, want none", n)
+	}
+	t.Logf("equivalent: unlinking a draft invoice drops its quantity and returns the order line to 0 / 'to invoice' on both systems")
 }
 
 // compareInvoiceLineState asserts an order line's qty_invoiced and

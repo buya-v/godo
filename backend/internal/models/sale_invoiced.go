@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // saleOrderLineInvoiceRelTable is the junction behind the reference's
@@ -49,15 +51,14 @@ func RecomputeSaleLineQtyInvoiced(ctx context.Context, pool *db.Pool, saleLineID
 	return nil
 }
 
-// recomputeSaleLineQtyInvoicedForMoves refreshes qty_invoiced on every
-// sale.order.line linked to any of the given account.move ids. It is the hook
-// account.move's state changes call (action_post, button_cancel) so the order
-// line follows the invoice without the move having to know which lines it
-// covers. Unknown moves and unlinked moves select nothing, so the call is
-// harmless for a move created outside the sale invoice flow.
-func recomputeSaleLineQtyInvoicedForMoves(ctx context.Context, pool *db.Pool, moveIDs []int64) error {
+// saleLineIDsForMoveIDs returns the distinct sale.order.line ids linked to
+// any of the given account.move ids through the invoice-line junction. It is
+// the lookup both the state-change recompute and the unlink pre-delete capture
+// use: the capture has to run before the move's delete cascades the junction
+// rows away, so it cannot look the links up afterwards.
+func saleLineIDsForMoveIDs(ctx context.Context, pool *db.Pool, moveIDs []int64) ([]int64, error) {
 	if len(moveIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := pool.Query(ctx,
 		`SELECT DISTINCT rel.order_line_id
@@ -65,20 +66,33 @@ func recomputeSaleLineQtyInvoicedForMoves(ctx context.Context, pool *db.Pool, mo
 		 JOIN `+accountMoveLineTable+` ml ON ml.id = rel.invoice_line_id
 		 WHERE ml.move_id = ANY($1)`, moveIDs)
 	if err != nil {
-		return fmt.Errorf("failed to find sale.order.lines linked to moves %v: %w", moveIDs, err)
+		return nil, fmt.Errorf("failed to find sale.order.lines linked to moves %v: %w", moveIDs, err)
 	}
+	defer rows.Close()
 	var lineIDs []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return fmt.Errorf("failed to scan a sale.order.line linked to moves %v: %w", moveIDs, err)
+			return nil, fmt.Errorf("failed to scan a sale.order.line linked to moves %v: %w", moveIDs, err)
 		}
 		lineIDs = append(lineIDs, id)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("failed to read sale.order.lines linked to moves %v: %w", moveIDs, err)
+		return nil, fmt.Errorf("failed to read sale.order.lines linked to moves %v: %w", moveIDs, err)
+	}
+	return lineIDs, nil
+}
+
+// recomputeSaleLineQtyInvoicedForMoves refreshes qty_invoiced on every
+// sale.order.line linked to any of the given account.move ids. It is the hook
+// account.move's state changes call (action_post, button_cancel) so the order
+// line follows the invoice without the move having to know which lines it
+// covers. Unknown moves and unlinked moves select nothing, so the call is
+// harmless for a move created outside the sale invoice flow.
+func recomputeSaleLineQtyInvoicedForMoves(ctx context.Context, pool *db.Pool, moveIDs []int64) error {
+	lineIDs, err := saleLineIDsForMoveIDs(ctx, pool, moveIDs)
+	if err != nil {
+		return err
 	}
 	for _, id := range lineIDs {
 		if err := RecomputeSaleLineQtyInvoiced(ctx, pool, id); err != nil {
@@ -86,4 +100,33 @@ func recomputeSaleLineQtyInvoicedForMoves(ctx context.Context, pool *db.Pool, mo
 		}
 	}
 	return nil
+}
+
+// registerAccountMoveUnlinkPostDelete wires account.move's unlink to the
+// qty_invoiced recompute. Deleting a move cascades its account_move_line rows
+// and, through sale_order_line_invoice_rel's ON DELETE CASCADE, the links to
+// the order lines it invoiced; the foreign key alone leaves qty_invoiced at
+// its old value, where the reference's stored compute drops the deleted
+// invoice's quantity. The pre-delete step captures the linked order lines
+// while the junction still exists, and the post-delete step refreshes them
+// once the move is gone. The reference stores qty_invoiced through the
+// sale.order.line.invoice_lines many2many, so any move unlink -- draft or not
+// -- re-derives it from the surviving links; godo recomputes the same way.
+func registerAccountMoveUnlinkPostDelete() {
+	operations.RegisterUnlinkPostDelete(accountMoveModel,
+		func(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64) (interface{}, error) {
+			return saleLineIDsForMoveIDs(ctx, pool, ids)
+		},
+		func(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64, pre interface{}) error {
+			lineIDs, ok := pre.([]int64)
+			if !ok {
+				return nil
+			}
+			for _, lineID := range lineIDs {
+				if err := RecomputeSaleLineQtyInvoiced(ctx, pool, lineID); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
 }
