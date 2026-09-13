@@ -24,11 +24,12 @@ import (
 // non-storable consumable still launches a WH/OUT delivery in this reference,
 // and its moves outlive the order and block product cleanup.
 //
-// The order name itself is not compared literally: godo prefixes the sequence
-// with "SO" where the reference uses "S", so only the form
-// (letters + five zero-padded digits) is required to match. That literal
-// prefix difference is logged as a recorded divergence rather than fixed
-// here.
+// The order name itself is not compared literally, because the two systems
+// keep independent counters, but the form must match: the reference names new
+// orders S<5 zero-padded digits> from a company-less ir.sequence (prefix "S",
+// padding 5), and godo's sequence migration 000006 makes its trigger and
+// ir.sequence row produce the same form. compareOrderNameForm therefore treats
+// a prefix mismatch as a failure rather than a recorded divergence.
 //
 // The sales and product modules live in the reference database named by
 // ODOO_REFERENCE_APPS_DB (default godo_ref_apps), not the default
@@ -478,9 +479,13 @@ func TestSaleLifecycleDifferential(t *testing.T) {
 
 var saleOrderNameForm = regexp.MustCompile(`^([A-Z]+)([0-9]{5})$`)
 
-// compareOrderNameForm compares only the sequence form, not the literal name:
-// godo prefixes with "SO" and the reference with "S", which is a recorded
-// divergence. Both must be letters followed by five zero-padded digits.
+// compareOrderNameForm requires the two order names to have the same form:
+// the same letter prefix followed by the same number of zero-padded digits.
+// The counters differ between systems, so the digits themselves are not
+// compared; a different prefix or padding is a failure. The reference's form is
+// S + five digits and godo's sequence migration 000006 produces the same, so a
+// mismatch such as the old SO prefix is a regression rather than a recorded
+// divergence.
 func (h *diffHarness) compareOrderNameForm(t *testing.T, godoName, odooName interface{}) {
 	t.Helper()
 	g, _ := godoName.(string)
@@ -493,10 +498,19 @@ func (h *diffHarness) compareOrderNameForm(t *testing.T, godoName, odooName inte
 	if om == nil {
 		t.Errorf("reference order name %q is not <letters><5 digits>", o)
 	}
-	if gm != nil && om != nil && gm[1] != om[1] {
-		h.logf("divergent: order name prefix godo %q vs reference %q (same form: %s) -- recorded, not fixed",
-			gm[1], om[1], g)
+	if gm == nil || om == nil {
+		return
 	}
+	if gm[1] != om[1] {
+		t.Errorf("order name prefix diverges: godo %q vs reference %q (godo %q, reference %q)",
+			gm[1], om[1], g, o)
+		return
+	}
+	if len(gm[2]) != len(om[2]) {
+		t.Errorf("order name padding diverges: godo %q vs reference %q", g, o)
+		return
+	}
+	h.logf("equivalent: order name form %q matches the reference form", g)
 }
 
 func (h *diffHarness) compareStringField(t *testing.T, label string, godoValue, odooValue interface{}) {
