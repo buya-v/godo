@@ -1,6 +1,7 @@
 package models
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/operations"
@@ -174,6 +175,44 @@ func TestBackorderWizardAction(t *testing.T) {
 	ids, ok := ctx["button_validate_picking_ids"].([]interface{})
 	if !ok || len(ids) != 1 || ids[0] != pickingID {
 		t.Fatalf("button_validate_picking_ids = %v, want [%d]", ctx["button_validate_picking_ids"], pickingID)
+	}
+}
+
+// TestReturnPickingAction pins the action stock.return.picking.
+// action_create_returns returns for the transfer it built, mirroring the
+// reference's literal dict: a form view of the new stock.picking whose context
+// is the wizard environment's context -- the call context -- echoed back.
+func TestReturnPickingAction(t *testing.T) {
+	const returnID = int64(77)
+	callContext := map[string]interface{}{"lang": "en_US", "tz": "UTC"}
+	action := returnPickingAction(returnID, map[string]interface{}{"context": callContext})
+	want := map[string]interface{}{
+		"name":      "Returned Picking",
+		"type":      "ir.actions.act_window",
+		"res_model": "stock.picking",
+		"view_mode": "form",
+		"res_id":    returnID,
+	}
+	for field, value := range want {
+		if action[field] != value {
+			t.Fatalf("returnPickingAction %s = %v, want %v", field, action[field], value)
+		}
+	}
+	gotContext, ok := action["context"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("returnPickingAction context = %T, want map[string]interface{}", action["context"])
+	}
+	if !reflect.DeepEqual(gotContext, callContext) {
+		t.Fatalf("returnPickingAction context = %v, want the call context %v echoed back", gotContext, callContext)
+	}
+
+	// With no call context the reference's env.context is empty; godo must
+	// return an empty mapping rather than nil so the JSON action keeps a
+	// context key.
+	empty := returnPickingAction(returnID, nil)
+	emptyContext, ok := empty["context"].(map[string]interface{})
+	if !ok || len(emptyContext) != 0 {
+		t.Fatalf("returnPickingAction context without a call context = %v (%T), want an empty mapping", empty["context"], empty["context"])
 	}
 }
 

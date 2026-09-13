@@ -26,6 +26,13 @@ import (
 //   - the return is validated, which moves the goods back and restores on-hand
 //     to its pre-delivery level
 //
+// action_create_returns returns an ir.actions.act_window that opens the new
+// transfer: name "Returned Picking", type "ir.actions.act_window", res_model
+// "stock.picking", view_mode "form", res_id the new transfer, and context
+// self.env.context (the call context, empty when none is passed). godo returns
+// the same mapping; only res_id differs because each system numbered its own
+// return. compareReturnAction probes both live actions and asserts that.
+//
 // godo must reproduce that end state. The return type is compared by code, the
 // locations structurally (each side must leave from its own delivery's
 // destination and arrive at its own stock), and origin by prefix plus the
@@ -248,9 +255,13 @@ func TestStockReturnDifferential(t *testing.T) {
 	if gClass != nil {
 		t.Fatalf("godo action_create_returns failed: %s: %s", gClass.Name, gClass.Message)
 	}
-	gReturn = asInt64(gResult)
+	gAction, ok := gResult.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo action_create_returns returned %T (%v), want the return action mapping", gResult, gResult)
+	}
+	gReturn = asInt64(gAction["res_id"])
 	if gReturn == 0 {
-		t.Fatalf("godo action_create_returns returned %v, want a transfer id", gResult)
+		t.Fatalf("godo action_create_returns returned no res_id: %v", gAction)
 	}
 	oResult, oClass, err := h.odooExecuteKW(t, "stock.return.picking", "action_create_returns",
 		[]interface{}{[]interface{}{oWizard}}, nil)
@@ -264,13 +275,11 @@ func TestStockReturnDifferential(t *testing.T) {
 	if !ok {
 		t.Fatalf("reference action_create_returns returned %T (%v), want the return action mapping", oResult, oResult)
 	}
-	if oAction["res_model"] != "stock.picking" {
-		t.Fatalf("reference action_create_returns opened %v, want stock.picking", oAction["res_model"])
-	}
 	oReturn = asInt64(oAction["res_id"])
 	if oReturn == 0 {
 		t.Fatalf("reference action_create_returns returned no res_id: %v", oAction)
 	}
+	h.compareReturnAction(t, gAction, oAction, gReturn, oReturn)
 	// Both systems number the return from the incoming type's sequence.
 	incomingNamePattern := regexp.MustCompile(`^WH/IN/\d{5}$`)
 	gReturnName, _ := h.godoReadFields(t, "stock.picking", gReturn, []interface{}{"name"})["name"].(string)
@@ -375,6 +384,46 @@ func TestStockReturnDifferential(t *testing.T) {
 	t.Logf("ZQ7 leftovers in the pinned reference: done receipt %d (%s), done delivery %d (%s), done return %d (%s) and archived product %d (%s); "+
 		"all recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence",
 		oReceipt, inName, oDelivery, outName, oReturn, outName+"-RET", oProduct, name)
+}
+
+// compareReturnAction pins the act_window stock.return.picking.
+// action_create_returns builds: the reference's literal name/type/res_model/
+// view_mode, its own new transfer in res_id, and the call context echoed back
+// (empty here, because the differential passes none). The reference is checked
+// against those literal values first, so a change on the reference side fails
+// the test instead of silently redefining the contract godo has to match.
+func (h *diffHarness) compareReturnAction(t *testing.T, godoAction, odooAction map[string]interface{}, godoReturn, odooReturn int64) {
+	t.Helper()
+	for field, value := range map[string]interface{}{
+		"name":      "Returned Picking",
+		"type":      "ir.actions.act_window",
+		"res_model": "stock.picking",
+		"view_mode": "form",
+	} {
+		if odooAction[field] != value {
+			t.Fatalf("reference action_create_returns %s = %v, want %v", field, odooAction[field], value)
+		}
+		if godoAction[field] != value {
+			t.Fatalf("godo action_create_returns %s = %v, want the reference's %v", field, godoAction[field], value)
+		}
+	}
+	if got := asInt64(odooAction["res_id"]); got != odooReturn {
+		t.Fatalf("reference action_create_returns res_id = %d, want its new transfer %d", got, odooReturn)
+	}
+	if got := asInt64(godoAction["res_id"]); got != godoReturn {
+		t.Fatalf("godo action_create_returns res_id = %d, want its new transfer %d", got, godoReturn)
+	}
+	godoContext, godoOK := godoAction["context"].(map[string]interface{})
+	odooContext, odooOK := odooAction["context"].(map[string]interface{})
+	if !godoOK || !odooOK {
+		t.Fatalf("action_create_returns context: godo %v (%T), reference %v (%T), want mappings on both",
+			godoAction["context"], godoAction["context"], odooAction["context"], odooAction["context"])
+	}
+	if len(godoContext) != 0 || len(odooContext) != 0 {
+		t.Fatalf("action_create_returns context with no call context: godo %v, reference %v, want empty on both", godoContext, odooContext)
+	}
+	t.Logf("equivalent: action_create_returns -> ir.actions.act_window name=%q view_mode=%q res_model=%q, context %v echoed on both systems",
+		"Returned Picking", "form", "stock.picking", odooContext)
 }
 
 // returnWizardLineIDs reads the product_return_moves ids of a return wizard.

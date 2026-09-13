@@ -91,8 +91,8 @@ func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 
 	// The stock.return.picking wizard's action_create_returns builds a return
 	// transfer out of the wizard's lines and confirms/assigns it, exactly as
-	// the reference does in one call. It returns the id of the last return it
-	// created, which is what the reference's action returns.
+	// the reference does in one call. It returns the act_window the reference
+	// returns: a form view of the new transfer, with the wizard's context.
 	methodRegistry.Register("stock.return.picking", "action_create_returns", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
 		pool := poolFor(ctx, dbPool)
 		var last int64
@@ -103,7 +103,7 @@ func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 			}
 			last = newID
 		}
-		return last, nil
+		return returnPickingAction(last, kwargs), nil
 	})
 
 	// The "Create Backorder?" choice of the stock.backorder.confirmation wizard:
@@ -663,6 +663,26 @@ func backorderWizardAction(id int64) map[string]interface{} {
 			"default_pick_ids":            []interface{}{[]interface{}{4, id}},
 			"default_show_transfers":      false,
 		},
+	}
+}
+
+// returnPickingAction is the act_window stock.return.picking.action_create_returns
+// returns for the transfer it built: the reference's literal dict, whose res_id
+// is the new transfer and whose context is the wizard environment's context,
+// i.e. the context the call carried. godo echoes the call context, returning an
+// empty mapping when the call had none, so the action always carries the key.
+func returnPickingAction(returnID int64, kwargs map[string]interface{}) map[string]interface{} {
+	callContext, ok := kwargs["context"].(map[string]interface{})
+	if !ok {
+		callContext = map[string]interface{}{}
+	}
+	return map[string]interface{}{
+		"name":      "Returned Picking",
+		"view_mode": "form",
+		"res_model": "stock.picking",
+		"res_id":    returnID,
+		"type":      "ir.actions.act_window",
+		"context":   callContext,
 	}
 }
 
