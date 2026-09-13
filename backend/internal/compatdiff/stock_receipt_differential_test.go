@@ -491,3 +491,254 @@ func equalStrings(left, right []string) bool {
 	}
 	return true
 }
+
+// Differential check for APP-STOCK-001: a partly received incoming transfer
+// takes the backorder wizard.
+//
+// The reference's button_validate does not complete a transfer that did not
+// reach its demand; it returns the stock.backorder.confirmation action and asks
+// the user to choose. godo previously sent every receipt straight to
+// completePicking, so a receipt completed with whatever quantity it carried.
+// This test pins the incoming side of the same decision the delivery
+// differential pins for outgoing transfers:
+//
+//  1. a confirmed receipt of 5 defaults its move quantity to the demand at
+//     confirm, so validating it directly completes in full with no wizard;
+//  2. a confirmed receipt whose move quantity is lowered to 2 returns the
+//     wizard, and the wizard's process choice completes the receipt at 2 and
+//     leaves an assigned backorder for the remaining 3;
+//  3. the wizard's No Backorder choice (process_cancel_backorder) completes the
+//     receipt at 2, keeps the original demand at 5 and creates no backorder.
+//
+// The reference's create_backorder decision reads only the quantity against the
+// demand, so godo's validatePicking applies it to receipts too, after the
+// outgoing/internal reservation guard that receipts do not need.
+//
+// Cleanup note: the reference will not delete a done transfer or the product a
+// done move points at, so the three validated receipts and the product remain,
+// carrying the ZQ7 marker and listed in the APP-STOCK-001 MATRIX evidence. The
+// pending backorder and the transient wizards are deleted.
+func TestStockReceiptBackorderDifferential(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping stock receipt backorder differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v; "+
+			"set ODOO_REFERENCE_APPS_DB to a database with the stock module installed", refDB, err)
+	}
+	var fieldInfo map[string]interface{}
+	if err := h.odoo.ExecuteKW(ctx, "stock.picking", "fields_get",
+		[]interface{}{[]interface{}{"state"}}, nil, &fieldInfo); err != nil {
+		t.Skipf("Odoo reference database %q has no stock.picking model (%v); "+
+			"set ODOO_REFERENCE_APPS_DB to a database with the stock module installed", refDB, err)
+	}
+	if !h.godoHasModel(t, "stock.picking") {
+		t.Skipf("godo at %s does not expose stock.picking; skipping receipt backorder differential", godoURL)
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	name := fmt.Sprintf("%s-Stock-Receipt-BO-%s", seedPrefix, suffix)
+
+	var (
+		gProduct, oProduct int64
+		gPending, oPending []int64
+	)
+
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancelCleanup()
+		h.ctx = cleanupCtx
+		// A done transfer cannot be deleted on either side, so only the pending
+		// backorder is removable. The reference refuses to unlink an assigned
+		// transfer (its moves must be draft or cancelled), so cancel it first.
+		// The product is archived, not deleted, because a done move pins it.
+		for _, id := range oPending {
+			h.odooExecuteKW(t, "stock.picking", "action_cancel", []interface{}{[]interface{}{id}}, nil)
+			h.odooUnlinkModel(t, "stock.picking", id)
+		}
+		for _, id := range gPending {
+			h.godoDeleteModel(t, "stock.picking", id)
+		}
+		if oProduct != 0 {
+			h.odooArchiveModel(t, "product.product", oProduct)
+		}
+		if gProduct != 0 {
+			h.godoArchiveModel(t, "product.product", gProduct)
+		}
+	})
+
+	gProduct, gStorable := h.godoCreateStorableProduct(t, name)
+	oProduct = h.odooCreateModel(t, "product.product", map[string]interface{}{"name": name, "is_storable": true})
+	oStorable := h.odooReadFields(t, "product.product", oProduct, []interface{}{"is_storable"})["is_storable"]
+	if oStorable != true || gStorable != oStorable {
+		t.Fatalf("storable product diverges: godo %v, reference %v", gStorable, oStorable)
+	}
+
+	oType := h.odooPickingType(t, "incoming")
+	oSrc := m2oIDOrZero(oType["default_location_src_id"])
+	oDst := m2oIDOrZero(oType["default_location_dest_id"])
+	gType := h.godoPickingType(t, "incoming")
+	gSrc := m2oIDOrZero(gType["default_location_src_id"])
+	if gSrc == 0 {
+		gSrc = h.godoLocationByUsage(t, "supplier")
+	}
+	gDst := m2oIDOrZero(gType["default_location_dest_id"])
+	if gDst == 0 {
+		gDst = h.godoLocationByUsage(t, "internal")
+	}
+	if oSrc == 0 || oDst == 0 || gSrc == 0 || gDst == 0 {
+		t.Fatalf("could not resolve receipt locations: odoo(%d->%d) godo(%d->%d)", oSrc, oDst, gSrc, gDst)
+	}
+
+	// makeReceipt creates and confirms a 5-unit incoming receipt on both systems
+	// and returns the picking and move ids.
+	makeReceipt := func(tag string) (gPicking, oPicking, gMove, oMove int64) {
+		pickName := fmt.Sprintf("%s/IN-BO-%s-%s", seedPrefix, tag, suffix)
+		oPicking = h.odooCreatePickingWithMove(t, pickName, m2oIDOrZero(oType["id"]), oSrc, oDst, oProduct, 5.0)
+		gPicking = h.godoCreatePickingWithMove(t, pickName, asInt64(gType["id"]), gSrc, gDst, gProduct, 5.0)
+		h.runPickingMethod(t, "stock.picking", "action_confirm", gPicking, oPicking)
+		return gPicking, oPicking, h.firstMoveID(t, "godo", gPicking), h.firstMoveID(t, "reference", oPicking)
+	}
+
+	// Step 1: a receipt with no quantity written defaults its move quantity to
+	// the demand at confirm and validates in full with no wizard.
+	gR3, oR3, gM3, oM3 := makeReceipt("FULL")
+	h.compareReceiptMoveFields(t, "confirm full receipt", gM3, oM3, 5.0, 5.0)
+	gResult, gClass, err := h.godoExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{gR3}}, nil)
+	if err != nil || gClass != nil {
+		t.Fatalf("godo button_validate full receipt failed: %v %+v", err, gClass)
+	}
+	if _, oClass, err := h.odooExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{oR3}}, nil); err != nil || oClass != nil {
+		t.Fatalf("reference button_validate full receipt failed: %v %+v", err, oClass)
+	}
+	if gResult != true {
+		t.Fatalf("godo button_validate full receipt returned %v (%T), want true with no wizard", gResult, gResult)
+	}
+	h.compareReceiptState(t, "full receipt button_validate", gR3, oR3, "done")
+	h.compareMoveStates(t, "full receipt button_validate", gR3, oR3, []string{"done"})
+	h.compareMoveDemandAndQuantity(t, "full receipt button_validate", gR3, oR3, 5.0, 5.0)
+
+	// Step 2: a receipt lowered to 2 asks for a backorder, and process completes
+	// it at 2 and leaves an assigned backorder carrying the remaining 3.
+	gR1, oR1, gM1, oM1 := makeReceipt("PART")
+	h.compareReceiptMoveFields(t, "confirm partial receipt", gM1, oM1, 5.0, 5.0)
+	h.writeModelRPC(t, "godo", "stock.move", gM1, map[string]interface{}{"quantity": 2.0})
+	h.writeModelRPC(t, "reference", "stock.move", oM1, map[string]interface{}{"quantity": 2.0})
+	h.compareButtonValidateBackorderAction(t, "partly received receipt button_validate", gR1, oR1)
+	h.compareReceiptState(t, "partly received receipt button_validate", gR1, oR1, "assigned")
+
+	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR1})
+	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR1}}})
+	h.runBackorderChoice(t, "process", gWizard, oWizard, gR1, oR1)
+	h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard)
+
+	h.compareReceiptState(t, "partly received receipt process", gR1, oR1, "done")
+	h.compareMoveStates(t, "partly received receipt process", gR1, oR1, []string{"done"})
+	h.compareMoveDemandAndQuantity(t, "partly received receipt process", gR1, oR1, 2.0, 2.0)
+	h.compareOnHand(t, "partly received receipt process", gProduct, oProduct, 7.0)
+	gBackorder := h.godoBackorderOf(t, gR1)
+	oBackorder := h.odooBackorderOf(t, oR1)
+	h.compareReceiptBackorder(t, "partly received receipt process", gBackorder, oBackorder, gR1, oR1, 3.0)
+	gPending = append(gPending, gBackorder)
+	oPending = append(oPending, oBackorder)
+
+	// Step 3: the wizard's No Backorder choice completes a receipt at 2, keeps
+	// the original demand at 5 and creates no backorder.
+	gR2, oR2, gM2, oM2 := makeReceipt("CANCEL")
+	h.writeModelRPC(t, "godo", "stock.move", gM2, map[string]interface{}{"quantity": 2.0})
+	h.writeModelRPC(t, "reference", "stock.move", oM2, map[string]interface{}{"quantity": 2.0})
+	h.compareButtonValidateBackorderAction(t, "partly received receipt cancel button_validate", gR2, oR2)
+	gWizard2 := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR2})
+	oWizard2 := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR2}}})
+	h.runBackorderChoice(t, "process_cancel_backorder", gWizard2, oWizard2, gR2, oR2)
+	h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard2)
+	h.compareReceiptState(t, "partly received receipt process_cancel_backorder", gR2, oR2, "done")
+	h.compareMoveStates(t, "partly received receipt process_cancel_backorder", gR2, oR2, []string{"done"})
+	h.compareMoveDemandAndQuantity(t, "partly received receipt process_cancel_backorder", gR2, oR2, 5.0, 2.0)
+	h.compareOnHand(t, "partly received receipt process_cancel_backorder", gProduct, oProduct, 9.0)
+	h.compareNoBackorder(t, "partly received receipt process_cancel_backorder", gR2, oR2)
+}
+
+// compareReceiptMoveFields asserts a single move's demand and quantity match on
+// both systems and equal the wanted values. It is the receipt counterpart of
+// compareMoveDemandAndQuantity that also runs before validation, when the move
+// is not done yet.
+func (h *diffHarness) compareReceiptMoveFields(t *testing.T, step string, gMove, oMove int64, wantDemand, wantQuantity float64) {
+	t.Helper()
+	gRecord := h.godoReadFields(t, "stock.move", gMove, []interface{}{"product_uom_qty", "quantity"})
+	oRecord := h.odooReadFields(t, "stock.move", oMove, []interface{}{"product_uom_qty", "quantity"})
+	gDemand, _ := numericFrom(gRecord["product_uom_qty"])
+	oDemand, _ := numericFrom(oRecord["product_uom_qty"])
+	gQuantity, _ := numericFrom(gRecord["quantity"])
+	oQuantity, _ := numericFrom(oRecord["quantity"])
+	if oDemand != wantDemand || oQuantity != wantQuantity {
+		t.Fatalf("reference %s move demand/quantity = %v/%v, want %v/%v", step, oDemand, oQuantity, wantDemand, wantQuantity)
+	}
+	if gDemand != oDemand || gQuantity != oQuantity {
+		t.Fatalf("%s move diverges: godo demand/quantity %v/%v != reference %v/%v", step, gDemand, gQuantity, oDemand, oQuantity)
+	}
+	t.Logf("equivalent: %s leaves move demand %v quantity %v on both systems", step, gDemand, gQuantity)
+}
+
+// compareReceiptBackorder asserts a receipt backorder is assigned, links back
+// to the original transfer the same way on both systems, and carries the
+// unfulfilled remainder as both its demand and its quantity (an incoming
+// backorder move's quantity defaults to its demand).
+func (h *diffHarness) compareReceiptBackorder(t *testing.T, step string, gBackorder, oBackorder, gOrig, oOrig int64, wantRemainder float64) {
+	t.Helper()
+	gRecord := h.godoReadFields(t, "stock.picking", gBackorder, []interface{}{"state", "backorder_id"})
+	oRecord := h.odooReadFields(t, "stock.picking", oBackorder, []interface{}{"state", "backorder_id"})
+	gState, _ := gRecord["state"].(string)
+	oState, _ := oRecord["state"].(string)
+	if oState != "assigned" {
+		t.Fatalf("reference %s backorder state = %q, want assigned", step, oState)
+	}
+	if gState != oState {
+		t.Fatalf("%s backorder state diverges: godo %q != reference %q", step, gState, oState)
+	}
+	if link := m2oIDOrZero(gRecord["backorder_id"]); link != gOrig {
+		t.Fatalf("godo %s backorder backorder_id = %d, want original %d", step, link, gOrig)
+	}
+	if link := m2oIDOrZero(oRecord["backorder_id"]); link != oOrig {
+		t.Fatalf("reference %s backorder backorder_id = %d, want original %d", step, link, oOrig)
+	}
+	h.compareMoveDemandAndQuantity(t, step+" backorder", gBackorder, oBackorder, wantRemainder, wantRemainder)
+	t.Logf("equivalent: %s leaves an assigned backorder linked to the original carrying the %v remainder on both systems", step, wantRemainder)
+}
+
+// runBackorderChoice invokes a stock.backorder.confirmation choice (process or
+// process_cancel_backorder) on both systems with the context the reference's
+// button_validate action carries, and fails on either side's error.
+func (h *diffHarness) runBackorderChoice(t *testing.T, method string, gWizard, oWizard, gPicking, oPicking int64) {
+	t.Helper()
+	kwargs := func(id int64) map[string]interface{} {
+		return map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{id}}}
+	}
+	if _, gClass, err := h.godoExecuteKW(t, "stock.backorder.confirmation", method,
+		[]interface{}{[]interface{}{gWizard}}, kwargs(gPicking)); err != nil {
+		t.Fatalf("godo backorder confirmation %s transport failure: %v", method, err)
+	} else if gClass != nil {
+		t.Fatalf("godo backorder confirmation %s failed: %s: %s", method, gClass.Name, gClass.Message)
+	}
+	if _, oClass, err := h.odooExecuteKW(t, "stock.backorder.confirmation", method,
+		[]interface{}{[]interface{}{oWizard}}, kwargs(oPicking)); err != nil {
+		t.Fatalf("reference backorder confirmation %s transport failure: %v", method, err)
+	} else if oClass != nil {
+		t.Fatalf("reference backorder confirmation %s failed: %s: %s", method, oClass.Name, oClass.Message)
+	}
+}

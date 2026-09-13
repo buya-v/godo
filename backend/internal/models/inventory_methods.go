@@ -24,11 +24,15 @@ import (
 // reserved_quantity holds the part of the demand that can be met and the move
 // reads assigned when wholly covered or partially_available when only part of
 // it is. Validating a wholly reserved transfer consumes the reservation and the
-// goods. Validating a partially reserved transfer does not complete it: it
-// returns the stock.backorder.confirmation wizard action and leaves the
+// goods. Validating a transfer that did not reach its demand does not complete
+// it: it returns the stock.backorder.confirmation wizard action and leaves the
 // transfer ready, as the reference does, and the wizard's process choice then
 // completes the transfer with what was reserved and creates a backorder for the
-// remainder. A done transfer can be returned: a stock.return.picking wizard
+// remainder. A receipt takes the same wizard: action_confirm defaults its done
+// quantity to the demand, so a receipt left alone validates in full while one
+// whose quantity was lowered below the demand asks for a backorder too, and its
+// backorder move keeps the remainder as its quantity. A done transfer can be
+// returned: a stock.return.picking wizard
 // over it fills one line per move, and action_create_returns builds and assigns
 // a linked return transfer (createReturnPicking) that validates back into stock
 // like any other.
@@ -235,6 +239,21 @@ func assignPicking(ctx context.Context, pool *db.Pool, id int64) error {
 // assigned outright. Running it again reserves only the remaining demand.
 func reservePicking(ctx context.Context, pool *db.Pool, id int64, code string, companyID interface{}, now time.Time) error {
 	if code != "outgoing" && code != "internal" {
+		// A receipt has nothing to reserve, but the reference's action_confirm
+		// still defaults a move's done quantity to its demand, which is why a
+		// receipt with no quantity written validates in full and only a receipt
+		// whose quantity was lowered below the demand asks for a backorder.
+		// Other non-reserving types are only left assigned.
+		if code == "incoming" {
+			if _, err := pool.Exec(ctx,
+				`UPDATE stock_move
+				 SET quantity = CASE WHEN COALESCE(quantity, 0) = 0 THEN COALESCE(product_uom_qty, 0) ELSE quantity END,
+				     state = 'assigned', write_date = $2
+				 WHERE picking_id = $1 AND state IN ('confirmed', 'waiting')`, id, now); err != nil {
+				return fmt.Errorf("assign moves for picking %d: %w", id, err)
+			}
+			return nil
+		}
 		if _, err := pool.Exec(ctx,
 			`UPDATE stock_move SET state = 'assigned', write_date = $2
 			 WHERE picking_id = $1 AND state IN ('confirmed', 'waiting')`, id, now); err != nil {
@@ -597,10 +616,16 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{},
 		if err := withoutReservedQuantitiesError(state, moves); err != nil {
 			return nil, err
 		}
-		for _, m := range moves {
-			if m.state != "done" && m.state != "cancel" && m.quantity < m.demand {
-				return backorderWizardAction(id), nil
-			}
+	}
+	// Any transfer with an open move that did not reach its demand asks for a
+	// backorder, receipts included: a receipt's confirm defaulted its quantity
+	// to the demand, so a client that lowers it below the demand gets the same
+	// wizard a partly reserved delivery does. A confirmed receipt with nothing
+	// written therefore still completes, and only the reserve check above is
+	// outgoing/internal-specific.
+	for _, m := range moves {
+		if m.state != "done" && m.state != "cancel" && m.quantity < m.demand {
+			return backorderWizardAction(id), nil
 		}
 	}
 	if err := completePicking(ctx, pool, id, companyID, moves, reserves, true); err != nil {
@@ -827,7 +852,7 @@ func processBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64
 			return err
 		}
 	}
-	if _, err := createBackorderPicking(ctx, pool, pickingID, companyID, moves); err != nil {
+	if _, err := createBackorderPicking(ctx, pool, pickingID, companyID, moves, reserves); err != nil {
 		return err
 	}
 	if err := completePicking(ctx, pool, pickingID, companyID, moves, reserves, true); err != nil {
@@ -918,7 +943,13 @@ func contextPickingIDs(kwargs map[string]interface{}) []int64 {
 // (backorder_id links it back) and gives each move whose demand was not
 // reached a copy carrying the remainder, the reference's _create_backorder.
 // It returns the new transfer's id, or 0 when nothing was left over.
-func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64, companyID interface{}, moves []pickingMove) (int64, error) {
+//
+// reserves distinguishes a reserving transfer from a receipt. An outgoing or
+// internal backorder is left confirmed with nothing reserved on its move; a
+// receipt backorder is assigned and its move already carries the remainder as
+// its done quantity, because the reference's incoming confirm defaults quantity
+// to the demand.
+func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64, companyID interface{}, moves []pickingMove, reserves bool) (int64, error) {
 	type remainder struct {
 		productID, srcID, destID, saleLineID int64
 		quantity                             float64
@@ -961,18 +992,29 @@ func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64,
 		backorderName = name + "-BACK"
 	}
 	var backorderID int64
+	backorderState := "confirmed"
+	moveState := "confirmed"
+	var moveQuantity float64
+	if !reserves {
+		backorderState = "assigned"
+		moveState = "assigned"
+	}
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO stock_picking
 		   (name, origin, state, picking_type_id, partner_id, location_id, location_dest_id,
 		    backorder_id, user_id, company_id, scheduled_date, create_date, write_date)
-		 VALUES ($1, $2, 'confirmed', $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
 		 RETURNING id`,
-		backorderName, origin, typeID, partnerID, srcID, destID, pickingID, userID, companyID, scheduled, now).
+		backorderName, origin, backorderState, typeID, partnerID, srcID, destID, pickingID, userID, companyID, scheduled, now).
 		Scan(&backorderID); err != nil {
 		return 0, fmt.Errorf("create backorder of picking %d: %w", pickingID, err)
 	}
 
 	for _, r := range rest {
+		moveQuantity = 0
+		if !reserves {
+			moveQuantity = r.quantity
+		}
 		// The reference copies the unfulfilled move, so the backorder move keeps
 		// the sale.order.line link the original carried (_create_backorder). That
 		// link is what sale.order.line.qty_delivered sums once the backorder is
@@ -981,8 +1023,8 @@ func createBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64,
 			`INSERT INTO stock_move
 			   (name, product_id, product_uom_qty, quantity, location_id, location_dest_id,
 			    picking_id, state, date, sale_line_id, company_id, create_date, write_date)
-			 VALUES ($1, $2, $3, 0, $4, $5, $6, 'confirmed', $7, $8, $9, $7, $7)`,
-			name, r.productID, r.quantity, r.srcID, r.destID, backorderID, now, nullableRefID(r.saleLineID), companyID); err != nil {
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $9, $9)`,
+			name, r.productID, r.quantity, moveQuantity, r.srcID, r.destID, backorderID, moveState, now, nullableRefID(r.saleLineID), companyID); err != nil {
 			return 0, fmt.Errorf("create backorder move for picking %d: %w", backorderID, err)
 		}
 	}
