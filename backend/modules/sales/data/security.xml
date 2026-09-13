@@ -53,6 +53,32 @@
             <field name="perm_unlink" eval="True"/>
         </record>
 
+        <!--
+            sale.order ACLs for the Odoo 18 sales_team groups, which godo
+            declares in base because it has no sales_team module. The
+            reference denies base.group_user access from sale.order entirely,
+            so no ACL is granted to that group here.
+        -->
+        <record id="access_sale_order_salesman" model="ir.model.access">
+            <field name="name">sale.order salesman</field>
+            <field name="model_id" ref_model="sale.order"/>
+            <field name="group_id" ref="base.group_sale_salesman"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_sale_order_sales_manager" model="ir.model.access">
+            <field name="name">sale.order sales manager</field>
+            <field name="model_id" ref_model="sale.order"/>
+            <field name="group_id" ref="base.group_sale_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+
         <!-- Record Rule: Users see their own orders -->
         <record id="rule_sale_order_user" model="ir.rule">
             <field name="name">Sale Order: User sees own orders</field>

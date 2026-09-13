@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!--
+            Security groups used by the sales-facing modules. Odoo declares
+            these in sales_team (group_sale_salesman, group_sale_manager) on
+            top of base.group_user, but godo has no sales_team module and crm
+            depends on base alone, so the three groups live here and the
+            product/sales/crm ACLs reference them. The names match the Odoo 18
+            reference, which the security layer matches by name; godo does not
+            expand res.groups implied relations, so each group carries the
+            effective permission set of the reference's implied chain.
+        -->
+        <record id="group_user" model="res.groups">
+            <field name="name">Internal User</field>
+        </record>
+
+        <record id="group_sale_salesman" model="res.groups">
+            <field name="name">User: Own Documents Only</field>
+        </record>
+
+        <record id="group_sale_manager" model="res.groups">
+            <field name="name">Administrator</field>
+        </record>
+
+        <!-- res.partner: reference group 1 read; group 21/23 read+write+create
+             (no group may unlink a contact). -->
+        <record id="access_res_partner_user" model="ir.model.access">
+            <field name="name">res.partner user</field>
+            <field name="model_id" ref_model="res.partner"/>
+            <field name="group_id" ref="group_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_res_partner_salesman" model="ir.model.access">
+            <field name="name">res.partner salesman</field>
+            <field name="model_id" ref_model="res.partner"/>
+            <field name="group_id" ref="group_sale_salesman"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_res_partner_sales_manager" model="ir.model.access">
+            <field name="name">res.partner sales manager</field>
+            <field name="model_id" ref_model="res.partner"/>
+            <field name="group_id" ref="group_sale_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+    </data>
+</odoo>

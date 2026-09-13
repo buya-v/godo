@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <data noupdate="0">
+        <!-- product.product: every internal and sales user may read; only the
+             sales manager may write, create or unlink (reference ACLs for
+             base.group_user, sales_team.group_sale_salesman and
+             sales_team.group_sale_manager). -->
+        <record id="access_product_product_user" model="ir.model.access">
+            <field name="name">product.product user</field>
+            <field name="model_id" ref_model="product.product"/>
+            <field name="group_id" ref="base.group_user"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_product_product_salesman" model="ir.model.access">
+            <field name="name">product.product salesman</field>
+            <field name="model_id" ref_model="product.product"/>
+            <field name="group_id" ref="base.group_sale_salesman"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="False"/>
+            <field name="perm_create" eval="False"/>
+            <field name="perm_unlink" eval="False"/>
+        </record>
+
+        <record id="access_product_product_sales_manager" model="ir.model.access">
+            <field name="name">product.product sales manager</field>
+            <field name="model_id" ref_model="product.product"/>
+            <field name="group_id" ref="base.group_sale_manager"/>
+            <field name="perm_read" eval="True"/>
+            <field name="perm_write" eval="True"/>
+            <field name="perm_create" eval="True"/>
+            <field name="perm_unlink" eval="True"/>
+        </record>
+    </data>
+</odoo>

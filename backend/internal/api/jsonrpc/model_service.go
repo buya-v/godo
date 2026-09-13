@@ -203,12 +203,37 @@ func validateModelCall(call modelCall) (modelCall, error) {
 	return call, nil
 }
 
+// modelMethodNeedsReadAccess reports whether a JSON-RPC model method returns
+// record data and therefore requires the caller's read ACL on the model. It
+// mirrors the reference, where search/search_count/search_read/read/read_group
+// and name_get/name_search all refuse an ungranted model with AccessError.
+// Metadata methods (fields_get, fields_view_get, get_views, check_access_rights)
+// and the write methods (which check their own ACL in the ORM) are excluded.
+func modelMethodNeedsReadAccess(method string) bool {
+	switch method {
+	case "search", "search_count", "search_read", "web_search_read",
+		"read", "web_read", "read_group", "name_get", "name_search":
+		return true
+	}
+	return false
+}
+
 func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompute *computed.RecomputeManager, constraints *constraint.Validator, call modelCall) (interface{}, error) {
 	model, exists := reg.Get(call.Model)
 	if !exists {
 		return nil, operations.ErrModelNotFound{Model: call.Model}
 	}
 	table := model.Table()
+
+	// The record-returning methods need the caller's read ACL on the model.
+	// REST handlers check this before calling the ORM, but the JSON-RPC
+	// dispatcher never did, so a non-superuser could read or search any model
+	// regardless of ir.model.access. The reference raises AccessError here.
+	if modelMethodNeedsReadAccess(call.Method) {
+		if err := operations.RequireModelAccess(ctx, call.Model, security.PermRead); err != nil {
+			return nil, err
+		}
+	}
 
 	switch call.Method {
 	case "search":

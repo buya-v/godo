@@ -1,11 +1,12 @@
 {
   "name": "Base",
-  "version": "1.0",
+  "version": "1.0.1",
   "author": "godo",
   "website": "https://github.com/godo",
   "description": "The base module.",
   "depends": [],
   "data": [
+    "data/security.xml",
     "data/actions.xml",
     "data/menus.xml"
   ],
