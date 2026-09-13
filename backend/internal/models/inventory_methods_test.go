@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // TestWithoutReservedQuantitiesError pins the reference's button_validate
@@ -231,5 +232,34 @@ func TestContextPickingIDs(t *testing.T) {
 	}
 	if got := contextPickingIDs(map[string]interface{}{"context": map[string]interface{}{}}); len(got) != 0 {
 		t.Fatalf("contextPickingIDs without the key = %v, want none", got)
+	}
+}
+
+// TestRegisterBackorderCancelMethod pins that both choices of the backorder
+// wizard are wired into godo's method registry. Because they share the model,
+// registering only process would silently leave process_cancel_backorder
+// unimplemented, the divergence recorded in 26cc4f0.
+func TestRegisterBackorderCancelMethod(t *testing.T) {
+	// A fresh registry: stub models registered into the global one would be
+	// seen by every later test in the package.
+	reg := registry.NewRegistry()
+	for _, model := range []*registry.Model{
+		registry.NewModel("stock.picking", "stock_picking", "Transfer", "inventory",
+			map[string]*registry.Field{"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil)}),
+		registry.NewModel("stock.backorder.confirmation", "stock_backorder_confirmation", "Backorder Confirmation", "inventory",
+			map[string]*registry.Field{"id": registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil)}),
+	} {
+		if err := reg.Register(model); err != nil {
+			t.Fatalf("register %s: %v", model.Name(), err)
+		}
+	}
+	if err := RegisterMethods(nil, reg); err != nil {
+		t.Fatalf("RegisterMethods() error = %v", err)
+	}
+	mr := registry.GetMethodRegistry()
+	for _, method := range []string{"process", "process_cancel_backorder"} {
+		if !mr.Has("stock.backorder.confirmation", method) {
+			t.Errorf("stock.backorder.confirmation.%s is not registered", method)
+		}
 	}
 }

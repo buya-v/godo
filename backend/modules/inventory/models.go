@@ -74,15 +74,15 @@ func init() {
 	// makes this required on every picking, so it has to exist before pickings
 	// mean anything.
 	pickingTypeFields := map[string]*registry.Field{
-		"name":                     registry.NewField("name", "char", "Operation Type", true, false, true, "", "", "", "", []string{}),
-		"code":                     registry.NewField("code", "selection", "Type of Operation", true, false, true, "", "", "", "", []string{}),
-		"sequence_code":            registry.NewField("sequence_code", "char", "Code", true, false, true, "", "", "", "", []string{}),
-		"sequence":                 registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"name":          registry.NewField("name", "char", "Operation Type", true, false, true, "", "", "", "", []string{}),
+		"code":          registry.NewField("code", "selection", "Type of Operation", true, false, true, "", "", "", "", []string{}),
+		"sequence_code": registry.NewField("sequence_code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"sequence":      registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
 		// The reference numbers a transfer from its operation type's sequence
 		// (picking_type_id.sequence_id.next_by_id()); the prefix carries the
 		// warehouse code, so a delivery reads WH/OUT/00021. Column added by
 		// migration 000007.
-		"sequence_id": registry.NewField("sequence_id", "many2one", "Sequence", false, false, true, "ir.sequence", "", "", "", []string{}),
+		"sequence_id":              registry.NewField("sequence_id", "many2one", "Sequence", false, false, true, "ir.sequence", "", "", "", []string{}),
 		"warehouse_id":             registry.NewField("warehouse_id", "many2one", "Warehouse", false, false, true, "stock.warehouse", "", "", "", []string{}),
 		"default_location_src_id":  registry.NewField("default_location_src_id", "many2one", "Default Source Location", false, false, true, "stock.location", "", "", "", []string{}),
 		"default_location_dest_id": registry.NewField("default_location_dest_id", "many2one", "Default Destination Location", false, false, true, "stock.location", "", "", "", []string{}),
@@ -163,8 +163,9 @@ func init() {
 	// reference lets one wizard cover several transfers through a pick_ids
 	// many2many with a per-line to_backorder flag; godo models the single
 	// transfer the slice needs, storing it in picking_id. The wizard's process
-	// method (internal/models) completes the transfer and creates the backorder;
-	// the reference's process_cancel_backorder choice is not modelled.
+	// method (internal/models) completes the transfer and creates the backorder,
+	// and its process_cancel_backorder choice validates the transfer with what
+	// it reserved and creates none.
 	backorderFields := map[string]*registry.Field{
 		"picking_id": registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
 		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),

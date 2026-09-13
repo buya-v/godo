@@ -35,9 +35,10 @@ import (
 //
 // godo models the single-transfer backorder wizard: the reference's
 // multi-picking pick_ids many2many and its per-line to_backorder flag are
-// collapsed to one picking_id, and the wizard's no-backorder choice
-// (process_cancel_backorder) is not modelled. The return wizard's UI is not
-// modelled either.
+// collapsed to one picking_id. Both wizard choices are modelled: process
+// creates the backorder for the remainder, while process_cancel_backorder
+// validates the transfer with what it reserved and creates none, leaving the
+// original move's demand untouched. The return wizard's UI is not modelled.
 func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg == nil || !reg.Exists("stock.picking") {
 		return
@@ -117,6 +118,26 @@ func registerInventoryMethods(dbPool *db.Pool, reg *registry.Registry) {
 			var result interface{} = true
 			for _, id := range ids {
 				res, err := processBackorderConfirmation(ctx, pool, id, contextPickings)
+				if err != nil {
+					return nil, err
+				}
+				if res != nil {
+					result = res
+				}
+			}
+			return result, nil
+		})
+
+		// The "No Backorder" choice of the same wizard: it validates the
+		// transfer with the quantities it reserved and creates no backorder for
+		// the remainder, the reference's
+		// stock.backorder.confirmation.process_cancel_backorder.
+		methodRegistry.Register("stock.backorder.confirmation", "process_cancel_backorder", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+			pool := poolFor(ctx, dbPool)
+			contextPickings := contextPickingIDs(kwargs)
+			var result interface{} = true
+			for _, id := range ids {
+				res, err := processCancelBackorderConfirmation(ctx, pool, id, contextPickings)
 				if err != nil {
 					return nil, err
 				}
@@ -768,6 +789,70 @@ func processBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64
 		return err
 	}
 	return nil
+}
+
+// processCancelBackorderConfirmation is the wizard's "No Backorder" choice: it
+// validates the transfer with the quantities it reserved and creates no
+// backorder transfer, the reference's
+// stock.backorder.confirmation.process_cancel_backorder. The reference
+// re-validates with skip_backorder set and passes the wizard's pick_ids as
+// picking_ids_not_to_backorder, so its _create_backorder split never runs:
+// unlike process, the original move keeps its full demand even though only the
+// reserved quantity moved.
+func processCancelBackorderConfirmation(ctx context.Context, pool *db.Pool, wizardID int64, contextPickings []int64) (interface{}, error) {
+	pickingID, err := backorderWizardPickingID(ctx, pool, wizardID)
+	if err != nil {
+		return nil, err
+	}
+	pickingIDs := []int64{pickingID}
+	if pickingID == 0 {
+		// As with process, a client that follows the action button_validate
+		// returned creates the wizard from its context (default_pick_ids) rather
+		// than godo's picking_id; the reference reads the same list from
+		// button_validate_picking_ids.
+		pickingIDs = contextPickings
+	}
+	for _, id := range pickingIDs {
+		if err := cancelBackorderPicking(ctx, pool, id); err != nil {
+			return nil, err
+		}
+	}
+	return true, nil
+}
+
+// cancelBackorderPicking completes one transfer with what it reserved without
+// creating a backorder. It is processBackorderPicking without the split: the
+// reference validates with skip_backorder, so _create_backorder is skipped and
+// completePicking is asked to leave each move's demand alone.
+func cancelBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64) error {
+	state, companyID, err := pickingRow(ctx, pool, pickingID)
+	if err != nil {
+		return err
+	}
+	if state == "done" || state == "cancel" {
+		return nil
+	}
+	code, err := pickingTypeCode(ctx, pool, pickingID)
+	if err != nil {
+		return err
+	}
+	moves, err := loadPickingMoves(ctx, pool, pickingID)
+	if err != nil {
+		return err
+	}
+	if len(moves) == 0 {
+		return &operations.ClassifiedError{
+			Class:   operations.OdooUserError,
+			Message: "There is nothing to validate: the transfer has no moves.",
+		}
+	}
+	reserves := code == "outgoing" || code == "internal"
+	if reserves {
+		if err := withoutReservedQuantitiesError(state, moves); err != nil {
+			return err
+		}
+	}
+	return completePicking(ctx, pool, pickingID, companyID, moves, reserves, false)
 }
 
 // contextPickingIDs reads button_validate_picking_ids from a call's context,
