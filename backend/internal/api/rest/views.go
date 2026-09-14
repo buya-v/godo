@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/modules"
 	"github.com/buya-v/godo/internal/orm/registry"
 
 	"github.com/gin-gonic/gin"
@@ -244,6 +245,13 @@ func getViewDefinition(ctx context.Context, pool *db.Pool, model, viewType strin
 
 	if err != nil {
 		return nil, nil // View not found
+	}
+
+	// Combine the inheritance chain at read time, as the reference does, so the
+	// parent's stored arch is never overwritten by the merge.
+	arch, err = modules.CombinedArch(ctx, pool, viewID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to combine view inheritance: %w", err)
 	}
 
 	// Parse fields from arch XML
@@ -906,6 +914,13 @@ func GetViewDefinitionByID(ctx context.Context, pool *db.Pool, viewID int, userI
 
 	if err != nil {
 		return nil, nil // View not found
+	}
+
+	// Combine the inheritance chain at read time, as the reference does, so the
+	// parent's stored arch is never overwritten by the merge.
+	arch, err = modules.CombinedArch(ctx, pool, viewID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to combine view inheritance: %w", err)
 	}
 
 	// Parse fields from arch XML

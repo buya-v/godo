@@ -6,6 +6,12 @@ import (
 	"strings"
 )
 
+// xpathPattern matches the XPath subset this parser supports:
+// //element[@attribute='value'], with either quote style. Compiled once at
+// package level; the previous per-call regexp.MustCompile ran on every
+// ValidateXPath and FindNode call.
+var xpathPattern = regexp.MustCompile(`^//(\w+)\[@(\w+)=['"]([^'"]+)['"]\]$`)
+
 // SimpleXPathParser provides XPath-like expression evaluation for common Odoo patterns
 // This is a simplified implementation that handles the most common XPath patterns
 // used in Odoo view inheritance without requiring external dependencies
@@ -31,8 +37,7 @@ func (xp *SimpleXPathParser) FindNode(xmlContent string, xpathExpr string) (stri
 
 	// Handle common XPath patterns
 	// Pattern: //element[@attribute='value']
-	pattern := regexp.MustCompile(`^//(\w+)\[@(\w+)=['"]([^'"]+)['"]\]$`)
-	matches := pattern.FindStringSubmatch(xpathExpr)
+	matches := xpathPattern.FindStringSubmatch(xpathExpr)
 
 	if len(matches) != 4 {
 		return "", -1, -1, fmt.Errorf("unsupported XPath pattern: %s", xpathExpr)
@@ -259,8 +264,7 @@ func (xp *SimpleXPathParser) extractAttributes(xmlTag string) string {
 // ValidateXPath validates if an XPath expression is supported
 func (xp *SimpleXPathParser) ValidateXPath(xpathExpr string) bool {
 	// Pattern: //element[@attribute='value']
-	pattern := regexp.MustCompile(`^//(\w+)\[@(\w+)=['"]([^'"]+)['"]\]$`)
-	return pattern.MatchString(strings.TrimSpace(xpathExpr))
+	return xpathPattern.MatchString(strings.TrimSpace(xpathExpr))
 }
 
 // ParseXMLForXPath parses XML content and extracts nodes matching XPath

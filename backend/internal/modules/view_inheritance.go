@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/buya-v/godo/internal/db"
 )
@@ -15,7 +14,6 @@ import (
 // ViewInheritanceManager handles view inheritance resolution and merging
 type ViewInheritanceManager struct {
 	dbPool      db.Querier
-	viewCache   *ViewCache
 	xpathParser *SimpleXPathParser
 }
 
@@ -23,7 +21,6 @@ type ViewInheritanceManager struct {
 func NewViewInheritanceManager(dbPool db.Querier) *ViewInheritanceManager {
 	return &ViewInheritanceManager{
 		dbPool:      dbPool,
-		viewCache:   NewViewCache(dbPool, 5*time.Minute),
 		xpathParser: NewSimpleXPathParser(),
 	}
 }
@@ -41,7 +38,13 @@ type InheritanceNode struct {
 	Processed  bool
 }
 
-// ResolveInheritance resolves all view inheritance chains and stores merged views
+// ResolveInheritance walks every view inheritance chain so an unsupported
+// XPath or a dangling parent fails the install early. It no longer writes the
+// merged result back into the parent's arch: the reference stores each view's
+// authored arch and combines the chain when the view is read (get_views), and
+// persisting the merge here made resolution non-idempotent -- the next run
+// merged the children into their own previous output and the parent arch grew
+// without bound. The combined arch is produced on demand by CombinedArch.
 func (vim *ViewInheritanceManager) ResolveInheritance(ctx context.Context) error {
 	// Step 1: Load all views with inheritance information
 	nodes, err := vim.loadInheritanceGraph(ctx)
@@ -177,11 +180,10 @@ func (vim *ViewInheritanceManager) processInheritanceChain(ctx context.Context, 
 		}
 	}
 
-	// If this node has children, merge them
+	// If this node has children, merge them in memory only. The merged arch is
+	// deliberately not persisted; readers combine the chain with CombinedArch.
 	if len(node.Children) > 0 {
 		mergedArch := node.Arch
-
-		// Merge each child into the parent
 		for _, child := range node.Children {
 			var err error
 			mergedArch, err = vim.mergeView(mergedArch, child.Arch, child.ViewID)
@@ -189,25 +191,83 @@ func (vim *ViewInheritanceManager) processInheritanceChain(ctx context.Context, 
 				return fmt.Errorf("failed to merge view %d into %d: %w", child.ViewID, node.ViewID, err)
 			}
 		}
-
-		// Update the node's architecture with merged version
-		_, err := vim.dbPool.Exec(ctx, `
-			UPDATE ir_ui_view
-			SET arch = $1, write_date = CURRENT_TIMESTAMP
-			WHERE id = $2
-		`, mergedArch, node.ViewID)
-		if err == nil {
-			node.Arch = mergedArch
-			// Invalidate cache for this view
-			vim.viewCache.InvalidateByID(node.ViewID)
-			vim.viewCache.InvalidateByModel(node.Model)
-		}
-		if err != nil {
-			return fmt.Errorf("failed to update merged view: %w", err)
-		}
+		node.Arch = mergedArch
 	}
 
 	return nil
+}
+
+// CombinedArch returns the arch a reader should serve for the given view: the
+// view's own module-loaded arch with every active view that inherits from it
+// applied in priority order (higher priority first, then id ascending). This
+// mirrors the reference, which keeps each view's authored arch (arch_db) and
+// combines the inheritance chain at read time instead of overwriting the
+// parent. A view with no inheriting children is returned byte-for-byte
+// unchanged, so views that use no inheritance -- all of today's module views
+// -- are unaffected.
+func CombinedArch(ctx context.Context, q db.Querier, viewID int) (string, error) {
+	vim := &ViewInheritanceManager{dbPool: q, xpathParser: NewSimpleXPathParser()}
+	return vim.combinedArch(ctx, viewID, make(map[int]bool))
+}
+
+// combinedArch loads viewID's own arch and recursively merges its inheriting
+// children. seen guards against an inheritance cycle, which would otherwise
+// recurse forever.
+func (vim *ViewInheritanceManager) combinedArch(ctx context.Context, viewID int, seen map[int]bool) (string, error) {
+	if seen[viewID] {
+		return "", fmt.Errorf("inheritance cycle detected at view %d", viewID)
+	}
+	seen[viewID] = true
+	defer delete(seen, viewID)
+
+	var arch string
+	err := vim.dbPool.QueryRow(ctx, `
+		SELECT arch FROM ir_ui_view WHERE id = $1 AND active = true
+	`, viewID).Scan(&arch)
+	if err != nil {
+		return "", err
+	}
+
+	childIDs, err := vim.inheritingViewIDs(ctx, viewID)
+	if err != nil {
+		return "", err
+	}
+	for _, childID := range childIDs {
+		childArch, err := vim.combinedArch(ctx, childID, seen)
+		if err != nil {
+			return "", err
+		}
+		arch, err = vim.mergeView(arch, childArch, childID)
+		if err != nil {
+			return "", fmt.Errorf("failed to merge view %d into %d: %w", childID, viewID, err)
+		}
+	}
+
+	return arch, nil
+}
+
+// inheritingViewIDs returns the active views whose inherit_id is viewID in the
+// same order buildInheritanceTree merges them.
+func (vim *ViewInheritanceManager) inheritingViewIDs(ctx context.Context, viewID int) ([]int, error) {
+	rows, err := vim.dbPool.Query(ctx, `
+		SELECT id FROM ir_ui_view
+		WHERE inherit_id = $1 AND active = true
+		ORDER BY priority DESC, id ASC
+	`, viewID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // mergeView merges a child view's modifications into a parent view

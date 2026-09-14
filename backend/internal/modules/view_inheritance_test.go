@@ -48,10 +48,36 @@ func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context
 		t.Fatalf("Failed to create external ID: %v", err)
 	}
 
+	// Remove the fixture view and its external id when the test ends. Deleting
+	// the view cascades to inherited children through the inherit_id foreign
+	// key, so chained fixtures do not leak across runs.
+	t.Cleanup(func() {
+		cleanupCtx := context.Background()
+		if _, err := pool.Exec(cleanupCtx, `DELETE FROM ir_ui_view WHERE id = $1`, viewID); err != nil {
+			t.Errorf("Failed to clean up test view %d: %v", viewID, err)
+		}
+		if _, err := pool.Exec(cleanupCtx, `DELETE FROM ir_model_data WHERE module = $1 AND name = $2`, module, externalID); err != nil {
+			t.Errorf("Failed to clean up test external id %s.%s: %v", module, externalID, err)
+		}
+	})
+
 	return viewID
 }
 
 // Helper functions for XML inspection
+
+// combinedArchForTest returns the arch a client sees for a view: the stored
+// (pristine) arch combined with its inheritance chain at read time. This is
+// the same path the REST and JSON-RPC view readers use, so tests must assert
+// against it rather than against the stored arch.
+func combinedArchForTest(t *testing.T, ctx context.Context, pool *db.Pool, viewID int) string {
+	t.Helper()
+	arch, err := CombinedArch(ctx, pool, viewID)
+	if err != nil {
+		t.Fatalf("Failed to combine view arch for view %d: %v", viewID, err)
+	}
+	return arch
+}
 
 func containsField(xml, fieldName string) bool {
 	return strings.Contains(xml, fmt.Sprintf(`name="%s"`, fieldName)) ||
@@ -107,13 +133,7 @@ func TestViewInheritanceManager_ResolveInheritance(t *testing.T) {
 	}
 
 	// Verify merged view contains the new field
-	var mergedArch string
-	err = pool.QueryRow(ctx, `
-		SELECT arch FROM ir_ui_view WHERE id = $1
-	`, baseViewID).Scan(&mergedArch)
-	if err != nil {
-		t.Fatalf("Failed to query merged view: %v", err)
-	}
+	mergedArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	// Check that phone field was added
 	if !containsField(mergedArch, "phone") {
@@ -173,22 +193,14 @@ func TestViewInheritanceManager_ResolveInheritance_ChainedMultiLevel(t *testing.
 	}
 
 	// Verify Child 1 merged view has both id, name, and email
-	var child1Arch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, child1ID).Scan(&child1Arch)
-	if err != nil {
-		t.Fatalf("Failed to query child1 view: %v", err)
-	}
+	child1Arch := combinedArchForTest(t, ctx, pool, child1ID)
 
 	if !containsField(child1Arch, "name") || !containsField(child1Arch, "email") {
 		t.Errorf("Child1 view should contain both 'name' and 'email' fields, got: %s", child1Arch)
 	}
 
 	// Verify Base view has Child 1's modifications merged into it
-	var baseArch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
-	if err != nil {
-		t.Fatalf("Failed to query base view: %v", err)
-	}
+	baseArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	if !containsField(baseArch, "name") {
 		t.Errorf("Base view should contain 'name' field from child1, got: %s", baseArch)
@@ -232,11 +244,7 @@ func TestViewInheritanceManager_ResolveInheritance_MultipleChildrenWithPriority(
 		t.Fatalf("Failed to resolve inheritance: %v", err)
 	}
 
-	var baseArch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
-	if err != nil {
-		t.Fatalf("Failed to query base view: %v", err)
-	}
+	baseArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	if !containsField(baseArch, "high_priority_field") || !containsField(baseArch, "low_priority_field") {
 		t.Errorf("Both high and low priority fields should be merged into base view: %s", baseArch)
@@ -272,11 +280,7 @@ func TestViewInheritanceManager_ResolveInheritance_InactiveViewsIgnored(t *testi
 		t.Fatalf("Failed to resolve inheritance: %v", err)
 	}
 
-	var baseArch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&baseArch)
-	if err != nil {
-		t.Fatalf("Failed to query base view: %v", err)
-	}
+	baseArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	// Inactive child view modifications should NOT be present
 	if containsField(baseArch, "inactive_secret_field") {
@@ -311,11 +315,7 @@ func TestViewInheritanceManager_ResolveInheritance_TreeView(t *testing.T) {
 		t.Fatalf("Failed to resolve inheritance: %v", err)
 	}
 
-	var mergedArch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&mergedArch)
-	if err != nil {
-		t.Fatalf("Failed to query merged tree view: %v", err)
-	}
+	mergedArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	if !containsField(mergedArch, "default_code") {
 		t.Errorf("Merged tree view should contain 'default_code', got: %s", mergedArch)
@@ -356,14 +356,69 @@ func TestViewInheritanceManager_ResolveInheritance_SearchView(t *testing.T) {
 		t.Fatalf("Failed to resolve search view inheritance: %v", err)
 	}
 
-	var mergedArch string
-	err = pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, baseViewID).Scan(&mergedArch)
-	if err != nil {
-		t.Fatalf("Failed to query search view: %v", err)
-	}
+	mergedArch := combinedArchForTest(t, ctx, pool, baseViewID)
 
 	if !strings.Contains(mergedArch, `name="unassigned"`) {
 		t.Errorf("Merged search view should contain unassigned filter, got: %s", mergedArch)
+	}
+}
+
+// Resolving the same inheritance chain repeatedly must be idempotent: the
+// module-loaded arch of every view stays byte-identical and the combined arch
+// stays stable. Resolution is often re-run on module install/upgrade, so
+// writing the merged text back into the parent would grow the arch without
+// bound.
+func TestViewInheritanceManager_ResolveInheritance_Idempotent(t *testing.T) {
+	ctx := context.Background()
+	pool := testutil.SharedTestDB(t)
+
+	vim := NewViewInheritanceManager(pool)
+	modelName := uniqueViewTestName("res.partner.idempotent")
+
+	baseArch := `<form><sheet><field name="name"/></sheet></form>`
+	childArch := `<xpath expr="//field[@name='name']" position="after"><field name="phone"/></xpath>`
+	grandchildArch := `<xpath expr="//field[@name='phone']" position="after"><field name="mobile"/></xpath>`
+
+	baseID := createTestView(t, pool, ctx, modelName, "form", baseArch, nil, "base", uniqueViewTestName("view_idem_base"))
+	childID := createTestView(t, pool, ctx, modelName, "form", childArch, &baseID, "module_a", uniqueViewTestName("view_idem_child"))
+	grandchildID := createTestView(t, pool, ctx, modelName, "form", grandchildArch, &childID, "module_b", uniqueViewTestName("view_idem_grandchild"))
+
+	storedArch := func(id int) string {
+		t.Helper()
+		var arch string
+		if err := pool.QueryRow(ctx, `SELECT arch FROM ir_ui_view WHERE id = $1`, id).Scan(&arch); err != nil {
+			t.Fatalf("failed to read stored arch for view %d: %v", id, err)
+		}
+		return arch
+	}
+
+	pristine := map[int]string{
+		baseID:       baseArch,
+		childID:      childArch,
+		grandchildID: grandchildArch,
+	}
+
+	firstCombined := combinedArchForTest(t, ctx, pool, baseID)
+
+	for run := 1; run <= 2; run++ {
+		if err := vim.ResolveInheritance(ctx); err != nil {
+			t.Fatalf("ResolveInheritance run %d failed: %v", run, err)
+		}
+		for id, want := range pristine {
+			if got := storedArch(id); got != want {
+				t.Fatalf("run %d changed the stored arch of view %d:\nwant %q\ngot  %q", run, id, want, got)
+			}
+		}
+		if combined := combinedArchForTest(t, ctx, pool, baseID); combined != firstCombined {
+			t.Fatalf("run %d changed the combined arch:\nfirst %q\nafter %q", run, firstCombined, combined)
+		}
+	}
+
+	if !containsField(firstCombined, "mobile") {
+		t.Fatalf("combined arch must include the grandchild modification, got: %s", firstCombined)
+	}
+	if containsField(storedArch(baseID), "mobile") {
+		t.Fatalf("base stored arch leaked the grandchild modification: %s", storedArch(baseID))
 	}
 }
 

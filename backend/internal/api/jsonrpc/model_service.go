@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/modules"
 	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/constraint"
 	dom "github.com/buya-v/godo/internal/orm/domain"
@@ -640,6 +641,12 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		var viewID int64
 		var name, arch string
 		err := dbPool.QueryRow(ctx, `SELECT id, name, arch FROM ir_ui_view WHERE model=$1 AND type=$2 AND active=true ORDER BY priority, id LIMIT 1`, call.Model, viewType).Scan(&viewID, &name, &arch)
+		if err != nil {
+			return nil, err
+		}
+		// Combine the inheritance chain at read time, as the reference's
+		// get_views does, so the parent view's stored arch stays pristine.
+		arch, err = modules.CombinedArch(ctx, dbPool, int(viewID))
 		if err != nil {
 			return nil, err
 		}
