@@ -178,5 +178,61 @@
                 </form>
             </field>
         </record>
+
+        <!-- Stock Picking Kanban View.
+             The pinned Odoo 18 reference (stock.view_picking_internal_kanban)
+             groups by scheduled_date/picking_type and shows activity_state,
+             picking_properties, activity_ids and json_popover; godo does not
+             register those fields, so the kanban is built from the registered
+             subset and the omitted fields stay recorded divergences. -->
+        <record id="view_stock_picking_kanban" model="ir.ui.view">
+            <field name="name">stock.picking.kanban</field>
+            <field name="model">stock.picking</field>
+            <field name="type">kanban</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <kanban class="o_kanban_mobile" sample="1">
+                    <field name="scheduled_date"/>
+                    <field name="picking_type_id" on_change="1"/>
+                    <templates>
+                        <t t-name="card">
+                            <div class="d-flex mb-1">
+                                <field name="priority" widget="priority" class="pt-1"/>
+                                <field name="name" class="fw-bold fs-5 ms-1"/>
+                                <field name="state" widget="label_selection" options="{'classes': {'draft': 'default', 'cancel': 'danger', 'waiting': 'warning', 'confirmed': 'warning', 'done': 'success'}}" class="ms-auto"/>
+                            </div>
+                            <footer class="pt-0">
+                                <div class="d-flex">
+                                    <field name="partner_id" on_change="1"/>
+                                </div>
+                                <div class="d-flex ms-auto mt-1 align-items-center">
+                                    <field name="scheduled_date" options="{'show_time': false}"/>
+                                    <field name="user_id" widget="many2one_avatar_user" invisible="not user_id" readonly="state in ['cancel', 'done']" class="ms-1"/>
+                                </div>
+                            </footer>
+                        </t>
+                    </templates>
+                </kanban>
+            </field>
+        </record>
+
+        <!-- Stock Picking Calendar View.
+             Driven by the reference's own date_start (scheduled_date);
+             picking_properties is a reference field godo does not register and
+             stays a recorded divergence. -->
+        <record id="view_stock_picking_calendar" model="ir.ui.view">
+            <field name="name">stock.picking.calendar</field>
+            <field name="model">stock.picking</field>
+            <field name="type">calendar</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <calendar string="Calendar View" date_start="scheduled_date" color="partner_id" event_limit="5" quick_create="0">
+                    <field name="partner_id" filters="1"/>
+                    <field name="origin"/>
+                    <field name="picking_type_id"/>
+                    <field name="state"/>
+                </calendar>
+            </field>
+        </record>
     </data>
 </odoo>

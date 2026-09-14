@@ -21,7 +21,7 @@
         <record id="action_tasks" model="ir.actions.act_window">
             <field name="name">Tasks</field>
             <field name="res_model">project.task</field>
-            <field name="view_mode">kanban,list,form,calendar,gantt</field>
+            <field name="view_mode">kanban,list,form,calendar,gantt,pivot,graph</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
             <field name="active" eval="True"/>

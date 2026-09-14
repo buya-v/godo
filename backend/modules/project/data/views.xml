@@ -223,5 +223,44 @@
                 </calendar>
             </field>
         </record>
+
+        <!-- Task Graph View.
+             The pinned Odoo 18 reference (project.view_task_graph) measures
+             working_hours_open/close and rating_last_value, which godo does not
+             register, so the graph is built from the registered fields and
+             those measures stay recorded divergences. -->
+        <record id="view_project_task_graph" model="ir.ui.view">
+            <field name="name">project.task.graph</field>
+            <field name="model">project.task</field>
+            <field name="type">graph</field>
+            <field name="priority" eval="30"/>
+            <field name="arch" type="xml">
+                <graph string="Tasks" sample="1" js_class="project_task_graph">
+                    <field name="project_id" invisible="context.get('default_project_id', False)"/>
+                    <field name="stage_id"/>
+                    <field name="color" invisible="1"/>
+                    <field name="sequence" invisible="1"/>
+                </graph>
+            </field>
+        </record>
+
+        <!-- Task Pivot View.
+             Measures the reference's allocated_hours (registered); its
+             working_hours_open/close measures are not registered and stay
+             recorded divergences. -->
+        <record id="view_project_task_pivot" model="ir.ui.view">
+            <field name="name">project.task.pivot</field>
+            <field name="model">project.task</field>
+            <field name="type">pivot</field>
+            <field name="priority" eval="30"/>
+            <field name="arch" type="xml">
+                <pivot string="Tasks" sample="1" js_class="project_pivot">
+                    <field name="project_id" type="row"/>
+                    <field name="color" invisible="1"/>
+                    <field name="sequence" invisible="1"/>
+                    <field name="allocated_hours" widget="float_time"/>
+                </pivot>
+            </field>
+        </record>
     </data>
 </odoo>
