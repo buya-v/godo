@@ -43,9 +43,9 @@ func init() {
 
 	// Journal Entry model
 	moveFields := map[string]*registry.Field{
-		"name":         registry.NewField("name", "char", "Number", true, false, true, "", "", "", "", []string{}),
-		"date":         registry.NewField("date", "date", "Date", true, false, true, "", "", "", "", []string{}),
-		"ref":          registry.NewField("ref", "char", "Reference", false, false, true, "", "", "", "", []string{}),
+		"name": registry.NewField("name", "char", "Number", true, false, true, "", "", "", "", []string{}),
+		"date": registry.NewField("date", "date", "Date", true, false, true, "", "", "", "", []string{}),
+		"ref":  registry.NewField("ref", "char", "Reference", false, false, true, "", "", "", "", []string{}),
 		"state": registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}).
 			SetSelection("draft", "Draft", "posted", "Posted", "cancel", "Cancelled"),
 		"move_type":    registry.NewField("move_type", "selection", "Type", false, false, true, "", "", "", "", []string{}),
@@ -63,7 +63,7 @@ func init() {
 		// date (today when the draft left it empty), the payment state and the
 		// still-unpaid amount. godo's foundation did not model them, so the
 		// posting flow in internal/models/account_move_methods.go writes them.
-		"invoice_date":   registry.NewField("invoice_date", "date", "Invoice Date", false, false, true, "", "", "", "", []string{}),
+		"invoice_date": registry.NewField("invoice_date", "date", "Invoice Date", false, false, true, "", "", "", "", []string{}),
 		"payment_state": registry.NewField("payment_state", "selection", "Payment Status", false, true, true, "", "", "", "", []string{}).
 			SetSelection(
 				"not_paid", "Not Paid",
@@ -91,9 +91,9 @@ func init() {
 		// invoice-line fields: the product, the invoiced quantity and its unit
 		// price, and the line kind (product vs section/note/payment term) that
 		// lets a reader pick the product lines out of a move.
-		"product_id":  registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
-		"quantity":    registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
-		"price_unit":  registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
+		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
+		"quantity":   registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
+		"price_unit": registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
 		"display_type": registry.NewField("display_type", "selection", "Display Type", false, false, true, "", "", "", "", []string{}).
 			SetSelection(
 				"product", "Product",
@@ -116,4 +116,44 @@ func init() {
 	}
 	lineModel := registry.NewModel("account.move.line", "account_move_line", "Journal Item", "accounting", lineFields)
 	reg.Register(lineModel)
+
+	// Payment model (APP-ACC-001). The reference's account.payment records a
+	// payment on a bank/cash journal; action_post creates and posts the
+	// balanced account.move it carries in move_id. godo models the fields the
+	// slice needs to build and carry that entry: the journal, the company and
+	// partner, the direction (payment_type) and counterpart kind (partner_type),
+	// the amount, the outstanding and destination accounts the two move lines
+	// hit, the date, the state and the journal entry. The reference also carries
+	// payment_method_line_id and memo; godo has no account.payment.method.line
+	// model, so those are recorded as divergences rather than invented.
+	paymentFields := map[string]*registry.Field{
+		"move_id":    registry.NewField("move_id", "many2one", "Journal Entry", false, true, true, "account.move", "", "", "", []string{}),
+		"journal_id": registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
+		"partner_type": registry.NewField("partner_type", "selection", "Partner Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"customer", "Customer",
+				"supplier", "Vendor",
+			),
+		"payment_type": registry.NewField("payment_type", "selection", "Payment Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"inbound", "Receive Money",
+				"outbound", "Send Money",
+			),
+		"amount":                 registry.NewField("amount", "float", "Amount", true, false, true, "", "", "", "", []string{}),
+		"outstanding_account_id": registry.NewField("outstanding_account_id", "many2one", "Outstanding Account", false, true, true, "account.account", "", "", "", []string{}),
+		"destination_account_id": registry.NewField("destination_account_id", "many2one", "Destination Account", false, true, true, "account.account", "", "", "", []string{}),
+		"date":                   registry.NewField("date", "date", "Payment Date", true, false, true, "", "", "", "", []string{}),
+		"state": registry.NewField("state", "selection", "Status", false, true, true, "", "", "", "", []string{}).
+			SetSelection(
+				"draft", "Draft",
+				"in_process", "In Process",
+				"paid", "Paid",
+				"canceled", "Canceled",
+				"rejected", "Rejected",
+			),
+	}
+	paymentModel := registry.NewModel("account.payment", "account_payment", "Payment", "accounting", paymentFields)
+	reg.Register(paymentModel)
 }

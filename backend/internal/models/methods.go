@@ -22,6 +22,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	registerSaleCancelMethods(dbPool, reg)
 	registerAccountMoveCancelMethods(dbPool, reg)
 	registerAccountMovePostMethods(dbPool, reg)
+	registerAccountPaymentMethods(dbPool, reg)
 	if reg.Exists(accountMoveModel) {
 		registerAccountMoveUnlinkPostDelete()
 	}
