@@ -61,6 +61,12 @@ Do not claim full Odoo parity. Do not modify unrelated files. If credentials,
 approval, or external Odoo access is required, stop and report the blocker.
 
 Known facts about this environment (learned from earlier runs):
+- You have a hard limit of 500 steps. Runs 93, 109 and 113 spent all of them
+  reading the test harness, the module installer or the migration runner and
+  changed nothing. Use the facts, file paths and helper names the task gives
+  you instead of re-deriving them, read only what the change needs, and be
+  editing the files the task names within roughly your first 60 steps. If a
+  fact is missing, answer it with one small probe, not a survey.
 - Never run two test suites at once. Concurrent runs against one test
   database deadlock with SQLSTATE 40P01, which looks like a real failure and
   is not. Run scripts/test-backend.sh integration once, alone, and summarise
