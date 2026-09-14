@@ -783,6 +783,11 @@ type rpcErrorClass struct {
 	Code    int
 	Message string
 	Name    string
+	// Debug is error.data.debug when the envelope's data is an object, and
+	// HasDebug records whether the key was present at all. The reference always
+	// sets it, so a client that reads data.debug can count on it.
+	Debug    string
+	HasDebug bool
 }
 
 type rpcErrorEnvelope struct {
@@ -834,12 +839,17 @@ func (h *diffHarness) rawJSONRPC(t *testing.T, url, token string, payload interf
 func decodeRPCErrorClass(envelope *rpcErrorEnvelope) *rpcErrorClass {
 	class := &rpcErrorClass{Code: envelope.Code, Message: envelope.Message}
 	var detail struct {
-		Name    string `json:"name"`
-		Message string `json:"message"`
+		Name    string  `json:"name"`
+		Message string  `json:"message"`
+		Debug   *string `json:"debug"`
 	}
 	if err := json.Unmarshal(envelope.Data, &detail); err == nil && detail.Name != "" {
 		class.Name = detail.Name
 		class.Message = detail.Message
+		if detail.Debug != nil {
+			class.Debug = *detail.Debug
+			class.HasDebug = true
+		}
 		return class
 	}
 	var text string

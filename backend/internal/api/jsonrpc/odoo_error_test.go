@@ -12,14 +12,16 @@ import (
 
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestRPCErrorEnvelopeClassifiesMissingRecords(t *testing.T) {
 	err := &operations.MissingRecordsError{Model: "res.partner", IDs: []int64{999999}}
+	ctx := security.WithUserID(context.Background(), 2)
 
-	code, message, data := rpcErrorEnvelope(err, nil)
+	code, message, data := rpcErrorEnvelope(ctx, err, nil)
 	if code != 200 {
 		t.Errorf("expected Odoo domain-error code 200, got %d", code)
 	}
@@ -34,8 +36,38 @@ func TestRPCErrorEnvelopeClassifiesMissingRecords(t *testing.T) {
 	if name := payload["name"]; name != "odoo.exceptions.MissingError" {
 		t.Errorf("expected exception class odoo.exceptions.MissingError, got %v", name)
 	}
-	if names := payload["message"]; !strings.Contains(fmt.Sprint(names), "999999") {
-		t.Errorf("expected the missing id in the message, got %v", names)
+	want := "Record does not exist or has been deleted.\n(Record: res.partner(999999,), User: 2)"
+	if payload["message"] != want {
+		t.Errorf("message mismatch:\n got %q\nwant %q", payload["message"], want)
+	}
+	if args, ok := payload["arguments"].([]string); !ok || len(args) != 1 || args[0] != want {
+		t.Errorf("expected arguments to carry the message, got %#v", payload["arguments"])
+	}
+	// The reference always sets data.debug (its formatted traceback); godo must
+	// expose the key too, without a Go stack trace or SQL.
+	debug, ok := payload["debug"].(string)
+	if !ok || debug == "" {
+		t.Fatalf("expected a non-empty string data.debug, got %#v", payload["debug"])
+	}
+	if !strings.Contains(debug, "odoo.exceptions.MissingError") {
+		t.Errorf("expected the class in data.debug, got %q", debug)
+	}
+	if strings.Contains(debug, "goroutine") || strings.Contains(debug, "SELECT") {
+		t.Errorf("data.debug must not leak Go stacks or SQL, got %q", debug)
+	}
+}
+
+// TestRPCErrorEnvelopeMissingRecordsNamesOnlyMissingIDsAsTuple pins the
+// multi-id tuple rendering and that a batch message names only the ids that
+// are missing.
+func TestRPCErrorEnvelopeMissingRecordsNamesOnlyMissingIDsAsTuple(t *testing.T) {
+	err := &operations.MissingRecordsError{Model: "res.partner", IDs: []int64{41, 42}}
+	ctx := security.WithUserID(context.Background(), 7)
+
+	_, _, data := rpcErrorEnvelope(ctx, err, nil)
+	want := "Record does not exist or has been deleted.\n(Record: res.partner(41, 42), User: 7)"
+	if got := data.(map[string]interface{})["message"]; got != want {
+		t.Errorf("message mismatch:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -43,7 +75,7 @@ func TestRPCErrorEnvelopeReportsClassifiedErrorClass(t *testing.T) {
 	// Wrapped, as the router does, to prove the class survives wrapping.
 	err := fmt.Errorf("search failed: %w", &operations.ClassifiedError{Class: operations.OdooValueError, Message: "not stored"})
 
-	code, message, data := rpcErrorEnvelope(err, nil)
+	code, message, data := rpcErrorEnvelope(context.Background(), err, nil)
 	if code != 200 || message != "Odoo Server Error" {
 		t.Errorf("expected code 200 / %q, got %d / %q", "Odoo Server Error", code, message)
 	}
@@ -57,7 +89,7 @@ func TestRPCErrorEnvelopeReportsClassifiedErrorClass(t *testing.T) {
 }
 
 func TestRPCErrorEnvelopeKeepsGenericServerError(t *testing.T) {
-	code, message, data := rpcErrorEnvelope(fmt.Errorf("boom"), nil)
+	code, message, data := rpcErrorEnvelope(context.Background(), fmt.Errorf("boom"), nil)
 	if code != -32000 {
 		t.Errorf("expected generic server-error code -32000, got %d", code)
 	}
@@ -153,7 +185,7 @@ func TestRPCErrorEnvelopeMapsForeignKeyViolation(t *testing.T) {
 	err := pgIntegrityError("23503", "stock_picking", "stock_picking_location_dest_id_fkey", "location_dest_id",
 		`insert or update on table "stock_picking" violates foreign key constraint "stock_picking_location_dest_id_fkey"`)
 
-	code, message, data := rpcErrorEnvelope(err, reg)
+	code, message, data := rpcErrorEnvelope(context.Background(), err, reg)
 	if code != 200 || message != "Odoo Server Error" {
 		t.Fatalf("expected code 200 / Odoo Server Error, got %d / %q", code, message)
 	}
@@ -178,7 +210,7 @@ func TestRPCErrorEnvelopeMapsNotNullViolation(t *testing.T) {
 	err := pgIntegrityError("23502", "res_partner", "", "name",
 		`null value in column "name" of relation "res_partner" violates not-null constraint`)
 
-	code, message, data := rpcErrorEnvelope(err, reg)
+	code, message, data := rpcErrorEnvelope(context.Background(), err, reg)
 	if code != 200 || message != "Odoo Server Error" {
 		t.Fatalf("expected code 200 / Odoo Server Error, got %d / %q", code, message)
 	}
@@ -210,7 +242,7 @@ func TestRPCErrorEnvelopeMapsRegisteredSQLConstraints(t *testing.T) {
 	}
 	for _, tc := range cases {
 		err := pgIntegrityError(tc.code, "res_partner", tc.constraint, "", "some constraint detail")
-		code, message, data := rpcErrorEnvelope(err, reg)
+		code, message, data := rpcErrorEnvelope(context.Background(), err, reg)
 		if code != 200 || message != "Odoo Server Error" {
 			t.Fatalf("%s: expected code 200 / Odoo Server Error, got %d / %q", tc.code, code, message)
 		}
@@ -235,7 +267,7 @@ func TestRPCErrorEnvelopeKeepsUnmappedErrorsGeneric(t *testing.T) {
 		pgIntegrityError("23502", "unregistered_table", "", "col", "null value"),
 	}
 	for _, err := range cases {
-		code, message, data := rpcErrorEnvelope(err, reg)
+		code, message, data := rpcErrorEnvelope(context.Background(), err, reg)
 		if code != -32000 || message != "Server error" {
 			t.Errorf("expected generic -32000 / Server error, got %d / %q", code, message)
 		}

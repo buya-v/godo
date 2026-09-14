@@ -88,7 +88,7 @@ func (s *Server) HandleRequest(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		code, message, data := rpcErrorEnvelope(err, s.registry)
+		code, message, data := rpcErrorEnvelope(c.Request.Context(), err, s.registry)
 		s.sendError(c, req.ID, code, message, data)
 		return
 	}
@@ -134,7 +134,7 @@ func (s *Server) HandleBatch(c *gin.Context) {
 		}
 
 		if err != nil {
-			code, message, data := rpcErrorEnvelope(err, s.registry)
+			code, message, data := rpcErrorEnvelope(c.Request.Context(), err, s.registry)
 			responses = append(responses, Response{
 				JSONRPC: "2.0",
 				Error: &Error{
