@@ -816,6 +816,87 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_model ON ir_actions_server(model_name);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_active ON ir_actions_server(active);
 	CREATE INDEX IF NOT EXISTS idx_ir_actions_server_crud_model ON ir_actions_server(crud_model_id);
+
+	-- Workflow System Tables (mirrors production migration 000025_ir_workflow).
+	-- The engine's GetWorkflow reads these, and the workflow integration tests
+	-- use them directly; without them here the shared test schema has no
+	-- ir_workflow* table and every test skips. Migration 000025 defines no
+	-- ir_workflow_transition_group_rel table (allowed groups are the group_ids
+	-- INTEGER[] column on ir_workflow_transition), so none is created here.
+	CREATE TABLE IF NOT EXISTS ir_workflow (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255) NOT NULL,
+		model VARCHAR(128) NOT NULL,
+		state_field VARCHAR(64) DEFAULT 'state',
+		active BOOLEAN DEFAULT TRUE,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_ir_workflow_model ON ir_workflow(model) WHERE active = TRUE;
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_active ON ir_workflow(active);
+
+	CREATE TABLE IF NOT EXISTS ir_workflow_state (
+		id SERIAL PRIMARY KEY,
+		workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+		name VARCHAR(100) NOT NULL,
+		label VARCHAR(255) NOT NULL,
+		sequence INTEGER DEFAULT 10,
+		description TEXT,
+		fold BOOLEAN DEFAULT FALSE,
+		is_start BOOLEAN DEFAULT FALSE,
+		is_terminal BOOLEAN DEFAULT FALSE,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		UNIQUE(workflow_id, name)
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_state_workflow ON ir_workflow_state(workflow_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_state_sequence ON ir_workflow_state(workflow_id, sequence);
+
+	CREATE TABLE IF NOT EXISTS ir_workflow_transition (
+		id SERIAL PRIMARY KEY,
+		workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+		name VARCHAR(255) NOT NULL,
+		from_state_id INTEGER NOT NULL REFERENCES ir_workflow_state(id) ON DELETE CASCADE,
+		to_state_id INTEGER NOT NULL REFERENCES ir_workflow_state(id) ON DELETE CASCADE,
+		condition TEXT,
+		action_type VARCHAR(50),
+		action_data TEXT,
+		group_ids INTEGER[],
+		sequence INTEGER DEFAULT 10,
+		active BOOLEAN DEFAULT TRUE,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		UNIQUE(workflow_id, from_state_id, to_state_id)
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_transition_workflow ON ir_workflow_transition(workflow_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_transition_from ON ir_workflow_transition(from_state_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_transition_to ON ir_workflow_transition(to_state_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_transition_active ON ir_workflow_transition(active);
+
+	CREATE TABLE IF NOT EXISTS ir_workflow_history (
+		id SERIAL PRIMARY KEY,
+		workflow_id INTEGER NOT NULL REFERENCES ir_workflow(id) ON DELETE CASCADE,
+		model VARCHAR(128) NOT NULL,
+		record_id INTEGER NOT NULL,
+		from_state VARCHAR(100),
+		to_state VARCHAR(100) NOT NULL,
+		transition_id INTEGER REFERENCES ir_workflow_transition(id) ON DELETE SET NULL,
+		user_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		reason TEXT,
+		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_model_record ON ir_workflow_history(model, record_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_workflow ON ir_workflow_history(workflow_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_user ON ir_workflow_history(user_id);
+	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_date ON ir_workflow_history(create_date DESC);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)
