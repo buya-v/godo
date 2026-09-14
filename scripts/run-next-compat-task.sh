@@ -68,6 +68,10 @@ Known facts about this environment (learned from earlier runs):
   2026-09-14 one probe switched on the Pricelists setting and six unrelated
   view differentials failed an hour later. If a behaviour only appears with
   a setting on, record that as a divergence instead of turning it on.
+- Probes may create and delete ZQ7 records on the reference but must never
+  change its settings, groups, companies or installed modules; `scripts/
+  odoo-reference.sh fingerprint` records that state and fails on any drift,
+  and `fingerprint --update` is the only way to record a deliberate change.
 - You have a hard limit of 500 steps. Runs 93, 109 and 113 spent all of them
   reading the test harness, the module installer or the migration runner and
   changed nothing. Use the facts, file paths and helper names the task gives

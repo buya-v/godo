@@ -7,9 +7,12 @@
 #   2. rebuild and restart the reviewer dev server on :8081 from this tree
 #      (browser and differential checks must exercise the code under review,
 #      not whatever binary happened to be running)
-#   3. backend integration suite, summarised by scripts/test-summary.py
-#   4. frontend: tsc, vitest, lint, build
-#   5. browser specs: view-arch, relational-widgets and action-stack ALWAYS,
+#   3. reference-state fingerprint (REF-001): the pinned reference must still
+#      serve the settings recorded in
+#      docs/compatibility/reference-fingerprint.json
+#   4. backend integration suite, summarised by scripts/test-summary.py
+#   5. frontend: tsc, vitest, lint, build
+#   6. browser specs: view-arch, relational-widgets and action-stack ALWAYS,
 #      plus any spec the change touched. The view specs run even for a
 #      backend-only change: a registry label change is rendered by the browser,
 #      and skipping them for a change with no frontend files is how 798a6e7
@@ -20,7 +23,7 @@
 # retried: a flaky failure is reported as a failure, to be diagnosed rather
 # than re-run until green.
 #
-#   --skip-e2e   omit step 5 (say so when reporting results)
+#   --skip-e2e   omit step 6 (say so when reporting results)
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -81,6 +84,20 @@ else
 fi
 
 cd "$repo_root" || exit 1
+
+echo "== reference state"
+# REF-001: the pinned reference must serve the settings the committed
+# fingerprint records. A probe that switched on the Pricelists setting made six
+# unrelated view-arch differentials fail an hour later, so this runs before the
+# backend stage and prints the exact diff instead of letting unrelated
+# differentials fail.
+if "$repo_root/scripts/odoo-reference.sh" fingerprint >"$out/reference.log" 2>&1; then
+  record "reference state" "ok"
+else
+  sed 's/^/  /' "$out/reference.log" >&2 || true
+  record "reference state" "FAILED: reference fingerprint drift (see $out/reference.log)"
+fi
+
 echo "== backend integration suite"
 ./scripts/test-backend.sh integration >"$out/backend.log" 2>&1
 summary="$(python3 scripts/test-summary.py test-results/backend/integration.json 2>&1)"

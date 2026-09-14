@@ -7,14 +7,16 @@ set -euo pipefail
 # RUNNING Odoo at reference/odoo-18.commit -- verifying the source checkout
 # alone is not enough to mark a capability Differentially verified.
 #
-# Usage: scripts/odoo-reference.sh {up|down|status|verify|init|logs}
+# Usage: scripts/odoo-reference.sh {up|down|status|verify|init|logs|fingerprint [--update]}
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose_file="$repo_root/docker-compose.odoo-ref.yml"
 reference_dir="${ODOO_REFERENCE_DIR:-$repo_root/odoo}"
 base_url="${ODOO_REFERENCE_URL:-http://localhost:8070}"
 db_name="${ODOO_REFERENCE_DB:-godo_ref}"
+apps_db_name="${ODOO_REFERENCE_APPS_DB:-${db_name}_apps}"
 container="godo-odoo-ref"
+fingerprint_file="$repo_root/docs/compatibility/reference-fingerprint.json"
 
 odoo_bin_args=(
   -c /dev/null
@@ -78,6 +80,21 @@ cmd_init() {
     -d "$db_name" -i base --stop-after-init --without-demo=all
 }
 
+# REF-001: record and compare the reference settings that change what it
+# serves. A probe that switched on the Pricelists setting changed
+# godo_ref_apps and six unrelated view differentials failed an hour later, so
+# `verify` fails with a precise diff and a deliberate change must be recorded
+# with `fingerprint --update`. This is not folded into cmd_verify because `up`
+# may bring up a reference whose application database is not built yet.
+cmd_fingerprint() {
+  local mode="check"
+  [[ "${1:-}" == "--update" ]] && mode="update"
+  python3 "$repo_root/scripts/reference_fingerprint.py" "$mode" \
+    --url "$base_url" \
+    --databases "$db_name" "$apps_db_name" \
+    --file "$fingerprint_file"
+}
+
 case "${1:-}" in
   up)
     compose up -d
@@ -95,9 +112,10 @@ raise SystemExit(0 if cur.fetchone() else 1)" 2>/dev/null; then
   status)  compose ps ;;
   logs)    docker logs --tail "${2:-50}" "$container" ;;
   init)    cmd_init ;;
-  verify)  cmd_verify ;;
+  verify)  cmd_verify; cmd_fingerprint ;;
+  fingerprint) cmd_fingerprint "${2:-}" ;;
   *)
-    echo "usage: $0 {up|down|status|verify|init|logs [n]}" >&2
+    echo "usage: $0 {up|down|status|verify|init|logs [n]|fingerprint [--update]}" >&2
     exit 2
     ;;
 esac
