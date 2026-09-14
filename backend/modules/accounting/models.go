@@ -73,6 +73,12 @@ func init() {
 			),
 		"amount_residual": registry.NewField("amount_residual", "float", "Amount Due", false, true, true, "", "", "", "", []string{}),
 		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// line_ids is the reference account.move one2many to its journal items.
+		// The accounting form's Journal Items page has always shown it; the
+		// field itself was never registered, so the served view named a dangling
+		// field. Registering the inverse of account.move.line.move_id makes the
+		// view valid.
+		"line_ids": registry.NewField("line_ids", "one2many", "Journal Items", false, false, false, "account.move.line", "", "", "", []string{}).SetRelationField("move_id"),
 	}
 	moveModel := registry.NewModel("account.move", "account_move", "Journal Entry", "accounting", moveFields)
 	reg.Register(moveModel)

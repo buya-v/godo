@@ -9,6 +9,9 @@ func init() {
 
 	// Project model
 	projectFields := map[string]*registry.Field{
+		// display_name is what the reference's project list shows (its name column
+		// is declared column-invisible); computed from name, never stored.
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
 		"name":        registry.NewField("name", "char", "Project Name", true, false, true, "", "", "", "", []string{}),
 		"partner_id":  registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
 		"user_id":     registry.NewField("user_id", "many2one", "Project Manager", false, false, true, "res.users", "", "", "", []string{}),

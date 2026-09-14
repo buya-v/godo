@@ -132,13 +132,16 @@
             <field name="priority" eval="10"/>
             <field name="arch" type="xml">
                 <list string="Journal Entries">
-                    <field name="date"/>
                     <field name="name"/>
-                    <field name="ref"/>
-                    <field name="journal_id"/>
-                    <field name="partner_id"/>
-                    <field name="amount_total"/>
-                    <field name="state"/>
+                    <field name="invoice_date" optional="show"/>
+                    <field name="move_type" optional="show"/>
+                    <field name="date" optional="hide"/>
+                    <field name="ref" optional="hide"/>
+                    <field name="journal_id" optional="hide"/>
+                    <field name="partner_id" optional="hide"/>
+                    <field name="invoice_origin" optional="hide"/>
+                    <field name="amount_total" optional="hide"/>
+                    <field name="state" optional="hide"/>
                 </list>
             </field>
         </record>

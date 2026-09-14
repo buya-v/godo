@@ -9,12 +9,13 @@
             <field name="priority" eval="10"/>
             <field name="arch" type="xml">
                 <list string="Projects">
-                    <field name="name"/>
+                    <field name="display_name"/>
                     <field name="partner_id"/>
                     <field name="user_id"/>
-                    <field name="date_start"/>
-                    <field name="date_end"/>
-                    <field name="active"/>
+                    <field name="name" optional="hide"/>
+                    <field name="date_start" optional="hide"/>
+                    <field name="date_end" optional="hide"/>
+                    <field name="active" optional="hide"/>
                 </list>
             </field>
         </record>

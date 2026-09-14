@@ -478,6 +478,20 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	// Register computed fields for product.product
 	// Note: Product module now handles its own computed fields via post-install hook
 	// This code is kept for backward compatibility but will be skipped if product module is installed
+	// project.project display_name is its name, as in the reference (whose list
+	// shows display_name and keeps name column-invisible).
+	if projectModel, ok := reg.Get("project.project"); ok {
+		if field, ok := projectModel.Fields()["display_name"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				name, _ := record["name"].(string)
+				return name, nil
+			}
+			if err := computed.RegisterComputedField(projectModel, "display_name", "_compute_display_name", []string{"name"}, computeFunc); err != nil {
+				return fmt.Errorf("failed to register project display_name compute: %w", err)
+			}
+		}
+	}
+
 	productModel, ok := reg.Get("product.product")
 	if ok {
 		// Check if product module is installed - if so, skip (handled by module hook)
