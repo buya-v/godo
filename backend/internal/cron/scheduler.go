@@ -232,7 +232,7 @@ func (s *Scheduler) getPendingJobs(ctx context.Context) ([]CronJob, error) {
 		WHERE active = TRUE
 		  AND nextcall <= NOW()
 		  AND (numbercall = -1 OR numbercall > 0)
-		ORDER BY priority ASC, nextcall ASC
+		ORDER BY failure_count ASC, priority ASC, id ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -312,7 +312,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *CronJob) error {
 // which case the counters are reset, as the reference does).
 func (s *Scheduler) updateJobState(ctx context.Context, pool *db.Pool, job *CronJob, execErr error) error {
 	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
-	nextCall := s.calculateNextCall(job, now)
+	nextCall := s.rescheduleLater(job, now)
 
 	// Decrease numbercall if not unlimited
 	var newNumberCall int
@@ -383,6 +383,51 @@ func (s *Scheduler) updateJobStateAfterManualTrigger(ctx context.Context, job *C
 	`, now, nextCall, newNumberCall, active, job.ID)
 
 	return err
+}
+
+// rescheduleLater computes the next execution time the way the reference's
+// _reschedule_later does: it advances the job's PREVIOUS nextcall by whole
+// intervals until it is strictly after now, so a job that ran late keeps its
+// original phase (its time of day) instead of restarting the interval from
+// now. A job scheduled by a cron_expression -- a godo-only column, the
+// reference has no such field -- keeps calculateNextCall's expression path,
+// and a row with no usable previous phase falls back to it too.
+func (s *Scheduler) rescheduleLater(job *CronJob, now time.Time) time.Time {
+	if job.CronExpression != "" || job.NextCall.IsZero() || job.IntervalNumber <= 0 {
+		return s.calculateNextCall(job, now)
+	}
+	nextCall := job.NextCall
+	for !nextCall.After(now) {
+		advanced := addInterval(nextCall, job.IntervalType, job.IntervalNumber)
+		if !advanced.After(nextCall) {
+			// Non-advancing interval: do not loop forever, keep the previous
+			// from-now behaviour for such a row.
+			return s.calculateNextCall(job, now)
+		}
+		nextCall = advanced
+	}
+	return nextCall
+}
+
+// addInterval advances t by one interval of the given type and count, mirroring
+// the reference's _intervalTypes table (including the month case, which needs a
+// calendar-aware step rather than a fixed duration). An unknown type advances
+// by one day, matching calculateNextCall's default.
+func addInterval(t time.Time, intervalType string, n int) time.Time {
+	switch intervalType {
+	case "minutes":
+		return t.Add(time.Duration(n) * time.Minute)
+	case "hours":
+		return t.Add(time.Duration(n) * time.Hour)
+	case "days":
+		return t.AddDate(0, 0, n)
+	case "weeks":
+		return t.AddDate(0, 0, n*7)
+	case "months":
+		return t.AddDate(0, n, 0)
+	default:
+		return t.AddDate(0, 0, 1)
+	}
 }
 
 // calculateNextCall calculates the next execution time

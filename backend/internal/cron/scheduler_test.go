@@ -728,3 +728,96 @@ func TestIntegration_ManualTriggerLeavesFailureFields(t *testing.T) {
 		t.Errorf("first_failure_date = %v, want %v untouched", firstFailureDate, seeded)
 	}
 }
+
+// TestIntegration_GetPendingJobsOrdersByFailureCount pins the reference's
+// ORDER BY failure_count, priority, id: of two due jobs with equal priority,
+// the one that keeps failing (failure_count 2) is claimed after the healthy one
+// (failure_count 0), even though its nextcall is earlier, so the old
+// priority/nextcall order would have picked it first.
+func TestIntegration_GetPendingJobsOrdersByFailureCount(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	healthyID := insertDueCron(t, pool, fmt.Sprintf("test_order_healthy_%d", time.Now().UnixNano()), "test.model", "order_healthy")
+	failingID := insertDueCron(t, pool, fmt.Sprintf("test_order_failing_%d", time.Now().UnixNano()), "test.model", "order_failing")
+
+	// Equal priority. The failing job also has the earlier nextcall, so an
+	// order that is not failure_count-first would rank it before the healthy
+	// job.
+	if _, err := pool.Exec(ctx, `
+		UPDATE ir_cron
+		SET priority = 5, failure_count = 2, nextcall = NOW() - INTERVAL '30 minutes'
+		WHERE id = $1
+	`, failingID); err != nil {
+		t.Fatalf("seed failing job: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE ir_cron SET priority = 5 WHERE id = $1`, healthyID); err != nil {
+		t.Fatalf("seed healthy job: %v", err)
+	}
+
+	jobs, err := s.getPendingJobs(ctx)
+	if err != nil {
+		t.Fatalf("getPendingJobs: %v", err)
+	}
+
+	healthyPos, failingPos := -1, -1
+	for i, job := range jobs {
+		switch job.ID {
+		case healthyID:
+			healthyPos = i
+		case failingID:
+			failingPos = i
+		}
+	}
+	if healthyPos == -1 || failingPos == -1 {
+		t.Fatalf("both due jobs must be returned: healthy position %d, failing position %d", healthyPos, failingPos)
+	}
+	if healthyPos > failingPos {
+		t.Errorf("failing job (failure_count 2) ordered at position %d before the healthy job at %d; want failure_count first", failingPos, healthyPos)
+	}
+}
+
+// TestIntegration_RescheduleLaterKeepsPhase pins _reschedule_later's phase
+// preservation: a daily job whose previous nextcall was 3 days and 2 hours ago
+// has advanced by whole days until it passes now, landing 22 hours from now at
+// the job's original time of day -- not 24 hours from now, which is what
+// restarting the interval from now would produce.
+func TestIntegration_RescheduleLaterKeepsPhase(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_phase_%d", time.Now().UnixNano())
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, 'test.model', 'phase', 1, 'days', NOW() - INTERVAL '3 days 2 hours', -1, true)
+		RETURNING id
+	`, name).Scan(&id); err != nil {
+		t.Fatalf("insert phase job: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_cron WHERE id = $1", id)
+	})
+
+	s.RegisterHandler("test.model.phase", func(ctx context.Context, job *CronJob) error {
+		return nil
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var lastCall, nextCall time.Time
+	if err := pool.QueryRow(ctx, "SELECT lastcall, nextcall FROM ir_cron WHERE id = $1", id).Scan(&lastCall, &nextCall); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+
+	// The columns are naive and hold UTC wall clocks.
+	lastUTC := time.Date(lastCall.Year(), lastCall.Month(), lastCall.Day(), lastCall.Hour(), lastCall.Minute(), lastCall.Second(), lastCall.Nanosecond(), time.UTC)
+	nextUTC := time.Date(nextCall.Year(), nextCall.Month(), nextCall.Day(), nextCall.Hour(), nextCall.Minute(), nextCall.Second(), nextCall.Nanosecond(), time.UTC)
+
+	delta := nextUTC.Sub(lastUTC)
+	if delta < 21*time.Hour+59*time.Minute || delta > 22*time.Hour+time.Minute {
+		t.Errorf("nextcall is %s after lastcall, want ~22h (previous phase kept), not 24h (interval restarted from now)", delta)
+	}
+}
