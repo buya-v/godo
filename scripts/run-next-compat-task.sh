@@ -61,6 +61,13 @@ Do not claim full Odoo parity. Do not modify unrelated files. If credentials,
 approval, or external Odoo access is required, stop and report the blocker.
 
 Known facts about this environment (learned from earlier runs):
+- The pinned Odoo reference (godo_ref, godo_ref_apps) is shared by every run and
+  every differential. Probes may create, read and delete ZQ7-prefixed records
+  there, but must never change its settings (res.config.settings), user
+  groups, companies, currencies, pricelists or installed modules: on
+  2026-09-14 one probe switched on the Pricelists setting and six unrelated
+  view differentials failed an hour later. If a behaviour only appears with
+  a setting on, record that as a divergence instead of turning it on.
 - You have a hard limit of 500 steps. Runs 93, 109 and 113 spent all of them
   reading the test harness, the module installer or the migration runner and
   changed nothing. Use the facts, file paths and helper names the task gives
