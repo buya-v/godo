@@ -10,17 +10,17 @@ import (
 
 func init() {
 	resUserFields := map[string]*registry.Field{
-		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":  registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"login": registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
-		"email": registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"id":    registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"login": registry.NewField("login", "char", "Login", true, false, true, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
 		// The reference declares password copy=False, so copying a user must
 		// not carry the source's credential and the copy cannot authenticate
 		// with it.
-		"password":     registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil).SetCopy(false),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
-		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"is_superuser": registry.NewField("is_superuser", "boolean", "Is Superuser", false, false, false, "", "", "", "", nil),
+		"password":     registry.NewField("password", "char", "Password", false, false, true, "", "", "", "", nil).SetCopy(false),
+		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"is_superuser": registry.NewField("is_superuser", "boolean", "Is Superuser", false, false, true, "", "", "", "", nil),
 		// The column has existed since the initial schema and the user form
 		// renders a Language dropdown for it, but the field was never
 		// registered, so every selection a user made was silently discarded on
@@ -32,16 +32,16 @@ func init() {
 		// request language comes from the `lang` query parameter
 		// (internal/api/middleware/security.go), not from the user record, so
 		// this makes the choice persist and does not yet change behaviour.
-		"lang": registry.NewField("lang", "char", "Language", false, false, false, "", "", "", "", nil),
+		"lang": registry.NewField("lang", "char", "Language", false, false, true, "", "", "", "", nil),
 		// Group membership. The relational loader already has the queries for
 		// this (res_groups_users_rel, uid/gid) and the REST layer already
 		// writes it, but the field was never registered, so Read could not
 		// classify it as many2many and both paths were dead code.
 		"groups_id":   registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("res_groups_users_rel", "uid", "gid"),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
-		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	resUsers := registry.NewModel("res.users", "res_users", "Users", "", resUserFields)
 	resUsers.SetCopyData(resUsersCopyData)

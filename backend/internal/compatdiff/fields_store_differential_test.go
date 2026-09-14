@@ -13,11 +13,13 @@ import (
 // Differential coverage for RPC-001's open `store` defect: fields_get reported
 // store=False for nearly every non-computed field because every registry
 // NewField call passed the 6th argument as false. This test compares the store
-// flag for every field both systems define on the models this slice covers (the
-// second slice: CRM, product and UTM), and records the handful of deliberate
-// divergences where godo keeps a stored column the reference exposes as a
-// related/computed field with store=False. The reference values were measured
-// live on the pinned reference (2026-09-14) before the map below was written.
+// flag for every field both systems define on the models covered so far (the
+// second slice: CRM, product and UTM; the third slice: res.partner's base
+// neighbours res.company, res.country, res.country.state, res.currency,
+// res.lang and res.users), and records the handful of deliberate divergences
+// where godo keeps a stored column the reference exposes as a related/computed
+// field with store=False. The reference values were measured live on the pinned
+// reference (2026-09-14) before the map below was written.
 //
 // This is read-only on both systems: it creates no records, so there is no ZQ7
 // cleanup to do.
@@ -88,6 +90,25 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 		{"utm.campaign", nil},
 		{"utm.medium", nil},
 		{"utm.source", nil},
+		// Third slice: the base models declared alongside res.partner. Every one
+		// of these exists in the pinned reference, so none is skipped.
+		{"res.company", map[string]divergence{
+			"company_registry": {godo: true, ref: false, reason: "reference related to partner_id.company_registry"},
+			"logo":             {godo: true, ref: false, reason: "reference related to partner_id.image_1920"},
+			"vat":              {godo: true, ref: false, reason: "reference related to partner_id.vat"},
+			"website":          {godo: true, ref: false, reason: "reference related to partner_id.website"},
+		}},
+		{"res.country", nil},
+		{"res.country.state", nil},
+		{"res.currency", nil},
+		{"res.lang", nil},
+		{"res.users", map[string]divergence{
+			"email":     {godo: true, ref: false, reason: "reference related to partner_id.email (res.users _inherits res.partner)"},
+			"groups_id": {godo: false, ref: true, reason: "godo leaves the many2many store flag declared; the reference reports its relation table as stored"},
+			"lang":      {godo: true, ref: false, reason: "reference related to partner_id.lang (res.users _inherits res.partner)"},
+			"name":      {godo: true, ref: false, reason: "reference related to partner_id.name (res.users _inherits res.partner)"},
+			"password":  {godo: true, ref: false, reason: "reference computes it (compute='_compute_password') with store=False"},
+		}},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			refStore, err := referenceFieldStore(ctx, h, tc.model)
@@ -199,6 +220,12 @@ func TestFieldsGetStoredFieldsHaveColumns(t *testing.T) {
 		{"utm.campaign", "utm_campaign"},
 		{"utm.medium", "utm_medium"},
 		{"utm.source", "utm_source"},
+		{"res.company", "res_company"},
+		{"res.country", "res_country"},
+		{"res.country.state", "res_country_state"},
+		{"res.currency", "res_currency"},
+		{"res.lang", "res_lang"},
+		{"res.users", "res_users"},
 	}
 	for _, model := range models {
 		store, err := godoFieldStore(ctx, h, t, model.name)
