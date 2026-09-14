@@ -16,7 +16,7 @@ func init() {
 	// (`_inherit = 'res.partner'`): fields are added to the existing model in
 	// place rather than creating a new model or table.
 	if err := registry.GetRegistry().Extend("res.partner", map[string]*registry.Field{
-		"opportunity_count": registry.NewField("opportunity_count", "integer", "Opportunity Count", false, false, false, "", "", "", "", nil),
+		"opportunity_count": registry.NewField("opportunity_count", "integer", "Opportunity Count", false, false, true, "", "", "", "", nil),
 	}); err != nil {
 		panic(err)
 	}

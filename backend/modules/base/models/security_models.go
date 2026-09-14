@@ -68,17 +68,17 @@ func init() {
 
 	// Register ir.rule model
 	irRuleFields := map[string]*registry.Field{
-		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":         registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"model_id":     registry.NewField("model_id", "many2one", "Model", true, false, false, "ir.model", "", "", "", nil),
-		"domain_force": registry.NewField("domain_force", "text", "Domain", false, false, false, "", "", "", "", nil),
-		"groups":       registry.NewField("groups", "text", "Groups", false, false, false, "", "", "", "", nil),
-		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"global":       registry.NewField("global", "boolean", "Global", false, false, false, "", "", "", "", nil),
-		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
-		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
-		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		"id":           registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"model_id":     registry.NewField("model_id", "many2one", "Model", true, false, true, "ir.model", "", "", "", nil),
+		"domain_force": registry.NewField("domain_force", "text", "Domain", false, false, true, "", "", "", "", nil),
+		"groups":       registry.NewField("groups", "text", "Groups", false, false, true, "", "", "", "", nil),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"global":       registry.NewField("global", "boolean", "Global", false, false, true, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.rule", "ir_rule", "Record Rules", "", irRuleFields),
