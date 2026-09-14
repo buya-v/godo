@@ -25,6 +25,10 @@ const userErrorClass = "odoo.exceptions.UserError"
 //   - the product's on-hand quantity afterwards (5 units at an internal location)
 //   - whether a done picking can be deleted (the reference refuses with
 //     UserError; godo must refuse with the same exception class)
+//   - a second confirmed receipt whose move quantity is deliberately zeroed:
+//     button_validate must raise the same no-quantities UserError on both sides
+//     and leave the receipt ready, never the backorder wizard nor a done
+//     transfer
 //
 // godo's product.product declares `is_storable`, matching the reference's
 // product.template field, so a storable product is created and its value
@@ -213,6 +217,38 @@ func TestStockReceiptDifferential(t *testing.T) {
 		t.Fatalf("godo done picking %d disappeared after the refused unlink", gPicking)
 	}
 	t.Logf("equivalent: unlink of a done picking -> both raise %s and keep the picking", oClass.Name)
+
+	// Step 8: a confirmed receipt whose move quantity is deliberately zeroed is
+	// refused, not completed and not sent to the backorder wizard. A receipt's
+	// confirm already wrote quantity = demand (step 4), so only a client that
+	// lowers it to zero reaches this guard; a partly received receipt (quantity
+	// 2) keeps taking the wizard (TestStockReceiptBackorderDifferential). The
+	// reference raises the same no-quantities UserError it raises for an outgoing
+	// transfer that reserved nothing, and leaves the receipt ready; the probe is
+	// never validated, so it is cancelled and unlinked again on both sides.
+	zeroName := fmt.Sprintf("%s/IN-Z0/%s", seedPrefix, suffix)
+	var gZero, oZero int64
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancelCleanup()
+		h.ctx = cleanupCtx
+		if oZero != 0 {
+			h.odooExecuteKW(t, "stock.picking", "action_cancel", []interface{}{[]interface{}{oZero}}, nil)
+			h.odooUnlinkModel(t, "stock.picking", oZero)
+			oZero = 0
+		}
+		if gZero != 0 {
+			h.godoDeleteModel(t, "stock.picking", gZero)
+			gZero = 0
+		}
+	})
+	oZero = h.odooCreatePickingWithMove(t, zeroName, m2oIDOrZero(oType["id"]), oSrc, oDst, oProduct, 5.0)
+	gZero = h.godoCreatePickingWithMove(t, zeroName, asInt64(gType["id"]), gSrc, gDst, gProduct, 5.0)
+	h.runPickingMethod(t, "stock.picking", "action_confirm", gZero, oZero)
+	h.writeModelRPC(t, "godo", "stock.move", h.firstMoveID(t, "godo", gZero), map[string]interface{}{"quantity": 0.0})
+	h.writeModelRPC(t, "reference", "stock.move", h.firstMoveID(t, "reference", oZero), map[string]interface{}{"quantity": 0.0})
+	h.compareValidateWithoutReservationError(t, "zeroed receipt button_validate", gZero, oZero)
+	h.compareReceiptState(t, "zeroed receipt button_validate", gZero, oZero, "assigned")
 
 	t.Logf("ZQ7 leftovers in the pinned reference: picking %d (%s, state=done) and archived product %d (%s); "+
 		"both recorded in docs/compatibility/MATRIX.md APP-STOCK-001 evidence", oPicking, pickName, oProduct, name)

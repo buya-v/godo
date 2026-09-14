@@ -9,11 +9,14 @@ import (
 )
 
 // TestWithoutReservedQuantitiesError pins the reference's button_validate
-// refusal for an outgoing transfer with nothing reserved. Odoo raises
+// refusal for a transfer with nothing in its open moves. Odoo raises
 // _get_without_quantities_error_message, a UserError, once a transfer is
-// confirmed and no open move holds a quantity; a draft is auto-filled by
-// action_confirm and never reaches the check, and a partly reserved transfer
-// goes on to the backorder path instead.
+// confirmed and no open move holds a quantity -- for an outgoing transfer whose
+// reservation came up empty and for an incoming receipt whose quantity was
+// deliberately zeroed, since _sanity_check runs for every picking type. A draft
+// is auto-filled by action_confirm and never reaches the check, and a partly
+// received or reserved transfer (quantity above zero but below the demand) goes
+// on to the backorder path instead.
 func TestWithoutReservedQuantitiesError(t *testing.T) {
 	const wantMessage = "You cannot validate a transfer if no quantities are reserved, or if only non-reserved moves are picked.To force the transfer, encode quantities."
 
@@ -27,6 +30,12 @@ func TestWithoutReservedQuantitiesError(t *testing.T) {
 			name:    "confirmed with no stock to reserve",
 			state:   "confirmed",
 			moves:   []pickingMove{{quantity: 0, demand: 3, state: "confirmed"}},
+			wantErr: true,
+		},
+		{
+			name:    "confirmed receipt with its quantity zeroed",
+			state:   "assigned",
+			moves:   []pickingMove{{quantity: 0, demand: 5, state: "confirmed"}},
 			wantErr: true,
 		},
 		{

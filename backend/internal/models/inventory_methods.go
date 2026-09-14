@@ -518,12 +518,14 @@ type pickingMove struct {
 	state                                    string
 }
 
-// withoutReservedQuantitiesError is the reference's _get_without_quantities_error_message
-// check at the top of button_validate: an outgoing or internal transfer whose
-// open moves hold no reserved quantity is refused with UserError instead of
-// shipping nothing. Odoo only reaches that check once the transfer is confirmed
-// -- validatePicking confirms a draft transfer and forces each unpicked move to
-// its demand first, which is why a draft delivery never trips it.
+// withoutReservedQuantitiesError is the reference's _sanity_check refusal in
+// button_validate: a transfer whose open moves all hold zero quantity is refused
+// with UserError instead of completing without moving anything. Odoo applies it
+// to every picking type, so it catches an outgoing transfer that reserved
+// nothing and a receipt whose quantity was deliberately zeroed alike. Odoo only
+// reaches that check once the transfer is confirmed -- validatePicking confirms a
+// draft transfer and forces each unpicked move to its demand first, which is why
+// a draft never trips it.
 func withoutReservedQuantitiesError(state string, moves []pickingMove) *operations.ClassifiedError {
 	if state == "draft" {
 		return nil
@@ -611,12 +613,16 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{},
 			return nil, err
 		}
 	}
-	reserves := code == "outgoing" || code == "internal"
-	if reserves {
-		if err := withoutReservedQuantitiesError(state, moves); err != nil {
-			return nil, err
-		}
+	// The reference's _sanity_check runs before the backorder decision for every
+	// transfer type, receipts included: once a confirmed transfer's open moves all
+	// hold zero quantity it raises the no-quantities UserError. A receipt
+	// defaults its quantity to the demand at confirm, so only a client that
+	// deliberately zeroes it trips the guard, and a partly received transfer
+	// (quantity above zero but below the demand) still goes on to the wizard.
+	if err := withoutReservedQuantitiesError(state, moves); err != nil {
+		return nil, err
 	}
+	reserves := code == "outgoing" || code == "internal"
 	// Any transfer with an open move that did not reach its demand asks for a
 	// backorder, receipts included: a receipt's confirm defaulted its quantity
 	// to the demand, so a client that lowers it below the demand gets the same
