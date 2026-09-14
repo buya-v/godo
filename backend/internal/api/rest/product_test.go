@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/buya-v/godo/internal/db"
@@ -15,14 +16,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// setupProductTestRouter sets up a test router with product models
-func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
-	pool := testutil.SharedTestDB(t)
-	reg := registry.GetRegistry()
+// Product tables are created once per test binary. CREATE TABLE IF NOT EXISTS
+// is not safe against a concurrent create of the same name: parallel tests
+// that both run it can lose the race inside PostgreSQL with SQLSTATE 23505 on
+// pg_type_typname_nsp_index. sync.Once serialises creation and replays the
+// recorded error to every caller.
+var (
+	productTablesOnce sync.Once
+	productTablesErr  error
+)
 
-	// Create product tables
-	ctx := context.Background()
-	_, err := pool.Exec(ctx, `
+func ensureProductTables(ctx context.Context, pool *db.Pool) error {
+	productTablesOnce.Do(func() {
+		_, productTablesErr = pool.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS product_category (
 			id SERIAL PRIMARY KEY,
 			name VARCHAR(255) NOT NULL,
@@ -72,75 +78,99 @@ func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
 			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
+	})
+	return productTablesErr
+}
+
+// Product models are registered once per test binary. The Exists/Register pair
+// is check-then-act on the shared global registry and is not safe when several
+// t.Parallel() tests reach it together, so the once serialises it and replays
+// the recorded error to every caller. The registrations themselves are
+// unchanged and stay idempotent (an already-registered model is skipped).
+var (
+	productModelsOnce sync.Once
+	productModelsErr  error
+)
+
+func registerProductModels(reg *registry.Registry) error {
+	productModelsOnce.Do(func() {
+		if !reg.Exists("product.category") {
+			if productModelsErr = reg.Register(registry.NewModel(
+				"product.category",
+				"product_category",
+				"Product Categories",
+				"",
+				map[string]*registry.Field{
+					"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+					"name":        registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil),
+					"parent_id":   registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
+					"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+					"description": registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil),
+				},
+			)); productModelsErr != nil {
+				return
+			}
+		}
+
+		if !reg.Exists("product.uom") {
+			if productModelsErr = reg.Register(registry.NewModel(
+				"product.uom",
+				"product_uom",
+				"Unit of Measure",
+				"",
+				map[string]*registry.Field{
+					"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+					"name":        registry.NewField("name", "char", "Unit of Measure", true, false, false, "", "", "", "", nil),
+					"category_id": registry.NewField("category_id", "many2one", "UoM Category", false, false, false, "product.uom.categ", "", "", "", nil),
+					"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+				},
+			)); productModelsErr != nil {
+				return
+			}
+		}
+
+		if !reg.Exists("product.product") {
+			productModelsErr = reg.Register(registry.NewModel(
+				"product.product",
+				"product_product",
+				"Products",
+				"",
+				map[string]*registry.Field{
+					"id":             registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+					"name":           registry.NewField("name", "char", "Product Name", true, false, false, "", "", "", "", nil),
+					"description":    registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil),
+					"list_price":     registry.NewField("list_price", "float", "Sales Price", false, false, false, "", "", "", "", nil),
+					"standard_price": registry.NewField("standard_price", "float", "Cost", false, false, false, "", "", "", "", nil),
+					"categ_id":       registry.NewField("categ_id", "many2one", "Product Category", false, false, false, "product.category", "", "", "", nil),
+					"type":           registry.NewField("type", "selection", "Product Type", false, false, false, "", "", "", "", nil),
+					"sale_ok":        registry.NewField("sale_ok", "boolean", "Can be Sold", false, false, false, "", "", "", "", nil),
+					"purchase_ok":    registry.NewField("purchase_ok", "boolean", "Can be Purchased", false, false, false, "", "", "", "", nil),
+					"active":         registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+					"barcode":        registry.NewField("barcode", "char", "Barcode", false, false, false, "", "", "", "", nil),
+					"default_code":   registry.NewField("default_code", "char", "Internal Reference", false, false, false, "", "", "", "", nil),
+					"uom_id":         registry.NewField("uom_id", "many2one", "Unit of Measure", false, false, false, "product.uom", "", "", "", nil),
+				},
+			))
+		}
+	})
+	return productModelsErr
+}
+
+// setupProductTestRouter sets up a test router with product models
+func setupProductTestRouter(t *testing.T) (*Router, *db.Pool) {
+	pool := testutil.SharedTestDB(t)
+	reg := registry.GetRegistry()
+
+	// Create product tables (once per test binary, safe under t.Parallel)
+	ctx := context.Background()
+	err := ensureProductTables(ctx, pool)
 	if err != nil {
 		t.Fatalf("Failed to create product tables: %v", err)
 	}
 
-	// Register product.category model if not already registered
-	if !reg.Exists("product.category") {
-		err = reg.Register(registry.NewModel(
-			"product.category",
-			"product_category",
-			"Product Categories",
-			"",
-			map[string]*registry.Field{
-				"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-				"name":        registry.NewField("name", "char", "Category Name", true, false, false, "", "", "", "", nil),
-				"parent_id":   registry.NewField("parent_id", "many2one", "Parent Category", false, false, false, "product.category", "", "", "", nil),
-				"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-				"description": registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil),
-			},
-		))
-		if err != nil {
-			t.Fatalf("Failed to register product.category: %v", err)
-		}
-	}
-
-	// Register product.uom model if not already registered
-	if !reg.Exists("product.uom") {
-		err = reg.Register(registry.NewModel(
-			"product.uom",
-			"product_uom",
-			"Unit of Measure",
-			"",
-			map[string]*registry.Field{
-				"id":          registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-				"name":        registry.NewField("name", "char", "Unit of Measure", true, false, false, "", "", "", "", nil),
-				"category_id": registry.NewField("category_id", "many2one", "UoM Category", false, false, false, "product.uom.categ", "", "", "", nil),
-				"active":      registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-			},
-		))
-		if err != nil {
-			t.Fatalf("Failed to register product.uom: %v", err)
-		}
-	}
-
-	// Register product.product model if not already registered
-	if !reg.Exists("product.product") {
-		err = reg.Register(registry.NewModel(
-			"product.product",
-			"product_product",
-			"Products",
-			"",
-			map[string]*registry.Field{
-				"id":             registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-				"name":           registry.NewField("name", "char", "Product Name", true, false, false, "", "", "", "", nil),
-				"description":    registry.NewField("description", "text", "Description", false, false, false, "", "", "", "", nil),
-				"list_price":     registry.NewField("list_price", "float", "Sales Price", false, false, false, "", "", "", "", nil),
-				"standard_price": registry.NewField("standard_price", "float", "Cost", false, false, false, "", "", "", "", nil),
-				"categ_id":       registry.NewField("categ_id", "many2one", "Product Category", false, false, false, "product.category", "", "", "", nil),
-				"type":           registry.NewField("type", "selection", "Product Type", false, false, false, "", "", "", "", nil),
-				"sale_ok":        registry.NewField("sale_ok", "boolean", "Can be Sold", false, false, false, "", "", "", "", nil),
-				"purchase_ok":    registry.NewField("purchase_ok", "boolean", "Can be Purchased", false, false, false, "", "", "", "", nil),
-				"active":         registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-				"barcode":        registry.NewField("barcode", "char", "Barcode", false, false, false, "", "", "", "", nil),
-				"default_code":   registry.NewField("default_code", "char", "Internal Reference", false, false, false, "", "", "", "", nil),
-				"uom_id":         registry.NewField("uom_id", "many2one", "Unit of Measure", false, false, false, "product.uom", "", "", "", nil),
-			},
-		))
-		if err != nil {
-			t.Fatalf("Failed to register product.product: %v", err)
-		}
+	// Register product models (once per test binary, safe under t.Parallel)
+	if err := registerProductModels(reg); err != nil {
+		t.Fatalf("Failed to register product models: %v", err)
 	}
 
 	gin.SetMode(gin.TestMode)
