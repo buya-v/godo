@@ -16,10 +16,12 @@ import (
 // flag for every field both systems define on the models covered so far (the
 // second slice: CRM, product and UTM; the third slice: res.partner's base
 // neighbours res.company, res.country, res.country.state, res.currency,
-// res.lang and res.users), and records the handful of deliberate divergences
-// where godo keeps a stored column the reference exposes as a related/computed
-// field with store=False. The reference values were measured live on the pinned
-// reference (2026-09-14) before the map below was written.
+// res.lang and res.users; the fourth slice: the ir.actions.* models,
+// ir.attachment, ir.config_parameter, ir.cron, ir.ui.menu and ir.sequence), and
+// records the handful of deliberate divergences where godo keeps a stored
+// column the reference exposes as a related/computed field with store=False.
+// The reference values were measured live on the pinned reference (2026-09-14)
+// before the map below was written.
 //
 // This is read-only on both systems: it creates no records, so there is no ZQ7
 // cleanup to do.
@@ -109,6 +111,32 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 			"name":      {godo: true, ref: false, reason: "reference related to partner_id.name (res.users _inherits res.partner)"},
 			"password":  {godo: true, ref: false, reason: "reference computes it (compute='_compute_password') with store=False"},
 		}},
+		// Fourth slice: ir.actions.*, ir.attachment, ir.config_parameter,
+		// ir.cron, ir.ui.menu and ir.sequence. ir.actions.url is absent from the
+		// pinned reference (Odoo 18 names the model ir.actions.act_url), so it is
+		// left out of this table entirely rather than skipped at run time;
+		// TestFieldsGetStoredFieldsHaveColumns below still checks its flags
+		// against the schema.
+		{"ir.actions.act_window", nil},
+		{"ir.actions.report", map[string]divergence{
+			"groups_id": {godo: false, ref: true, reason: "godo leaves the many2many store flag declared; the reference reports its relation table as stored"},
+		}},
+		{"ir.actions.server", nil},
+		{"ir.attachment", map[string]divergence{
+			"datas": {godo: true, ref: false, reason: "godo stores the content in a column; the reference computes datas unstored from the filestore"},
+		}},
+		{"ir.config_parameter", nil},
+		{"ir.cron", map[string]divergence{
+			"code":       {godo: true, ref: false, reason: "reference related to ir_actions_server_id.code"},
+			"model_id":   {godo: true, ref: false, reason: "reference related to ir_actions_server_id.model_id"},
+			"model_name": {godo: true, ref: false, reason: "reference related to ir_actions_server_id.model_name"},
+			"name":       {godo: true, ref: false, reason: "reference related to ir_actions_server_id.name"},
+		}},
+		{"ir.ui.menu", map[string]divergence{
+			"groups_id": {godo: false, ref: true, reason: "godo leaves the many2many store flag declared; the reference reports its relation table as stored"},
+		}},
+		{"ir.sequence", nil},
+		{"ir.sequence.date_range", nil},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			refStore, err := referenceFieldStore(ctx, h, tc.model)
@@ -226,6 +254,16 @@ func TestFieldsGetStoredFieldsHaveColumns(t *testing.T) {
 		{"res.currency", "res_currency"},
 		{"res.lang", "res_lang"},
 		{"res.users", "res_users"},
+		{"ir.actions.act_window", "ir_actions_act_window"},
+		{"ir.actions.report", "ir_actions_report"},
+		{"ir.actions.server", "ir_actions_server"},
+		{"ir.actions.url", "ir_actions_url"},
+		{"ir.attachment", "ir_attachment"},
+		{"ir.config_parameter", "ir_config_parameter"},
+		{"ir.cron", "ir_cron"},
+		{"ir.ui.menu", "ir_ui_menu"},
+		{"ir.sequence", "ir_sequence"},
+		{"ir.sequence.date_range", "ir_sequence_date_range"},
 	}
 	for _, model := range models {
 		store, err := godoFieldStore(ctx, h, t, model.name)
