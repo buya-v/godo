@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
@@ -263,6 +264,14 @@ func TestDataLoader_LoadData_XMLWithNestedData(t *testing.T) {
 	_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
 	_, _ = pool.Exec(ctx, `DELETE FROM ir_actions_act_window WHERE res_model = 'test.model'`)
 	_, _ = pool.Exec(ctx, `DELETE FROM ir_ui_menu WHERE name = 'Test Menu'`)
+	// And remove what this run creates, so the package-wide menu leak pin in
+	// TestMain sees only menus the module lifecycle failed to remove.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(ctx, `DELETE FROM ir_ui_menu WHERE name = 'Test Menu'`)
+		_, _ = pool.Exec(ctx, `DELETE FROM ir_model_data WHERE module = 'test_module'`)
+	})
 
 	tempDir, err := os.MkdirTemp("", "godo_data_test")
 	if err != nil {

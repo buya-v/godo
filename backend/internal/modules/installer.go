@@ -486,6 +486,32 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		return fmt.Errorf("failed to remove menus: %w", err)
 	}
 
+	// 1b. Remove the menus the module owns by external ID, together with their
+	// descendant subtree. Step 1 only catches menus tied to the module's window
+	// actions, so a root menu (which has no action) and every action-less
+	// submenu would otherwise survive uninstall and accumulate as duplicates on
+	// each reinstall. This mirrors Odoo's ir.model.data._module_data_uninstall,
+	// which removes a module's records through their ir_model_data rows and
+	// lets child menus follow their parent. It must run before step 10 clears
+	// the module's ir_model_data rows, because those rows are the ownership
+	// evidence.
+	_, err = tx.Exec(ctx, `
+		WITH RECURSIVE module_menus AS (
+			SELECT m.id
+			FROM ir_ui_menu m
+			JOIN ir_model_data d ON d.model = 'ir.ui.menu' AND d.res_id = m.id
+			WHERE d.module = $1
+			UNION
+			SELECT c.id
+			FROM ir_ui_menu c
+			JOIN module_menus p ON c.parent_id = p.id
+		)
+		DELETE FROM ir_ui_menu WHERE id IN (SELECT id FROM module_menus)
+	`, moduleName)
+	if err != nil {
+		return fmt.Errorf("failed to remove module menus: %w", err)
+	}
+
 	// 2. Remove window actions for module's models
 	_, err = tx.Exec(ctx, `
 		DELETE FROM ir_actions_act_window

@@ -34,6 +34,7 @@ echo "before:"
 psql_do "
   SELECT '  res_users              ' || (SELECT count(*) FROM res_users)
   UNION ALL SELECT '  res_partner            ' || (SELECT count(*) FROM res_partner)
+  UNION ALL SELECT '  ir_ui_menu (unowned)   ' || (SELECT count(*) FROM ir_ui_menu m WHERE NOT EXISTS (SELECT 1 FROM ir_model_data d WHERE d.model = 'ir.ui.menu' AND d.res_id = m.id))
   UNION ALL SELECT '  ir_model               ' || (SELECT count(*) FROM ir_model)
   UNION ALL SELECT '  test_* tables          ' || (SELECT count(*) FROM information_schema.tables
                                                    WHERE table_schema='public' AND table_name LIKE 'test\_%')
@@ -80,6 +81,16 @@ psql_do "DELETE FROM ir_model WHERE model LIKE 'test.%' OR model LIKE 'x.%' OR m
 psql_do "DELETE FROM ir_ui_view
          WHERE model ~ '[0-9]{10,}' OR model LIKE 'test.%' OR model LIKE 'x.%'" >/dev/null
 
+# Menus that no ir_model_data row owns are uninstall leftovers: the data loader
+# always creates an external ID for a menu it loads, so an unowned menu is a
+# duplicate a broken uninstall left behind, and every reinstall adds another.
+# Action-less root menus are the common case. Deleting parent and child in one
+# statement is safe: immediate foreign-key checks are evaluated at statement end.
+psql_do "DELETE FROM ir_ui_menu m
+         WHERE NOT EXISTS (
+           SELECT 1 FROM ir_model_data d
+           WHERE d.model = 'ir.ui.menu' AND d.res_id = m.id)" >/dev/null
+
 # Fixture users and partners. Every foreign key to res_users is SET NULL (the
 # create_uid/write_uid audit columns) or CASCADE (res_groups_users_rel,
 # res_users_company_rel), and nothing references res_partner with a blocking
@@ -102,6 +113,7 @@ echo "after:"
 psql_do "
   SELECT '  res_users              ' || (SELECT count(*) FROM res_users)
   UNION ALL SELECT '  res_partner            ' || (SELECT count(*) FROM res_partner)
+  UNION ALL SELECT '  ir_ui_menu (unowned)   ' || (SELECT count(*) FROM ir_ui_menu m WHERE NOT EXISTS (SELECT 1 FROM ir_model_data d WHERE d.model = 'ir.ui.menu' AND d.res_id = m.id))
   UNION ALL SELECT '  ir_model               ' || (SELECT count(*) FROM ir_model)
   UNION ALL SELECT '  test_* tables          ' || (SELECT count(*) FROM information_schema.tables
                                                    WHERE table_schema='public' AND table_name LIKE 'test\_%')

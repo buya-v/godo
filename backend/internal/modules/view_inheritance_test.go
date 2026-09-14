@@ -143,6 +143,11 @@ func TestMain(m *testing.M) {
 	// never runs concurrently with another package's tests, so any id above
 	// this watermark when the run ends belongs to this run.
 	watermark, watermarkErr := irUIViewMaxID(context.Background())
+	// Record the highest existing menu id too. Module install/uninstall walks
+	// ir_ui_menu; a menu that survives its test (or its module uninstall) is a
+	// duplicate on the next install and eventually pushes real menus past the
+	// REST API's LIMIT 1000.
+	menuWatermark, menuWatermarkErr := irUIMenuMaxID(context.Background())
 
 	code := m.Run()
 
@@ -178,7 +183,67 @@ func TestMain(m *testing.M) {
 		}
 	}
 
+	// The same pin for ir_ui_menu: every menu this package creates must be
+	// removed by its test (or by the module uninstall it drives).
+	if menuWatermarkErr == nil {
+		residue, rerr := irUIMenusAbove(ctx, menuWatermark)
+		switch {
+		case rerr != nil:
+			fmt.Fprintf(os.Stderr, "menu leak check did not run: %v\n", rerr)
+			if os.Getenv("TEST_DB_REQUIRED") == "true" {
+				code = 1
+			}
+		case len(residue) > 0:
+			fmt.Fprintf(os.Stderr, "menu fixtures leaked %d ir_ui_menu row(s) above id %d: %s\n",
+				len(residue), menuWatermark, strings.Join(residue, ", "))
+			code = 1
+		}
+	}
+
 	os.Exit(code)
+}
+
+// irUIMenuMaxID returns the highest ir_ui_menu id in the test database, or 0
+// when the table is empty.
+func irUIMenuMaxID(ctx context.Context) (int, error) {
+	conn, err := pgx.Connect(ctx, testDatabaseDSN())
+	if err != nil {
+		return 0, fmt.Errorf("connect to test database: %w", err)
+	}
+	defer conn.Close(context.Background())
+
+	var maxID int
+	if err := conn.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM ir_ui_menu`).Scan(&maxID); err != nil {
+		return 0, fmt.Errorf("query ir_ui_menu watermark: %w", err)
+	}
+	return maxID, nil
+}
+
+// irUIMenusAbove returns the menus whose ids are above the pre-run watermark,
+// i.e. rows this package created and no cleanup removed.
+func irUIMenusAbove(ctx context.Context, watermark int) ([]string, error) {
+	conn, err := pgx.Connect(ctx, testDatabaseDSN())
+	if err != nil {
+		return nil, fmt.Errorf("connect to test database: %w", err)
+	}
+	defer conn.Close(context.Background())
+
+	rows, err := conn.Query(ctx, `SELECT id, name FROM ir_ui_menu WHERE id > $1 ORDER BY id`, watermark)
+	if err != nil {
+		return nil, fmt.Errorf("query menus above watermark: %w", err)
+	}
+	defer rows.Close()
+
+	var leaked []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan menu above watermark: %w", err)
+		}
+		leaked = append(leaked, fmt.Sprintf("%d (%s)", id, name))
+	}
+	return leaked, rows.Err()
 }
 
 // irUIViewMaxID returns the highest ir_ui_view id in the test database, or 0
