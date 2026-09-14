@@ -156,4 +156,38 @@ func init() {
 	}
 	paymentModel := registry.NewModel("account.payment", "account_payment", "Payment", "accounting", paymentFields)
 	reg.Register(paymentModel)
+
+	// Partial reconcile model (APP-ACC-001 slice 2). The reference links one
+	// debit and one credit line on the same reconcileable account; the invoice's
+	// amount_residual and payment_state are computed from these rows. Only the
+	// fields the register-payment flow and its computation need are modelled.
+	partialFields := map[string]*registry.Field{
+		"debit_move_id":          registry.NewField("debit_move_id", "many2one", "Debit Move", true, false, true, "account.move.line", "", "", "", []string{}),
+		"credit_move_id":         registry.NewField("credit_move_id", "many2one", "Credit Move", true, false, true, "account.move.line", "", "", "", []string{}),
+		"amount":                 registry.NewField("amount", "float", "Amount", true, false, true, "", "", "", "", []string{}),
+		"debit_amount_currency":  registry.NewField("debit_amount_currency", "float", "Debit Amount Currency", false, false, true, "", "", "", "", []string{}),
+		"credit_amount_currency": registry.NewField("credit_amount_currency", "float", "Credit Amount Currency", false, false, true, "", "", "", "", []string{}),
+		"company_id":             registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("account.partial.reconcile", "account_partial_reconcile", "Partial Reconcile", "accounting", partialFields))
+
+	// account.payment.register wizard. The web client opens it from an invoice
+	// with context active_model=account.move, active_ids=[invoice]; the caller
+	// sets payment_date, journal_id and amount, and action_create_payments reads
+	// the invoice from that context to build and post the payment, reconcile it
+	// and return the payment's action. The reference's partner/communication/
+	// payment_type are onchange-computed, so they are not stored here.
+	registerFields := map[string]*registry.Field{
+		"payment_date": registry.NewField("payment_date", "date", "Payment Date", true, false, true, "", "", "", "", []string{}),
+		"journal_id":   registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
+		"amount":       registry.NewField("amount", "float", "Amount", true, false, true, "", "", "", "", []string{}),
+		"payment_type": registry.NewField("payment_type", "selection", "Payment Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection("inbound", "Receive Money", "outbound", "Send Money"),
+		"partner_type": registry.NewField("partner_type", "selection", "Partner Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection("customer", "Customer", "supplier", "Vendor"),
+		"partner_id":    registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
+		"communication": registry.NewField("communication", "char", "Memo", false, false, true, "", "", "", "", []string{}),
+		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewTransientModel("account.payment.register", "account_payment_register", "Pay", registerFields))
 }

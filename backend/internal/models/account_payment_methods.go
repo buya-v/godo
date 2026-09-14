@@ -96,6 +96,14 @@ func registerAccountPaymentMethods(dbPool *db.Pool, reg *registry.Registry) {
 				moveIDs = append(moveIDs, payment.moveID.Int64)
 			}
 		}
+		// Cancelling a payment undoes its reconciliation, as the reference's
+		// action_cancel does when it removes the counterpart move: the partials
+		// touching the payment's move are deleted and the invoices on the other
+		// side have their residual and payment state recomputed.
+		affected, err := deleteReconciliationsForMoves(ctx, pool, moveIDs)
+		if err != nil {
+			return nil, err
+		}
 		// The reference cancels the payment's journal entry, then writes state
 		// 'canceled'. godo's cancelAccountMoves writes state 'cancel' without
 		// requiring the move to be a draft first.
@@ -103,6 +111,9 @@ func registerAccountPaymentMethods(dbPool *db.Pool, reg *registry.Registry) {
 			return nil, err
 		}
 		if err := writeAccountPaymentState(ctx, pool, ids, "canceled"); err != nil {
+			return nil, err
+		}
+		if err := recomputeMovePaymentStates(ctx, pool, affected); err != nil {
 			return nil, err
 		}
 		return nil, nil

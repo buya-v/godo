@@ -543,6 +543,13 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 				defaults[name] = value
 			}
 		}
+		// Context-aware defaults (account.payment.register's _default_payment_date
+		// reads active_model/active_ids) fill only what the static defaults left.
+		for name, value := range operations.ModelContextDefaultValues(ctx, dbPool, call.Model, requested, call.Kwargs) {
+			if _, set := defaults[name]; !set && containsString(requested, name) {
+				defaults[name] = value
+			}
+		}
 		return defaults, nil
 	case "onchange":
 		// Odoo-compatible envelope. A registered model hook may compute
@@ -1202,6 +1209,14 @@ func fillOnchangeDefaults(ctx context.Context, dbPool *db.Pool, reg *registry.Re
 	// default_<field> context entry and a column default both win, as they do
 	// in the reference.
 	for name, value := range operations.ModelDefaultValues(ctx, dbPool, model.Name(), requested) {
+		if !containsString(requested, name) {
+			continue
+		}
+		if _, set := defaults[name]; !set {
+			defaults[name] = value
+		}
+	}
+	for name, value := range operations.ModelContextDefaultValues(ctx, dbPool, model.Name(), requested, kwargs) {
 		if !containsString(requested, name) {
 			continue
 		}

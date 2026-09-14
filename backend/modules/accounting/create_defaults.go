@@ -23,6 +23,50 @@ func init() {
 	// changes; godo fills them here when the client omitted them, which is the
 	// case the REST/JSON-RPC create exercises.
 	operations.RegisterCreateDefaults("account.payment", defaultAccountPaymentValues)
+
+	// account.payment.register's default_get answers what the reference's
+	// _default_payment_date does: the payment date is today. The reference
+	// derives the partner, journal, amount and direction in onchange methods
+	// rather than default_get (a live default_get against the pinned reference
+	// returns only {"payment_date": ...}), and action_create_payments reads them
+	// from the invoice in context active_ids; godo's wizard does the same.
+	operations.RegisterModelContextDefaults("account.payment.register", defaultPaymentRegisterValues)
+}
+
+// defaultPaymentRegisterValues is the register wizard's _default_* stand-in.
+// It reads the request context so it can stay silent when the caller opened the
+// wizard from nowhere; the reference still answers with today's date then.
+func defaultPaymentRegisterValues(_ context.Context, _ *db.Pool, requested []string, kwargs map[string]interface{}) map[string]interface{} {
+	if !contains(requested, "payment_date") {
+		return nil
+	}
+	// The context's active invoice is what the wizard is opened from; reading it
+	// keeps the hook tied to the request without inventing values the reference
+	// does not return from default_get.
+	if !hasActiveInvoices(kwargs) {
+		return nil
+	}
+	return map[string]interface{}{"payment_date": time.Now().UTC().Format("2006-01-02")}
+}
+
+// hasActiveInvoices reports whether the execute_kw kwargs carry the
+// active_model=account.move / active_ids context the web client opens the
+// register wizard with.
+func hasActiveInvoices(kwargs map[string]interface{}) bool {
+	if operations.ContextActiveModel(kwargs) != "account.move" {
+		return false
+	}
+	return len(operations.ContextActiveIDs(kwargs)) > 0
+}
+
+// contains reports whether requested holds name.
+func contains(requested []string, name string) bool {
+	for _, candidate := range requested {
+		if candidate == name {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultAccountPaymentValues fills the account.payment fields the reference
