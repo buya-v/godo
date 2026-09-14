@@ -29,9 +29,31 @@ type SequenceInfo struct {
 	Padding         int    `json:"padding"`
 	NumberNext      int64  `json:"number_next"`
 	NumberIncrement int    `json:"number_increment"`
+	Implementation  string `json:"implementation,omitempty"`
 	CompanyID       *int64 `json:"company_id,omitempty"`
 	UseDateRange    bool   `json:"use_date_range"`
 	Active          bool   `json:"active"`
+}
+
+// usesNoGap reports whether the sequence draws numbers the no_gap way: locking
+// the ir_sequence row FOR UPDATE NOWAIT and incrementing it in the caller's
+// transaction (Odoo 18 ir_sequence._update_nogap) instead of pulling from a
+// PostgreSQL sequence (standard, ir_sequence._select_nextval).
+func (s *SequenceInfo) usesNoGap() bool {
+	return strings.EqualFold(s.Implementation, "no_gap")
+}
+
+// requestPool returns the transaction-bound pool a unit of work put in the
+// context, or fallback. It mirrors models.poolFor: runInTransaction rebinds the
+// request environment (env.WithDB), so code reached through the context joins
+// that transaction instead of opening a second connection.
+func requestPool(ctx context.Context, fallback *db.Pool) *db.Pool {
+	if e, ok := env.FromContext(ctx); ok && e != nil {
+		if pool, ok := e.DB().(*db.Pool); ok && pool != nil {
+			return pool
+		}
+	}
+	return fallback
 }
 
 // SequenceNotFoundError reports that no active sequence matched a code. Odoo's
@@ -58,20 +80,150 @@ func (s *SequenceService) NextByCode(ctx context.Context, code string) (string, 
 	return s.NextByCodeForCompany(ctx, code, nil)
 }
 
-// NextByCodeForCompany gets the next number for a sequence code and specific company
+// NextByCodeForCompany gets the next number for a sequence code and specific company.
+//
+// The two Odoo 18 implementations differ in which transaction owns the number.
+// 'standard' draws from a PostgreSQL sequence (ir_sequence._select_nextval ->
+// nextval), so the draw survives the caller's rollback and concurrent callers
+// never block on the ir_sequence row; 'no_gap' locks the row FOR UPDATE NOWAIT
+// and increments it in the caller's transaction (ir_sequence._update_nogap), so
+// a rollback returns the number and a competing transaction fails at once
+// instead of waiting. standard therefore runs on its own committed transaction
+// behind the process mutex; no_gap joins the caller's transaction when the
+// context carries one.
 func (s *SequenceService) NextByCodeForCompany(ctx context.Context, code string, companyID *int64) (string, error) {
+	noGap, err := s.codeUsesNoGap(ctx, code, companyID)
+	if err != nil {
+		return "", err
+	}
+	if noGap {
+		return s.consume(ctx, requestPool(ctx, s.dbPool), func(tx *db.Transaction) (*SequenceInfo, error) {
+			return lockSequenceByCode(tx, code, companyID, true)
+		})
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.consume(ctx, s.dbPool, func(tx *db.Transaction) (*SequenceInfo, error) {
+		return lockSequenceByCode(tx, code, companyID, false)
+	})
+}
 
-	// Use transaction with row locking for thread safety
-	tx, err := s.dbPool.BeginTx(ctx)
+// NextByID gets the next number for a sequence by ID and increments the counter.
+// It follows the same standard / no_gap transaction split as NextByCodeForCompany.
+func (s *SequenceService) NextByID(ctx context.Context, id int64) (string, error) {
+	noGap, err := s.idUsesNoGap(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if noGap {
+		return s.consume(ctx, requestPool(ctx, s.dbPool), func(tx *db.Transaction) (*SequenceInfo, error) {
+			return lockSequenceByID(tx, id, true)
+		})
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.consume(ctx, s.dbPool, func(tx *db.Transaction) (*SequenceInfo, error) {
+		return lockSequenceByID(tx, id, false)
+	})
+}
+
+// consume opens a transaction on pool, loads and locks the sequence through
+// load, draws the next value and commits the transaction. For no_gap, pool is
+// the caller's transaction-bound pool, so the draw rolls back with the caller;
+// for standard, pool is the service pool and the draw commits on its own.
+func (s *SequenceService) consume(ctx context.Context, pool *db.Pool, load func(*db.Transaction) (*SequenceInfo, error)) (string, error) {
+	tx, err := pool.BeginTx(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to start transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Query sequence with FOR UPDATE to lock the row
+	seq, err := load(tx)
+	if err != nil {
+		return "", err
+	}
+
+	number, err := s.consumeNext(tx, *seq, sequenceNow(ctx), seq.usesNoGap())
+	if err != nil {
+		return "", err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("failed to commit transaction: %w", err)
+	}
+
+	log.Debug().
+		Int64("id", seq.ID).
+		Str("code", seq.Code).
+		Str("number", number).
+		Str("implementation", seq.Implementation).
+		Msg("Sequence number generated")
+
+	return number, nil
+}
+
+// codeUsesNoGap resolves the implementation of the sequence a code selects. It
+// reads outside the draw transaction because the implementation picks which
+// transaction the draw must run in.
+func (s *SequenceService) codeUsesNoGap(ctx context.Context, code string, companyID *int64) (bool, error) {
+	var impl string
+	var err error
+	if companyID != nil {
+		err = s.dbPool.QueryRow(ctx, `
+			SELECT COALESCE(implementation, 'standard')
+			FROM ir_sequence
+			WHERE code = $1 AND (company_id = $2 OR company_id IS NULL) AND active = TRUE
+			ORDER BY company_id DESC NULLS LAST
+			LIMIT 1
+		`, code, *companyID).Scan(&impl)
+	} else {
+		err = s.dbPool.QueryRow(ctx, `
+			SELECT COALESCE(implementation, 'standard')
+			FROM ir_sequence
+			WHERE code = $1 AND active = TRUE
+			ORDER BY company_id DESC NULLS LAST
+			LIMIT 1
+		`, code).Scan(&impl)
+	}
+	if err != nil {
+		if err.Error() == "no rows in result set" {
+			return false, &SequenceNotFoundError{Code: code}
+		}
+		return false, fmt.Errorf("failed to get sequence %s: %w", code, err)
+	}
+	return strings.EqualFold(impl, "no_gap"), nil
+}
+
+// idUsesNoGap is codeUsesNoGap for a sequence selected by id.
+func (s *SequenceService) idUsesNoGap(ctx context.Context, id int64) (bool, error) {
+	var impl string
+	err := s.dbPool.QueryRow(ctx, `
+		SELECT COALESCE(implementation, 'standard')
+		FROM ir_sequence
+		WHERE id = $1 AND active = TRUE
+	`, id).Scan(&impl)
+	if err != nil {
+		if err.Error() == "no rows in result set" {
+			return false, fmt.Errorf("sequence with id %d not found or inactive", id)
+		}
+		return false, fmt.Errorf("failed to get sequence %d: %w", id, err)
+	}
+	return strings.EqualFold(impl, "no_gap"), nil
+}
+
+// lockSequenceByCode locks and loads the sequence a code selects. noWait picks
+// the no_gap lock mode: NOWAIT surfaces a competing lock as a lock-not-available
+// error instead of queueing behind it.
+func lockSequenceByCode(tx *db.Transaction, code string, companyID *int64, noWait bool) (*SequenceInfo, error) {
+	lock := "FOR UPDATE"
+	if noWait {
+		lock = "FOR UPDATE NOWAIT"
+	}
+
 	var seq SequenceInfo
+	var compID *int64
 	var query string
 	var args []interface{}
 
@@ -79,113 +231,70 @@ func (s *SequenceService) NextByCodeForCompany(ctx context.Context, code string,
 		query = `
 			SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 			       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-			       company_id, COALESCE(use_date_range, FALSE)
+			       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard')
 			FROM ir_sequence
 			WHERE code = $1 AND (company_id = $2 OR company_id IS NULL) AND active = TRUE
 			ORDER BY company_id DESC NULLS LAST
 			LIMIT 1
-			FOR UPDATE
-		`
+			` + lock
 		args = []interface{}{code, *companyID}
 	} else {
 		query = `
 			SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 			       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-			       company_id, COALESCE(use_date_range, FALSE)
+			       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard')
 			FROM ir_sequence
 			WHERE code = $1 AND active = TRUE
 			ORDER BY company_id DESC NULLS LAST
 			LIMIT 1
-			FOR UPDATE
-		`
+			` + lock
 		args = []interface{}{code}
 	}
 
-	var compID *int64
-	err = tx.QueryRow(query, args...).Scan(
+	err := tx.QueryRow(query, args...).Scan(
 		&seq.ID, &seq.Name, &seq.Code, &seq.Prefix, &seq.Suffix,
 		&seq.Padding, &seq.NumberNext, &seq.NumberIncrement,
-		&compID, &seq.UseDateRange,
+		&compID, &seq.UseDateRange, &seq.Implementation,
 	)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
-			return "", &SequenceNotFoundError{Code: code}
+			return nil, &SequenceNotFoundError{Code: code}
 		}
-		return "", fmt.Errorf("failed to get sequence %s: %w", code, err)
+		return nil, fmt.Errorf("failed to get sequence %s: %w", code, err)
 	}
 	seq.CompanyID = compID
-
-	number, err := s.consumeNext(tx, seq, sequenceNow(ctx))
-	if err != nil {
-		return "", err
-	}
-
-	// Commit transaction
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	log.Debug().
-		Str("code", code).
-		Str("number", number).
-		Int64("next", seq.NumberNext+int64(seq.NumberIncrement)).
-		Msg("Sequence number generated")
-
-	return number, nil
+	return &seq, nil
 }
 
-// NextByID gets the next number for a sequence by ID and increments the counter
-// Thread-safe: uses database-level locking
-func (s *SequenceService) NextByID(ctx context.Context, id int64) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	tx, err := s.dbPool.BeginTx(ctx)
-	if err != nil {
-		return "", fmt.Errorf("failed to start transaction: %w", err)
+// lockSequenceByID locks and loads a sequence by id.
+func lockSequenceByID(tx *db.Transaction, id int64, noWait bool) (*SequenceInfo, error) {
+	lock := "FOR UPDATE"
+	if noWait {
+		lock = "FOR UPDATE NOWAIT"
 	}
-	defer func() { _ = tx.Rollback() }()
 
 	var seq SequenceInfo
 	var compID *int64
 
-	err = tx.QueryRow(`
+	err := tx.QueryRow(`
 		SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 		       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-		       company_id, COALESCE(use_date_range, FALSE)
+		       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard')
 		FROM ir_sequence
 		WHERE id = $1 AND active = TRUE
-		FOR UPDATE
-	`, id).Scan(
+		`+lock, id).Scan(
 		&seq.ID, &seq.Name, &seq.Code, &seq.Prefix, &seq.Suffix,
 		&seq.Padding, &seq.NumberNext, &seq.NumberIncrement,
-		&compID, &seq.UseDateRange,
+		&compID, &seq.UseDateRange, &seq.Implementation,
 	)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
-			return "", fmt.Errorf("sequence with id %d not found or inactive", id)
+			return nil, fmt.Errorf("sequence with id %d not found or inactive", id)
 		}
-		return "", fmt.Errorf("failed to get sequence %d: %w", id, err)
+		return nil, fmt.Errorf("failed to get sequence %d: %w", id, err)
 	}
 	seq.CompanyID = compID
-
-	number, err := s.consumeNext(tx, seq, sequenceNow(ctx))
-	if err != nil {
-		return "", err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("failed to commit transaction: %w", err)
-	}
-
-	log.Debug().
-		Int64("id", id).
-		Str("code", seq.Code).
-		Str("number", number).
-		Int64("next", seq.NumberNext+int64(seq.NumberIncrement)).
-		Msg("Sequence number generated by ID")
-
-	return number, nil
+	return &seq, nil
 }
 
 // sequenceNow is the moment a sequence number is drawn for, in the time zone
@@ -208,10 +317,11 @@ func sequenceNow(ctx context.Context) time.Time {
 // consumeNext formats the next value for seq inside tx and advances whichever
 // counter owns it: the date-range row when the sequence uses date ranges, the
 // sequence row itself otherwise. It mirrors Odoo 18's
-// ir_sequence._next / _next_do split.
-func (s *SequenceService) consumeNext(tx *db.Transaction, seq SequenceInfo, at time.Time) (string, error) {
+// ir_sequence._next / _next_do split. noWait propagates the no_gap lock mode to
+// the date-range row.
+func (s *SequenceService) consumeNext(tx *db.Transaction, seq SequenceInfo, at time.Time, noWait bool) (string, error) {
 	if seq.UseDateRange {
-		rng, err := s.resolveDateRange(tx, seq.ID, at)
+		rng, err := s.resolveDateRange(tx, seq.ID, at, noWait)
 		if err != nil {
 			return "", fmt.Errorf("sequence %s: %w", seq.Code, err)
 		}
@@ -253,8 +363,8 @@ type dateRangeRow struct {
 // spans the reference's default period (Jan 1 to Dec 31 of at's year) when none
 // exists. Existing adjacent ranges clip the new period so it never overlaps
 // them, matching Odoo 18 ir_sequence._get_and_create_date_range.
-func (s *SequenceService) resolveDateRange(tx *db.Transaction, seqID int64, at time.Time) (*dateRangeRow, error) {
-	row, err := s.lockCoveringDateRange(tx, seqID, at)
+func (s *SequenceService) resolveDateRange(tx *db.Transaction, seqID int64, at time.Time, noWait bool) (*dateRangeRow, error) {
+	row, err := s.lockCoveringDateRange(tx, seqID, at, noWait)
 	if err != nil {
 		return nil, err
 	}
@@ -303,15 +413,19 @@ func (s *SequenceService) resolveDateRange(tx *db.Transaction, seqID int64, at t
 			return nil, fmt.Errorf("failed to create date range: %w", err)
 		}
 		// Another writer inserted the covering range first; use it.
-		return s.lockCoveringDateRange(tx, seqID, at)
+		return s.lockCoveringDateRange(tx, seqID, at, noWait)
 	}
 
 	return &dateRangeRow{ID: id, DateFrom: from, DateTo: to, NumberNext: 1}, nil
 }
 
 // lockCoveringDateRange takes a row lock on the range that contains at, or
-// returns nil when none does.
-func (s *SequenceService) lockCoveringDateRange(tx *db.Transaction, seqID int64, at time.Time) (*dateRangeRow, error) {
+// returns nil when none does. noWait selects the no_gap lock mode.
+func (s *SequenceService) lockCoveringDateRange(tx *db.Transaction, seqID int64, at time.Time, noWait bool) (*dateRangeRow, error) {
+	lock := "FOR UPDATE"
+	if noWait {
+		lock = "FOR UPDATE NOWAIT"
+	}
 	row := &dateRangeRow{}
 	err := tx.QueryRow(`
 		SELECT id, date_from, date_to, number_next
@@ -319,8 +433,7 @@ func (s *SequenceService) lockCoveringDateRange(tx *db.Transaction, seqID int64,
 		WHERE sequence_id = $1 AND date_from <= $2 AND date_to >= $2
 		ORDER BY date_from DESC
 		LIMIT 1
-		FOR UPDATE
-	`, seqID, at).Scan(&row.ID, &row.DateFrom, &row.DateTo, &row.NumberNext)
+		`+lock, seqID, at).Scan(&row.ID, &row.DateFrom, &row.DateTo, &row.NumberNext)
 	if err != nil {
 		if err.Error() == "no rows in result set" {
 			return nil, nil
@@ -441,7 +554,7 @@ func (s *SequenceService) GetSequence(ctx context.Context, code string) (*Sequen
 	err := s.dbPool.QueryRow(ctx, `
 		SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 		       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-		       company_id, COALESCE(use_date_range, FALSE), active
+		       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard'), active
 		FROM ir_sequence
 		WHERE code = $1
 		ORDER BY company_id DESC NULLS LAST
@@ -449,7 +562,7 @@ func (s *SequenceService) GetSequence(ctx context.Context, code string) (*Sequen
 	`, code).Scan(
 		&seq.ID, &seq.Name, &seq.Code, &seq.Prefix, &seq.Suffix,
 		&seq.Padding, &seq.NumberNext, &seq.NumberIncrement,
-		&compID, &seq.UseDateRange, &seq.Active,
+		&compID, &seq.UseDateRange, &seq.Implementation, &seq.Active,
 	)
 
 	if err != nil {
@@ -471,13 +584,13 @@ func (s *SequenceService) GetSequenceByID(ctx context.Context, id int64) (*Seque
 	err := s.dbPool.QueryRow(ctx, `
 		SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 		       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-		       company_id, COALESCE(use_date_range, FALSE), active
+		       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard'), active
 		FROM ir_sequence
 		WHERE id = $1
 	`, id).Scan(
 		&seq.ID, &seq.Name, &seq.Code, &seq.Prefix, &seq.Suffix,
 		&seq.Padding, &seq.NumberNext, &seq.NumberIncrement,
-		&compID, &seq.UseDateRange, &seq.Active,
+		&compID, &seq.UseDateRange, &seq.Implementation, &seq.Active,
 	)
 
 	if err != nil {
@@ -495,10 +608,10 @@ func (s *SequenceService) GetSequenceByID(ctx context.Context, id int64) (*Seque
 func (s *SequenceService) CreateSequence(ctx context.Context, seq *SequenceInfo) (int64, error) {
 	var id int64
 	err := s.dbPool.QueryRow(ctx, `
-		INSERT INTO ir_sequence (name, code, prefix, suffix, padding, number_next, number_increment, company_id, use_date_range, active, create_date, write_date)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+		INSERT INTO ir_sequence (name, code, prefix, suffix, padding, number_next, number_increment, implementation, company_id, use_date_range, active, create_date, write_date)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8, ''), 'standard'), $9, $10, $11, NOW(), NOW())
 		RETURNING id
-	`, seq.Name, seq.Code, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberNext, seq.NumberIncrement, seq.CompanyID, seq.UseDateRange, seq.Active,
+	`, seq.Name, seq.Code, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberNext, seq.NumberIncrement, seq.Implementation, seq.CompanyID, seq.UseDateRange, seq.Active,
 	).Scan(&id)
 
 	if err != nil {
@@ -518,9 +631,10 @@ func (s *SequenceService) UpdateSequence(ctx context.Context, id int64, seq *Seq
 	result, err := s.dbPool.Exec(ctx, `
 		UPDATE ir_sequence
 		SET name = $1, prefix = $2, suffix = $3, padding = $4,
-		    number_increment = $5, use_date_range = $6, active = $7, write_date = NOW()
-		WHERE id = $8
-	`, seq.Name, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberIncrement, seq.UseDateRange, seq.Active, id)
+		    number_increment = $5, use_date_range = $6, active = $7,
+		    implementation = COALESCE(NULLIF($8, ''), implementation), write_date = NOW()
+		WHERE id = $9
+	`, seq.Name, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberIncrement, seq.UseDateRange, seq.Active, seq.Implementation, id)
 
 	if err != nil {
 		return fmt.Errorf("failed to update sequence: %w", err)
@@ -596,7 +710,7 @@ func (s *SequenceService) ListSequences(ctx context.Context) ([]SequenceInfo, er
 	rows, err := s.dbPool.Query(ctx, `
 		SELECT id, name, code, COALESCE(prefix, ''), COALESCE(suffix, ''),
 		       COALESCE(padding, 5), number_next, COALESCE(number_increment, 1),
-		       company_id, COALESCE(use_date_range, FALSE), active
+		       company_id, COALESCE(use_date_range, FALSE), COALESCE(implementation, 'standard'), active
 		FROM ir_sequence
 		ORDER BY code
 	`)
@@ -612,7 +726,7 @@ func (s *SequenceService) ListSequences(ctx context.Context) ([]SequenceInfo, er
 		if err := rows.Scan(
 			&seq.ID, &seq.Name, &seq.Code, &seq.Prefix, &seq.Suffix,
 			&seq.Padding, &seq.NumberNext, &seq.NumberIncrement,
-			&compID, &seq.UseDateRange, &seq.Active,
+			&compID, &seq.UseDateRange, &seq.Implementation, &seq.Active,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan sequence: %w", err)
 		}

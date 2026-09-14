@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -1579,3 +1580,88 @@ func TestIntegration_NextByCodeUnknownIsTyped(t *testing.T) {
 	}
 }
 
+// TestIntegration_ConcurrentNextByCodeStandardConsecutive pins TECH-002's
+// standard contention leg: N concurrent next_by_code calls on one standard
+// sequence must return N distinct, consecutive numbers with no gap and no
+// duplicate. Odoo's standard implementation draws from a PostgreSQL sequence,
+// so concurrent callers never block on the ir_sequence row and every nextval
+// yields a fresh value. godo serialises standard draws behind the process
+// mutex, which preserves the same observable contract.
+func TestIntegration_ConcurrentNextByCodeStandardConsecutive(t *testing.T) {
+	t.Parallel()
+	pool := getTestPool(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+	svc := NewSequenceService(pool)
+
+	code := fmt.Sprintf("test.standard.concurrent.%d", time.Now().UnixNano())
+	id, err := svc.CreateSequence(ctx, &SequenceInfo{
+		Name:            "Standard Concurrent Consecutive",
+		Code:            code,
+		Padding:         0,
+		NumberNext:      1,
+		NumberIncrement: 1,
+		Implementation:  "standard",
+		Active:          true,
+	})
+	if err != nil {
+		t.Fatalf("CreateSequence() error = %v", err)
+	}
+	defer func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", id)
+	}()
+
+	// The implementation column must round-trip through the service so an
+	// internal caller can actually request a no_gap sequence.
+	stored, err := svc.GetSequence(ctx, code)
+	if err != nil {
+		t.Fatalf("GetSequence() error = %v", err)
+	}
+	if stored.Implementation != "standard" {
+		t.Fatalf("stored implementation = %q, want standard", stored.Implementation)
+	}
+
+	const callers = 40
+	var wg sync.WaitGroup
+	numbers := make(chan string, callers)
+	errs := make(chan error, callers)
+
+	wg.Add(callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			defer wg.Done()
+			num, err := svc.NextByCode(ctx, code)
+			if err != nil {
+				errs <- err
+				return
+			}
+			numbers <- num
+		}()
+	}
+	wg.Wait()
+	close(numbers)
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("concurrent NextByCode error = %v", err)
+	}
+
+	seen := make(map[int]bool, callers)
+	for num := range numbers {
+		value, err := strconv.Atoi(num)
+		if err != nil {
+			t.Fatalf("NextByCode returned non-numeric %q: %v", num, err)
+		}
+		if seen[value] {
+			t.Errorf("duplicate sequence number %d", value)
+		}
+		seen[value] = true
+	}
+	for want := 1; want <= callers; want++ {
+		if !seen[want] {
+			t.Errorf("missing sequence number %d; got %d distinct values", want, len(seen))
+		}
+	}
+}
