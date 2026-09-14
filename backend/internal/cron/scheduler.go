@@ -4,12 +4,23 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog/log"
+)
+
+// ir.cron failure bookkeeping constants, mirroring the reference's
+// MIN_FAILURE_COUNT_BEFORE_DEACTIVATION / MIN_DELTA_BEFORE_DEACTIVATION. A job
+// is deactivated only when BOTH thresholds are reached: at least this many
+// consecutive failures AND a first failure date this old.
+const (
+	minFailureCountBeforeDeactivation = 5
+	minDeltaBeforeDeactivation        = 7 * 24 * time.Hour
 )
 
 // Scheduler runs scheduled jobs
@@ -28,20 +39,22 @@ type JobHandler func(ctx context.Context, job *CronJob) error
 
 // CronJob represents a scheduled job from ir_cron
 type CronJob struct {
-	ID             int64
-	Name           string
-	ModelName      string
-	Code           string
-	CronExpression string
-	IntervalNumber int
-	IntervalType   string
-	NumberCall     int
-	DoAll          bool
-	NextCall       time.Time
-	LastCall       *time.Time
-	Priority       int
-	UserID         *int64
-	Active         bool
+	ID               int64
+	Name             string
+	ModelName        string
+	Code             string
+	CronExpression   string
+	IntervalNumber   int
+	IntervalType     string
+	NumberCall       int
+	DoAll            bool
+	NextCall         time.Time
+	LastCall         *time.Time
+	Priority         int
+	UserID           *int64
+	Active           bool
+	FailureCount     int
+	FirstFailureDate *time.Time
 }
 
 // NewScheduler creates a new scheduler
@@ -123,9 +136,88 @@ func (s *Scheduler) runPendingJobs() {
 
 	log.Debug().Int("count", len(jobs)).Msg("Running pending cron jobs")
 
+	// The candidate list comes from an unlocked SELECT (as the reference's
+	// _get_all_ready_jobs does); each job is then claimed individually so two
+	// workers cannot run the same row.
 	for _, job := range jobs {
-		s.executeJob(ctx, job)
+		s.runPendingJob(ctx, job.ID)
 	}
+}
+
+// runPendingJob claims and executes a single due job inside its own
+// transaction. The row lock taken by the claim is held until the transaction
+// commits, so a concurrent worker's claim skips the job; if this worker
+// crashes before commit the transaction rolls back and releases the lock,
+// leaving the job available for another worker to retry.
+func (s *Scheduler) runPendingJob(ctx context.Context, id int64) {
+	tx, err := s.dbPool.Begin(ctx)
+	if err != nil {
+		log.Error().Err(err).Int64("id", id).Msg("Failed to begin cron job transaction")
+		return
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback(ctx)
+		}
+	}()
+
+	txPool := s.dbPool.WithTx(tx)
+	job, err := s.claimJob(ctx, txPool, id)
+	if err != nil {
+		log.Error().Err(err).Int64("id", id).Msg("Failed to claim cron job")
+		return
+	}
+	if job == nil {
+		// Another worker holds the row, or it is no longer due.
+		return
+	}
+
+	execErr := s.executeJob(ctx, job)
+	if err := s.updateJobState(ctx, txPool, job, execErr); err != nil {
+		log.Error().Err(err).Int64("id", id).Msg("Failed to update job state")
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		log.Error().Err(err).Int64("id", id).Msg("Failed to commit cron job")
+		return
+	}
+	committed = true
+}
+
+// claimJob acquires a due job for this worker with FOR NO KEY UPDATE SKIP
+// LOCKED, mirroring the reference's _acquire_one_job. A row another worker has
+// claimed is skipped (SKIP LOCKED) rather than waited on; a nil job with a nil
+// error means the job was skipped. The lock lasts until the surrounding
+// transaction ends, so the caller must hold one.
+func (s *Scheduler) claimJob(ctx context.Context, pool *db.Pool, id int64) (*CronJob, error) {
+	var job CronJob
+	err := pool.QueryRow(ctx, `
+		SELECT id, name, COALESCE(model_name, ''), COALESCE(code, ''),
+		       COALESCE(cron_expression, ''), COALESCE(interval_number, 1),
+		       COALESCE(interval_type, 'days'), COALESCE(numbercall, -1),
+		       COALESCE(doall, FALSE), nextcall, lastcall, COALESCE(priority, 10),
+		       user_id, active, COALESCE(failure_count, 0), first_failure_date
+		FROM ir_cron
+		WHERE id = $1
+		  AND active = TRUE
+		  AND nextcall <= NOW()
+		  AND (numbercall = -1 OR numbercall > 0)
+		FOR NO KEY UPDATE SKIP LOCKED
+	`, id).Scan(
+		&job.ID, &job.Name, &job.ModelName, &job.Code,
+		&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
+		&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
+		&job.Priority, &job.UserID, &job.Active,
+		&job.FailureCount, &job.FirstFailureDate,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
 }
 
 // getPendingJobs gets jobs that are due for execution
@@ -165,8 +257,10 @@ func (s *Scheduler) getPendingJobs(ctx context.Context) ([]CronJob, error) {
 	return jobs, nil
 }
 
-// executeJob executes a single job
-func (s *Scheduler) executeJob(ctx context.Context, job CronJob) {
+// executeJob runs a single job's handler and returns the handler error (nil
+// when it succeeded, or when no handler is registered). It does not write the
+// cron row; the caller records the outcome through updateJobState.
+func (s *Scheduler) executeJob(ctx context.Context, job *CronJob) error {
 	log.Info().
 		Int64("id", job.ID).
 		Str("name", job.Name).
@@ -184,7 +278,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job CronJob) {
 
 	var execError error
 	if hasHandler {
-		execError = handler(ctx, &job)
+		execError = handler(ctx, job)
 	} else {
 		log.Warn().
 			Str("handler", handlerKey).
@@ -206,14 +300,17 @@ func (s *Scheduler) executeJob(ctx context.Context, job CronJob) {
 			Msg("Cron job completed")
 	}
 
-	// Update job state
-	if err := s.updateJobState(ctx, &job); err != nil {
-		log.Error().Err(err).Int64("id", job.ID).Msg("Failed to update job state")
-	}
+	return execError
 }
 
-// updateJobState updates the job after execution
-func (s *Scheduler) updateJobState(ctx context.Context, job *CronJob) error {
+// updateJobState reschedules the job after an execution and records the
+// reference's failure bookkeeping. A successful run (or one with no handler)
+// leaves failure_count at 0 and first_failure_date unset; a failed run
+// increments failure_count and stamps first_failure_date when it was empty, and
+// deactivates the job once BOTH minFailureCountBeforeDeactivation failures and
+// minDeltaBeforeDeactivation since the first failure have been reached (in
+// which case the counters are reset, as the reference does).
+func (s *Scheduler) updateJobState(ctx context.Context, pool *db.Pool, job *CronJob, execErr error) error {
 	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
 	nextCall := s.calculateNextCall(job, now)
 
@@ -226,6 +323,57 @@ func (s *Scheduler) updateJobState(ctx context.Context, job *CronJob) error {
 	}
 
 	// Deactivate if numbercall reached 0
+	active := newNumberCall != 0
+
+	failureCount := job.FailureCount
+	var firstFailureDate *time.Time
+	if job.FirstFailureDate != nil {
+		ffd := *job.FirstFailureDate
+		firstFailureDate = &ffd
+	}
+
+	if execErr != nil {
+		failureCount++
+		if firstFailureDate == nil {
+			firstFailureDate = &now
+		}
+		if failureCount >= minFailureCountBeforeDeactivation &&
+			firstFailureDate.Add(minDeltaBeforeDeactivation).Before(now) {
+			failureCount = 0
+			firstFailureDate = nil
+			active = false
+		}
+	} else {
+		failureCount = 0
+		firstFailureDate = nil
+	}
+
+	_, err := pool.Exec(ctx, `
+		UPDATE ir_cron
+		SET lastcall = $1, nextcall = $2, numbercall = $3, active = $4,
+		    failure_count = $5, first_failure_date = $6, write_date = NOW()
+		WHERE id = $7
+	`, now, nextCall, newNumberCall, active, failureCount, firstFailureDate, job.ID)
+
+	return err
+}
+
+// updateJobStateAfterManualTrigger records a manual run the way
+// ir.cron.method_direct_trigger does: lastcall is stamped and godo's own
+// scheduling fields advance, but the failure bookkeeping columns are left
+// untouched. godo's legacy TriggerJob path (a cron with no linked
+// ir.actions.server) uses this so a manual trigger never resets or increments
+// failure_count / first_failure_date.
+func (s *Scheduler) updateJobStateAfterManualTrigger(ctx context.Context, job *CronJob) error {
+	now := time.Now().UTC()
+	nextCall := s.calculateNextCall(job, now)
+
+	var newNumberCall int
+	if job.NumberCall > 0 {
+		newNumberCall = job.NumberCall - 1
+	} else {
+		newNumberCall = job.NumberCall
+	}
 	active := newNumberCall != 0
 
 	_, err := s.dbPool.Exec(ctx, `
@@ -322,15 +470,17 @@ func (s *Scheduler) ListJobs(ctx context.Context) ([]CronJob, error) {
 	return jobs, nil
 }
 
-// TriggerJob manually triggers a job execution
+// TriggerJob manually triggers a job execution. Like the reference's
+// ir.cron.method_direct_trigger, it does not touch failure_count or
+// first_failure_date; only lastcall and godo's own scheduling fields move.
 func (s *Scheduler) TriggerJob(ctx context.Context, id int64) error {
 	job, err := s.GetJob(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	s.executeJob(ctx, *job)
-	return nil
+	_ = s.executeJob(ctx, job)
+	return s.updateJobStateAfterManualTrigger(ctx, job)
 }
 
 // Global scheduler instance

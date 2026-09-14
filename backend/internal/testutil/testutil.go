@@ -328,6 +328,28 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 			ALTER TABLE ir_sequence ADD COLUMN implementation VARCHAR(50) DEFAULT 'standard';
 		END IF;
 	END $$;
+
+	-- Add the Odoo 18 ir_cron failure bookkeeping and server-action link if they
+	-- don't exist (mirrors production migration 000049). The CREATE TABLE below
+	-- only helps a fresh schema; an existing test database already has ir_cron
+	-- without these columns.
+	DO $$
+	BEGIN
+		IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'ir_cron') THEN
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+				WHERE table_name = 'ir_cron' AND column_name = 'failure_count') THEN
+				ALTER TABLE ir_cron ADD COLUMN failure_count INTEGER DEFAULT 0;
+			END IF;
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+				WHERE table_name = 'ir_cron' AND column_name = 'first_failure_date') THEN
+				ALTER TABLE ir_cron ADD COLUMN first_failure_date TIMESTAMP;
+			END IF;
+			IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+				WHERE table_name = 'ir_cron' AND column_name = 'ir_actions_server_id') THEN
+				ALTER TABLE ir_cron ADD COLUMN ir_actions_server_id INTEGER;
+			END IF;
+		END IF;
+	END $$;
 	`
 
 	// Try to run alter statements (may fail if tables don't exist yet, that's OK)

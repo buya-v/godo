@@ -2,10 +2,13 @@ package cron
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -367,5 +370,361 @@ func TestIntegration_UpdateJobStateStampsUTC(t *testing.T) {
 	nowUTC := time.Now().UTC()
 	if diff := nowUTC.Sub(wall); diff < -time.Minute || diff > time.Minute {
 		t.Errorf("ir_cron.lastcall = %s, want within a minute of the UTC time %s", wall, nowUTC)
+	}
+}
+
+// insertDueCron inserts an ir.cron row that is due (nextcall in the past,
+// unlimited numbercall, active) and removes it on cleanup. The returned id is
+// safe to hand to runPendingJob / claimJob.
+func insertDueCron(t *testing.T, pool *db.Pool, name, model, code string) int64 {
+	t.Helper()
+	ctx := context.Background()
+
+	var id int64
+	err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, $2, $3, 1, 'days', NOW() - INTERVAL '1 minute', -1, true)
+		RETURNING id
+	`, name, model, code).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert due cron job: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_cron WHERE id = $1", id)
+	})
+	return id
+}
+
+// TestIntegration_ClaimJobIsExclusive verifies the FOR NO KEY UPDATE SKIP
+// LOCKED claim: while one worker holds the row, a second worker's claim skips
+// it rather than blocking or returning it.
+func TestIntegration_ClaimJobIsExclusive(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	id := insertDueCron(t, pool, fmt.Sprintf("test_claim_excl_%d", time.Now().UnixNano()), "test.model", "claim_excl")
+
+	tx1, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx1: %v", err)
+	}
+	defer func() { _ = tx1.Rollback(ctx) }()
+
+	job1, err := s.claimJob(ctx, pool.WithTx(tx1), id)
+	if err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if job1 == nil {
+		t.Fatal("first claim returned no job, want the due row")
+	}
+
+	tx2, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx2: %v", err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+
+	job2, err := s.claimJob(ctx, pool.WithTx(tx2), id)
+	if err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	if job2 != nil {
+		t.Error("second claim returned the row another worker holds; SKIP LOCKED did not skip it")
+	}
+}
+
+// TestIntegration_ClaimJobReleasedOnRollback is the crash leg: if the worker
+// holding the claim rolls back (crashes before commit) the row lock is
+// released and the job is claimable again for a retry.
+func TestIntegration_ClaimJobReleasedOnRollback(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	id := insertDueCron(t, pool, fmt.Sprintf("test_claim_crash_%d", time.Now().UnixNano()), "test.model", "claim_crash")
+
+	tx1, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx1: %v", err)
+	}
+	job1, err := s.claimJob(ctx, pool.WithTx(tx1), id)
+	if err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	if job1 == nil {
+		t.Fatal("first claim returned no job")
+	}
+	// Simulate the worker crashing before it commits.
+	if err := tx1.Rollback(ctx); err != nil {
+		t.Fatalf("rollback tx1: %v", err)
+	}
+
+	tx2, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx2: %v", err)
+	}
+	defer func() { _ = tx2.Rollback(ctx) }()
+	job2, err := s.claimJob(ctx, pool.WithTx(tx2), id)
+	if err != nil {
+		t.Fatalf("second claim: %v", err)
+	}
+	if job2 == nil {
+		t.Error("job was not reclaimable after the first worker rolled back")
+	}
+}
+
+// TestIntegration_ConcurrentWorkersRunJobOnce runs one due job through two
+// workers whose executions overlap: the first holds the row inside its handler
+// while the second tries to claim it. The handler must run exactly once.
+func TestIntegration_ConcurrentWorkersRunJobOnce(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	id := insertDueCron(t, pool, fmt.Sprintf("test_run_once_%d", time.Now().UnixNano()), "test.model", "run_once")
+
+	var calls int32
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.RegisterHandler("test.model.run_once", func(ctx context.Context, job *CronJob) error {
+		if atomic.AddInt32(&calls, 1) == 1 {
+			entered <- struct{}{}
+			<-release
+		}
+		return nil
+	})
+
+	done := make(chan struct{})
+	go func() {
+		s.runPendingJob(ctx, id)
+		close(done)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first worker never entered the handler")
+	}
+
+	// The first worker holds the row; the second must skip it.
+	s.runPendingJob(ctx, id)
+
+	close(release)
+	<-done
+
+	if got := atomic.LoadInt32(&calls); got != 1 {
+		t.Errorf("handler ran %d times under two concurrent workers, want 1", got)
+	}
+}
+
+// TestIntegration_FailingHandlerIncrementsFailureCount verifies the retry leg:
+// a handler error increments failure_count, stamps first_failure_date, leaves
+// the job active and still stamps lastcall.
+func TestIntegration_FailingHandlerIncrementsFailureCount(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	id := insertDueCron(t, pool, fmt.Sprintf("test_fail_inc_%d", time.Now().UnixNano()), "test.model", "fail_inc")
+	s.RegisterHandler("test.model.fail_inc", func(ctx context.Context, job *CronJob) error {
+		return errors.New("handler boom")
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+		lastCall         *time.Time
+		active           bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date, lastcall, active
+		FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate, &lastCall, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if failureCount != 1 {
+		t.Errorf("failure_count = %d, want 1", failureCount)
+	}
+	if firstFailureDate == nil {
+		t.Error("first_failure_date is NULL, want it stamped on the first failure")
+	}
+	if lastCall == nil {
+		t.Error("lastcall is NULL, want it stamped after a failed run")
+	}
+	if !active {
+		t.Error("job was deactivated after a single failure")
+	}
+}
+
+// TestIntegration_SuccessResetsFailureFields verifies that a successful run
+// clears both failure fields.
+func TestIntegration_SuccessResetsFailureFields(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_success_reset_%d", time.Now().UnixNano())
+	id := insertDueCron(t, pool, name, "test.model", "success_reset")
+	if _, err := pool.Exec(ctx, `
+		UPDATE ir_cron SET failure_count = 3, first_failure_date = NOW() - INTERVAL '2 days' WHERE id = $1
+	`, id); err != nil {
+		t.Fatalf("seed failure fields: %v", err)
+	}
+	s.RegisterHandler("test.model.success_reset", func(ctx context.Context, job *CronJob) error {
+		return nil
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+		active           bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date, active FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if failureCount != 0 {
+		t.Errorf("failure_count = %d, want 0 after success", failureCount)
+	}
+	if firstFailureDate != nil {
+		t.Errorf("first_failure_date = %v, want NULL after success", firstFailureDate)
+	}
+	if !active {
+		t.Error("job should stay active after a success")
+	}
+}
+
+// TestIntegration_DeactivatesAfterFiveFailuresOverSevenDays verifies the
+// deactivation leg: the fifth consecutive failure whose first failure is at
+// least seven days old deactivates the job and resets both counters.
+func TestIntegration_DeactivatesAfterFiveFailuresOverSevenDays(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_deactivate_%d", time.Now().UnixNano())
+	id := insertDueCron(t, pool, name, "test.model", "deactivate")
+	if _, err := pool.Exec(ctx, `
+		UPDATE ir_cron SET failure_count = 4, first_failure_date = NOW() - INTERVAL '8 days' WHERE id = $1
+	`, id); err != nil {
+		t.Fatalf("seed failure fields: %v", err)
+	}
+	s.RegisterHandler("test.model.deactivate", func(ctx context.Context, job *CronJob) error {
+		return errors.New("still failing")
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+		active           bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date, active FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if active {
+		t.Error("job should be deactivated after 5 failures spanning 7+ days")
+	}
+	if failureCount != 0 {
+		t.Errorf("failure_count = %d, want reset to 0 on deactivation", failureCount)
+	}
+	if firstFailureDate != nil {
+		t.Errorf("first_failure_date = %v, want NULL on deactivation", firstFailureDate)
+	}
+}
+
+// TestIntegration_NotDeactivatedWhenFailureStreakIsRecent verifies that BOTH
+// thresholds are required: a fifth failure whose first failure is younger than
+// seven days keeps the job active and the counter at 5.
+func TestIntegration_NotDeactivatedWhenFailureStreakIsRecent(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_no_deactivate_%d", time.Now().UnixNano())
+	id := insertDueCron(t, pool, name, "test.model", "no_deactivate")
+	if _, err := pool.Exec(ctx, `
+		UPDATE ir_cron SET failure_count = 4, first_failure_date = NOW() - INTERVAL '1 day' WHERE id = $1
+	`, id); err != nil {
+		t.Fatalf("seed failure fields: %v", err)
+	}
+	s.RegisterHandler("test.model.no_deactivate", func(ctx context.Context, job *CronJob) error {
+		return errors.New("still failing")
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+		active           bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date, active FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if !active {
+		t.Error("job was deactivated before the 7-day threshold was reached")
+	}
+	if failureCount != 5 {
+		t.Errorf("failure_count = %d, want 5", failureCount)
+	}
+	if firstFailureDate == nil {
+		t.Error("first_failure_date should still be set on an active failing job")
+	}
+}
+
+// TestIntegration_ManualTriggerLeavesFailureFields verifies that a manual
+// trigger never touches failure_count / first_failure_date, matching
+// ir.cron.method_direct_trigger.
+func TestIntegration_ManualTriggerLeavesFailureFields(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_manual_failure_%d", time.Now().UnixNano())
+	id := insertDueCron(t, pool, name, "test.model", "manual_failure")
+	var seeded time.Time
+	if err := pool.QueryRow(ctx, `
+		UPDATE ir_cron SET failure_count = 2, first_failure_date = NOW() - INTERVAL '3 days' WHERE id = $1
+		RETURNING first_failure_date
+	`, id).Scan(&seeded); err != nil {
+		t.Fatalf("seed failure fields: %v", err)
+	}
+	s.RegisterHandler("test.model.manual_failure", func(ctx context.Context, job *CronJob) error {
+		return nil
+	})
+
+	if err := s.TriggerJob(ctx, id); err != nil {
+		t.Fatalf("TriggerJob() error = %v", err)
+	}
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if failureCount != 2 {
+		t.Errorf("failure_count = %d, want 2 (manual trigger must not touch it)", failureCount)
+	}
+	if firstFailureDate == nil {
+		t.Fatal("first_failure_date is NULL, want the seeded value")
+	}
+	if !firstFailureDate.Equal(seeded) {
+		t.Errorf("first_failure_date = %v, want %v untouched", firstFailureDate, seeded)
 	}
 }
