@@ -50,15 +50,23 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 		}
 	}
 
-	// Register res.partner model with all necessary fields for UAT tests
+	// Register res.partner model with all necessary fields for UAT tests.
+	// parent_id, type, company_name and display_name mirror the fields
+	// RegisterComputedFields reads when it wires res.partner's display_name
+	// compute, so tests on the global registry can run that registration.
 	resPartnerFields := map[string]*registry.Field{
-		"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":       registry.NewField("name", "char", "Partner Name", true, false, false, "", "", "", "", nil),
-		"email":      registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
-		"phone":      registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
-		"city":       registry.NewField("city", "char", "City", false, false, false, "", "", "", "", nil),
-		"active":     registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-		"is_company": registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
+		"id":           registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+		"name":         registry.NewField("name", "char", "Partner Name", true, false, false, "", "", "", "", nil),
+		"email":        registry.NewField("email", "char", "Email", false, false, false, "", "", "", "", nil),
+		"phone":        registry.NewField("phone", "char", "Phone", false, false, false, "", "", "", "", nil),
+		"city":         registry.NewField("city", "char", "City", false, false, false, "", "", "", "", nil),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"is_company":   registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
+		"company_name": registry.NewField("company_name", "char", "Company Name", false, false, false, "", "", "", "", nil),
+		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Company", false, false, false, "res.partner", "", "", "", nil),
+		"type": registry.NewField("type", "selection", "Address Type", false, false, false, "", "", "", "", nil).
+			SetSelection("contact", "Contact", "invoice", "Invoice Address", "delivery", "Delivery Address", "other", "Other Address"),
+		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
 	}
 	if !reg.Exists("res.partner") {
 		if err := reg.Register(
