@@ -51,6 +51,13 @@ func TestCron(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test cron job: %v", err)
 	}
+	// The shared test database is never reset between runs, so remove the job
+	// this test created (305 of them had accumulated before this cleanup).
+	t.Cleanup(func() {
+		if _, err := pool.Exec(context.Background(), `DELETE FROM ir_cron WHERE id = $1`, jobID); err != nil {
+			t.Errorf("cleanup cron job %d: %v", jobID, err)
+		}
+	})
 	t.Logf("Created cron job ID: %d", jobID)
 
 	// Test ListCronJobs
