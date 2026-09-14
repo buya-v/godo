@@ -286,6 +286,21 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		END IF;
 	END $$;
 
+	-- Add the address type and company_name columns to res_partner if they
+	-- don't exist (mirrors production migration
+	-- 000053_res_partner_address_type_company_name).
+	DO $$
+	BEGIN
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'type') THEN
+			ALTER TABLE res_partner ADD COLUMN type VARCHAR(255) DEFAULT 'contact';
+		END IF;
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'company_name') THEN
+			ALTER TABLE res_partner ADD COLUMN company_name VARCHAR(255);
+		END IF;
+	END $$;
+
 	-- Add write_date to ir_recent if it doesn't exist
 	DO $$
 	BEGIN

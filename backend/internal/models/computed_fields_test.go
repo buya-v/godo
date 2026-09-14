@@ -377,9 +377,12 @@ func TestRegisterComputedFields_CategoryCompleteName(t *testing.T) {
 // partner reports "" and no placeholder such as "[No Name]" (matching the
 // pinned Odoo 18 reference, which creates name_create("   ") as a partner named
 // ""). A contact under a company is "<company>, <name>" stripped, which is why
-// a nameless contact of a company is "Acme,". The prefix/hasParent arguments
-// stand in for the value partnerParentPrefix resolves from the database; the
-// live resolution is covered by TestPartnerParentPrefixIntegration.
+// a nameless contact of a company is "Acme,". A nameless partner of a displayed
+// address type is named after that type before the prefix is applied, e.g.
+// "Acme, Invoice Address"; a contact stays nameless ("Acme,"). The
+// prefix/hasPrefix arguments stand in for the value partnerParentPrefix
+// resolves from the database; the live resolution is covered by
+// TestPartnerParentPrefixIntegration.
 func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 	t.Parallel()
 
@@ -387,7 +390,7 @@ func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 		name      string
 		record    map[string]interface{}
 		prefix    string
-		hasParent bool
+		hasPrefix bool
 		expected  string
 	}{
 		{"with name", map[string]interface{}{"name": "John Doe"}, "", false, "John Doe"},
@@ -398,13 +401,20 @@ func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 		{"nil name", map[string]interface{}{"name": nil}, "", false, ""},
 		{"child of a company", map[string]interface{}{"name": "John"}, "Acme", true, "Acme, John"},
 		{"nameless child of a company", map[string]interface{}{"name": ""}, "Acme", true, "Acme,"},
+		{"nameless contact child of a company", map[string]interface{}{"name": "", "type": "contact"}, "Acme", true, "Acme,"},
+		{"nameless invoice child of a company", map[string]interface{}{"name": "", "type": "invoice"}, "Acme", true, "Acme, Invoice Address"},
+		{"nameless delivery child of a company", map[string]interface{}{"name": "", "type": "delivery"}, "Acme", true, "Acme, Delivery Address"},
+		{"nameless other child of a company", map[string]interface{}{"name": "", "type": "other"}, "Acme", true, "Acme, Other Address"},
+		{"named other child keeps its name", map[string]interface{}{"name": "Dock", "type": "other"}, "Acme", true, "Acme, Dock"},
+		{"type label needs the guard", map[string]interface{}{"name": "", "type": "invoice"}, "", false, ""},
+		{"company gets the type label but no prefix", map[string]interface{}{"name": "", "type": "invoice", "is_company": true}, "", true, "Invoice Address"},
 		{"child keeps name whitespace", map[string]interface{}{"name": "  John  "}, "Acme", true, "Acme,   John"},
 		{"parent that is not a company", map[string]interface{}{"name": "Kid"}, "Contact", true, "Contact, Kid"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := partnerDisplayName(tt.record, tt.prefix, tt.hasParent); got != tt.expected {
+			if got := partnerDisplayName(tt.record, tt.prefix, tt.hasPrefix); got != tt.expected {
 				t.Errorf("partnerDisplayName() = %q, want %q", got, tt.expected)
 			}
 		})
@@ -417,11 +427,14 @@ func TestComputeFunctions_PartnerDisplayName(t *testing.T) {
 //
 //	Acme(company) -> John              "Acme, John"
 //	Acme(company) -> ""                "Acme,"
+//	Acme(company) -> "" (invoice)      "Acme, Invoice Address"
 //	Contact(contact) -> Kid            "Contact, Kid"
 //	Holding(company) -> Mid(contact) -> Kid2  "Holding, Kid2"
+//	"" (company_name=Acme Ltd)         "Acme Ltd,"
 //
-// A company and a parentless contact get no prefix, and a dangling parent_id
-// falls back to the bare name rather than dropping the row.
+// A company and a parentless contact get no prefix, a dangling parent_id falls
+// back to the bare name, and company_name supplies the prefix when the chain
+// has no company ancestor.
 func TestPartnerParentPrefixIntegration(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SharedTestDB(t)
@@ -463,20 +476,29 @@ func TestPartnerParentPrefixIntegration(t *testing.T) {
 	})
 
 	cases := []struct {
-		label     string
-		name      string
-		isCompany bool
-		parentID  int
-		want      string
+		label       string
+		name        string
+		isCompany   bool
+		parentID    int
+		companyName string
+		addressType string
+		want        string
 	}{
-		{"company has no prefix", prefix + "-Acme", true, 0, prefix + "-Acme"},
-		{"named child of a company", prefix + "-John", false, acme, prefix + "-Acme, " + prefix + "-John"},
-		{"nameless child of a company", "", false, acme, prefix + "-Acme,"},
-		{"parentless contact has no prefix", prefix + "-Contact", false, 0, prefix + "-Contact"},
-		{"child of a contact uses the contact name", prefix + "-Kid", false, contact, prefix + "-Contact, " + prefix + "-Kid"},
-		{"contact child of a company", prefix + "-Mid", false, holding, prefix + "-Holding, " + prefix + "-Mid"},
-		{"grandchild uses the nearest company ancestor", prefix + "-Kid2", false, mid, prefix + "-Holding, " + prefix + "-Kid2"},
-		{"missing parent falls back to the bare name", prefix + "-Orphan", false, 2147480000, prefix + "-Orphan"},
+		{"company has no prefix", prefix + "-Acme", true, 0, "", "", prefix + "-Acme"},
+		{"named child of a company", prefix + "-John", false, acme, "", "", prefix + "-Acme, " + prefix + "-John"},
+		{"nameless child of a company", "", false, acme, "", "", prefix + "-Acme,"},
+		{"nameless invoice child names itself", "", false, acme, "", "invoice", prefix + "-Acme, Invoice Address"},
+		{"nameless delivery child names itself", "", false, acme, "", "delivery", prefix + "-Acme, Delivery Address"},
+		{"nameless other child names itself", "", false, acme, "", "other", prefix + "-Acme, Other Address"},
+		{"nameless contact child stays nameless", "", false, acme, "", "contact", prefix + "-Acme,"},
+		{"parentless contact has no prefix", prefix + "-Contact", false, 0, "", "", prefix + "-Contact"},
+		{"child of a contact uses the contact name", prefix + "-Kid", false, contact, "", "", prefix + "-Contact, " + prefix + "-Kid"},
+		{"contact child of a company", prefix + "-Mid", false, holding, "", "", prefix + "-Holding, " + prefix + "-Mid"},
+		{"grandchild uses the nearest company ancestor", prefix + "-Kid2", false, mid, "", "", prefix + "-Holding, " + prefix + "-Kid2"},
+		{"company_name prefixes a parentless partner", "", false, 0, "Acme Ltd", "", "Acme Ltd,"},
+		{"company_name is used when the chain has no company", "", false, contact, "Acme Ltd", "", "Acme Ltd,"},
+		{"company ancestor wins over company_name", prefix + "-Kid", false, acme, "Acme Ltd", "", prefix + "-Acme, " + prefix + "-Kid"},
+		{"missing parent falls back to the bare name", prefix + "-Orphan", false, 2147480000, "", "", prefix + "-Orphan"},
 	}
 
 	for _, tc := range cases {
@@ -485,8 +507,14 @@ func TestPartnerParentPrefixIntegration(t *testing.T) {
 			if tc.parentID > 0 {
 				record["parent_id"] = tc.parentID
 			}
-			resolved, hasParent := partnerParentPrefix(ctx, pool, record)
-			if got := partnerDisplayName(record, resolved, hasParent); got != tc.want {
+			if tc.companyName != "" {
+				record["company_name"] = tc.companyName
+			}
+			if tc.addressType != "" {
+				record["type"] = tc.addressType
+			}
+			resolved, hasPrefix := partnerParentPrefix(ctx, pool, record)
+			if got := partnerDisplayName(record, resolved, hasPrefix); got != tc.want {
 				t.Errorf("display_name = %q, want %q", got, tc.want)
 			}
 		})
@@ -1082,8 +1110,9 @@ func newPartnerRegistry(t *testing.T) *registry.Registry {
 // returns exactly what the per-record resolver returns across the
 // live-verified cases: a company has no prefix, a child of a company does, a
 // grandchild through a contact takes the nearest company, a child of a
-// non-company takes its direct parent, and a nameless child of a company gives
-// "Acme,".
+// non-company takes its direct parent, a nameless child of a company gives
+// "Acme,", a nameless invoice child is named after its type, and company_name
+// supplies the prefix only when the chain has no company ancestor.
 func TestBatchedPartnerPrefixesIntegration(t *testing.T) {
 	t.Parallel()
 	pool := testutil.SharedTestDB(t)
@@ -1093,29 +1122,35 @@ func TestBatchedPartnerPrefixesIntegration(t *testing.T) {
 	acme := insertORMPartnerRow(t, ctx, pool, tag+"-Acme", true, 0)
 	john := insertORMPartnerRow(t, ctx, pool, tag+"-John", false, acme)
 	noname := insertORMPartnerRow(t, ctx, pool, "", false, acme)
+	invoice := insertORMPartnerRow(t, ctx, pool, "", false, acme)
 	contact := insertORMPartnerRow(t, ctx, pool, tag+"-Contact", false, 0)
 	kid := insertORMPartnerRow(t, ctx, pool, tag+"-Kid", false, contact)
 	holding := insertORMPartnerRow(t, ctx, pool, tag+"-Holding", true, 0)
 	mid := insertORMPartnerRow(t, ctx, pool, tag+"-Mid", false, holding)
 	kid2 := insertORMPartnerRow(t, ctx, pool, tag+"-Kid2", false, mid)
+	companyNamed := insertORMPartnerRow(t, ctx, pool, "", false, 0)
 
 	records := []map[string]interface{}{
 		{"id": acme, "name": tag + "-Acme", "is_company": true},
-		{"id": john, "name": tag + "-John", "is_company": false, "parent_id": acme},
+		{"id": john, "name": tag + "-John", "is_company": false, "parent_id": acme, "company_name": tag + "-Other"},
 		{"id": noname, "name": "", "is_company": false, "parent_id": acme},
+		{"id": invoice, "name": "", "is_company": false, "parent_id": acme, "type": "invoice"},
 		{"id": contact, "name": tag + "-Contact", "is_company": false},
 		{"id": kid, "name": tag + "-Kid", "is_company": false, "parent_id": contact},
 		{"id": mid, "name": tag + "-Mid", "is_company": false, "parent_id": holding},
 		{"id": kid2, "name": tag + "-Kid2", "is_company": false, "parent_id": mid},
+		{"id": companyNamed, "name": "", "is_company": false, "company_name": tag + "-Ltd"},
 	}
 	want := map[int64]string{
-		acme:    tag + "-Acme",
-		john:    tag + "-Acme, " + tag + "-John",
-		noname:  tag + "-Acme,",
-		contact: tag + "-Contact",
-		kid:     tag + "-Contact, " + tag + "-Kid",
-		mid:     tag + "-Holding, " + tag + "-Mid",
-		kid2:    tag + "-Holding, " + tag + "-Kid2",
+		acme:         tag + "-Acme",
+		john:         tag + "-Acme, " + tag + "-John",
+		noname:       tag + "-Acme,",
+		invoice:      tag + "-Acme, Invoice Address",
+		contact:      tag + "-Contact",
+		kid:          tag + "-Contact, " + tag + "-Kid",
+		mid:          tag + "-Holding, " + tag + "-Mid",
+		kid2:         tag + "-Holding, " + tag + "-Kid2",
+		companyNamed: tag + "-Ltd,",
 	}
 
 	prefixes := batchedPartnerPrefixes(ctx, pool, records)
@@ -1130,12 +1165,12 @@ func TestBatchedPartnerPrefixesIntegration(t *testing.T) {
 			continue
 		}
 		// The batch must agree with the single-record resolver it replaces.
-		wantPrefix, wantHasParent := partnerParentPrefix(ctx, pool, record)
-		if resolved.prefix != wantPrefix || resolved.hasParent != wantHasParent {
+		wantPrefix, wantHasPrefix := partnerParentPrefix(ctx, pool, record)
+		if resolved.prefix != wantPrefix || resolved.hasPrefix != wantHasPrefix {
 			t.Errorf("partner %d batch = (%q, %v), want (%q, %v)",
-				id, resolved.prefix, resolved.hasParent, wantPrefix, wantHasParent)
+				id, resolved.prefix, resolved.hasPrefix, wantPrefix, wantHasPrefix)
 		}
-		if got := partnerDisplayName(record, resolved.prefix, resolved.hasParent); got != want[id] {
+		if got := partnerDisplayName(record, resolved.prefix, resolved.hasPrefix); got != want[id] {
 			t.Errorf("partner %d display_name = %q, want %q", id, got, want[id])
 		}
 	}

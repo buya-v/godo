@@ -22,49 +22,88 @@ var singleEmailRE = regexp.MustCompile(`^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA
 
 // partnerDisplayName renders res.partner's display_name the way the reference's
 // res.partner._get_complete_name does (odoo/addons/base/models/res_partner.py):
-// a contact that is not a company is prefixed with its company, as
-// "Acme, John", and the whole string is stripped. The reference invents no
-// placeholder for a nameless partner, so an empty name yields "" (or "Acme,"
-// for a nameless contact under a company).
+//
+//	name = self.name or ''
+//	if self.company_name or self.parent_id:
+//	    if not name and self.type in ('invoice', 'delivery', 'other'):
+//	        name = type label
+//	    if not self.is_company:
+//	        name = f"{self.commercial_company_name or self.parent_id.name}, {name}"
+//	return name.strip()
+//
+// The reference invents no placeholder for a nameless partner, so an empty name
+// yields "" (or "Acme," for a nameless contact under a company), while a
+// nameless partner of a displayed address type is named after that type, e.g.
+// "Acme, Invoice Address".
 //
 // prefix is the resolved commercial_company_name -- the nearest ancestor that
-// is a company, falling back to the direct parent's name -- and hasParent
-// records whether a parent row exists at all. A company and a parentless
-// contact get no prefix. The prefix is resolved from the database by
-// partnerParentPrefix; keeping the formatting here pure makes it testable
-// without a live connection.
-func partnerDisplayName(record map[string]interface{}, prefix string, hasParent bool) string {
+// is a company, falling back to company_name, then the direct parent's name --
+// and hasPrefix records whether the reference's guard (company_name or
+// parent_id) is met at all. A company never gets the prefix. The prefix is
+// resolved from the database by partnerParentPrefix; keeping the formatting
+// here pure makes it testable without a live connection.
+func partnerDisplayName(record map[string]interface{}, prefix string, hasPrefix bool) string {
 	name, _ := record["name"].(string)
-	if !hasParent {
+	if !hasPrefix {
+		return strings.TrimSpace(name)
+	}
+	if name == "" {
+		name = partnerAddressTypeLabel(record)
+	}
+	if isCompany, _ := record["is_company"].(bool); isCompany {
 		return strings.TrimSpace(name)
 	}
 	return strings.TrimSpace(prefix + ", " + name)
 }
 
+// partnerAddressTypeLabel returns the label _get_complete_name substitutes for
+// a nameless partner whose type is one of the displayed addresses
+// (res.partner._complete_name_displayed_types = invoice/delivery/other). A
+// 'contact' -- or any other value, including NULL -- yields "" so the name
+// stays empty and the prefix strip leaves the reference's "Company,".
+func partnerAddressTypeLabel(record map[string]interface{}) string {
+	switch addressType, _ := record["type"].(string); addressType {
+	case "invoice":
+		return "Invoice Address"
+	case "delivery":
+		return "Delivery Address"
+	case "other":
+		return "Other Address"
+	}
+	return ""
+}
+
 // partnerParentPrefix resolves the name res.partner._get_complete_name prefixes
-// a contact's complete name with, plus whether the contact has a parent. The
-// reference prefixes when the record is not a company and has a parent
-// (godo has no company_name field, so that leg of the guard cannot fire):
+// a contact's complete name with, plus whether the reference's guard
+// (company_name or parent_id) is met at all. The reference prefixes a
+// non-company with:
 //
 //	partner.commercial_company_name or partner.parent_id.name
 //
-// commercial_company_name is the name of the nearest ancestor (including self)
-// that is a company, or empty when the chain has none; in that case the direct
-// parent's name is used. The whole ancestor chain is walked because a contact's
-// parent may itself only be a contact under a company, e.g. grandchild ->
-// contact -> company renders "Company, Grandchild". Returns ("", false) for a
-// company, a parentless contact, or an unresolved parent chain so the caller
-// falls back to the bare name.
+// commercial_company_name is the name of the nearest ancestor that is a
+// company, or the partner's own company_name when the chain has none. When
+// neither is set the direct parent's name is used. The whole ancestor chain is
+// walked because a contact's parent may itself only be a contact under a
+// company, e.g. grandchild -> contact -> company renders "Company, Grandchild".
+// A company never receives the prefix, but it still reports whether the guard
+// is met so the caller can apply the address-type label. Returns ("", false)
+// when neither company_name nor parent_id is set (or the parent chain does not
+// resolve) so the caller falls back to the bare name.
 func partnerParentPrefix(ctx context.Context, dbPool *db.Pool, record map[string]interface{}) (string, bool) {
-	if dbPool == nil {
-		return "", false
-	}
-	if isCompany, _ := record["is_company"].(bool); isCompany {
-		return "", false
-	}
+	companyName, _ := record["company_name"].(string)
 	parentID := relationID(record["parent_id"])
+	if isCompany, _ := record["is_company"].(bool); isCompany {
+		// A company is never prefixed; it only needs the guard for the label.
+		return "", companyName != "" || parentID > 0
+	}
 	if parentID <= 0 {
+		if companyName != "" {
+			return companyName, true
+		}
 		return "", false
+	}
+	if dbPool == nil {
+		return companyName, companyName != ""
 	}
 
 	// Walk up from the direct parent; the nearest is_company ancestor is the
@@ -79,17 +118,18 @@ func partnerParentPrefix(ctx context.Context, dbPool *db.Pool, record map[string
 	SELECT name, is_company FROM ancestors ORDER BY depth`
 	rows, err := dbPool.Query(ctx, sql, parentID)
 	if err != nil {
-		return "", false
+		return companyName, companyName != ""
 	}
 	defer rows.Close()
 
 	directParent := ""
+	companyAncestor := ""
 	found := false
 	for rows.Next() {
 		var name *string
 		var isCompany *bool
 		if err := rows.Scan(&name, &isCompany); err != nil {
-			return "", false
+			return companyName, companyName != ""
 		}
 		current := ""
 		if name != nil {
@@ -99,23 +139,34 @@ func partnerParentPrefix(ctx context.Context, dbPool *db.Pool, record map[string
 			directParent = current
 			found = true
 		}
-		if isCompany != nil && *isCompany {
-			return current, true
+		if companyAncestor == "" && isCompany != nil && *isCompany {
+			companyAncestor = current
 		}
 	}
 	if !found {
-		// parent_id points at a row that does not exist: no prefix to add.
+		// parent_id points at a row that does not exist: fall back to
+		// company_name, else no prefix to add.
+		if companyName != "" {
+			return companyName, true
+		}
 		return "", false
+	}
+	if companyAncestor != "" {
+		return companyAncestor, true
+	}
+	if companyName != "" {
+		return companyName, true
 	}
 	return directParent, true
 }
 
-// partnerPrefix is the resolved prefix for one partner plus whether a parent
-// row exists at all; it is partnerParentPrefix's two return values grouped so
-// a whole Read's worth can travel through a context.
+// partnerPrefix is the resolved prefix for one partner plus whether the
+// reference's guard (company_name or parent_id) is met; it is
+// partnerParentPrefix's two return values grouped so a whole Read's worth can
+// travel through a context.
 type partnerPrefix struct {
 	prefix    string
-	hasParent bool
+	hasPrefix bool
 }
 
 // partnerPrefixCtxKey keys the read-wide prefix map that Read's prepare hook
@@ -147,23 +198,37 @@ func partnerPrefixFromContext(ctx context.Context, recordID int64) (partnerPrefi
 // Read in a single recursive query, keyed by the starting record id. For each
 // record the chain CTE walks from its direct parent to the top (depth-bounded
 // against a malformed cycle); the prefix is the nearest is_company ancestor's
-// name, falling back to the direct parent's name, and an entry with
-// hasParent=false means no parent row exists (or the record is a company / has
-// no parent_id), matching the single-record resolver exactly. Records that need
-// no chain walk are answered without a query.
+// name, falling back to the record's own company_name and then the direct
+// parent's name. An entry with hasPrefix=false means neither company_name nor
+// parent_id is set (or the record is a company, which never carries the
+// prefix), matching the single-record resolver exactly. Records that need no
+// chain walk are answered without a query.
 func batchedPartnerPrefixes(ctx context.Context, dbPool *db.Pool, records []map[string]interface{}) map[int64]partnerPrefix {
 	prefixes := make(map[int64]partnerPrefix, len(records))
 	startIDs := make([]int64, 0, len(records))
+	ownCompanyName := make(map[int64]string, len(records))
 	for _, record := range records {
 		recordID := relationID(record["id"])
 		if recordID <= 0 {
 			continue
 		}
-		if isCompany, _ := record["is_company"].(bool); isCompany || relationID(record["parent_id"]) <= 0 {
-			prefixes[recordID] = partnerPrefix{}
+		companyName, _ := record["company_name"].(string)
+		parentID := relationID(record["parent_id"])
+		if isCompany, _ := record["is_company"].(bool); isCompany {
+			// A company never carries the prefix; only the guard matters.
+			prefixes[recordID] = partnerPrefix{hasPrefix: companyName != "" || parentID > 0}
+			continue
+		}
+		if parentID <= 0 {
+			if companyName != "" {
+				prefixes[recordID] = partnerPrefix{prefix: companyName, hasPrefix: true}
+			} else {
+				prefixes[recordID] = partnerPrefix{}
+			}
 			continue
 		}
 		startIDs = append(startIDs, recordID)
+		ownCompanyName[recordID] = companyName
 	}
 	if dbPool == nil || len(startIDs) == 0 {
 		return prefixes
@@ -192,7 +257,7 @@ func batchedPartnerPrefixes(ctx context.Context, dbPool *db.Pool, records []map[
 	defer rows.Close()
 
 	directParent := make(map[int64]string, len(startIDs))
-	companyName := make(map[int64]string, len(startIDs))
+	companyAncestor := make(map[int64]string, len(startIDs))
 	for rows.Next() {
 		var rootID int64
 		var name *string
@@ -207,22 +272,31 @@ func batchedPartnerPrefixes(ctx context.Context, dbPool *db.Pool, records []map[
 		if _, seen := directParent[rootID]; !seen {
 			directParent[rootID] = current
 		}
-		if _, seen := companyName[rootID]; !seen && isCompany != nil && *isCompany {
-			companyName[rootID] = current
+		if _, seen := companyAncestor[rootID]; !seen && isCompany != nil && *isCompany {
+			companyAncestor[rootID] = current
 		}
 	}
 	for _, recordID := range startIDs {
 		parent, found := directParent[recordID]
 		if !found {
-			// parent_id points at a row that does not exist.
+			// parent_id points at a row that does not exist: fall back to
+			// company_name, else no prefix.
+			if companyName := ownCompanyName[recordID]; companyName != "" {
+				prefixes[recordID] = partnerPrefix{prefix: companyName, hasPrefix: true}
+				continue
+			}
 			prefixes[recordID] = partnerPrefix{}
 			continue
 		}
-		if name, ok := companyName[recordID]; ok {
-			prefixes[recordID] = partnerPrefix{prefix: name, hasParent: true}
+		if name, ok := companyAncestor[recordID]; ok {
+			prefixes[recordID] = partnerPrefix{prefix: name, hasPrefix: true}
 			continue
 		}
-		prefixes[recordID] = partnerPrefix{prefix: parent, hasParent: true}
+		if companyName := ownCompanyName[recordID]; companyName != "" {
+			prefixes[recordID] = partnerPrefix{prefix: companyName, hasPrefix: true}
+			continue
+		}
+		prefixes[recordID] = partnerPrefix{prefix: parent, hasPrefix: true}
 	}
 	return prefixes
 }
@@ -328,10 +402,10 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	// no entry and it falls back to the single-record resolver.
 	computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 		if prepared, ok := partnerPrefixFromContext(ctx, recordID); ok {
-			return partnerDisplayName(record, prepared.prefix, prepared.hasParent), nil
+			return partnerDisplayName(record, prepared.prefix, prepared.hasPrefix), nil
 		}
-		prefix, hasParent := partnerParentPrefix(ctx, poolFor(ctx, dbPool), record)
-		return partnerDisplayName(record, prefix, hasParent), nil
+		prefix, hasPrefix := partnerParentPrefix(ctx, poolFor(ctx, dbPool), record)
+		return partnerDisplayName(record, prefix, hasPrefix), nil
 	}
 
 	// Register the compute method - this will also update the field metadata

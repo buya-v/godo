@@ -20,6 +20,14 @@ func init() {
 		"company_registry": registry.NewField("company_registry", "char", "Company Registry", false, false, false, "", "", "", "", nil),
 		"is_company":       registry.NewField("is_company", "boolean", "Is Company", false, false, false, "", "", "", "", nil),
 		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, false, "res.company", "", "", "", nil),
+		// The address type _get_complete_name reads: a nameless partner of a
+		// displayed type (invoice/delivery/other) is named after the type. The
+		// reference defaults it to 'contact'.
+		"type": registry.NewField("type", "selection", "Address Type", false, false, true, "", "", "", "", nil).
+			SetSelection("contact", "Contact", "invoice", "Invoice Address", "delivery", "Delivery Address", "other", "Other Address"),
+		// company_name is a plain stored char in the reference; it joins
+		// parent_id in _get_complete_name's prefix guard.
+		"company_name": registry.NewField("company_name", "char", "Company Name", false, false, true, "", "", "", "", nil),
 		// Partner hierarchy, as in Odoo: a many2one to res.partner. The domain
 		// parser's child_of/parent_of CTEs resolve through this column.
 		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Company", false, false, true, "res.partner", "", "", "", nil),
@@ -31,7 +39,7 @@ func init() {
 		// matching a two-level contact whose commercial company is a grandparent.
 		// parent_id.name keeps a contact's stored prefix current when its company
 		// is renamed, as the reference's complete_name depends on it.
-		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, true, "", "", "", "_compute_complete_name", []string{"name", "parent_id", "parent_id.name", "is_company"}),
+		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, true, "", "", "", "_compute_complete_name", []string{"name", "parent_id", "parent_id.name", "is_company", "type", "company_name"}),
 		"create_date":   registry.NewField("create_date", "datetime", "Created At", false, true, false, "", "", "", "", nil),
 		"write_date":    registry.NewField("write_date", "datetime", "Updated At", false, true, false, "", "", "", "", nil),
 		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),

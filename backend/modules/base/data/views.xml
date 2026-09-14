@@ -31,6 +31,8 @@
                             <group string="Contact Information">
                                 <field name="name"/>
                                 <field name="is_company"/>
+                                <field name="company_name"/>
+                                <field name="type"/>
                                 <field name="email"/>
                                 <field name="phone"/>
                                 <field name="mobile"/>
