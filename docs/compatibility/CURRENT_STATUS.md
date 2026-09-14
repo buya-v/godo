@@ -476,6 +476,8 @@ Fixing `store` first would make that check possible, but it means auditing the
 argument at over a thousand call sites and changes what fields_get reports to
 every client.
 
+
+**RESOLVED 2026-09-14.** Every non-computed field backed by a column now reports store=True, in six commits: a48ad2e (res.partner, product.product, crm.tag, ir.rule), d174d65 (CRM, product, UTM), c5f5273 (res.* models), f85f1a6 (ir actions, attachments, config, cron, menus, sequences) and e98d0ae (model metadata, access, modules, workflow). Measured live on :8081 afterwards, across every registered model: 4 column-backed fields still report store=False, and all 4 are computed in godo -- crm.lead day_open/day_close and crm.activity state (the leftover columns described above) and ir.actions.act_window views (computed at registration) -- so the flag now carries information. The model/column contract check this section says could not be written now exists: TestFieldsGetStoredFieldsHaveColumns (internal/compatdiff/fields_store_differential_test.go) fails when a field reporting store=True has no column, and TestDifferentialFieldsGetStore compares the flag with the pinned reference, listing each deliberate difference (fields godo keeps in a column that the reference relates or computes).
 ## RESOLVED: multi-company.spec (d) failed once under parallel load (2026-09-11, fixed 2026-09-12)
 
 `e2e/multi-company.spec.ts:222` ("an out-of-membership company_id falls back
