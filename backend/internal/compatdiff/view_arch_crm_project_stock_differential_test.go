@@ -9,7 +9,9 @@ import "testing"
 // GET /api/v1/views/<model>/<type>; each side's served field set and the
 // recorded differences in both directions are pinned by content, and every
 // field the reference shows that godo registers and does not statically hide
-// must be shown by godo.
+// must be shown by godo. VIEW-003 adds the same pins for crm.lead
+// calendar/graph/pivot above and, below, project.task graph/pivot and
+// stock.picking kanban/calendar.
 //
 // Fields the reference shows that godo does not register (activity_state,
 // tag_ids on project.task, products_availability, picking_type_code, ...) or
@@ -307,6 +309,52 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		godoOnly: []string{},
 	},
 
+	// VIEW-003: the reference defines graph and pivot arches for project.task;
+	// godo now defines them in modules/project/data/views.xml from the
+	// registered subset of the reference fields. color and sequence are
+	// registered but the reference arch pins both invisible, so they are
+	// recorded as registered-hidden and godo mirrors them. working_hours_open
+	// and working_hours_close are reference fields godo does not register, so
+	// they are recorded as reference-only divergences; rating_last_value is a
+	// reference field godo does not register on the graph.
+	{
+		model:    view001ProjectTaskModel,
+		viewType: "graph",
+		reference: []string{
+			"color", "project_id", "rating_last_value", "sequence", "stage_id",
+			"working_hours_close", "working_hours_open",
+		},
+		registeredHidden: []string{
+			"color", "sequence",
+		},
+		godo: []string{
+			"color", "project_id", "sequence", "stage_id",
+		},
+		referenceOnly: []string{
+			"rating_last_value", "working_hours_close", "working_hours_open",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    view001ProjectTaskModel,
+		viewType: "pivot",
+		reference: []string{
+			"allocated_hours", "color", "project_id", "sequence",
+			"working_hours_close", "working_hours_open",
+		},
+		registeredHidden: []string{
+			"color", "sequence",
+		},
+		godo: []string{
+			"allocated_hours", "color", "project_id", "sequence",
+		},
+		referenceOnly: []string{
+			"working_hours_close", "working_hours_open",
+		},
+		godoOnly: []string{},
+	},
+
 	{
 		model:    view001StockPicking,
 		viewType: "list",
@@ -387,6 +435,50 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		},
 		godoOnly: []string{},
 	},
+
+	// VIEW-003: the reference defines kanban and calendar arches for
+	// stock.picking; godo now defines them in modules/inventory/data/views.xml
+	// from the registered subset of the reference fields. picking_properties
+	// and json_popover are reference fields godo does not register, and the
+	// reference's kanban also drives its progressbar from activity_state, a mail
+	// field godo does not register; both are recorded as divergences. The
+	// kanban's activity_state is a progressbar attribute rather than a <field>,
+	// so it is not part of the field-level declared set this fixture pins.
+	{
+		model:    view001StockPicking,
+		viewType: "kanban",
+		reference: []string{
+			"activity_ids", "json_popover", "name", "partner_id",
+			"picking_properties", "picking_type_id", "priority", "scheduled_date",
+			"state", "user_id",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"name", "partner_id", "picking_type_id", "priority",
+			"scheduled_date", "state", "user_id",
+		},
+		referenceOnly: []string{
+			"activity_ids", "json_popover", "picking_properties",
+		},
+		godoOnly: []string{},
+	},
+
+	{
+		model:    view001StockPicking,
+		viewType: "calendar",
+		reference: []string{
+			"origin", "partner_id", "picking_properties", "picking_type_id",
+			"state",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"origin", "partner_id", "picking_type_id", "state",
+		},
+		referenceOnly: []string{
+			"picking_properties",
+		},
+		godoOnly: []string{},
+	},
 }
 
 // TestDifferentialViewArchCRMProjectStock extends the res.partner and
@@ -395,6 +487,7 @@ var view001CRMProjectStockArches = []view001ArchPin{
 func TestDifferentialViewArchCRMProjectStock(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	t.Logf("%s: comparing crm.lead, project.task and stock.picking list/form/search arches against the pinned reference", view001Capability)
+	t.Logf("VIEW-003: comparing the crm.lead calendar/graph/pivot, project.task graph/pivot and stock.picking kanban/calendar arches against the pinned reference")
 
 	view001RunArchPins(t, h,
 		[]string{view001CRMLeadModel, view001ProjectTaskModel, view001StockPicking},
