@@ -3,16 +3,27 @@ package modules
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/testutil"
+
+	"github.com/jackc/pgx/v5"
 )
 
 var viewInheritanceTestCounter int64
+
+// fixtureViewIDs records every ir_ui_view row this file creates so TestMain can
+// prove, after the package's tests finish, that none of them survived its test.
+// The cleanups registered in createTestViewWithPriority normally remove each
+// row at the end of its test; this is the end-of-run pin that catches one that
+// did not.
+var fixtureViewIDs sync.Map
 
 func uniqueViewTestName(prefix string) string {
 	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), atomic.AddInt64(&viewInheritanceTestCounter, 1))
@@ -48,11 +59,25 @@ func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context
 		t.Fatalf("Failed to create external ID: %v", err)
 	}
 
-	// Remove the fixture view and its external id when the test ends. Deleting
-	// the view cascades to inherited children through the inherit_id foreign
-	// key, so chained fixtures do not leak across runs.
+	fixtureViewIDs.Store(viewID, externalID)
+
+	// Remove the fixture view, its inheriting descendants and its external id
+	// when the test ends. The descendants are deleted explicitly and before the
+	// view they inherit from, so cleanup does not depend on the inherit_id
+	// foreign key's cascade behavior (migration 000001 declares ON DELETE
+	// CASCADE, but the order must stay correct if that ever changes).
 	t.Cleanup(func() {
 		cleanupCtx := context.Background()
+		if _, err := pool.Exec(cleanupCtx, `
+			WITH RECURSIVE descendants AS (
+				SELECT id FROM ir_ui_view WHERE inherit_id = $1
+				UNION ALL
+				SELECT v.id FROM ir_ui_view v JOIN descendants d ON v.inherit_id = d.id
+			)
+			DELETE FROM ir_ui_view WHERE id IN (SELECT id FROM descendants)
+		`, viewID); err != nil {
+			t.Errorf("Failed to clean up inheriting children of test view %d: %v", viewID, err)
+		}
 		if _, err := pool.Exec(cleanupCtx, `DELETE FROM ir_ui_view WHERE id = $1`, viewID); err != nil {
 			t.Errorf("Failed to clean up test view %d: %v", viewID, err)
 		}
@@ -62,6 +87,95 @@ func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context
 	})
 
 	return viewID
+}
+
+// TestMain runs the package's tests and then pins this file's fixtures: every
+// ir_ui_view row createTestViewWithPriority made must be gone once its test has
+// finished. A cleanup that failed to run would otherwise leave inherited
+// fixture views behind for every later module install to walk.
+func TestMain(m *testing.M) {
+	code := m.Run()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	leaked, err := leakedFixtureViews(ctx)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "view inheritance leak check did not run: %v\n", err)
+		if os.Getenv("TEST_DB_REQUIRED") == "true" {
+			code = 1
+		}
+	case len(leaked) > 0:
+		fmt.Fprintf(os.Stderr, "view inheritance fixtures leaked %d ir_ui_view row(s): %s\n",
+			len(leaked), strings.Join(leaked, ", "))
+		code = 1
+	}
+
+	os.Exit(code)
+}
+
+// leakedFixtureViews returns the fixture views still present in the test
+// database. It returns nothing when the run created no fixture, so a unit-only
+// run with no database never opens a connection.
+func leakedFixtureViews(ctx context.Context) ([]string, error) {
+	var ids []int
+	fixtureViewIDs.Range(func(key, _ interface{}) bool {
+		ids = append(ids, key.(int))
+		return true
+	})
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	conn, err := pgx.Connect(ctx, testDatabaseDSN())
+	if err != nil {
+		return nil, fmt.Errorf("connect to test database: %w", err)
+	}
+	defer conn.Close(context.Background())
+
+	rows, err := conn.Query(ctx, `SELECT id, name FROM ir_ui_view WHERE id = ANY($1) ORDER BY id`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("query leaked fixture views: %w", err)
+	}
+	defer rows.Close()
+
+	var leaked []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan leaked fixture view: %w", err)
+		}
+		leaked = append(leaked, fmt.Sprintf("%d (%s)", id, name))
+	}
+	return leaked, rows.Err()
+}
+
+// testDatabaseDSN mirrors the shared test database connection settings testutil
+// uses. TestMain has no *testing.T, so it cannot call testutil directly.
+func testDatabaseDSN() string {
+	host := os.Getenv("TEST_DB_HOST")
+	if host == "" {
+		host = "localhost"
+	}
+	port := os.Getenv("TEST_DB_PORT")
+	if port == "" {
+		port = "5433"
+	}
+	user := os.Getenv("TEST_DB_USER")
+	if user == "" {
+		user = "godo"
+	}
+	password := os.Getenv("TEST_DB_PASSWORD")
+	if password == "" {
+		password = "godo"
+	}
+	name := os.Getenv("TEST_DB_NAME")
+	if name == "" {
+		name = "godo_test"
+	}
+	return fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
+		host, port, user, password, name)
 }
 
 // Helper functions for XML inspection
