@@ -19,7 +19,10 @@ import { login } from './helpers/auth';
  *   5. browser Back returns to the list with its previous state intact —
  *      not merely that the URL changed: the search query that isolated a
  *      single record must still be applied and the filtered row set must
- *      still be what the user left.
+ *      still be what the user left;
+ *   6. the chosen view type survives a full-page navigation and Back: switch
+ *      to kanban, open a record, go Back and the kanban board is still shown
+ *      (ACT-002 persists the view type in the URL and list state).
  *
  * The suite seeds uniquely-named res.partner records over the REST API
  * (admin/admin), mutates nothing shared, and removes every row it created
@@ -34,6 +37,15 @@ const psql = (sql: string): void => {
     input: sql,
     encoding: 'utf8',
   });
+};
+
+const todayIso = (): string => {
+  const now = new Date();
+  return [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
 };
 
 async function apiLogin(): Promise<string> {
@@ -70,6 +82,8 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
   let partnerRestore = '';
   let partnerListId = 0;
   let partnerRestoreId = 0;
+  let saleOrder = '';
+  let saleOrderId = 0;
 
   const modelListSearch = (page: import('@playwright/test').Page) =>
     page.locator('input[placeholder="Search... (/)"]');
@@ -95,13 +109,23 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
       is_company: false,
       active: true,
     });
+    // A sale.order whose window action offers kanban; used by the
+    // view-type persistence test below.
+    saleOrder = `${prefix} Sale Order`;
+    saleOrderId = await createRecord(token, 'sale.order', {
+      name: saleOrder,
+      date_order: `${todayIso()} 09:00:00`,
+    });
   });
 
   test.afterAll(async () => {
     if (!prefix) {
       return;
     }
-    psql(`DELETE FROM res_partner WHERE name LIKE '${prefix} %';`);
+    psql(`
+      DELETE FROM res_partner WHERE name LIKE '${prefix} %';
+      DELETE FROM sale_order WHERE name LIKE '${prefix}%';
+    `);
   });
 
   test('sidebar model action opens the expected list view', async ({ page }) => {
@@ -233,5 +257,50 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
     await expect(searchBox).toHaveValue(partnerRestore);
     await expect(dataRows).toHaveCount(1);
     await expect(dataRows.first()).toContainText(partnerRestore);
+  });
+
+  test('the chosen view type survives opening a record and going Back', async ({ page }) => {
+    // ACT-002 regression: ModelView used to hold the view type only in
+    // component state, so opening a record and returning (a full-page load)
+    // remounted it and dropped the user back onto the list. The view type is
+    // now carried in the URL (?view=kanban) and in the persisted list state.
+    await login(page);
+    await page.goto('/sale/order');
+    await page.waitForLoadState('networkidle');
+
+    const kanbanToggle = page
+      .getByTestId('ViewKanbanIcon')
+      .locator('xpath=ancestor::button[1]');
+    await expect(kanbanToggle).toBeVisible({ timeout: 15000 });
+    await kanbanToggle.click();
+
+    // The kanban board renders and the URL records the choice ...
+    await page.waitForURL(
+      (url) => url.pathname === '/sale/order' && url.searchParams.get('view') === 'kanban',
+      { timeout: 15000 }
+    );
+    await expect(kanbanToggle).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    const card = page.locator('.MuiCard-root', { hasText: saleOrder }).first();
+    await expect(card).toBeVisible({ timeout: 15000 });
+
+    // ... then open a record from the board (full-page navigation) ...
+    await card.getByRole('button').first().click();
+    await page.getByRole('menuitem', { name: 'View' }).click();
+    await page.waitForURL(
+      (url) => url.pathname === `/sale/order/${saleOrderId}/edit`,
+      { timeout: 15000 }
+    );
+
+    // ... and Browser Back must restore the kanban board, not the list view.
+    await page.goBack({ waitUntil: 'domcontentloaded' });
+    await page.waitForURL(
+      (url) => url.pathname === '/sale/order' && url.searchParams.get('view') === 'kanban',
+      { timeout: 15000 }
+    );
+    await expect(page.getByTestId('ViewKanbanIcon')).toBeVisible({ timeout: 15000 });
+    await expect(kanbanToggle).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    await expect(card).toBeVisible({ timeout: 15000 });
+    // The list table is not rendered underneath the restored board.
+    await expect(page.locator('table thead')).toHaveCount(0);
   });
 });

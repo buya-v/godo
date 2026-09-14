@@ -16,6 +16,9 @@ export interface PersistedListState {
   activeFilters: string[];
   page: number;
   rowsPerPage: number;
+  // The list/kanban/graph/... view the user switched to. Restored on Back so a
+  // remount lands on the same view rather than the default list (ACT-002).
+  viewType?: string;
 }
 
 const STORAGE_PREFIX = 'godo:list-state:';

@@ -34,7 +34,7 @@ import {
   Check as CheckIcon,
   Upload as UploadIcon,
 } from '@mui/icons-material';
-import apiClient, { ViewField } from '../services/api';
+import apiClient, { MenuItem as ApiMenuItem, ViewField } from '../services/api';
 import ListView from '../components/ListView';
 import GroupedListView from '../components/GroupedListView';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
@@ -58,6 +58,34 @@ const ViewLoader = () => (
 );
 
 type ViewType = 'list' | 'kanban' | 'graph' | 'pivot' | 'calendar';
+
+// The view types the toolbar can switch between, in display order. `form` and
+// `gantt` are valid window-action modes but are not toggles in this client.
+const VIEW_TOGGLES: Array<{ value: ViewType; label: string; icon: React.ReactElement }> = [
+  { value: 'list', label: 'List View', icon: <ViewList /> },
+  { value: 'kanban', label: 'Kanban View', icon: <ViewKanban /> },
+  { value: 'graph', label: 'Graph View', icon: <BarChart /> },
+  { value: 'pivot', label: 'Pivot Table', icon: <TableChart /> },
+  { value: 'calendar', label: 'Calendar View', icon: <CalendarMonth /> },
+];
+
+interface ActWindowViewMode {
+  id: number;
+  view_mode?: string | null;
+}
+
+const isViewType = (value: unknown): value is ViewType =>
+  typeof value === 'string' && VIEW_TOGGLES.some((toggle) => toggle.value === value);
+
+// The reference's view switcher offers only the modes its window action names.
+// A model can carry more than one act_window record; a deep link has no action
+// context, so the union of those records' view_mode is the widest set the model
+// actually advertises. A model with no act_window falls back to list only.
+const parseViewModes = (viewMode: string | null | undefined): ViewType[] => {
+  const modes = (viewMode ?? '').split(',').map((mode) => mode.trim());
+  const offered = VIEW_TOGGLES.map((toggle) => toggle.value).filter((type) => modes.includes(type));
+  return offered.length > 0 ? offered : ['list'];
+};
 
 interface ModelViewProps {
   modelPath: string;
@@ -99,7 +127,18 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   const [rowsPerPage, setRowsPerPage] = useState(restoredListState?.rowsPerPage ?? 25);
   const [totalCount, setTotalCount] = useState(0);
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
-  const [viewType, setViewType] = useState<ViewType>('list');
+  // The view type comes from the URL (?view=...) so a reload keeps it, then
+  // from the state remembered for this route so Back onto the list keeps it.
+  // Both are coerced to what the model's window action offers once that is
+  // known (ACT-002).
+  const urlViewType = new URLSearchParams(location.search).get('view');
+  const [viewType, setViewType] = useState<ViewType>(() => {
+    const requested = urlViewType ?? restoredListState?.viewType;
+    return isViewType(requested) ? requested : 'list';
+  });
+  // undefined = the model's window action is still resolving, null = the model
+  // has no act_window action at all.
+  const [fetchedViewModes, setFetchedViewModes] = useState<string | null | undefined>(undefined);
   const [viewFields, setViewFields] = useState<ViewField[]>([]);
   // False until the list-view definition request has settled (resolved or
   // rejected). While it is pending we must not derive columns from record keys:
@@ -124,6 +163,7 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
     advancedDomain: searchDomain,
     page,
     rowsPerPage,
+    viewType,
   }));
 
   // Grouping state
@@ -266,6 +306,65 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
     loadCalendarDefinition();
     return () => { cancelled = true; };
   }, [viewType, model]);
+
+  // Learn which view types the model's window action advertises, so the
+  // toolbar only offers those. A menu navigation already carries the action's
+  // view_mode (actionState); a deep link or reload does not, so ask
+  // ir.actions.act_window for the model's action(s) (ACT-002). Reading that
+  // model needs the settings group (as in the reference, whose client loads
+  // actions through its own route), so for everyone else fall back to the
+  // actions the menu tree carries for this model.
+  const actionViewMode = actionState?.viewMode;
+  useEffect(() => {
+    if (actionViewMode || !model) {
+      setFetchedViewModes(actionViewMode ? undefined : null);
+      return;
+    }
+    let cancelled = false;
+    setFetchedViewModes(undefined);
+    const joinModes = (modes: Array<string | null | undefined>): string | null =>
+      modes.filter((mode): mode is string => typeof mode === 'string' && mode.trim() !== '').join(',') || null;
+    const menuActionModes = (items: ApiMenuItem[] | undefined): Array<string | undefined> =>
+      (items ?? []).flatMap((item) => [
+        ...(item.action?.res_model === model ? [item.action.view_mode] : []),
+        ...menuActionModes(item.children),
+      ]);
+    apiClient
+      .searchRead<ActWindowViewMode>('ir.actions.act_window', {
+        domain: [['res_model', '=', model]],
+        fields: ['view_mode'],
+        limit: 100,
+      })
+      .then((response) => joinModes((response?.records ?? []).map((record) => record?.view_mode)))
+      .catch(() =>
+        apiClient.getMenus().then((response) => joinModes(menuActionModes(response?.menus)))
+      )
+      .then((modes) => {
+        if (!cancelled) setFetchedViewModes(modes);
+      })
+      .catch(() => {
+        // Neither source answered: keep every toggle rather than hide views
+        // the model may well offer.
+        if (!cancelled) setFetchedViewModes(VIEW_TOGGLES.map((toggle) => toggle.value).join(','));
+      });
+    return () => { cancelled = true; };
+  }, [actionViewMode, model]);
+
+  const availableViewTypes = useMemo<ViewType[] | null>(() => {
+    if (actionViewMode) return parseViewModes(actionViewMode);
+    if (fetchedViewModes === undefined) return null;
+    return parseViewModes(fetchedViewModes);
+  }, [actionViewMode, fetchedViewModes]);
+
+  // Drop a URL/stored view the model's action does not offer. Wait until the
+  // action is known so a reload of ?view=kanban is not reset while the lookup
+  // is still in flight.
+  useEffect(() => {
+    if (!availableViewTypes) return;
+    if (!availableViewTypes.includes(viewType)) {
+      setViewType(availableViewTypes.includes('list') ? 'list' : availableViewTypes[0]);
+    }
+  }, [availableViewTypes, viewType]);
 
   // Fall back to deriving columns from the first record only once the view
   // request has settled with no arch. With an arch present it is authoritative:
@@ -436,6 +535,24 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
     setPage(0);
   }, []);
 
+  // Switch the displayed view and mirror it in the URL so a reload or a full
+  // navigation back to the list reopens the same view (ACT-002).
+  const handleViewTypeChange = useCallback((nextView: ViewType | null) => {
+    if (!nextView || nextView === viewType) return;
+    setViewType(nextView);
+    const params = new URLSearchParams(location.search);
+    if (nextView === 'list') {
+      params.delete('view');
+    } else {
+      params.set('view', nextView);
+    }
+    const search = params.toString();
+    navigate(
+      { pathname: location.pathname, search: search ? `?${search}` : '' },
+      { replace: true, state: location.state }
+    );
+  }, [viewType, location.pathname, location.search, location.state, navigate]);
+
   // Clear all filters
 
   const handleRemoveFilter = useCallback((index: number) => {
@@ -571,34 +688,17 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
           <ToggleButtonGroup
             value={viewType}
             exclusive
-            onChange={(_, newView) => newView && setViewType(newView)}
+            onChange={(_, newView) => handleViewTypeChange(newView)}
             size="small"
           >
-            <ToggleButton value="list">
-              <Tooltip title="List View">
-                <ViewList />
-              </Tooltip>
-            </ToggleButton>
-            <ToggleButton value="kanban">
-              <Tooltip title="Kanban View">
-                <ViewKanban />
-              </Tooltip>
-            </ToggleButton>
-            <ToggleButton value="graph">
-              <Tooltip title="Graph View">
-                <BarChart />
-              </Tooltip>
-            </ToggleButton>
-            <ToggleButton value="pivot">
-              <Tooltip title="Pivot Table">
-                <TableChart />
-              </Tooltip>
-            </ToggleButton>
-            <ToggleButton value="calendar">
-              <Tooltip title="Calendar View">
-                <CalendarMonth />
-              </Tooltip>
-            </ToggleButton>
+            {(availableViewTypes ?? [viewType]).map((type) => {
+              const toggle = VIEW_TOGGLES.find((candidate) => candidate.value === type)!;
+              return (
+                <ToggleButton key={type} value={type}>
+                  <Tooltip title={toggle.label}>{toggle.icon}</Tooltip>
+                </ToggleButton>
+              );
+            })}
           </ToggleButtonGroup>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

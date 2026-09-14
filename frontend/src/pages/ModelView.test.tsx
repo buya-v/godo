@@ -8,6 +8,7 @@ const { mockApiClient } = vi.hoisted(() => ({
     getModelInfo: vi.fn(),
     getViewDefinition: vi.fn(),
     searchRead: vi.fn(),
+    getMenus: vi.fn(),
     delete: vi.fn(),
   },
 }));
@@ -77,10 +78,28 @@ const renderModelView = () =>
     </MemoryRouter>
   );
 
+const renderModelViewFor = (modelPath: string) =>
+  render(
+    <MemoryRouter>
+      <ModelView modelPath={modelPath} />
+    </MemoryRouter>
+  );
+
+// ModelView now asks ir.actions.act_window which view modes the model's window
+// action offers (ACT-002); the list read keeps returning the sale.order rows.
+const mockSearchRead = (viewMode = 'list,form,kanban,graph,pivot,calendar') =>
+  mockApiClient.searchRead.mockImplementation((model: string) =>
+    Promise.resolve(
+      model === 'ir.actions.act_window'
+        ? { model: 'ir.actions.act_window', count: 1, records: [{ id: 1, name: 'Action', view_mode: viewMode }] }
+        : records
+    )
+  );
+
 describe('ModelView list columns vs view definition ordering (VIEW-001)', () => {
   beforeEach(() => {
     mockApiClient.getModelInfo.mockResolvedValue({ model: 'sale.order', name: 'Sales Order' });
-    mockApiClient.searchRead.mockResolvedValue(records);
+    mockSearchRead();
     mockApiClient.getViewDefinition.mockReset();
   });
 
@@ -141,7 +160,7 @@ describe('ModelView list columns vs view definition ordering (VIEW-001)', () => 
 describe('ModelView calendar date field (VIEW-003)', () => {
   beforeEach(() => {
     mockApiClient.getModelInfo.mockResolvedValue({ model: 'sale.order', name: 'Sales Order' });
-    mockApiClient.searchRead.mockResolvedValue(records);
+    mockSearchRead();
     mockApiClient.getViewDefinition.mockReset();
   });
 
@@ -155,11 +174,85 @@ describe('ModelView calendar date field (VIEW-003)', () => {
     renderModelView();
     await waitFor(() => expect(screen.getByTestId('record-count')).toHaveTextContent('1'));
 
-    fireEvent.click(screen.getByTestId('CalendarMonthIcon').closest('button')!);
+    fireEvent.click((await screen.findByTestId('CalendarMonthIcon')).closest('button')!);
 
     expect(mockApiClient.getViewDefinition).toHaveBeenCalledWith('sale.order', 'calendar');
     await waitFor(() =>
       expect(screen.getByTestId('calendar-context')).toHaveTextContent('date_order')
     );
+  });
+});
+
+describe('ModelView view switcher offers only the action view modes (ACT-002)', () => {
+  beforeEach(() => {
+    mockApiClient.getModelInfo.mockResolvedValue({ model: 'res.partner', name: 'Partner' });
+    mockSearchRead('list,form');
+    mockApiClient.getViewDefinition.mockReset();
+    mockApiClient.getViewDefinition.mockResolvedValue({ ...viewDefinition, model: 'res.partner', fields: [] });
+  });
+
+  it('shows no graph/pivot/calendar toggles when the action view_mode is list,form', async () => {
+    renderModelViewFor('res/partner');
+
+    // The action lookup drives the toggles: list only (form is not a toggle).
+    await screen.findByTestId('ViewListIcon');
+    expect(mockApiClient.searchRead).toHaveBeenCalledWith(
+      'ir.actions.act_window',
+      expect.objectContaining({ domain: [['res_model', '=', 'res.partner']] })
+    );
+    expect(screen.queryByTestId('ViewKanbanIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('BarChartIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('TableChartIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('CalendarMonthIcon')).not.toBeInTheDocument();
+  });
+});
+
+describe('ModelView view switcher without access to ir.actions.act_window (ACT-002)', () => {
+  beforeEach(() => {
+    mockApiClient.getModelInfo.mockResolvedValue({ model: 'res.partner', name: 'Partner' });
+    // A user outside the settings group cannot read ir.actions.act_window; the
+    // toggles then come from the menu tree's actions for the model.
+    mockApiClient.searchRead.mockImplementation((model: string) =>
+      model === 'ir.actions.act_window'
+        ? Promise.reject(new Error('access denied'))
+        : Promise.resolve(records)
+    );
+    mockApiClient.getMenus.mockResolvedValue({
+      menus: [
+        {
+          id: 1,
+          name: 'Contacts',
+          sequence: 1,
+          children: [
+            {
+              id: 2,
+              name: 'Contacts',
+              sequence: 1,
+              action: { id: 7, name: 'Contacts', type: 'ir.actions.act_window', res_model: 'res.partner', view_mode: 'kanban,list,form' },
+            },
+            {
+              id: 3,
+              name: 'Orders',
+              sequence: 2,
+              action: { id: 8, name: 'Orders', type: 'ir.actions.act_window', res_model: 'sale.order', view_mode: 'list,graph' },
+            },
+          ],
+        },
+      ],
+    });
+    mockApiClient.getViewDefinition.mockReset();
+    mockApiClient.getViewDefinition.mockResolvedValue({ ...viewDefinition, model: 'res.partner', fields: [] });
+  });
+
+  it('offers the view modes of the menu actions for the model', async () => {
+    renderModelViewFor('res/partner');
+
+    await screen.findByTestId('ViewKanbanIcon');
+    expect(mockApiClient.getMenus).toHaveBeenCalled();
+    expect(screen.getByTestId('ViewListIcon')).toBeInTheDocument();
+    // sale.order's graph mode belongs to another model's action.
+    expect(screen.queryByTestId('BarChartIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('TableChartIcon')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('CalendarMonthIcon')).not.toBeInTheDocument();
   });
 });
