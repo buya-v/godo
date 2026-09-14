@@ -109,7 +109,7 @@ func TestRegisterOnchangeHandlersAttachesResUsersHook(t *testing.T) {
 		t.Fatalf("register res.users: %v", err)
 	}
 
-	registerOnchangeHandlers(reg)
+	registerOnchangeHandlers(nil, reg)
 
 	model, ok := reg.Get("res.users")
 	if !ok {

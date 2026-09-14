@@ -740,7 +740,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	// handler reads the dependency graph and method registry that everything
 	// above fills in. A model with no computed fields returns the caller's
 	// values unchanged, which is what the RPC did for every model before this.
-	registerOnchangeHandlers(reg)
+	registerOnchangeHandlers(dbPool, reg)
 
 	return nil
 }
@@ -853,18 +853,128 @@ func registerActWindowViewsCompute(reg *registry.Registry, dbPool *db.Pool) erro
 // registered model, so the JSON-RPC "onchange" call recomputes dependent
 // computed fields instead of echoing the caller's values back. Models that
 // declare Odoo @api.onchange methods get a model-specific layer on top.
-func registerOnchangeHandlers(reg *registry.Registry) {
+func registerOnchangeHandlers(dbPool *db.Pool, reg *registry.Registry) {
 	for _, modelName := range reg.List() {
 		model, ok := reg.Get(modelName)
 		if !ok {
 			continue
 		}
 		generic := computed.NewOnchangeHandler(modelName, model)
-		if modelName == "res.users" {
+		switch modelName {
+		case "res.users":
 			model.SetOnchange(resUsersOnchange(generic))
-			continue
+		case "sale.order.line":
+			model.SetOnchange(saleOrderLineOnchange(dbPool, generic))
+		default:
+			model.SetOnchange(generic)
 		}
-		model.SetOnchange(generic)
+	}
+}
+
+// saleOrderLineOnchange layers sale.order.line's Odoo-declared @api.onchange
+// for product_id over the generic computed-field hook.
+func saleOrderLineOnchange(dbPool *db.Pool, generic registry.OnchangeHandler) registry.OnchangeHandler {
+	return func(ctx context.Context, values map[string]interface{}, changed []string, fieldsSpec map[string]interface{}) (map[string]interface{}, map[string]interface{}, interface{}, error) {
+		updated, domains, warning, err := generic(ctx, values, changed, fieldsSpec)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if updated == nil {
+			updated = map[string]interface{}{}
+		}
+		for field, value := range saleOrderLineProductOnchange(ctx, dbPool, values, changed) {
+			updated[field] = value
+		}
+		return updated, domains, warning, nil
+	}
+}
+
+// saleOrderLineProductOnchange reproduces the reference's product_id onchange
+// on sale.order.line (odoo/addons/sale/models/sale_order_line.py, which reads
+// the order's pricelist). The reference cannot run it without an order -- an
+// empty order raises "Expected singleton: sale.order()" -- so callers pass the
+// order_id alongside the product. godo has no pricelist rules, and the pinned
+// reference's default pricelist without rules charges the product's
+// list_price, which is what this fills.
+//
+//	name             the product's display_name, plus description_sale on a
+//	                 new line when the product carries one
+//	product_uom      the product's uom_id
+//	price_unit       the product's list_price
+//
+// product_uom is not a registered godo field; the key is returned so the wire
+// answer carries the reference's bare id, and the model's fields_spec filter
+// drops it when the form did not ask for it.
+func saleOrderLineProductOnchange(ctx context.Context, dbPool *db.Pool, values map[string]interface{}, changed []string) map[string]interface{} {
+	productChanged := false
+	for _, field := range changed {
+		if field == "product_id" {
+			productChanged = true
+			break
+		}
+	}
+	if !productChanged {
+		return nil
+	}
+	productID, ok := saleLineRefID(values["product_id"])
+	if !ok {
+		return nil
+	}
+
+	var name, defaultCode, descriptionSale string
+	var listPrice float64
+	var uomID int64
+	err := poolFor(ctx, dbPool).QueryRow(ctx,
+		`SELECT name, COALESCE(default_code, ''), COALESCE(description_sale, ''),
+		        COALESCE(list_price, 0)::float8, COALESCE(uom_id, 0)::int8
+		 FROM product_product WHERE id = $1`, productID).
+		Scan(&name, &defaultCode, &descriptionSale, &listPrice, &uomID)
+	if err != nil {
+		// A half-filled form can name a product that is not (yet) readable;
+		// leave the three fields alone rather than failing the whole onchange.
+		return nil
+	}
+
+	lineName := productDisplayName(map[string]interface{}{"name": name, "default_code": defaultCode})
+	if descriptionSale != "" {
+		lineName += "\n" + descriptionSale
+	}
+	effects := map[string]interface{}{"name": lineName, "price_unit": listPrice}
+	if uomID > 0 {
+		effects["product_uom"] = uomID
+	}
+	return effects
+}
+
+// saleLineRefID accepts the shapes a many2one value can arrive in: a bare
+// number, a JSON number, or a recordset pair such as [id, "display name"].
+func saleLineRefID(value interface{}) (int64, bool) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), true
+	case int32:
+		return int64(v), true
+	case int64:
+		return v, true
+	case float32:
+		return int64(v), true
+	case float64:
+		return int64(v), v == float64(int64(v))
+	case json.Number:
+		parsed, err := v.Int64()
+		return parsed, err == nil
+	case []interface{}:
+		if len(v) == 0 {
+			return 0, false
+		}
+		return saleLineRefID(v[0])
+	case []int64:
+		if len(v) == 0 {
+			return 0, false
+		}
+		return v[0], true
+	default:
+		return 0, false
 	}
 }
 
