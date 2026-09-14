@@ -20,8 +20,8 @@ func init() {
 		{"utm.campaign", "utm_campaign", "UTM Campaigns"},
 	} {
 		fields := map[string]*registry.Field{
-			"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-			"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+			"id":   registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
 		}
 		if err := reg.Register(
 			registry.NewModel(spec.name, spec.table, spec.description, "", fields),

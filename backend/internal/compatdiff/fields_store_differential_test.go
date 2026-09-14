@@ -13,11 +13,11 @@ import (
 // Differential coverage for RPC-001's open `store` defect: fields_get reported
 // store=False for nearly every non-computed field because every registry
 // NewField call passed the 6th argument as false. This test compares the store
-// flag for every field both systems define on the four models the finding
-// names, and records the handful of deliberate divergences where godo keeps a
-// stored column the reference exposes as a related/computed field with
-// store=False. The reference values were measured live on the pinned reference
-// (2026-09-14) before the map below was written.
+// flag for every field both systems define on the models this slice covers (the
+// second slice: CRM, product and UTM), and records the handful of deliberate
+// divergences where godo keeps a stored column the reference exposes as a
+// related/computed field with store=False. The reference values were measured
+// live on the pinned reference (2026-09-14) before the map below was written.
 //
 // This is read-only on both systems: it creates no records, so there is no ZQ7
 // cleanup to do.
@@ -44,6 +44,11 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
 	}
 
+	// crm.activity, crm.activity.type, product.uom and product.uom.categ are not
+	// compared here: the pinned reference does not define them (Odoo 18 has no
+	// crm.activity models and renamed the uom models to uom.uom / uom.category),
+	// so there is nothing to compare against. TestFieldsGetStoredFieldsHaveColumns
+	// below still checks every stored flag they report against the schema.
 	for _, tc := range []struct {
 		model       string
 		divergences map[string]divergence
@@ -65,6 +70,24 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 		}},
 		{"crm.tag", nil},
 		{"ir.rule", nil},
+		{"crm.lead", map[string]divergence{
+			"day_open":     {godo: false, ref: true, reason: "godo computes it per record; reference stores the compute"},
+			"day_close":    {godo: false, ref: true, reason: "godo computes it per record; reference stores the compute"},
+			"tag_ids":      {godo: false, ref: true, reason: "godo leaves the many2many store flag declared; the reference reports its relation table as stored"},
+			"activity_ids": {godo: false, ref: true, reason: "godo leaves the one2many store flag declared; the reference reports the inverse as stored"},
+		}},
+		{"crm.stage", nil},
+		{"crm.team", map[string]divergence{
+			"alias_email": {godo: true, ref: false, reason: "reference computes it from alias_name/alias_domain (unstored)"},
+		}},
+		{"crm.lost.reason", nil},
+		{"product.category", map[string]divergence{
+			"child_id":      {godo: false, ref: true, reason: "godo leaves the one2many store flag declared; the reference reports the inverse as stored"},
+			"complete_name": {godo: false, ref: true, reason: "godo computes it per record; reference stores the compute"},
+		}},
+		{"utm.campaign", nil},
+		{"utm.medium", nil},
+		{"utm.source", nil},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			refStore, err := referenceFieldStore(ctx, h, tc.model)
@@ -130,10 +153,10 @@ type divergence struct {
 
 // TestFieldsGetStoredFieldsHaveColumns is the godo-only invariant the ledger
 // says could not be written while `store` was wrong: every field that reports
-// store=True on the four models must back a real column in the dev schema. It
-// reads fields_get over the live JSON-RPC surface and information_schema.columns
-// from the dev database (not the reference), so it catches a store flag that
-// promises storage godo does not have.
+// store=True on the models this slice covers must back a real column in the dev
+// schema. It reads fields_get over the live JSON-RPC surface and
+// information_schema.columns from the dev database (not the reference), so it
+// catches a store flag that promises storage godo does not have.
 func TestFieldsGetStoredFieldsHaveColumns(t *testing.T) {
 	godoURL := envOr("GODO_URL", "http://localhost:8081")
 	dbName := envOr("DB_NAME", "godo_oh")
@@ -164,6 +187,18 @@ func TestFieldsGetStoredFieldsHaveColumns(t *testing.T) {
 		{"product.product", "product_product"},
 		{"crm.tag", "crm_tag"},
 		{"ir.rule", "ir_rule"},
+		{"crm.lead", "crm_lead"},
+		{"crm.activity", "crm_activity"},
+		{"crm.activity.type", "crm_activity_type"},
+		{"crm.stage", "crm_stage"},
+		{"crm.team", "crm_team"},
+		{"crm.lost.reason", "crm_lost_reason"},
+		{"product.category", "product_category"},
+		{"product.uom", "product_uom"},
+		{"product.uom.categ", "product_uom_categ"},
+		{"utm.campaign", "utm_campaign"},
+		{"utm.medium", "utm_medium"},
+		{"utm.source", "utm_source"},
 	}
 	for _, model := range models {
 		store, err := godoFieldStore(ctx, h, t, model.name)
