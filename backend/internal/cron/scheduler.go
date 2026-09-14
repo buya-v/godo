@@ -55,6 +55,10 @@ type CronJob struct {
 	Active           bool
 	FailureCount     int
 	FirstFailureDate *time.Time
+
+	// tz is the cron user's time zone (res_users.tz), used to step nextcall
+	// the way the reference's _reschedule_later does. Empty means UTC.
+	tz string
 }
 
 // NewScheduler creates a new scheduler
@@ -193,23 +197,25 @@ func (s *Scheduler) runPendingJob(ctx context.Context, id int64) {
 func (s *Scheduler) claimJob(ctx context.Context, pool *db.Pool, id int64) (*CronJob, error) {
 	var job CronJob
 	err := pool.QueryRow(ctx, `
-		SELECT id, name, COALESCE(model_name, ''), COALESCE(code, ''),
-		       COALESCE(cron_expression, ''), COALESCE(interval_number, 1),
-		       COALESCE(interval_type, 'days'), COALESCE(numbercall, -1),
-		       COALESCE(doall, FALSE), nextcall, lastcall, COALESCE(priority, 10),
-		       user_id, active, COALESCE(failure_count, 0), first_failure_date
-		FROM ir_cron
-		WHERE id = $1
-		  AND active = TRUE
-		  AND nextcall <= NOW()
-		  AND (numbercall = -1 OR numbercall > 0)
-		FOR NO KEY UPDATE SKIP LOCKED
+		SELECT c.id, c.name, COALESCE(c.model_name, ''), COALESCE(c.code, ''),
+		       COALESCE(c.cron_expression, ''), COALESCE(c.interval_number, 1),
+		       COALESCE(c.interval_type, 'days'), COALESCE(c.numbercall, -1),
+		       COALESCE(c.doall, FALSE), c.nextcall, c.lastcall, COALESCE(c.priority, 10),
+		       c.user_id, c.active, COALESCE(c.failure_count, 0), c.first_failure_date,
+		       COALESCE(u.tz, '')
+		FROM ir_cron c
+		LEFT JOIN res_users u ON u.id = c.user_id
+		WHERE c.id = $1
+		  AND c.active = TRUE
+		  AND c.nextcall <= NOW()
+		  AND (c.numbercall = -1 OR c.numbercall > 0)
+		FOR NO KEY UPDATE OF c SKIP LOCKED
 	`, id).Scan(
 		&job.ID, &job.Name, &job.ModelName, &job.Code,
 		&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
 		&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
 		&job.Priority, &job.UserID, &job.Active,
-		&job.FailureCount, &job.FirstFailureDate,
+		&job.FailureCount, &job.FirstFailureDate, &job.tz,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -389,15 +395,21 @@ func (s *Scheduler) updateJobStateAfterManualTrigger(ctx context.Context, job *C
 // _reschedule_later does: it advances the job's PREVIOUS nextcall by whole
 // intervals until it is strictly after now, so a job that ran late keeps its
 // original phase (its time of day) instead of restarting the interval from
-// now. A job scheduled by a cron_expression -- a godo-only column, the
-// reference has no such field -- keeps calculateNextCall's expression path,
-// and a row with no usable previous phase falls back to it too.
+// now. As in the reference, the comparison and the stepping happen in the cron
+// user's time zone (fields.Datetime.context_timestamp), so a daily job keeps
+// its local wall-clock time across a daylight-saving change, and the result is
+// converted back to UTC. A job scheduled by a cron_expression -- a godo-only
+// column, the reference has no such field -- keeps calculateNextCall's
+// expression path, and a row with no usable previous phase falls back to it
+// too.
 func (s *Scheduler) rescheduleLater(job *CronJob, now time.Time) time.Time {
 	if job.CronExpression != "" || job.NextCall.IsZero() || job.IntervalNumber <= 0 {
 		return s.calculateNextCall(job, now)
 	}
-	nextCall := job.NextCall
-	for !nextCall.After(now) {
+	loc := cronLocation(job.tz)
+	nowLocal := now.In(loc)
+	nextCall := job.NextCall.UTC().In(loc)
+	for !nextCall.After(nowLocal) {
 		advanced := addInterval(nextCall, job.IntervalType, job.IntervalNumber)
 		if !advanced.After(nextCall) {
 			// Non-advancing interval: do not loop forever, keep the previous
@@ -406,13 +418,27 @@ func (s *Scheduler) rescheduleLater(job *CronJob, now time.Time) time.Time {
 		}
 		nextCall = advanced
 	}
-	return nextCall
+	return nextCall.UTC()
+}
+
+// cronLocation resolves the time zone a job's nextcall is stepped in, mirroring
+// the reference's _reschedule_later, which evaluates nextcall in the cron
+// user's time zone (context_timestamp uses the user's tz). An empty id/name or
+// a zone name that does not load falls back to UTC, as
+// fields.Datetime.context_timestamp does.
+func cronLocation(tz string) *time.Location {
+	if tz != "" {
+		if loc, err := time.LoadLocation(tz); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
 }
 
 // addInterval advances t by one interval of the given type and count, mirroring
-// the reference's _intervalTypes table (including the month case, which needs a
-// calendar-aware step rather than a fixed duration). An unknown type advances
-// by one day, matching calculateNextCall's default.
+// the reference's _intervalTypes table (including the month case, which clamps
+// to the last day of the target month). An unknown type advances by one day,
+// matching calculateNextCall's default.
 func addInterval(t time.Time, intervalType string, n int) time.Time {
 	switch intervalType {
 	case "minutes":
@@ -424,10 +450,29 @@ func addInterval(t time.Time, intervalType string, n int) time.Time {
 	case "weeks":
 		return t.AddDate(0, 0, n*7)
 	case "months":
-		return t.AddDate(0, n, 0)
+		return addMonthsClamped(t, n)
 	default:
 		return t.AddDate(0, 0, 1)
 	}
+}
+
+// addMonthsClamped advances t by n months, clamping the day to the last day of
+// the target month. Go's time.AddDate normalises Jan 31 + 1 month to Mar 3;
+// dateutil.relativedelta(months=n) -- which the reference uses -- clamps to the
+// last day of the target month instead (Jan 31 -> Feb 28/29). Because each step
+// starts from the previous nextcall, a clamped day is kept for later steps
+// (Feb 28 + 1 month = Mar 28), which is what relativedelta produces too.
+func addMonthsClamped(t time.Time, n int) time.Time {
+	year, month, day := t.Date()
+	hour, min, sec := t.Clock()
+	loc := t.Location()
+
+	firstOfTarget := time.Date(year, month+time.Month(n), 1, hour, min, sec, t.Nanosecond(), loc)
+	lastDay := firstOfTarget.AddDate(0, 1, -1).Day()
+	if day > lastDay {
+		day = lastDay
+	}
+	return time.Date(firstOfTarget.Year(), firstOfTarget.Month(), day, hour, min, sec, t.Nanosecond(), loc)
 }
 
 // calculateNextCall calculates the next execution time

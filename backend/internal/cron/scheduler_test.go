@@ -821,3 +821,107 @@ func TestIntegration_RescheduleLaterKeepsPhase(t *testing.T) {
 		t.Errorf("nextcall is %s after lastcall, want ~22h (previous phase kept), not 24h (interval restarted from now)", delta)
 	}
 }
+
+// TestIntegration_RescheduleLaterClampsMonths pins the reference's
+// relativedelta month arithmetic: Jan 31 + 1 month is the last day of February
+// (Feb 28/29), where Go's time.AddDate would normalise it to March 3.
+func TestIntegration_RescheduleLaterClampsMonths(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_clamp_months_%d", time.Now().UnixNano())
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, 'test.model', 'clamp_months', 1, 'months', TIMESTAMP '2026-01-31 10:00:00', -1, true)
+		RETURNING id
+	`, name).Scan(&id); err != nil {
+		t.Fatalf("insert monthly job: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_cron WHERE id = $1", id)
+	})
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	job, err := s.claimJob(ctx, pool.WithTx(tx), id)
+	if err != nil {
+		t.Fatalf("claim job: %v", err)
+	}
+	if job == nil {
+		t.Fatal("claimJob returned nil for a due row")
+	}
+
+	got := s.rescheduleLater(job, time.Date(2026, 2, 10, 12, 0, 0, 0, time.UTC))
+	want := time.Date(2026, 2, 28, 10, 0, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Errorf("rescheduleLater = %s, want %s (Jan 31 + 1 month clamps to the last day of February)", got, want)
+	}
+}
+
+// TestIntegration_RescheduleLaterStepsInUserTimezone pins the reference's use of
+// the cron user's time zone when it steps nextcall (fields.Datetime.
+// context_timestamp in _reschedule_later). A daily job at 09:00 local in
+// Europe/Berlin on the day before the March DST change steps to 09:00 local the
+// next day: 08:00 UTC before the change becomes 07:00 UTC after it, while the
+// local wall-clock time is unchanged.
+func TestIntegration_RescheduleLaterStepsInUserTimezone(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	login := fmt.Sprintf("test_tz_user_%d", time.Now().UnixNano())
+	var userID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO res_users (name, login, email, password, active, tz)
+		VALUES ($1, $2, $3, $4, true, 'Europe/Berlin')
+		RETURNING id
+	`, "Test TZ User", login, login+"@example.com", "hashed_password").Scan(&userID); err != nil {
+		t.Fatalf("insert tz user: %v", err)
+	}
+
+	name := fmt.Sprintf("test_tz_daily_%d", time.Now().UnixNano())
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active, user_id)
+		VALUES ($1, 'test.model', 'tz_daily', 1, 'days', TIMESTAMP '2026-03-28 08:00:00', -1, true, $2)
+		RETURNING id
+	`, name, userID).Scan(&id); err != nil {
+		t.Fatalf("insert tz job: %v", err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, "DELETE FROM ir_cron WHERE id = $1", id)
+		_, _ = pool.Exec(bg, "DELETE FROM res_users WHERE id = $1", userID)
+	})
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	job, err := s.claimJob(ctx, pool.WithTx(tx), id)
+	if err != nil {
+		t.Fatalf("claim job: %v", err)
+	}
+	if job == nil {
+		t.Fatal("claimJob returned nil for a due row")
+	}
+	if job.tz != "Europe/Berlin" {
+		t.Fatalf("claimJob tz = %q, want Europe/Berlin (loaded from res_users)", job.tz)
+	}
+
+	// now is after 09:00 Berlin on March 28 (13:00 local), so exactly one daily
+	// step is taken.
+	got := s.rescheduleLater(job, time.Date(2026, 3, 28, 12, 0, 0, 0, time.UTC))
+	want := time.Date(2026, 3, 29, 7, 0, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Errorf("rescheduleLater = %s, want %s (09:00 Europe/Berlin the day after the DST change is 07:00 UTC)", got, want)
+	}
+}
