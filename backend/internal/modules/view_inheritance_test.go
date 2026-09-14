@@ -89,11 +89,61 @@ func createTestViewWithPriority(t *testing.T, pool *db.Pool, ctx context.Context
 	return viewID
 }
 
-// TestMain runs the package's tests and then pins this file's fixtures: every
-// ir_ui_view row createTestViewWithPriority made must be gone once its test has
-// finished. A cleanup that failed to run would otherwise leave inherited
-// fixture views behind for every later module install to walk.
+// cleanupTestView removes a view a test inserted straight into ir_ui_view,
+// along with any ir_model_data row that points at it. Tests that do not go
+// through createTestViewWithPriority need this: the shared test database is
+// never reset between runs, so an unremoved view accumulates and every later
+// module install has one more row to walk.
+func cleanupTestView(t *testing.T, pool *db.Pool, viewID int) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(ctx, `DELETE FROM ir_model_data WHERE model = 'ir.ui.view' AND res_id = $1`, viewID); err != nil {
+			t.Logf("cleanup: failed to delete ir_model_data for view %d: %v", viewID, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM ir_ui_view WHERE id = $1`, viewID); err != nil {
+			t.Errorf("Failed to clean up test view %d: %v", viewID, err)
+		}
+	})
+}
+
+// cleanupViewsAbove queues removal of every view created after the watermark,
+// along with the ir_model_data rows that point at them. It is for sequential
+// tests whose loader does not return the new row's id; a parallel test must use
+// cleanupTestView with its own id, because a watermark would also catch rows a
+// sibling test created in the meantime.
+func cleanupViewsAbove(t *testing.T, pool *db.Pool, watermark int) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := pool.Exec(ctx, `
+			DELETE FROM ir_model_data
+			WHERE model = 'ir.ui.view'
+			  AND res_id IN (SELECT id FROM ir_ui_view WHERE id > $1)
+		`, watermark); err != nil {
+			t.Logf("cleanup: failed to delete ir_model_data for views above %d: %v", watermark, err)
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM ir_ui_view WHERE id > $1`, watermark); err != nil {
+			t.Errorf("Failed to clean up views above %d: %v", watermark, err)
+		}
+	})
+}
+
+// TestMain runs the package's tests and then pins the whole package's view
+// fixtures. createTestViewWithPriority's cleanups cover the inheritance
+// fixtures (fixtureViewIDs); the watermark below covers the tests in
+// view_cache_test.go, view_loader_test.go and data_loader_test.go that insert
+// views directly. A leaked view is not cosmetic: every later module install
+// walks ir_ui_view, and the accumulated rows once pushed this package past its
+// timeout.
 func TestMain(m *testing.M) {
+	// Record the highest existing view id before any test runs. This package
+	// never runs concurrently with another package's tests, so any id above
+	// this watermark when the run ends belongs to this run.
+	watermark, watermarkErr := irUIViewMaxID(context.Background())
+
 	code := m.Run()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -111,7 +161,67 @@ func TestMain(m *testing.M) {
 		code = 1
 	}
 
+	// The package-wide pin only runs when the watermark could be read before
+	// the tests, so a unit-only run without a database is unaffected.
+	if watermarkErr == nil {
+		residue, rerr := irUIViewsAbove(ctx, watermark)
+		switch {
+		case rerr != nil:
+			fmt.Fprintf(os.Stderr, "view leak check did not run: %v\n", rerr)
+			if os.Getenv("TEST_DB_REQUIRED") == "true" {
+				code = 1
+			}
+		case len(residue) > 0:
+			fmt.Fprintf(os.Stderr, "view fixtures leaked %d ir_ui_view row(s) above id %d: %s\n",
+				len(residue), watermark, strings.Join(residue, ", "))
+			code = 1
+		}
+	}
+
 	os.Exit(code)
+}
+
+// irUIViewMaxID returns the highest ir_ui_view id in the test database, or 0
+// when the table is empty.
+func irUIViewMaxID(ctx context.Context) (int, error) {
+	conn, err := pgx.Connect(ctx, testDatabaseDSN())
+	if err != nil {
+		return 0, fmt.Errorf("connect to test database: %w", err)
+	}
+	defer conn.Close(context.Background())
+
+	var maxID int
+	if err := conn.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM ir_ui_view`).Scan(&maxID); err != nil {
+		return 0, fmt.Errorf("query ir_ui_view watermark: %w", err)
+	}
+	return maxID, nil
+}
+
+// irUIViewsAbove returns the views whose ids are above the pre-run watermark,
+// i.e. rows this package created and no cleanup removed.
+func irUIViewsAbove(ctx context.Context, watermark int) ([]string, error) {
+	conn, err := pgx.Connect(ctx, testDatabaseDSN())
+	if err != nil {
+		return nil, fmt.Errorf("connect to test database: %w", err)
+	}
+	defer conn.Close(context.Background())
+
+	rows, err := conn.Query(ctx, `SELECT id, name FROM ir_ui_view WHERE id > $1 ORDER BY id`, watermark)
+	if err != nil {
+		return nil, fmt.Errorf("query views above watermark: %w", err)
+	}
+	defer rows.Close()
+
+	var leaked []string
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, fmt.Errorf("scan view above watermark: %w", err)
+		}
+		leaked = append(leaked, fmt.Sprintf("%d (%s)", id, name))
+	}
+	return leaked, rows.Err()
 }
 
 // leakedFixtureViews returns the fixture views still present in the test

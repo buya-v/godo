@@ -23,6 +23,7 @@ func TestViewCache_GetByID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -65,6 +66,7 @@ func TestViewCache_GetByModelAndType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -102,6 +104,7 @@ func TestViewCache_Invalidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -138,6 +141,7 @@ func TestViewCache_InvalidateByModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view 1: %v", err)
 	}
+	cleanupTestView(t, pool, viewID1)
 
 	err = pool.QueryRow(ctx, `
 		INSERT INTO ir_ui_view (name, model, type, arch, active)
@@ -147,6 +151,7 @@ func TestViewCache_InvalidateByModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view 2: %v", err)
 	}
+	cleanupTestView(t, pool, viewID2)
 
 	cache := NewViewCache(pool, 5*time.Minute)
 
@@ -185,6 +190,7 @@ func TestViewCache_Expiration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	// Create cache with very short TTL
 	cache := NewViewCache(pool, 100*time.Millisecond)
@@ -221,6 +227,7 @@ func TestViewCache_Stats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	// First call (cache miss)
 	_, err = cache.GetByID(ctx, viewID)
@@ -264,6 +271,7 @@ func TestViewCache_Clear(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	// Load view into cache
 	_, err = cache.GetByID(ctx, viewID)
@@ -304,6 +312,7 @@ func TestViewCache_InvalidateWithParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create test view: %v", err)
 	}
+	cleanupTestView(t, pool, viewID)
 
 	// Load view into cache
 	_, err = cache.GetByID(ctx, viewID)

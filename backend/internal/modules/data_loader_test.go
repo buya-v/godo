@@ -220,12 +220,23 @@ func TestDataLoader_LoadData_XMLWithTypeXML(t *testing.T) {
 		State: "uninstalled",
 	}
 
+	// The loader updates the shared test_module external id's view rather than
+	// inserting a new one, so the row it writes would otherwise survive the
+	// test. Record the view watermark and remove everything created above it
+	// on the way out. This test is sequential, so no parallel sibling can
+	// create a view while it runs.
+	watermark, err := irUIViewMaxID(ctx)
+	if err != nil {
+		t.Fatalf("Failed to read ir_ui_view watermark: %v", err)
+	}
+
 	reg := registry.GetRegistry()
 	dataLoader := NewDataLoader(pool, reg)
 	err = dataLoader.LoadData(ctx, module)
 	if err != nil {
 		t.Fatalf("LoadData failed: %v", err)
 	}
+	cleanupViewsAbove(t, pool, watermark)
 
 	// Verify the view was inserted with the arch field populated
 	var arch string

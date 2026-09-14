@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,13 @@ func TestViewLoader_LoadViews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
+
+	// A unique module and view name makes the loader insert a brand-new row
+	// rather than update a leftover test_module row, and gives the cleanup an
+	// exact id to remove. The test runs in parallel with its siblings, so a
+	// name match is safer than a max-id watermark.
+	moduleName := uniqueViewTestName("test_module")
+	viewName := uniqueViewTestName("Test List View")
 
 	tempDir, err := os.MkdirTemp("", "godo_view_test")
 	if err != nil {
@@ -31,10 +39,10 @@ func TestViewLoader_LoadViews(t *testing.T) {
 	}
 
 	// Create a simple XML view file
-	xmlContent := `<?xml version="1.0" encoding="UTF-8"?>
+	xmlContent := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <odoo>
 	<record id="view_test_list" model="ir.ui.view">
-		<field name="name">Test List View</field>
+		<field name="name">%s</field>
 		<field name="model">test.model</field>
 		<field name="type">tree</field>
 		<field name="arch" type="xml">
@@ -44,14 +52,14 @@ func TestViewLoader_LoadViews(t *testing.T) {
 			</tree>
 		</field>
 	</record>
-</odoo>`
+</odoo>`, viewName)
 	xmlFile := filepath.Join(viewsPath, "views.xml")
 	if err := os.WriteFile(xmlFile, []byte(xmlContent), 0644); err != nil {
 		t.Fatalf("Failed to write XML file: %v", err)
 	}
 
 	module := &Module{
-		Name: "test_module",
+		Name: moduleName,
 		Path: modulePath,
 		Manifest: &Manifest{
 			Name:    "Test Module",
@@ -64,6 +72,13 @@ func TestViewLoader_LoadViews(t *testing.T) {
 	// Note: This test might fail due to XML structure differences
 	// A full implementation would handle more complex XML structures
 	_ = viewLoader.LoadViews(ctx, module)
+
+	// Remove whatever the loader inserted for this unique name, so the shared
+	// test database holds no view after the run.
+	var viewID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM ir_ui_view WHERE name = $1`, viewName).Scan(&viewID); err == nil {
+		cleanupTestView(t, pool, viewID)
+	}
 }
 
 func TestViewLoader_LoadViews_NoViewsDirectory(t *testing.T) {
