@@ -37,6 +37,11 @@ vi.mock('../views/calendar/CalendarView', () => ({
     <div data-testid="calendar-context">{JSON.stringify(context ?? {})}</div>
   ),
 }));
+// Surface the board itself so a test can assert the view the action opened on
+// without loading dnd-kit.
+vi.mock('../views/kanban/KanbanView', () => ({
+  default: ({ model }: any) => <div data-testid="kanban-board">{model}</div>,
+}));
 vi.mock('../components/AdvancedSearchDialog', () => ({ default: () => null }));
 vi.mock('../components/ImportDialog', () => ({ default: () => null }));
 vi.mock('../components/KeyboardShortcutsDialog', () => ({ default: () => null }));
@@ -254,5 +259,38 @@ describe('ModelView view switcher without access to ir.actions.act_window (ACT-0
     expect(screen.queryByTestId('BarChartIcon')).not.toBeInTheDocument();
     expect(screen.queryByTestId('TableChartIcon')).not.toBeInTheDocument();
     expect(screen.queryByTestId('CalendarMonthIcon')).not.toBeInTheDocument();
+  });
+});
+
+describe('ModelView opens a menu action on its first toggle-able view mode (ACT-002)', () => {
+  beforeEach(() => {
+    mockApiClient.getModelInfo.mockResolvedValue({ model: 'res.partner', name: 'Partner' });
+    mockSearchRead('kanban,list,form');
+    mockApiClient.getViewDefinition.mockReset();
+    mockApiClient.getViewDefinition.mockResolvedValue({ ...viewDefinition, model: 'res.partner', fields: [] });
+  });
+
+  it('opens kanban for a menu action whose view_mode is kanban,list,form', async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{ pathname: '/res/partner', state: { viewMode: 'kanban,list,form' } }]}
+      >
+        <ModelView modelPath="res/partner" />
+      </MemoryRouter>
+    );
+
+    // view_mode names kanban before list, so the reference opens the board and
+    // the kanban toggle is the pressed one.
+    await screen.findByTestId('kanban-board');
+    expect(screen.getByTestId('ViewKanbanIcon').closest('button')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('ViewListIcon').closest('button')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps a deep link without action state on the list view', async () => {
+    renderModelViewFor('res/partner');
+
+    await waitFor(() => expect(screen.getByTestId('record-count')).toHaveTextContent('1'));
+    expect(screen.getByTestId('ViewListIcon').closest('button')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByTestId('kanban-board')).not.toBeInTheDocument();
   });
 });

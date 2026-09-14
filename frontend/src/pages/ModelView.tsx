@@ -87,6 +87,15 @@ const parseViewModes = (viewMode: string | null | undefined): ViewType[] => {
   return offered.length > 0 ? offered : ['list'];
 };
 
+// The reference opens a window action on the first mode its view_mode names,
+// in the order the action declares them (not the toolbar's display order), so
+// "kanban,list,form" opens kanban even though list renders first in the
+// switcher. Non-toggle modes (form, gantt) and unknown modes are skipped.
+const firstToggleableMode = (viewMode: string | null | undefined): ViewType | null => {
+  const modes = (viewMode ?? '').split(',').map((mode) => mode.trim());
+  return modes.find(isViewType) ?? null;
+};
+
 interface ModelViewProps {
   modelPath: string;
 }
@@ -129,12 +138,19 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   const [columns, setColumns] = useState<Array<{ id: string; label: string; minWidth?: number }>>([]);
   // The view type comes from the URL (?view=...) so a reload keeps it, then
   // from the state remembered for this route so Back onto the list keeps it.
-  // Both are coerced to what the model's window action offers once that is
-  // known (ACT-002).
+  // When neither applies and the navigation came from a menu action, open on
+  // the first toggle-able mode of that action's view_mode, mirroring the
+  // reference (ACT-002). A plain deep link carries no action and stays on the
+  // list. All choices are coerced to what the model's window action offers once
+  // that is known.
   const urlViewType = new URLSearchParams(location.search).get('view');
   const [viewType, setViewType] = useState<ViewType>(() => {
     const requested = urlViewType ?? restoredListState?.viewType;
-    return isViewType(requested) ? requested : 'list';
+    if (isViewType(requested)) return requested;
+    if (actionState?.viewMode) {
+      return firstToggleableMode(actionState.viewMode) ?? 'list';
+    }
+    return 'list';
   });
   // undefined = the model's window action is still resolving, null = the model
   // has no act_window action at all.

@@ -7,8 +7,9 @@ import { login } from './helpers/auth';
  *
  * The suite drives the action stack a user actually operates, all against
  * the res.partner model family:
- *   1. a model action opened from the sidebar menu lands on the expected
- *      generic list view (/res/partner) with its toolbar and data rows;
+ *   1. deep-linking to the generic list route (/res/partner) stays on the list
+ *      view with its toolbar and data rows (a menu navigation opens kanban
+ *      instead, see test 7; ACT-002);
  *   2. opening a record from that list pushes an edit form onto the stack
  *      and the URL reflects the pushed view (/res/partner/<id>/edit) while
  *      the list view is no longer rendered;
@@ -22,7 +23,10 @@ import { login } from './helpers/auth';
  *      still be what the user left;
  *   6. the chosen view type survives a full-page navigation and Back: switch
  *      to kanban, open a record, go Back and the kanban board is still shown
- *      (ACT-002 persists the view type in the URL and list state).
+ *      (ACT-002 persists the view type in the URL and list state);
+ *   7. a model action opened from the sidebar menu opens the first toggle-able
+ *      mode its view_mode names — res.partner's action is kanban,list,form, so
+ *      the board renders, matching the reference.
  *
  * The suite seeds uniquely-named res.partner records over the REST API
  * (admin/admin), mutates nothing shared, and removes every row it created
@@ -128,15 +132,14 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
     `);
   });
 
-  test('sidebar model action opens the expected list view', async ({ page }) => {
+  test('deep link to the model list route renders the list view', async ({ page }) => {
     await login(page);
-    await page.waitForLoadState('networkidle');
 
-    // A real menu action: the sidebar "Partners" entry routes to the generic
-    // res.partner list view (/res/partner), not a dedicated page.
-    const drawer = page.locator('.MuiDrawer-paper').first();
-    await drawer.getByText('Partners', { exact: true }).first().click();
-    await page.waitForURL((url) => url.pathname === '/res/partner', { timeout: 15000 });
+    // A plain deep link carries no action state, so it stays on the list view.
+    // A menu navigation to the same route opens kanban instead (see the sidebar
+    // test below); the reference behaves the same way.
+    await page.goto('/res/partner');
+    await page.waitForLoadState('networkidle');
 
     // The expected list view renders: title, toolbar search box, data rows.
     await expect(page.locator('h1').first()).toHaveText('Partners', { timeout: 15000 });
@@ -302,5 +305,30 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
     await expect(card).toBeVisible({ timeout: 15000 });
     // The list table is not rendered underneath the restored board.
     await expect(page.locator('table thead')).toHaveCount(0);
+  });
+
+  test('a sidebar menu action opens its first view mode (kanban)', async ({ page }) => {
+    // res.partner's window action advertises view_mode kanban,list,form
+    // (VIEW-003), so the reference opens the board when the menu action is
+    // invoked rather than a list. godo's sidebar entry for the reference's
+    // Contacts app is labelled "Partners".
+    await login(page);
+    await page.waitForLoadState('networkidle');
+
+    const drawer = page.locator('.MuiDrawer-paper').first();
+    await drawer.getByText('Partners', { exact: true }).first().click();
+    await page.waitForURL((url) => url.pathname === '/res/partner', { timeout: 15000 });
+
+    // The board renders, and kanban is the pressed toggle (the list is not).
+    await expect(page.getByRole('heading', { name: 'Kanban Board' })).toBeVisible({ timeout: 15000 });
+    const kanbanToggle = page.getByTestId('ViewKanbanIcon').locator('xpath=ancestor::button[1]');
+    const listToggle = page.getByTestId('ViewListIcon').locator('xpath=ancestor::button[1]');
+    await expect(kanbanToggle).toHaveAttribute('aria-pressed', 'true', { timeout: 15000 });
+    await expect(listToggle).toHaveAttribute('aria-pressed', 'false');
+    // The list table is not rendered underneath the board.
+    await expect(page.locator('table thead')).toHaveCount(0);
+
+    // The record this suite seeded is on the board.
+    await expect(page.locator('.MuiCard-root', { hasText: partnerList }).first()).toBeVisible({ timeout: 15000 });
   });
 });
