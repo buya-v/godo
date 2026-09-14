@@ -8,9 +8,10 @@ import (
 )
 
 // VIEW-001 extension: the same differential arch comparison the res.partner
-// fixture applies is extended to sale.order and product.product. For each
-// model the list, form and search view is fetched from the pinned Odoo 18
-// reference with get_views and from godo's GET /api/v1/views/<model>/<type>.
+// fixture applies is extended to sale.order and product.product, and VIEW-003
+// adds their kanban/calendar/graph/pivot arches. For each model/view the arch
+// is fetched from the pinned Odoo 18 reference with get_views and from godo's
+// GET /api/v1/views/<model>/<type>.
 //
 // The fixture pins, per view:
 //   - the reference's top-level declared field set (children of an x2many field
@@ -332,6 +333,31 @@ var view001ExtendedArches = []view001ArchPin{
 		},
 		godoOnly: []string{},
 	},
+
+	// VIEW-003: the reference defines a kanban arch for product.product; godo
+	// now defines one from the registered subset of the reference's card
+	// fields. activity_state, color, image_128, is_favorite and lst_price are
+	// reference fields godo does not register (activity_state is mail-backed;
+	// the rest are the reference's image/favourite/price-list generation
+	// names); godo serves its registered list_price instead of lst_price.
+	{
+		model:    "product.product",
+		viewType: "kanban",
+		reference: []string{
+			"activity_state", "color", "default_code", "image_128",
+			"is_favorite", "lst_price", "name",
+		},
+		registeredHidden: []string{},
+		godo: []string{
+			"default_code", "list_price", "name",
+		},
+		referenceOnly: []string{
+			"activity_state", "color", "image_128", "is_favorite", "lst_price",
+		},
+		godoOnly: []string{
+			"list_price",
+		},
+	},
 }
 
 // TestDifferentialViewArchSaleOrderAndProduct extends the res.partner arch
@@ -342,6 +368,7 @@ var view001ExtendedArches = []view001ArchPin{
 func TestDifferentialViewArchSaleOrderAndProduct(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	t.Logf("%s: comparing sale.order and product.product list/form/search arches against the pinned reference", view001Capability)
+	t.Logf("VIEW-003: comparing the sale.order calendar/graph/pivot and product.product kanban arches against the pinned reference")
 
 	view001RunArchPins(t, h, []string{view001SaleOrderModel, view001ProductModel}, view001ExtendedArches)
 }

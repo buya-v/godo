@@ -50,6 +50,16 @@ var (
 	view001ReferenceSearchFields = []string{
 		"category_id", "email", "name", "parent_id", "phone", "user_id",
 	}
+	// VIEW-003: the reference also defines a kanban arch for res.partner. Its
+	// top-level declared set, read live from godo_ref_apps with get_views. The
+	// base reference (godo_ref, no mail/crm/sale) serves only the core fields,
+	// so the mail/sale/crm counters below only exist on the apps reference,
+	// which is what TestDifferentialViewArchResPartnerKanban compares.
+	view001ReferenceKanbanFields = []string{
+		"active", "activity_ids", "avatar_128", "category_id", "city",
+		"country_id", "display_name", "email", "function", "is_company",
+		"meeting_count", "opportunity_count", "parent_id", "sale_order_count",
+	}
 )
 
 // godo sets after VIEW-001, in the order a user sees them.
@@ -65,6 +75,10 @@ var (
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
+	}
+	view001GodoKanbanFields = []string{
+		"active", "city", "country", "display_name", "email", "is_company",
+		"opportunity_count", "parent_id",
 	}
 )
 
@@ -99,10 +113,20 @@ var (
 	view001FormGodoOnly        = []string{}
 	view001SearchReferenceOnly = []string{"category_id", "user_id"}
 	view001SearchGodoOnly      = []string{}
+	// VIEW-003 kanban: the reference names card fields godo does not register
+	// (the mail-backed activity_ids, the avatar/category/function/counter
+	// helpers); godo carries country while the reference names country_id.
+	view001KanbanReferenceOnly = []string{
+		"activity_ids", "avatar_128", "category_id", "country_id", "function",
+		"meeting_count", "sale_order_count",
+	}
+	view001KanbanGodoOnly = []string{"country"}
 )
 
 // TestDifferentialViewArchResPartner pins the differential arch comparison for
-// res.partner list, form and search.
+// res.partner list, form and search. The reference's kanban arch needs the mail
+// and sale/crm modules, so it is pinned separately by
+// TestDifferentialViewArchResPartnerKanban against godo_ref_apps (VIEW-003).
 func TestDifferentialViewArchResPartner(t *testing.T) {
 	h := setupRecordAPIHarness(t)
 	t.Logf("%s: comparing res.partner list/form/search arches against the pinned reference", view001Capability)
@@ -193,6 +217,50 @@ func TestDifferentialViewArchResPartner(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestDifferentialViewArchResPartnerKanban pins the res.partner kanban arch
+// against godo_ref_apps, the reference that has the mail, crm and sale modules
+// installed. The base harness reference (godo_ref) serves a reduced kanban with
+// no activity/counter fields, so the VIEW-003 kanban comparison lives here.
+func TestDifferentialViewArchResPartnerKanban(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+	t.Logf("VIEW-003: comparing the res.partner kanban arch against the pinned Odoo 18 apps reference")
+
+	referenceFields := view001ReferenceArchFields(t, h, "res.partner", "kanban")
+	godoFields := view001GodoArchFields(t, h, "res.partner", "kanban")
+
+	if diff := view001DiffSorted(referenceFields, view001ReferenceKanbanFields); len(diff) != 0 {
+		t.Fatalf("reference kanban arch fields drift from the pinned Odoo 18 reference: %v", diff)
+	}
+	if diff := view001DiffSorted(godoFields, view001GodoKanbanFields); len(diff) != 0 {
+		t.Fatalf("godo kanban arch fields changed: %v", diff)
+	}
+
+	if got := view001SortedDiff(referenceFields, godoFields); !view001Equal(got, view001KanbanReferenceOnly) {
+		t.Errorf("kanban reference-only fields = %v, want %v", got, view001KanbanReferenceOnly)
+	}
+	if got := view001SortedDiff(godoFields, referenceFields); !view001Equal(got, view001KanbanGodoOnly) {
+		t.Errorf("kanban godo-only fields = %v, want %v", got, view001KanbanGodoOnly)
+	}
+
+	registry := view001RegistryFieldNames(t, h, "res.partner")
+	if len(registry) == 0 {
+		t.Fatalf("godo fields_get returned no res.partner fields")
+	}
+	for _, name := range godoFields {
+		if _, ok := registry[name]; !ok {
+			t.Errorf("godo kanban arch names unregistered field %q", name)
+		}
+	}
+	for _, name := range referenceFields {
+		if _, ok := registry[name]; !ok {
+			continue
+		}
+		if !view001Contains(godoFields, name) {
+			t.Errorf("godo kanban arch omits registered reference field %q", name)
+		}
+	}
 }
 
 type view001Field struct {

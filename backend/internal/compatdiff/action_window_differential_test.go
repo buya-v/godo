@@ -178,8 +178,8 @@ func actWindowActionPairs() []actWindowActionPair {
 			godoModule: "base", godoName: "action_partners",
 			equivalent: []string{"res_model", "domain", "context", "target", "limit"},
 			divergenceNotes: map[string]string{
-				"view_mode": "godo's partner action exposes list,form; the reference adds kanban and activity views",
-				"views":     "godo computes views from its own list,form view_mode, so the mode sequence is list,form rather than the reference's kanban,list,form,activity",
+				"view_mode": "the reference exposes kanban,list,form,activity; godo exposes kanban,list,form (activity needs the mail module, see VIEW-003)",
+				"views":     "godo computes views from its own kanban,list,form view_mode, so its mode sequence stops there while the reference's follows kanban,list,form,activity",
 			},
 		},
 		{

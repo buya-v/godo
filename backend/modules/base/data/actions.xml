@@ -21,7 +21,9 @@
         <record id="action_partners" model="ir.actions.act_window">
             <field name="name">Partners</field>
             <field name="res_model">res.partner</field>
-            <field name="view_mode">list,form</field>
+            <!-- VIEW-003: the reference contacts action advertises kanban;
+                 core migration 000052 provides the Partners Kanban arch. -->
+            <field name="view_mode">kanban,list,form</field>
             <!-- ACT-001: matches contacts.action_contacts' default_is_company.
                  res.partner.is_company is a registered godo field, so the
                  default is honoured. -->
