@@ -603,9 +603,42 @@ func TestSearchRead(t *testing.T) {
 
 func TestInfo(t *testing.T) {
 	t.Parallel()
-	// Skip: The /api/v1 info endpoint is registered in main.go, not in the Router
-	// This test would need integration testing with the full server setup
-	t.Skip("Info endpoint is registered in main.go, not in Router")
+	router, _ := setupTestRouter(t)
+
+	// Both spellings are registered by SetupRoutes; the served body is the API
+	// contract, so assert its status and fields through the router.
+	for _, path := range []string{"/api/v1", "/api/v1/"} {
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		router.engine.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200: %s", path, w.Code, w.Body.String())
+		}
+
+		var response struct {
+			Message   string            `json:"message"`
+			Version   string            `json:"version"`
+			Endpoints map[string]string `json:"endpoints"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatalf("GET %s: failed to parse response: %v", path, err)
+		}
+		if response.Message != "godo API" {
+			t.Errorf("GET %s: message = %q, want %q", path, response.Message, "godo API")
+		}
+		if response.Version != "1.0.0" {
+			t.Errorf("GET %s: version = %q, want %q", path, response.Version, "1.0.0")
+		}
+		if got := response.Endpoints["api_base"]; got != "/api/v1" {
+			t.Errorf("GET %s: endpoints.api_base = %q, want %q", path, got, "/api/v1")
+		}
+		for _, key := range []string{"health", "model_list", "model_read", "model_create", "model_update", "model_delete", "search_read", "call_method", "jsonrpc"} {
+			if _, ok := response.Endpoints[key]; !ok {
+				t.Errorf("GET %s: endpoints missing %q", path, key)
+			}
+		}
+	}
 }
 
 func TestFormatCSVValue(t *testing.T) {

@@ -144,9 +144,7 @@ func TestRouterInfo(t *testing.T) {
 	t.Parallel()
 	router, _ := setupTestRouter(t)
 
-	// Need to register the Info endpoint manually since setupTestRouter doesn't do it
-	router.engine.GET("/api/v1", router.Info)
-
+	// setupTestRouter already ran SetupRoutes, which registers the Info endpoint.
 	req := httptest.NewRequest("GET", "/api/v1", nil)
 	w := httptest.NewRecorder()
 	router.engine.ServeHTTP(w, req)

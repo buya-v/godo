@@ -376,29 +376,8 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		})
 	}
 
-	// API base endpoint handler
-	apiInfoHandler := func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"message": "godo API",
-			"version": "1.0.0",
-			"endpoints": gin.H{
-				"health":       "/health",
-				"api_base":     "/api/v1",
-				"model_list":   "GET /api/v1/:model",
-				"model_read":   "GET /api/v1/:model/:id",
-				"model_create": "POST /api/v1/:model",
-				"model_update": "PUT /api/v1/:model/:id",
-				"model_delete": "DELETE /api/v1/:model/:id",
-				"search_read":  "POST /api/v1/:model/search_read",
-				"call_method":  "POST /api/v1/:model/call_kw/:method",
-				"jsonrpc":      "POST /jsonrpc",
-			},
-		})
-	}
-
-	// Register API base endpoints with exact path matching
-	router.GET("/api/v1", apiInfoHandler)
-	router.GET("/api/v1/", apiInfoHandler)
+	// The /api/v1 info endpoint is registered by rest.Router.SetupRoutes so
+	// the route main.go serves is the one exercised by the REST tests.
 
 	// JSON-RPC endpoint (register before REST to avoid conflicts)
 	jsonrpcServer := jsonrpc.NewServer()

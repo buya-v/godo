@@ -91,7 +91,11 @@ func NewRouter(engine *gin.Engine, dbPool *db.Pool, reg *registry.Registry) *Rou
 
 // SetupRoutes sets up all REST API routes
 func (r *Router) SetupRoutes() {
-	// Note: /api/v1 info endpoint is registered in main.go
+	// API base endpoint (info). Registered here rather than in main.go so the
+	// route the server serves is the same one tests exercise through the
+	// router; main.go must not register it a second time.
+	r.engine.GET("/api/v1", r.Info)
+	r.engine.GET("/api/v1/", r.Info)
 
 	// Setup specific routes BEFORE parameterized model routes to avoid conflicts
 	// These create their own /api/v1 sub-paths that need priority
@@ -175,9 +179,9 @@ func (r *Router) Info(c *gin.Context) {
 		"version": "1.0.0",
 		"endpoints": gin.H{
 			"health":       "/health",
-			"api_base":     "/api/v1/",
-			"model_list":   "/api/v1/:model",
-			"model_read":   "/api/v1/:model/:id",
+			"api_base":     "/api/v1",
+			"model_list":   "GET /api/v1/:model",
+			"model_read":   "GET /api/v1/:model/:id",
 			"model_create": "POST /api/v1/:model",
 			"model_update": "PUT /api/v1/:model/:id",
 			"model_delete": "DELETE /api/v1/:model/:id",
