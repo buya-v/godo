@@ -38,9 +38,9 @@ func RegisterTestModels(t *testing.T, reg *registry.Registry) {
 
 	// Register ir.model model (needed for many2one relations)
 	irModelFields := map[string]*registry.Field{
-		"id":    registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
-		"name":  registry.NewField("name", "char", "Model Name", true, false, false, "", "", "", "", nil),
-		"model": registry.NewField("model", "char", "Model Technical Name", true, false, false, "", "", "", "", nil),
+		"id":    registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Model Name", true, false, true, "", "", "", "", nil),
+		"model": registry.NewField("model", "char", "Model Technical Name", true, false, true, "", "", "", "", nil),
 	}
 	if !reg.Exists("ir.model") {
 		if err := reg.Register(

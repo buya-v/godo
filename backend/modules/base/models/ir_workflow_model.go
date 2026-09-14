@@ -21,8 +21,8 @@ func init() {
 		"state_ids":   registry.NewField("state_ids", "one2many", "States", false, false, false, "ir.workflow.state", "", "", "", []string{}).SetRelationField("workflow_id"),
 		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
-		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	workflowModel := registry.NewModel("ir.workflow", "ir_workflow", "Workflow", "base", workflowFields)
 	reg.Register(workflowModel)
@@ -40,8 +40,8 @@ func init() {
 		"is_terminal": registry.NewField("is_terminal", "boolean", "Terminal State", false, false, true, "", "", "No further transitions from this state", "", []string{}),
 		"create_date": registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
-		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	stateModel := registry.NewModel("ir.workflow.state", "ir_workflow_state", "Workflow State", "base", stateFields)
 	reg.Register(stateModel)
@@ -61,8 +61,8 @@ func init() {
 		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"create_date":   registry.NewField("create_date", "datetime", "Created", false, true, true, "", "", "", "", []string{}),
 		"write_date":    registry.NewField("write_date", "datetime", "Updated", false, true, true, "", "", "", "", []string{}),
-		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, false, "res.users", "", "", "", nil),
-		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, false, "res.users", "", "", "", nil),
+		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	transitionModel := registry.NewModel("ir.workflow.transition", "ir_workflow_transition", "Workflow Transition", "base", transitionFields)
 	reg.Register(transitionModel)

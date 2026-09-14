@@ -17,7 +17,9 @@ import (
 // second slice: CRM, product and UTM; the third slice: res.partner's base
 // neighbours res.company, res.country, res.country.state, res.currency,
 // res.lang and res.users; the fourth slice: the ir.actions.* models,
-// ir.attachment, ir.config_parameter, ir.cron, ir.ui.menu and ir.sequence), and
+// ir.attachment, ir.config_parameter, ir.cron, ir.ui.menu and ir.sequence; the
+// fifth slice: the base/security/system models ir.model, ir.model.fields,
+// ir.model.access, res.groups, ir.model.data and ir.module.module), and
 // records the handful of deliberate divergences where godo keeps a stored
 // column the reference exposes as a related/computed field with store=False.
 // The reference values were measured live on the pinned reference (2026-09-14)
@@ -137,6 +139,20 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 		}},
 		{"ir.sequence", nil},
 		{"ir.sequence.date_range", nil},
+		// Fifth slice: the base/security/system models. ir.module.dependency,
+		// ir.model.fields.access, ir.workflow, ir.workflow.state and
+		// ir.workflow.transition are absent from the pinned reference (Odoo 18
+		// keeps no such models), so they are left out of this table entirely
+		// rather than skipped at run time; TestFieldsGetStoredFieldsHaveColumns
+		// below still checks their flags against the schema.
+		{"ir.model", nil},
+		{"ir.model.fields", nil},
+		{"ir.model.access", nil},
+		{"res.groups", nil},
+		{"ir.model.data", nil},
+		{"ir.module.module", map[string]divergence{
+			"installed_version": {godo: true, ref: false, reason: "godo keeps it in a column; the reference exposes installed_version unstored"},
+		}},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			refStore, err := referenceFieldStore(ctx, h, tc.model)
@@ -264,6 +280,17 @@ func TestFieldsGetStoredFieldsHaveColumns(t *testing.T) {
 		{"ir.ui.menu", "ir_ui_menu"},
 		{"ir.sequence", "ir_sequence"},
 		{"ir.sequence.date_range", "ir_sequence_date_range"},
+		{"ir.model", "ir_model"},
+		{"ir.model.fields", "ir_model_fields"},
+		{"ir.model.access", "ir_model_access"},
+		{"ir.model.fields.access", "ir_model_fields_access"},
+		{"res.groups", "res_groups"},
+		{"ir.model.data", "ir_model_data"},
+		{"ir.module.module", "ir_module_module"},
+		{"ir.module.dependency", "ir_module_dependency"},
+		{"ir.workflow", "ir_workflow"},
+		{"ir.workflow.state", "ir_workflow_state"},
+		{"ir.workflow.transition", "ir_workflow_transition"},
 	}
 	for _, model := range models {
 		store, err := godoFieldStore(ctx, h, t, model.name)
