@@ -28,16 +28,28 @@ func requiredFieldViolation(err error, model string, modelDef *registry.Model) e
 	if !errors.As(err, &pgErr) || pgErr.Code != "23502" {
 		return nil
 	}
-	fieldName, field := fieldForColumn(modelDef, pgErr.ColumnName)
-	if field == nil {
+	message, ok := RequiredFieldMessage(model, modelDef, pgErr.ColumnName)
+	if !ok {
 		return nil
 	}
 	return &ClassifiedError{
-		Class: OdooValidationError,
-		Message: fmt.Sprintf(mandatoryFieldMessage,
-			modelDef.Description(), model, field.Description(), fieldName),
-		Cause: err,
+		Class:   OdooValidationError,
+		Message: message,
+		Cause:   err,
 	}
+}
+
+// RequiredFieldMessage returns the reference's mandatory-field ValidationError
+// text for a NOT NULL violation on column, or ok=false when the column does not
+// map to a registered field. The ORM create/write path and the JSON-RPC error
+// envelope share it so both answer with the same text.
+func RequiredFieldMessage(model string, modelDef *registry.Model, column string) (string, bool) {
+	fieldName, field := fieldForColumn(modelDef, column)
+	if field == nil {
+		return "", false
+	}
+	return fmt.Sprintf(mandatoryFieldMessage,
+		modelDef.Description(), model, field.Description(), fieldName), true
 }
 
 // fieldForColumn resolves the registry field stored in a column, applying the

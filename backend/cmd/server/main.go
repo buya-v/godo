@@ -420,6 +420,9 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	} else {
 		log.Info().Msg("Constraints registered successfully")
 	}
+	// The _sql_constraints messages the JSON-RPC envelope uses to translate a
+	// database-level unique or check violation into the reference's text.
+	models.RegisterSQLConstraintMessages(reg)
 	// JSON-RPC calls enforce the same registered constraints as REST.
 	jsonrpc.RegisterModelService(jsonrpcServer, dbPool, reg, restRouter.GetConstraintValidator())
 

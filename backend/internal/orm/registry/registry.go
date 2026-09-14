@@ -28,6 +28,13 @@ type CopyDataHandler func(values, defaults map[string]interface{})
 type Registry struct {
 	models map[string]*Model
 	mu     sync.RWMutex
+
+	// sqlConstraintMessages maps a PostgreSQL constraint name (for example
+	// "res_users_login_key") to the user-facing message Odoo's registry stores
+	// in _sql_constraints. It mirrors registry._sql_constraints, which the
+	// reference consults to translate a unique or check violation it did not
+	// catch in Python.
+	sqlConstraintMessages map[string]string
 }
 
 // Model represents a model definition
@@ -413,7 +420,8 @@ var once sync.Once
 func GetRegistry() *Registry {
 	once.Do(func() {
 		globalRegistry = &Registry{
-			models: make(map[string]*Model),
+			models:                make(map[string]*Model),
+			sqlConstraintMessages: make(map[string]string),
 		}
 	})
 	return globalRegistry
@@ -423,7 +431,8 @@ func GetRegistry() *Registry {
 // This is primarily used for testing to ensure test isolation.
 func NewRegistry() *Registry {
 	return &Registry{
-		models: make(map[string]*Model),
+		models:                make(map[string]*Model),
+		sqlConstraintMessages: make(map[string]string),
 	}
 }
 
@@ -666,6 +675,45 @@ func (r *Registry) Exists(name string) bool {
 
 	_, exists := r.models[name]
 	return exists
+}
+
+// ModelByTable returns the concrete model stored in a PostgreSQL table. Odoo's
+// exception converters resolve the failing table back to a model the same way
+// (env[table_name]); an unknown or abstract table returns false.
+func (r *Registry) ModelByTable(table string) (*Model, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	for _, model := range r.models {
+		if model.table == table {
+			return model, true
+		}
+	}
+	return nil, false
+}
+
+// RegisterSQLConstraintMessage records the user-facing message for a PostgreSQL
+// constraint, keyed by its full name (table + "_" + key, for example
+// "res_partner_check_name"). It mirrors the entries Odoo keeps in
+// registry._sql_constraints.
+func (r *Registry) RegisterSQLConstraintMessage(pgName, message string) {
+	if pgName == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sqlConstraintMessages == nil {
+		r.sqlConstraintMessages = make(map[string]string)
+	}
+	r.sqlConstraintMessages[pgName] = message
+}
+
+// SQLConstraintMessage returns the message registered for a PostgreSQL
+// constraint name, or "" when none is known.
+func (r *Registry) SQLConstraintMessage(pgName string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.sqlConstraintMessages[pgName]
 }
 
 // List returns the names of registered concrete (non-abstract) models. Abstract

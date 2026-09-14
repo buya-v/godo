@@ -76,6 +76,9 @@ func recordNameField(model *registry.Model) string {
 // before, carried none of the registered constraints, so JSON-RPC creates and
 // writes skipped them.
 func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator) {
+	// The envelope resolves a PostgreSQL integrity failure back to the model
+	// that owns the table and its _sql_constraints messages.
+	server.registry = reg
 	server.RegisterContextMethod("call", func(ctx context.Context, params json.RawMessage) (interface{}, error) {
 		call, err := parseModelCall(params)
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/gin-gonic/gin"
 )
 
@@ -35,6 +36,11 @@ type Error struct {
 type Server struct {
 	methods        map[string]MethodHandler
 	contextMethods map[string]ContextMethodHandler
+
+	// registry resolves a failing PostgreSQL table back to its model and holds
+	// the _sql_constraints messages used to classify integrity errors into the
+	// reference's ValidationError text.
+	registry *registry.Registry
 }
 
 // MethodHandler handles a JSON-RPC method
@@ -82,7 +88,7 @@ func (s *Server) HandleRequest(c *gin.Context) {
 		return
 	}
 	if err != nil {
-		code, message, data := rpcErrorEnvelope(err)
+		code, message, data := rpcErrorEnvelope(err, s.registry)
 		s.sendError(c, req.ID, code, message, data)
 		return
 	}
@@ -128,7 +134,7 @@ func (s *Server) HandleBatch(c *gin.Context) {
 		}
 
 		if err != nil {
-			code, message, data := rpcErrorEnvelope(err)
+			code, message, data := rpcErrorEnvelope(err, s.registry)
 			responses = append(responses, Response{
 				JSONRPC: "2.0",
 				Error: &Error{

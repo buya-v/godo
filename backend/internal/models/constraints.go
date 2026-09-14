@@ -3,6 +3,7 @@ package models
 import (
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/constraint"
+	"github.com/buya-v/godo/internal/orm/registry"
 )
 
 // RegisterConstraints registers the model constraints the reference enforces.
@@ -30,4 +31,19 @@ func RegisterConstraints(dbPool *db.Pool, validator *constraint.Validator) error
 	})
 
 	return nil
+}
+
+// RegisterSQLConstraintMessages records, on the registry, the message Odoo
+// raises when one of the model constraints above is enforced by PostgreSQL
+// instead of in Python. The JSON-RPC envelope consults these by the database
+// constraint's name to answer a unique or check violation with the reference's
+// text. The two entries are the constraints the reference has as
+// _sql_constraints (res_users._sql_constraints login_key and
+// res_partner._check_name).
+func RegisterSQLConstraintMessages(reg *registry.Registry) {
+	if reg == nil {
+		return
+	}
+	reg.RegisterSQLConstraintMessage("res_users_login_key", "You can not have two users with the same login!")
+	reg.RegisterSQLConstraintMessage("res_partner_check_name", "Contacts require a name")
 }
