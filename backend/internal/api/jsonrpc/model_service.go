@@ -3,11 +3,16 @@ package jsonrpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"math/rand"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/modules"
@@ -88,8 +93,79 @@ func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registr
 	})
 }
 
-// executeInTransaction runs one call as one transaction, as every Odoo RPC
-// call is: a call that fails part-way leaves nothing behind. Without it a
+// concurrencyErrorCodes are the PostgreSQL transaction-abort SQLSTATEs the
+// reference's RPC layer retries, mirroring PG_CONCURRENCY_ERRORS_TO_RETRY in
+// odoo/service/model.py: LOCK_NOT_AVAILABLE, SERIALIZATION_FAILURE and
+// DEADLOCK_DETECTED. A call that hits one of them is rolled back and re-run
+// from a fresh transaction.
+var concurrencyErrorCodes = map[string]bool{
+	"55P03": true, // lock_not_available
+	"40001": true, // serialization_failure
+	"40P01": true, // deadlock_detected
+}
+
+// maxTriesOnConcurrencyFailure mirrors MAX_TRIES_ON_CONCURRENCY_FAILURE in the
+// reference: a call is attempted at most this many times before the last error
+// is surfaced.
+const maxTriesOnConcurrencyFailure = 5
+
+// retrySleep pauses between concurrency retries. It is a package variable so
+// tests can shrink or record the wait; production sleeps the reference's
+// random.uniform(0.0, 2 ** tryno) seconds.
+var retrySleep = func(d time.Duration) { time.Sleep(d) }
+
+// concurrencyRetryDelay is the reference's randomised backoff for a retry
+// after attempt tryno (1-based): a uniform draw in [0, 2**tryno) seconds.
+func concurrencyRetryDelay(tryno int) time.Duration {
+	seconds := rand.Float64() * math.Pow(2, float64(tryno))
+	return time.Duration(seconds * float64(time.Second))
+}
+
+// isConcurrencyError reports whether err carries a PostgreSQL error code the
+// reference retries. Any other error -- including an ordinary model failure or
+// a wrapping error -- is not retried.
+func isConcurrencyError(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	return concurrencyErrorCodes[pgErr.Code]
+}
+
+// executeInTransaction runs one call as one transaction, retrying the whole
+// call when it fails with a concurrency error, as service.model.retrying does
+// in the reference. The transaction is rolled back before each retry, so a
+// failed attempt leaves nothing behind and its after-commit effects never run;
+// only the attempt that commits runs them, exactly once. Any non-concurrency
+// error, and the error from the final attempt, is returned unchanged.
+//
+// A retry only rolls back the call's transaction. Work godo commits outside
+// it -- a standard (non-no_gap) sequence draws in its own committed
+// transaction behind the process mutex -- is already durable and is not undone
+// by a retry, exactly as the reference leaves an independently committed draw
+// in place when its RPC layer retries.
+func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator, call modelCall) (interface{}, error) {
+	var lastErr error
+	for tryno := 1; tryno <= maxTriesOnConcurrencyFailure; tryno++ {
+		result, err := executeInTransactionAttempt(ctx, dbPool, reg, constraints, call)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+		if !isConcurrencyError(err) {
+			// An ordinary failure is not retried; surface it as is.
+			return nil, err
+		}
+		if tryno == maxTriesOnConcurrencyFailure {
+			break
+		}
+		retrySleep(concurrencyRetryDelay(tryno))
+	}
+	return nil, lastErr
+}
+
+// executeInTransactionAttempt runs one call as one transaction, as every Odoo
+// RPC call is: a call that fails part-way leaves nothing behind. Without it a
 // create whose many2many link failed kept its parent row, and a write over
 // several ids that failed on the third kept the first two.
 //
@@ -99,7 +175,7 @@ func RegisterModelService(server *Server, dbPool *db.Pool, reg *registry.Registr
 // functions and model methods -- which reach the database through the
 // environment -- see the call's own uncommitted rows. Cache evictions and the
 // security reload are collected and run only after the commit.
-func executeInTransaction(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator, call modelCall) (interface{}, error) {
+func executeInTransactionAttempt(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, constraints *constraint.Validator, call modelCall) (interface{}, error) {
 	tx, err := dbPool.BeginTx(ctx)
 	if err != nil {
 		return nil, err
