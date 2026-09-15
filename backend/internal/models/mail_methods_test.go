@@ -12,6 +12,7 @@ import (
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/testutil"
 )
@@ -442,5 +443,102 @@ func TestMailFollowerSubtypes(t *testing.T) {
 	subscribe(explicitPartnerID, map[string]interface{}{})
 	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, explicitPartnerID); !reflect.DeepEqual(got, []int64{noteSubtypeID}) {
 		t.Errorf("existing follower subtypes after default subscribe = %v, want [%d] (untouched)", got, noteSubtypeID)
+	}
+}
+
+// TestMailUnlinkDeletesThread pins the reference's mail.thread.unlink cleanup
+// MAIL-001f adds: unlinking a record through the ORM deletes its own
+// mail_message and mail_followers rows in the same transaction, matched by
+// model/res_model and res_id. Without the hook godo's generic res_id has no
+// foreign key to cascade those rows, so a create-then-delete left them behind.
+// Every row the test creates is deleted.
+func TestMailUnlinkDeletesThread(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ensureMailTestSchema(t, pool)
+	ensureMailTestPartnerModel(t)
+
+	ctx := context.Background()
+	ensureMailTestSubtype(t, pool, "mail", "mt_comment", "Discussions", false, true, 10)
+	if err := RegisterMethods(pool, registry.GetRegistry()); err != nil {
+		t.Fatalf("RegisterMethods() error = %v", err)
+	}
+
+	creatorPartnerID := testutil.GetTestPartnerID(ctx, pool, t)
+	subscriberPartnerID := testutil.GetTestPartnerID(ctx, pool, t)
+	uid := testutil.GetTestUserID(ctx, pool, t)
+	var previousPartner sql.NullInt64
+	if err := pool.QueryRow(ctx, `SELECT partner_id FROM res_users WHERE id = $1`, uid).Scan(&previousPartner); err != nil {
+		t.Fatalf("failed to read user partner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, creatorPartnerID, uid); err != nil {
+		t.Fatalf("failed to link creator partner: %v", err)
+	}
+	// Give the shared test user its own partner back, as TestMailFollowerSubtypes does.
+	t.Cleanup(func() {
+		var restore interface{}
+		if previousPartner.Valid {
+			restore = previousPartner.Int64
+		}
+		_, _ = pool.Exec(context.Background(), `UPDATE res_users SET partner_id = $1 WHERE id = $2`, restore, uid)
+	})
+	callCtx := env.WithEnv(ctx, env.New(ctx, pool, uid))
+
+	// Creating through the ORM runs the create-time auto-follow, so the record
+	// already has a follower before the post.
+	recordID, err := operations.Create(callCtx, pool, registry.GetRegistry(), nil, nil,
+		mailTestModel, "res_partner", map[string]interface{}{"name": "ZQ7 unlink partner"})
+	if err != nil {
+		t.Fatalf("create res.partner: %v", err)
+	}
+	// If the test fails before the unlink, remove the thread rows and the
+	// partner so a ZQ7 row does not leak into the shared test database.
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM res_partner WHERE id = $1`, recordID)
+	})
+
+	messagePost := mailTestMethod(t, mailTestModel, "message_post")
+	messageSubscribe := mailTestMethod(t, mailTestModel, "message_subscribe")
+	if _, err := messagePost(callCtx, []int64{recordID}, nil, map[string]interface{}{"body": "ZQ7 unlink body"}); err != nil {
+		t.Fatalf("message_post() error = %v", err)
+	}
+	if _, err := messageSubscribe(callCtx, []int64{recordID}, nil, map[string]interface{}{
+		"partner_ids": []interface{}{float64(subscriberPartnerID)},
+	}); err != nil {
+		t.Fatalf("message_subscribe() error = %v", err)
+	}
+
+	// Sanity check: the record has one message and two followers before the
+	// unlink (the creator auto-subscribed at create, the explicit subscriber).
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID); got != 1 {
+		t.Fatalf("messages before unlink = %d, want 1", got)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 2 {
+		t.Fatalf("followers before unlink = %d, want 2", got)
+	}
+
+	if err := operations.Unlink(callCtx, pool, registry.GetRegistry(), nil, mailTestModel, "res_partner", []int64{recordID}); err != nil {
+		t.Fatalf("unlink res.partner: %v", err)
+	}
+
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID); got != 0 {
+		t.Errorf("messages after unlink = %d, want 0", got)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 0 {
+		t.Errorf("followers after unlink = %d, want 0", got)
+	}
+	// The follower rows' subtype links cascade away with the follower rows.
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_followers_mail_message_subtype_rel r
+		  LEFT JOIN mail_followers f ON f.id = r.mail_followers_id
+		 WHERE f.id IS NULL`); got != 0 {
+		t.Errorf("orphan follower subtype links after unlink = %d, want 0", got)
 	}
 }

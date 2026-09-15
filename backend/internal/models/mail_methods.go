@@ -57,7 +57,34 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 		}
 		registerMailThreadModel(dbPool, reg, model)
 		registerMailCreateAutoFollow(reg, model)
+		registerMailUnlinkCleanup(reg, model)
 	}
+}
+
+// registerMailUnlinkCleanup installs the post-delete step the reference's
+// mail.thread.unlink runs: deleting a record removes the thread that hangs off
+// it, so its mail_message and mail_followers rows (matched by model/res_model
+// and res_id) never outlive the record. godo's mail tables carry no foreign key
+// on the generic res_id, so nothing cascades those rows and without this step
+// every create-then-delete leaves follower rows behind. The step runs inside
+// the caller's unlink transaction.
+func registerMailUnlinkCleanup(reg *registry.Registry, model string) {
+	operations.RegisterUnlinkPostDelete(model, nil, func(ctx context.Context, pool *db.Pool, _ *registry.Registry, ids []int64, _ interface{}) error {
+		if len(ids) == 0 {
+			return nil
+		}
+		if _, err := pool.Exec(ctx,
+			`DELETE FROM `+mailFollowersTable+` WHERE res_model = $1 AND res_id = ANY($2)`,
+			model, ids); err != nil {
+			return fmt.Errorf("failed to delete mail followers of %s records: %w", model, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`DELETE FROM `+mailMessageTable+` WHERE model = $1 AND res_id = ANY($2)`,
+			model, ids); err != nil {
+			return fmt.Errorf("failed to delete mail messages of %s records: %w", model, err)
+		}
+		return nil
+	})
 }
 
 // registerMailCreateAutoFollow installs the after-create hook the reference's

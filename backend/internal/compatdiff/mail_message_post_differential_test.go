@@ -55,9 +55,16 @@ type mailPostView struct {
 	followerSubtypesBefore []string
 	followerSubtypesAfter  []string
 
+	// The mail.message and mail.followers search_count for the unlinked ZQ7
+	// partner. MAIL-001f makes unlink delete the record's own thread rows, so
+	// both are 0 on both sides once the partner is gone.
+	messageCountAfterUnlink  int64
+	followerCountAfterUnlink int64
+
 	// Internals kept for cleanup.
-	messageID int64
-	partnerID int64
+	messageID       int64
+	partnerID       int64
+	partnerUnlinked bool
 }
 
 func TestDifferentialMailMessagePost(t *testing.T) {
@@ -105,6 +112,7 @@ func TestDifferentialMailMessagePost(t *testing.T) {
 
 	compareMailPostStructure(t, "MAIL-001 message_post", godoView, odooView)
 	compareMailAutoFollow(t, godoView, odooView)
+	compareMailUnlinkCleanup(t, godoView, odooView)
 }
 
 // runMailPostScenario creates a ZQ7 partner, reads its followers, posts one
@@ -124,25 +132,16 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	partnerID := mailInt(t, side, "res.partner.create", created)
 	view := mailPostView{partnerID: partnerID}
 
-	// Unlink the message and the follower rows, then the partner. A reference
-	// that refuses to unlink the partner (because something still references
-	// it) is archived instead, as the task requires. This never deletes the
-	// creating user's partner, only the ZQ7 record.
+	// The scenario unlinks the ZQ7 partner itself to observe MAIL-001f, so the
+	// cleanup only has to remove it when the scenario failed before that point.
+	// That unlink is what deletes the record's mail.message and mail.followers
+	// rows on both sides, so the cleanup no longer deletes those rows by hand.
+	// A reference that refuses to unlink the partner (because something still
+	// references it) is archived instead, as the task requires. This never
+	// deletes the creating user's partner, only the ZQ7 record.
 	t.Cleanup(func() {
-		if view.messageID > 0 {
-			if _, class, err := cleanupExec(t, mailMessageModel, "unlink", []interface{}{[]interface{}{view.messageID}}, nil); err != nil || class != nil {
-				t.Logf("%s cleanup: unlink mail.message %d: err=%v class=%+v", side, view.messageID, err, class)
-			}
-		}
-		followerIDs := mailCleanupFollowerIDs(t, side, cleanupExec, partnerID)
-		if len(followerIDs) > 0 {
-			ids := make([]interface{}, len(followerIDs))
-			for i, id := range followerIDs {
-				ids[i] = id
-			}
-			if _, class, err := cleanupExec(t, mailFollowersModel, "unlink", []interface{}{ids}, nil); err != nil || class != nil {
-				t.Logf("%s cleanup: unlink followers %v: err=%v class=%+v", side, followerIDs, err, class)
-			}
+		if view.partnerUnlinked {
+			return
 		}
 		if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerID}}, nil); err != nil || class != nil {
 			t.Logf("%s cleanup: reference refused to unlink partner %d (err=%v class=%+v); archiving", side, partnerID, err, class)
@@ -175,6 +174,23 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	if view.messageResID != partnerID {
 		t.Fatalf("%s: message %d res_id = %d, want the ZQ7 partner %d", side, view.messageID, view.messageResID, partnerID)
 	}
+
+	// MAIL-001f: unlink the ZQ7 partner through the API and read the thread
+	// rows back. The reference's mail.thread.unlink deletes the record's own
+	// mail.message and mail.followers rows; godo must do the same, so the
+	// search_count for that res_id is 0 on both sides.
+	if _, class, err := exec(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerID}}, nil); err != nil || class != nil {
+		t.Fatalf("%s: unlink ZQ7 partner failed: err=%v class=%+v", side, err, class)
+	}
+	view.partnerUnlinked = true
+	view.messageCountAfterUnlink = mailSearchCount(t, side, exec, mailMessageModel, []interface{}{
+		[]interface{}{"model", "=", "res.partner"},
+		[]interface{}{"res_id", "=", partnerID},
+	})
+	view.followerCountAfterUnlink = mailSearchCount(t, side, exec, mailFollowersModel, []interface{}{
+		[]interface{}{"res_model", "=", "res.partner"},
+		[]interface{}{"res_id", "=", partnerID},
+	})
 	return view
 }
 
@@ -237,29 +253,16 @@ func mailFollowerIDs(t *testing.T, side string, exec mailExecutor, recordID int6
 	return ids
 }
 
-// mailCleanupFollowerIDs reads the follower ids without failing the test. It
-// runs during t.Cleanup, where a fatal would abort the remaining deletions and
-// leave ZQ7 rows behind; a read failure is logged and the partner unlink still
-// proceeds.
-func mailCleanupFollowerIDs(t *testing.T, side string, exec mailExecutor, recordID int64) []int64 {
+// mailSearchCount returns the number of rows a domain matches, the same count
+// an operator reads with search_count. A failed read is fatal: comparing a
+// missing count would hide a divergence.
+func mailSearchCount(t *testing.T, side string, exec mailExecutor, model string, domain []interface{}) int64 {
 	t.Helper()
-	domain := []interface{}{
-		[]interface{}{"res_model", "=", "res.partner"},
-		[]interface{}{"res_id", "=", recordID},
-	}
-	result, class, err := exec(t, mailFollowersModel, "search_read", []interface{}{domain}, map[string]interface{}{"fields": []interface{}{"id"}})
+	result, class, err := exec(t, model, "search_count", []interface{}{domain}, nil)
 	if err != nil || class != nil {
-		t.Logf("%s cleanup: read mail.followers for %d failed: err=%v class=%+v", side, recordID, err, class)
-		return nil
+		t.Fatalf("%s: %s search_count failed: err=%v class=%+v", side, model, err, class)
 	}
-	rows := asRecordList(t, side+" cleanup mail.followers search_read", result)
-	ids := make([]int64, 0, len(rows))
-	for _, row := range rows {
-		if id, ok := row["id"].(float64); ok {
-			ids = append(ids, int64(id))
-		}
-	}
-	return ids
+	return mailInt(t, side, model+".search_count", result)
 }
 
 // mailFollowerNames returns the sorted partner names following the record, so
@@ -423,4 +426,23 @@ func compareMailAutoFollow(t *testing.T, godo, odoo mailPostView) {
 	}
 	t.Logf("equivalent: creator auto-follow matches the pinned reference (before=%v subtypes=%v after=%v subtypes=%v author=%q)",
 		godo.followersBefore, godo.followerSubtypesBefore, godo.followersAfter, godo.followerSubtypesAfter, godo.authorName)
+}
+
+// compareMailUnlinkCleanup asserts the reference behaviour MAIL-001f adds:
+// unlinking a followed record deletes the record's own mail.message and
+// mail.followers rows (the reference's mail.thread.unlink), so a search_count
+// for its res_id is 0 on both sides. Before the fix godo left the rows behind
+// because the mail tables' generic res_id has no foreign key to cascade.
+func compareMailUnlinkCleanup(t *testing.T, godo, odoo mailPostView) {
+	t.Helper()
+	if godo.messageCountAfterUnlink != 0 || odoo.messageCountAfterUnlink != 0 {
+		t.Errorf("MAIL-001f mail.message search_count for the unlinked record: godo=%d reference=%d, want 0 on both",
+			godo.messageCountAfterUnlink, odoo.messageCountAfterUnlink)
+	}
+	if godo.followerCountAfterUnlink != 0 || odoo.followerCountAfterUnlink != 0 {
+		t.Errorf("MAIL-001f mail.followers search_count for the unlinked record: godo=%d reference=%d, want 0 on both",
+			godo.followerCountAfterUnlink, odoo.followerCountAfterUnlink)
+	}
+	t.Logf("equivalent: unlink removed the record's thread on both sides (mail.message=%d/%d mail.followers=%d/%d)",
+		godo.messageCountAfterUnlink, odoo.messageCountAfterUnlink, godo.followerCountAfterUnlink, odoo.followerCountAfterUnlink)
 }
