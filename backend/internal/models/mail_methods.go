@@ -11,9 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/buya-v/godo/internal/db"
+	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 )
 
 const (
@@ -111,6 +113,57 @@ func registerMailCreateAutoFollow(reg *registry.Registry, model string) {
 	})
 }
 
+// mailRequireDocumentAccess enforces the reference's mail.thread access
+// contract before a thread method acts on a document: the caller must hold the
+// given model ACL on the document, and a record the caller's record rules or
+// company scope hide is refused with the reference's AccessError instead of
+// being acted on. message_post and message_subscribe use it with write, the
+// permission the reference checks on the document; reading a document's
+// messages is gated by the mail.message read ACL that the mail module migration
+// grants to base.group_user.
+//
+// A call with no security service in its context, or a superuser call, is
+// exempt, mirroring operations.RequireModelAccess.
+func mailRequireDocumentAccess(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model string, id int64, permission security.Permission) error {
+	if err := operations.RequireModelAccess(ctx, model, permission); err != nil {
+		return err
+	}
+	if _, hasSecurity := security.FromContext(ctx); !hasSecurity || security.IsSuperuser(ctx) {
+		return nil
+	}
+	userID, _ := security.GetUserID(ctx)
+	if userID <= 0 || reg == nil {
+		return nil
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return nil
+	}
+	visible, err := operations.Search(ctx, dbPool, model, modelDef.Table(),
+		dom.Domain{[]interface{}{"id", "=", id}}, 0, 0, "")
+	if err != nil {
+		return err
+	}
+	for _, visibleID := range visible {
+		if visibleID == id {
+			return nil
+		}
+	}
+	// The record exists but the caller cannot reach it; the reference raises
+	// AccessError rather than letting the thread method touch it.
+	existing, err := operations.ExistingIDs(ctx, dbPool, modelDef.Table(), []int64{id})
+	if err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		return nil
+	}
+	return &operations.ClassifiedError{
+		Class:   operations.OdooAccessError,
+		Message: fmt.Sprintf("access denied: no %s permission on %s record %d", permission, model, id),
+	}
+}
+
 func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model string) {
 	methodRegistry := registry.GetMethodRegistry()
 
@@ -137,6 +190,9 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		escapedBody := "<p>" + html.EscapeString(body) + "</p>"
 		var firstMessageID int64
 		for i, id := range ids {
+			if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
+				return nil, err
+			}
 			recordName, err := mailRecordDisplayName(ctx, pool, reg, model, id)
 			if err != nil {
 				return nil, err
@@ -174,6 +230,9 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		subtypeIDs := mailSubtypeIDsArgument(args, kwargs)
 		pool := poolFor(ctx, dbPool)
 		for _, id := range ids {
+			if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
+				return nil, err
+			}
 			for _, partnerID := range partnerIDs {
 				if err := mailEnsureFollower(ctx, pool, model, id, partnerID, subtypeIDs); err != nil {
 					return nil, err
