@@ -2,12 +2,14 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/models"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
@@ -719,24 +721,51 @@ func TestParseCallMethodAction(t *testing.T) {
 	})
 }
 
-// send_email must report that it cannot run rather than returning nil, which
-// would claim success for a notification nobody received.
+// send_email is a workflow effect that posts a message, not an e-mail: it
+// delegates to the model's message_post. The action must carry a body, and a
+// model that is not a mail-thread model has no message_post, so both are errors
+// the transition turns into a rollback.
 func TestExecuteAction_SendEmail(t *testing.T) {
-	engine := NewEngine(nil)
+	t.Parallel()
 	ctx := context.Background()
 
-	transition := &Transition{
-		ID:         7,
-		ActionType: "send_email",
-		ActionData: `{"template_id": 1}`,
-	}
-	err := engine.executeSendEmail(ctx, nil, transition, "sale.order", 1)
-	if err == nil {
-		t.Fatal("executeSendEmail() returned nil; godo has no mail subsystem, so it must not claim success")
-	}
-	if !strings.Contains(err.Error(), "no mail subsystem") {
-		t.Errorf("error %q does not explain why send_email cannot run", err)
-	}
+	t.Run("missing body is an error", func(t *testing.T) {
+		engine := NewEngineWithRegistry(nil, registry.NewRegistry())
+		transition := &Transition{ID: 7, ActionType: "send_email", ActionData: `{"template_id": 1}`}
+		err := engine.executeSendEmail(ctx, nil, transition, "res.partner", 1)
+		if err == nil || !strings.Contains(err.Error(), "no body") {
+			t.Errorf("executeSendEmail() error = %v, want a missing-body error", err)
+		}
+	})
+
+	t.Run("empty action data is an error", func(t *testing.T) {
+		engine := NewEngineWithRegistry(nil, registry.NewRegistry())
+		err := engine.executeSendEmail(ctx, nil, &Transition{ID: 8, ActionType: "send_email"}, "res.partner", 1)
+		if err == nil || !strings.Contains(err.Error(), "no body") {
+			t.Errorf("executeSendEmail() error = %v, want a missing-body error", err)
+		}
+	})
+
+	t.Run("a model without message_post fails with a clear error", func(t *testing.T) {
+		reg := registry.NewRegistry()
+		modelName := fmt.Sprintf("test.wf.nomail.%d", time.Now().UnixNano())
+		fields := map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		}
+		if err := reg.Register(registry.NewModel(modelName, modelName, "No Mail", "", fields)); err != nil {
+			t.Fatalf("failed to register %s: %v", modelName, err)
+		}
+		engine := NewEngineWithRegistry(nil, reg)
+		transition := &Transition{ID: 9, ActionType: "send_email", ActionData: `{"body": "hello"}`}
+		err := engine.executeSendEmail(ctx, nil, transition, modelName, 1)
+		if err == nil {
+			t.Fatal("executeSendEmail() returned nil for a model without message_post")
+		}
+		if !strings.Contains(err.Error(), "message_post") {
+			t.Errorf("error %q does not name the missing message_post method", err)
+		}
+	})
 }
 
 func TestExecuteAction_UnknownType(t *testing.T) {
@@ -1549,5 +1578,298 @@ func TestIntegration_ConfiguredTransitionRollsBackEarlierEffectOnFailure(t *test
 	}
 	if historyCount != 0 {
 		t.Errorf("history has %d rows after a failed effect, want 0; the transition was recorded despite failing", historyCount)
+	}
+}
+
+// workflowMailSchema mirrors the mail module's tables (migrations 000001 and
+// 000002) and res_users.partner_id. The hand-written shared test schema
+// predates the mail module, so the send_email tests build what they need with
+// CREATE TABLE IF NOT EXISTS, like the internal/models mail tests do.
+const workflowMailSchema = `
+ALTER TABLE res_users ADD COLUMN IF NOT EXISTS partner_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS mail_message_subtype (
+	id SERIAL PRIMARY KEY,
+	name VARCHAR(255) NOT NULL,
+	description TEXT,
+	internal BOOLEAN DEFAULT false,
+	"default" BOOLEAN DEFAULT false,
+	sequence INTEGER DEFAULT 10,
+	create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+	write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_message (
+	id SERIAL PRIMARY KEY,
+	model VARCHAR(255),
+	res_id INTEGER,
+	body TEXT,
+	message_type VARCHAR(50) NOT NULL,
+	subtype_id INTEGER REFERENCES mail_message_subtype(id) ON DELETE SET NULL,
+	author_id INTEGER REFERENCES res_partner(id) ON DELETE SET NULL,
+	date TIMESTAMP WITH TIME ZONE,
+	record_name VARCHAR(255),
+	create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+	write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_followers (
+	id SERIAL PRIMARY KEY,
+	res_model VARCHAR(255) NOT NULL,
+	res_id INTEGER,
+	partner_id INTEGER NOT NULL REFERENCES res_partner(id) ON DELETE CASCADE,
+	create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+	create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+	write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS mail_followers_mail_message_subtype_rel (
+	mail_followers_id INTEGER NOT NULL REFERENCES mail_followers(id) ON DELETE CASCADE,
+	mail_message_subtype_id INTEGER NOT NULL REFERENCES mail_message_subtype(id) ON DELETE CASCADE,
+	PRIMARY KEY (mail_followers_id, mail_message_subtype_id)
+);
+`
+
+func ensureWorkflowMailSchema(t *testing.T, pool *db.Pool) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), workflowMailSchema); err != nil {
+		t.Fatalf("failed to ensure the mail test schema: %v", err)
+	}
+}
+
+// ensureWorkflowMailSubtype returns the subtype id for an ir_model_data xmlid,
+// seeding the subtype and xmlid if absent and deleting the rows it created.
+func ensureWorkflowMailSubtype(t *testing.T, pool *db.Pool, module, name, subtypeName string, internal, isDefault bool, sequence int) int64 {
+	t.Helper()
+	ctx := context.Background()
+
+	var subtypeID int64
+	err := pool.QueryRow(ctx,
+		`SELECT res_id FROM ir_model_data WHERE module = $1 AND name = $2`, module, name).Scan(&subtypeID)
+	if err == nil {
+		return subtypeID
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO mail_message_subtype (name, internal, "default", sequence) VALUES ($1, $2, $3, $4) RETURNING id`,
+		subtypeName, internal, isDefault, sequence).Scan(&subtypeID); err != nil {
+		t.Fatalf("failed to seed subtype %s: %v", subtypeName, err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO ir_model_data (module, name, model, res_id) VALUES ($1, $2, 'mail.message.subtype', $3)`,
+		module, name, subtypeID); err != nil {
+		t.Fatalf("failed to seed subtype xmlid %s.%s: %v", module, name, err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM ir_model_data WHERE module = $1 AND name = $2`, module, name)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_message_subtype WHERE id = $1`, subtypeID)
+	})
+	return subtypeID
+}
+
+// setupSendEmailTransition prepares everything a send_email transition needs on
+// a real res_partner: the mail schema, the message_post method (through the
+// production registration path), a res.partner row, an acting user with a
+// partner, and an ir_workflow row so the history insert's foreign key holds.
+// The action body is the argument. It returns the ids and a cleanup that
+// removes every row it created.
+func setupSendEmailTransition(t *testing.T, pool *db.Pool, actionData string) (partnerID, uid, authorPartnerID, wfID int64, wf *Workflow, callCtx context.Context) {
+	t.Helper()
+	ctx := context.Background()
+
+	ensureWorkflowMailSchema(t, pool)
+	testutil.RegisterTestModels(t, registry.GetRegistry())
+	if err := models.RegisterMethods(pool, registry.GetRegistry()); err != nil {
+		t.Fatalf("models.RegisterMethods() error = %v", err)
+	}
+
+	uid = testutil.GetTestUserID(ctx, pool, t)
+	authorPartnerID = testutil.GetTestPartnerID(ctx, pool, t)
+	var previousPartner sql.NullInt64
+	if err := pool.QueryRow(ctx, `SELECT partner_id FROM res_users WHERE id = $1`, uid).Scan(&previousPartner); err != nil {
+		t.Fatalf("failed to read the acting user's partner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, authorPartnerID, uid); err != nil {
+		t.Fatalf("failed to link the acting user to a partner: %v", err)
+	}
+
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO res_partner (name, type) VALUES ($1, 'contact') RETURNING id`,
+		fmt.Sprintf("ZQ7 wf send_email %d", time.Now().UnixNano())).Scan(&partnerID); err != nil {
+		t.Fatalf("failed to create the transitioned partner: %v", err)
+	}
+
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_workflow (name, model, state_field, active)
+		VALUES ($1, 'res.partner', 'type', true) RETURNING id`,
+		fmt.Sprintf("Send Email WF %d", time.Now().UnixNano())).Scan(&wfID); err != nil {
+		t.Fatalf("failed to create the workflow row: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_message WHERE model = 'res.partner' AND res_id = $1`, partnerID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_followers WHERE res_model = 'res.partner' AND res_id = $1`, partnerID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM ir_workflow_history WHERE model = 'res.partner' AND record_id = $1`, partnerID)
+		// Give the shared test user its previous partner back (every user has
+		// one since MAIL-001d), not NULL.
+		var restore interface{}
+		if previousPartner.Valid {
+			restore = previousPartner.Int64
+		}
+		_, _ = pool.Exec(cleanupCtx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, restore, uid)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM res_partner WHERE id = $1`, partnerID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM ir_workflow WHERE id = $1`, wfID)
+	})
+
+	wf = &Workflow{
+		ID:         wfID,
+		Name:       "Send Email WF",
+		Model:      "res.partner",
+		StateField: "type",
+		States: []State{
+			{ID: 1, Name: "contact", Label: "Contact"},
+			{ID: 2, Name: "invoice", Label: "Invoice Address"},
+		},
+		Transitions: []Transition{
+			{
+				FromState:  "contact",
+				ToState:    "invoice",
+				Name:       "Notify",
+				ActionType: "send_email",
+				ActionData: actionData,
+				Active:     true,
+			},
+		},
+	}
+
+	// The request environment a server middleware installs, carrying the acting
+	// user so message_post stamps that user's partner as the author.
+	callCtx = env.WithEnv(ctx, env.New(ctx, pool, uid))
+	return partnerID, uid, authorPartnerID, wfID, wf, callCtx
+}
+
+// A send_email transition on a res.partner posts exactly one mail.message
+// through the registered message_post: the transition's body, message_type
+// 'notification', the mail.mt_note subtype, and the acting user's partner as
+// author. Nothing is sent by e-mail.
+func TestIntegration_SendEmailTransitionPostsMessage(t *testing.T) {
+	// Not parallel: it shares the one test database and seeds a unique active
+	// ir_workflow row on res.partner.
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	const body = "ZQ7 workflow notification body"
+	subtypeID := ensureWorkflowMailSubtype(t, pool, "mail", "mt_note", "Note", true, false, 20)
+	partnerID, _, authorPartnerID, _, wf, callCtx := setupSendEmailTransition(t, pool, fmt.Sprintf(`{"body": %q}`, body))
+
+	engine := NewEngine(pool)
+	if err := engine.ExecuteTransition(callCtx, wf, partnerID, "contact", "invoice", "notify the record"); err != nil {
+		t.Fatalf("ExecuteTransition() error = %v", err)
+	}
+
+	var partnerType string
+	if err := pool.QueryRow(ctx, `SELECT type FROM res_partner WHERE id = $1`, partnerID).Scan(&partnerType); err != nil {
+		t.Fatalf("failed to read the partner back: %v", err)
+	}
+	if partnerType != "invoice" {
+		t.Errorf("partner type = %q after the transition, want %q", partnerType, "invoice")
+	}
+
+	var count int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM mail_message WHERE model = 'res.partner' AND res_id = $1`, partnerID).Scan(&count); err != nil {
+		t.Fatalf("failed to count messages: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("mail_message count = %d, want exactly 1", count)
+	}
+
+	var storedBody, messageType string
+	var storedSubtype, storedAuthor int64
+	if err := pool.QueryRow(ctx, `
+		SELECT body, message_type, COALESCE(subtype_id, 0), COALESCE(author_id, 0)
+		  FROM mail_message WHERE model = 'res.partner' AND res_id = $1`, partnerID,
+	).Scan(&storedBody, &messageType, &storedSubtype, &storedAuthor); err != nil {
+		t.Fatalf("failed to read the posted message: %v", err)
+	}
+	if want := "<p>" + body + "</p>"; storedBody != want {
+		t.Errorf("message body = %q, want %q", storedBody, want)
+	}
+	if messageType != "notification" {
+		t.Errorf("message_type = %q, want %q", messageType, "notification")
+	}
+	if storedSubtype != subtypeID {
+		t.Errorf("subtype_id = %d, want %d (mail.mt_note)", storedSubtype, subtypeID)
+	}
+	if storedAuthor != authorPartnerID {
+		t.Errorf("author_id = %d, want the acting user's partner %d", storedAuthor, authorPartnerID)
+	}
+
+	var historyCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM ir_workflow_history WHERE model = 'res.partner' AND record_id = $1`, partnerID).Scan(&historyCount); err != nil {
+		t.Fatalf("failed to count history rows: %v", err)
+	}
+	if historyCount != 1 {
+		t.Errorf("history count = %d, want 1", historyCount)
+	}
+}
+
+// A send_email transition whose post fails must leave no message, no state
+// change and no history row: the state write, the effect and the history insert
+// are one transaction. The body here carries a NUL byte, which message_post's
+// INSERT into mail_message cannot store, so the real method returns an error
+// after the state write has already happened inside the transaction.
+func TestIntegration_SendEmailTransitionRollsBackWhenPostFails(t *testing.T) {
+	// Not parallel: it shares the one test database and seeds a unique active
+	// ir_workflow row on res.partner.
+	pool := testutil.SharedTestDB(t)
+	if pool == nil {
+		return
+	}
+	ctx := context.Background()
+
+	partnerID, _, _, _, wf, callCtx := setupSendEmailTransition(t, pool, `{"body": "\u0000"}`)
+
+	engine := NewEngine(pool)
+	if err := engine.ExecuteTransition(callCtx, wf, partnerID, "contact", "invoice", "post must fail"); err == nil {
+		t.Fatal("ExecuteTransition() returned nil although the message_post insert was designed to fail")
+	}
+
+	var partnerType string
+	if err := pool.QueryRow(ctx, `SELECT type FROM res_partner WHERE id = $1`, partnerID).Scan(&partnerType); err != nil {
+		t.Fatalf("failed to read the partner back: %v", err)
+	}
+	if partnerType != "contact" {
+		t.Errorf("partner type = %q after a failed post, want %q; the state write was not rolled back", partnerType, "contact")
+	}
+
+	var messageCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM mail_message WHERE model = 'res.partner' AND res_id = $1`, partnerID).Scan(&messageCount); err != nil {
+		t.Fatalf("failed to count messages: %v", err)
+	}
+	if messageCount != 0 {
+		t.Errorf("mail_message count = %d after a failed post, want 0; the message survived the rollback", messageCount)
+	}
+
+	var historyCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM ir_workflow_history WHERE model = 'res.partner' AND record_id = $1`, partnerID).Scan(&historyCount); err != nil {
+		t.Fatalf("failed to count history rows: %v", err)
+	}
+	if historyCount != 0 {
+		t.Errorf("history count = %d after a failed post, want 0", historyCount)
 	}
 }

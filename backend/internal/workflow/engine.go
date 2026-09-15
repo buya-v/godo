@@ -578,18 +578,64 @@ func parseCallMethodAction(actionData string) (method string, args []interface{}
 	return spec.Method, spec.Args, spec.Kwargs, nil
 }
 
-// executeSendEmail reports that it cannot run.
+// parseSendEmailAction reads a send_email action's data. The body is the
+// message that will be posted on the record and is required: a transition
+// whose action data carries no "body" fails rather than posting an empty
+// message.
+func parseSendEmailAction(actionData string) (string, error) {
+	trimmed := strings.TrimSpace(actionData)
+	if trimmed == "" {
+		return "", fmt.Errorf("send_email action names no body")
+	}
+
+	var spec struct {
+		Body string `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(trimmed), &spec); err != nil {
+		return "", fmt.Errorf("failed to parse send_email action data: %w", err)
+	}
+	if spec.Body == "" {
+		return "", fmt.Errorf("send_email action names no body")
+	}
+	return spec.Body, nil
+}
+
+// executeSendEmail posts a mail.message on the transitioned record through the
+// model's message_post method (registered in internal/models/mail_methods.go),
+// the same method a JSON-RPC or REST message_post call reaches. The message
+// carries the transition's "body" action data, message_type "notification" and
+// subtype mail.mt_note, and message_post stamps the acting user's partner as the
+// author.
 //
-// godo has no mail subsystem: no mail.mail or mail.template model, no outgoing
-// mail server configuration, no queue. Returning nil here would report success
-// for a notification nobody received, which on an approval or escalation
-// workflow is the kind of silence that gets noticed late. Since the caller
-// treats an action error as fatal to the transition, a send_email transition
-// now fails loudly and rolls back rather than reporting success for a message
-// that was never sent.
+// Nothing is delivered by e-mail: godo has no mail.mail model, no mail.template
+// and no SMTP or outgoing mail server, so this records an in-app notification on
+// the record's thread and nothing leaves the server. A model that is not a
+// mail-thread model has no message_post, so a send_email transition on it fails
+// with an error naming the missing method -- the caller treats an action error
+// as fatal to the transition, so the state write and the history row roll back
+// rather than the transition reporting success for a message nobody can see.
 func (e *Engine) executeSendEmail(ctx context.Context, dbPool *db.Pool, transition *Transition, model string, recordID int64) error {
-	return fmt.Errorf("send_email is not supported: godo has no mail subsystem (transition %d on %s(%d))",
-		transition.ID, model, recordID)
+	body, err := parseSendEmailAction(transition.ActionData)
+	if err != nil {
+		return fmt.Errorf("transition %d on %s(%d): %w", transition.ID, model, recordID, err)
+	}
+
+	reg := e.registryOrGlobal()
+	kwargs := map[string]interface{}{
+		"body":          body,
+		"message_type":  "notification",
+		"subtype_xmlid": "mail.mt_note",
+	}
+	if _, err := operations.Call(ctx, dbPool, reg, model, "message_post", []int64{recordID}, nil, kwargs); err != nil {
+		return fmt.Errorf("send_email could not post a message on %s(%d) (transition %d): %w",
+			model, recordID, transition.ID, err)
+	}
+
+	log.Info().
+		Str("model", model).
+		Int64("record_id", recordID).
+		Msg("Workflow transition posted a message")
+	return nil
 }
 
 // getUserGroups retrieves group IDs for a user
