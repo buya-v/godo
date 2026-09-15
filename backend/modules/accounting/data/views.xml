@@ -89,12 +89,25 @@
             <field name="arch" type="xml">
                 <list string="Journals">
                     <field name="name"/>
-                    <field name="code"/>
                     <field name="type"/>
-                    <field name="default_account_id"/>
-                    <field name="company_id"/>
-                    <field name="active"/>
+                    <field name="code" optional="show"/>
+                    <field name="default_account_id" optional="show"/>
+                    <field name="active" optional="hide"/>
+                    <field name="company_id" optional="hide"/>
                 </list>
+            </field>
+        </record>
+
+        <!-- Journal Search View -->
+        <record id="view_account_journal_search" model="ir.ui.view">
+            <field name="name">account.journal.search</field>
+            <field name="model">account.journal</field>
+            <field name="type">search</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <search string="Journals">
+                    <field name="name"/>
+                </search>
             </field>
         </record>
 

@@ -51,9 +51,10 @@
             <field name="arch" type="xml">
                 <list string="Warehouses">
                     <field name="name"/>
-                    <field name="code"/>
-                    <field name="company_id"/>
-                    <field name="active"/>
+                    <field name="partner_id"/>
+                    <field name="code" optional="hide"/>
+                    <field name="company_id" optional="hide"/>
+                    <field name="active" optional="hide"/>
                 </list>
             </field>
         </record>
@@ -80,6 +81,19 @@
                         </group>
                     </sheet>
                 </form>
+            </field>
+        </record>
+
+        <!-- Stock Warehouse Search View -->
+        <record id="view_stock_warehouse_search" model="ir.ui.view">
+            <field name="name">stock.warehouse.search</field>
+            <field name="model">stock.warehouse</field>
+            <field name="type">search</field>
+            <field name="priority" eval="10"/>
+            <field name="arch" type="xml">
+                <search string="Warehouses">
+                    <field name="name"/>
+                </search>
             </field>
         </record>
 
