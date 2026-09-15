@@ -229,5 +229,30 @@
                 </list>
             </field>
         </record>
+
+        <!-- Apps / Modules Views -->
+        <!-- VIEW-001 slice 6: the list arch shows the same default-visible
+             columns as the pinned Odoo 18 reference's ir.module.module list
+             (shortdesc, author, website, installed_version, state) and keeps
+             the reference's declared-but-hidden name column available as an
+             optional-hidden column. The reference's form still declares its
+             fields only conditionally (invisible="<expression>"), so no form
+             is served; see base migration 000003 and the differential fixture
+             view_arch_ir_module_module_differential_test.go. -->
+        <record id="ir_module_module_view_list" model="ir.ui.view">
+            <field name="name">ir.module.module.list</field>
+            <field name="model">ir.module.module</field>
+            <field name="type">list</field>
+            <field name="arch" type="xml">
+                <list string="Apps">
+                    <field name="shortdesc"/>
+                    <field name="author"/>
+                    <field name="website"/>
+                    <field name="installed_version"/>
+                    <field name="name" optional="hide"/>
+                    <field name="state" widget="badge"/>
+                </list>
+            </field>
+        </record>
     </data>
 </odoo>
