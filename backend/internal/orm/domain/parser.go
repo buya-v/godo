@@ -140,195 +140,156 @@ func processDomain(domain Domain, tableAlias string, argIndex int, fieldType Fie
 	var args []interface{}
 	currentArgIndex := argIndex
 
-	// Handle OR operator at the beginning (e.g., ["|", cond1, cond2, cond3])
-	if len(domain) > 0 {
-		// Prefix NOT is unary in Odoo domains. Compile its operand first and
-		// negate the resulting predicate instead of silently ignoring it.
-		if op, ok := domain[0].(string); ok && op == "!" {
-			if len(domain) < 2 {
-				return nil, nil, argIndex, fmt.Errorf("logical NOT requires an operand")
-			}
-			operand, ok := domain[1].([]interface{})
-			if !ok {
-				return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
-			}
-			parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex, fieldType)
-			if err != nil {
-				return nil, nil, argIndex, err
-			}
-			if len(parts) == 0 {
-				return nil, nil, next, nil
-			}
-			return []string{"(NOT (" + strings.Join(parts, " ") + "))"}, args, next, nil
+	// Odoo's domains are a flat sequence of prefix expressions that are ANDed
+	// together. "&" and "|" consume exactly two operands and "!" exactly one,
+	// so any expression left over after a complete one is a further term of
+	// this implicit AND -- which is why ["|", a, b, c] means (a OR b) AND c
+	// and not a OR b OR c.
+	for i := 0; i < len(domain); {
+		sql, exprArgs, next, nextArgIndex, err := processExpression(domain, i, tableAlias, currentArgIndex, fieldType)
+		if err != nil {
+			return nil, nil, 0, err
 		}
-		// Check if first element is an OR/AND group: [["|", cond1, cond2]] or ["|", cond1, cond2]
-		if firstSlice, ok := domain[0].([]interface{}); ok && len(firstSlice) > 0 {
-			if op, isString := firstSlice[0].(string); isString && (op == "|" || op == "&" || op == "!") {
-				// This is a grouped condition like ["|", cond1, cond2]
-				return processLogicalGroup(firstSlice, tableAlias, currentArgIndex, op, fieldType)
-			}
+		currentArgIndex = nextArgIndex
+		i = next
+		if sql == "" {
+			continue
 		}
-
-		// Direct OR format: ["|", cond1, cond2]
-		if op, ok := domain[0].(string); ok && (op == "|" || op == "&") {
-			return processLogicalGroup(domain, tableAlias, currentArgIndex, op, fieldType)
+		if len(sqlParts) > 0 {
+			sqlParts = append(sqlParts, "AND")
 		}
-	}
-
-	// Handle AND operator or default processing
-	for i := 0; i < len(domain); i++ {
-		item := domain[i]
-
-		switch v := item.(type) {
-		case string:
-			// Logical operator
-			switch v {
-			case "&", "|", "!":
-				// Handle in next iteration or combine with previous
-				if i+1 < len(domain) {
-					nextItem := domain[i+1]
-					if cond, ok := nextItem.([]interface{}); ok {
-						nextParts, nextArgs, newIndex, err := processDomain(cond, tableAlias, currentArgIndex, fieldType)
-						if err != nil {
-							return nil, nil, 0, err
-						}
-
-						if len(sqlParts) > 0 {
-							op := "AND"
-							if v == "|" {
-								op = "OR"
-							}
-							sqlParts = append(sqlParts, op)
-						}
-
-						sqlParts = append(sqlParts, "(")
-						sqlParts = append(sqlParts, nextParts...)
-						sqlParts = append(sqlParts, ")")
-						args = append(args, nextArgs...)
-						currentArgIndex = newIndex
-						i++ // Skip next item as we processed it
-					}
-				}
-			}
-
-		case []interface{}:
-			// Condition tuple: (field, operator, value)
-			if len(v) >= 3 {
-				field, _ := v[0].(string)
-				opStr, _ := v[1].(string)
-				value := v[2]
-
-				op := Operator(opStr)
-				cond := Condition{
-					Field:    field,
-					Operator: op,
-					Value:    value,
-				}
-
-				if len(sqlParts) > 0 {
-					sqlParts = append(sqlParts, "AND")
-				}
-
-				sql, condArgs, err := buildCondition(cond, tableAlias, currentArgIndex, fieldType)
-				if err != nil {
-					return nil, nil, 0, err
-				}
-				sqlParts = append(sqlParts, sql)
-				args = append(args, condArgs...)
-				currentArgIndex += len(condArgs)
-			} else if len(v) > 0 && len(v) < 3 {
-				// Invalid structure - not enough elements
-				return nil, nil, 0, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(v))
-			}
-		}
+		sqlParts = append(sqlParts, sql)
+		args = append(args, exprArgs...)
 	}
 
 	return sqlParts, args, currentArgIndex, nil
 }
 
-// processLogicalGroup processes a logical group like ["|", cond1, cond2] or ["&", cond1, cond2]
-func processLogicalGroup(group []interface{}, tableAlias string, argIndex int, logicalOp string, fieldType FieldTypeFunc) ([]string, []interface{}, int, error) {
-	if len(group) < 2 {
-		return nil, nil, argIndex, nil
-	}
-	if logicalOp == "!" {
-		if len(group) != 2 {
-			return nil, nil, argIndex, fmt.Errorf("logical NOT requires exactly one operand")
-		}
-		operand, ok := group[1].([]interface{})
-		if !ok {
-			return nil, nil, argIndex, fmt.Errorf("logical NOT operand must be a condition")
-		}
-		parts, args, next, err := processDomain(Domain{operand}, tableAlias, argIndex, fieldType)
-		if err != nil {
-			return nil, nil, argIndex, err
-		}
-		if len(parts) == 0 {
-			return nil, nil, next, nil
-		}
-		return []string{"(NOT (" + strings.Join(parts, " ") + "))"}, args, next, nil
+// processExpression compiles one prefix expression starting at tokens[i],
+// returning its predicate, its bound arguments, the index just past it and the
+// next argument index. The expression is either a bare operator followed by
+// its operands or a list operand. A missing operand yields an empty predicate
+// instead of an error so a truncated domain degrades rather than failing.
+func processExpression(tokens []interface{}, i int, tableAlias string, argIndex int, fieldType FieldTypeFunc) (string, []interface{}, int, int, error) {
+	if i >= len(tokens) {
+		return "", nil, i, argIndex, nil
 	}
 
-	var conditions []string
-	var allArgs []interface{}
-	currentArgIndex := argIndex
-
-	// Skip the operator, process remaining conditions
-	for i := 1; i < len(group); i++ {
-		item := group[i]
-		if cond, ok := item.([]interface{}); ok {
-			// Check if this is a nested logical group
-			if len(cond) > 0 {
-				if nestedOp, isString := cond[0].(string); isString && (nestedOp == "|" || nestedOp == "&" || nestedOp == "!") {
-					// Recursively process nested group
-					nestedParts, nestedArgs, newIndex, err := processLogicalGroup(cond, tableAlias, currentArgIndex, nestedOp, fieldType)
-					if err != nil {
-						return nil, nil, 0, err
-					}
-					if len(nestedParts) > 0 {
-						conditions = append(conditions, strings.Join(nestedParts, " "))
-						allArgs = append(allArgs, nestedArgs...)
-						currentArgIndex = newIndex
-					}
-				} else if len(cond) >= 3 {
-					// Regular condition tuple
-					field, _ := cond[0].(string)
-					opStr, _ := cond[1].(string)
-					value := cond[2]
-
-					condition := Condition{
-						Field:    field,
-						Operator: Operator(opStr),
-						Value:    value,
-					}
-
-					sql, condArgs, err := buildCondition(condition, tableAlias, currentArgIndex, fieldType)
-					if err != nil {
-						return nil, nil, 0, err
-					}
-					conditions = append(conditions, sql)
-					allArgs = append(allArgs, condArgs...)
-					currentArgIndex += len(condArgs)
-				} else if len(cond) > 0 && len(cond) < 3 {
-					// Invalid structure
-					return nil, nil, 0, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(cond))
-				}
+	if operator, ok := logicalOperatorToken(tokens[i]); ok {
+		if operator == "!" {
+			operand, operandArgs, next, nextArgIndex, err := processExpression(tokens, i+1, tableAlias, argIndex, fieldType)
+			if err != nil {
+				return "", nil, 0, 0, err
 			}
+			if operand == "" {
+				return "", operandArgs, next, nextArgIndex, nil
+			}
+			return "(NOT (" + operand + "))", operandArgs, next, nextArgIndex, nil
 		}
+
+		left, leftArgs, afterLeft, indexAfterLeft, err := processExpression(tokens, i+1, tableAlias, argIndex, fieldType)
+		if err != nil {
+			return "", nil, 0, 0, err
+		}
+		right, rightArgs, afterRight, indexAfterRight, err := processExpression(tokens, afterLeft, tableAlias, indexAfterLeft, fieldType)
+		if err != nil {
+			return "", nil, 0, 0, err
+		}
+		if left == "" {
+			return right, rightArgs, afterRight, indexAfterRight, nil
+		}
+		if right == "" {
+			return left, leftArgs, afterRight, indexAfterRight, nil
+		}
+		joiner := " AND "
+		if operator == "|" {
+			joiner = " OR "
+		}
+		return "(" + left + joiner + right + ")", append(leftArgs, rightArgs...), afterRight, indexAfterRight, nil
 	}
 
-	if len(conditions) == 0 {
-		return nil, nil, currentArgIndex, nil
+	if list, ok := asOperandList(tokens[i]); ok {
+		return processOperandList(list, tableAlias, argIndex, i, fieldType)
 	}
 
-	// Join conditions with the appropriate operator
-	joiner := " AND "
-	if logicalOp == "|" {
-		joiner = " OR "
-	}
-	result := "(" + strings.Join(conditions, joiner) + ")"
+	// A bare token that is not a logical operator carries no predicate of its
+	// own; skip it rather than mistaking it for an operand.
+	return "", nil, i + 1, argIndex, nil
+}
 
-	return []string{result}, allArgs, currentArgIndex, nil
+// processOperandList compiles one list operand: a nested prefix group, a
+// sequence of expressions joined by AND, or a single leaf.
+func processOperandList(list []interface{}, tableAlias string, argIndex, pos int, fieldType FieldTypeFunc) (string, []interface{}, int, int, error) {
+	if len(list) == 0 {
+		return "", nil, pos + 1, argIndex, nil
+	}
+
+	// A nested list is one sub-expression: godo callers pass a whole domain
+	// that way (Odoo rejects a nested group as an invalid leaf). It is itself
+	// a flat sequence of prefix expressions joined by AND.
+	if _, isOp := logicalOperatorToken(list[0]); isOp {
+		return processNestedDomain(list, tableAlias, argIndex, pos, fieldType)
+	}
+	if _, isList := asOperandList(list[0]); isList {
+		return processNestedDomain(list, tableAlias, argIndex, pos, fieldType)
+	}
+
+	if len(list) < 3 {
+		return "", nil, 0, 0, fmt.Errorf("invalid domain condition: expected 3 elements, got %d", len(list))
+	}
+
+	field, _ := list[0].(string)
+	operator, _ := list[1].(string)
+	condition := Condition{Field: field, Operator: Operator(operator), Value: list[2]}
+	sql, conditionArgs, err := buildCondition(condition, tableAlias, argIndex, fieldType)
+	if err != nil {
+		return "", nil, 0, 0, err
+	}
+	return sql, conditionArgs, pos + 1, argIndex + len(conditionArgs), nil
+}
+
+// processNestedDomain compiles a nested list as a complete domain and returns
+// it as one operand of the enclosing expression.
+func processNestedDomain(list []interface{}, tableAlias string, argIndex, pos int, fieldType FieldTypeFunc) (string, []interface{}, int, int, error) {
+	parts, args, nextArgIndex, err := processDomain(Domain(list), tableAlias, argIndex, fieldType)
+	if err != nil {
+		return "", nil, 0, 0, err
+	}
+	if len(parts) == 0 {
+		return "", nil, pos + 1, nextArgIndex, nil
+	}
+	if len(parts) == 1 {
+		return parts[0], args, pos + 1, nextArgIndex, nil
+	}
+	return "(" + strings.Join(parts, " ") + ")", args, pos + 1, nextArgIndex, nil
+}
+
+// asOperandList returns the []interface{} behind a list-shaped operand. The
+// named Domain type is accepted too because callers sometimes embed it without
+// going through Operand.
+func asOperandList(value interface{}) ([]interface{}, bool) {
+	switch typed := value.(type) {
+	case []interface{}:
+		return typed, true
+	case Domain:
+		return []interface{}(typed), true
+	default:
+		return nil, false
+	}
+}
+
+// logicalOperatorToken reports whether a value is a bare logical operator.
+func logicalOperatorToken(value interface{}) (string, bool) {
+	token, ok := value.(string)
+	if !ok {
+		return "", false
+	}
+	switch token {
+	case "&", "|", "!":
+		return token, true
+	default:
+		return "", false
+	}
 }
 
 // isFalseLiteral reports whether a domain value is the boolean false that Odoo

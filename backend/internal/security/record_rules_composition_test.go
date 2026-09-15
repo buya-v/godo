@@ -72,7 +72,10 @@ func TestApplyRecordRulesComposition_ThreeGroupRulesUnion(t *testing.T) {
 	}
 	sql, args := applyRulesSQL(t, rules, dom.Domain{}, 7, []string{"g1", "g2", "g3"})
 
-	want := "t.user_id = $1 OR t.user_id = $2 OR t.user_id = $3"
+	// Odoo's "|" is strictly binary, so the union of three rules nests
+	// pairwise instead of emitting a flat n-ary ["|", r1, r2, r3] that the
+	// reference would read as (r1 OR r2) AND r3.
+	want := "t.user_id = $1 OR (t.user_id = $2 OR t.user_id = $3)"
 	if !strings.Contains(sql, want) {
 		t.Errorf("all three group rules must be ORed together\n got: %s\nwant substring: %s", sql, want)
 	}

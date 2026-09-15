@@ -3,7 +3,6 @@ package operations
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -203,33 +202,6 @@ func TestFunctionSearchFieldInsideRecordRule(t *testing.T) {
 	}
 	if len(ids) != 2 || ids[0] != visibleA || ids[1] != visibleB {
 		t.Fatalf("rule-restricted ids = %v, want [%d %d] (hidden id %d)", ids, visibleA, visibleB, hidden)
-	}
-}
-
-// TestNestLogicalGroupsRewritesFlatMixedOperators covers the reference's flat
-// prefix rule shape: a logical group whose operands carry bare operator tokens
-// (["|", "&", a, "|", b, c, ...]). The parser reads those tokens as separators,
-// turning the intended "a AND (b OR c)" into "a OR b OR c", so the domain must
-// be nested before it is compiled. A group the rule checker composes itself (an
-// n-ary OR of complete conditions with no embedded operator token) keeps its
-// shape.
-func TestNestLogicalGroupsRewritesFlatMixedOperators(t *testing.T) {
-	flat := []interface{}{
-		"|", "&", []interface{}{"a", "=", 1}, "|", []interface{}{"b", "=", 2}, []interface{}{"c", "=", 3},
-		"|", []interface{}{"d", "=", 4}, []interface{}{"e", "=", 5},
-	}
-	want := []interface{}{
-		"|",
-		[]interface{}{"&", []interface{}{"a", "=", 1}, []interface{}{"|", []interface{}{"b", "=", 2}, []interface{}{"c", "=", 3}}},
-		[]interface{}{"|", []interface{}{"d", "=", 4}, []interface{}{"e", "=", 5}},
-	}
-	if got := nestLogicalGroups(flat); !reflect.DeepEqual(got, want) {
-		t.Fatalf("nestLogicalGroups(flat) = %#v, want %#v", got, want)
-	}
-
-	nary := []interface{}{"|", []interface{}{"x", "=", 1}, []interface{}{"y", "=", 2}, []interface{}{"z", "=", 3}}
-	if got := nestLogicalGroups(nary); !reflect.DeepEqual(got, nary) {
-		t.Fatalf("nestLogicalGroups(n-ary) = %#v, want unchanged %#v", got, nary)
 	}
 }
 

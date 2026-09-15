@@ -213,11 +213,15 @@ func TestDomainComplexNested(t *testing.T) {
 }
 
 func TestDomainMultipleOR(t *testing.T) {
-	// OR with multiple conditions: name = 'test1' OR name = 'test2' OR name = 'test3'
+	// OR of three conditions in Odoo's binary prefix shape:
+	// (name = 'test1' OR name = 'test2') OR name = 'test3'. A flat
+	// ["|", a, b, c] would instead read as (a OR b) AND c.
 	domain := Domain{
 		[]interface{}{"|",
-			[]interface{}{"name", "=", "test1"},
-			[]interface{}{"name", "=", "test2"},
+			[]interface{}{"|",
+				[]interface{}{"name", "=", "test1"},
+				[]interface{}{"name", "=", "test2"},
+			},
 			[]interface{}{"name", "=", "test3"},
 		},
 	}
@@ -1191,5 +1195,133 @@ func TestDomainSubstringOperatorsEmptyValue(t *testing.T) {
 				t.Fatalf("%s %#v rendered %q, want %s", tt.operator, tt.value, sql, tt.want)
 			}
 		})
+	}
+}
+
+// TestDomainOdooPrefixSemantics pins the reference's prefix reading of a flat
+// domain: "&" and "|" take exactly two operands and "!" one, so operands left
+// over after a complete expression are further terms of an implicit AND. This
+// is the behavior operations.nestLogicalGroups used to emulate for record-rule
+// domains; that rewrite is gone and the parser is asserted directly here.
+func TestDomainOdooPrefixSemantics(t *testing.T) {
+	leaf := func(field, value string) []interface{} {
+		return []interface{}{field, "=", value}
+	}
+
+	cases := []struct {
+		name   string
+		flat   Domain
+		nested Domain
+	}{
+		{
+			name:   "leftover operand is an implicit AND",
+			flat:   Domain{"|", leaf("a", "1"), leaf("b", "2"), leaf("c", "3")},
+			nested: Domain{"&", []interface{}{"|", leaf("a", "1"), leaf("b", "2")}, leaf("c", "3")},
+		},
+		{
+			name: "mixed flat operators",
+			flat: Domain{
+				"|", "&", leaf("a", "1"), "|", leaf("b", "2"), leaf("c", "3"),
+				"|", leaf("d", "4"), leaf("e", "5"),
+			},
+			nested: Domain{
+				"|",
+				[]interface{}{"&", leaf("a", "1"), []interface{}{"|", leaf("b", "2"), leaf("c", "3")}},
+				[]interface{}{"|", leaf("d", "4"), leaf("e", "5")},
+			},
+		},
+		{
+			name:   "trailing implicit AND after a complete expression",
+			flat:   Domain{"&", leaf("a", "1"), leaf("b", "2"), leaf("c", "3")},
+			nested: Domain{"&", []interface{}{"&", leaf("a", "1"), leaf("b", "2")}, leaf("c", "3")},
+		},
+		{
+			name:   "negation of a leaf",
+			flat:   Domain{"!", leaf("a", "1")},
+			nested: Domain{"!", leaf("a", "1")},
+		},
+		{
+			name:   "negation of a group",
+			flat:   Domain{"!", "|", leaf("a", "1"), leaf("b", "2")},
+			nested: Domain{"!", []interface{}{"|", leaf("a", "1"), leaf("b", "2")}},
+		},
+		{
+			name: "deeper nesting",
+			flat: Domain{"|", "&", leaf("a", "1"), "!", "|", leaf("b", "2"), leaf("c", "3"), leaf("d", "4")},
+			nested: Domain{
+				"|",
+				[]interface{}{"&", leaf("a", "1"), []interface{}{"!", []interface{}{"|", leaf("b", "2"), leaf("c", "3")}}},
+				leaf("d", "4"),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			flatSQL, flatArgs, err := Parse(tc.flat, "")
+			if err != nil {
+				t.Fatalf("Parse(flat) error = %v", err)
+			}
+			nestedSQL, nestedArgs, err := Parse(tc.nested, "")
+			if err != nil {
+				t.Fatalf("Parse(nested) error = %v", err)
+			}
+			if stripRedundantParens(flatSQL) != stripRedundantParens(nestedSQL) {
+				t.Errorf("flat domain compiles to %q, nested equivalent to %q", flatSQL, nestedSQL)
+			}
+			if fmt.Sprint(flatArgs) != fmt.Sprint(nestedArgs) {
+				t.Errorf("flat args %v, nested args %v", flatArgs, nestedArgs)
+			}
+		})
+	}
+}
+
+// stripRedundantParens removes parentheses that wrap a whole SQL expression,
+// so two semantically equal predicates compare equal regardless of how deeply
+// each was parenthesized.
+func stripRedundantParens(sql string) string {
+	for strings.HasPrefix(sql, "(") && strings.HasSuffix(sql, ")") {
+		inner := sql[1 : len(sql)-1]
+		depth := 0
+		balanced := true
+		for _, r := range inner {
+			switch r {
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth < 0 {
+					balanced = false
+				}
+			}
+		}
+		if !balanced || depth != 0 {
+			break
+		}
+		sql = inner
+	}
+	return sql
+}
+
+// TestDomainNestedListIsOneExpression keeps godo's extension working: a list
+// operand is one sub-expression even when it opens with an operator, which the
+// reference rejects as an invalid leaf.
+func TestDomainNestedListIsOneExpression(t *testing.T) {
+	flat := Domain{"|", "&", []interface{}{"a", "=", 1}, []interface{}{"b", "=", 2}, []interface{}{"c", "=", 3}}
+	nested := Domain{"|", []interface{}{"&", []interface{}{"a", "=", 1}, []interface{}{"b", "=", 2}}, []interface{}{"c", "=", 3}}
+
+	flatSQL, flatArgs, err := Parse(flat, "")
+	if err != nil {
+		t.Fatalf("Parse(flat) error = %v", err)
+	}
+	nestedSQL, nestedArgs, err := Parse(nested, "")
+	if err != nil {
+		t.Fatalf("Parse(nested) error = %v", err)
+	}
+	if flatSQL != nestedSQL {
+		t.Errorf("flat domain compiles to %q, nested equivalent to %q", flatSQL, nestedSQL)
+	}
+	if fmt.Sprint(flatArgs) != fmt.Sprint(nestedArgs) {
+		t.Errorf("flat args %v, nested args %v", flatArgs, nestedArgs)
 	}
 }

@@ -121,6 +121,18 @@ func (rc *RuleChecker) HasApplicableRules(model string, groups []string) bool {
 	return false
 }
 
+// unionGroupRules folds the group rules that apply to a user into the
+// reference's strictly binary prefix OR, OR(r1, OR(r2, ...)). Odoo gives "|"
+// exactly two operands, so a flat ["|", r1, r2, r3] would mean
+// (r1 OR r2) AND r3, dropping the user out of the third group's rule.
+func unionGroupRules(rules []*RecordRule) []interface{} {
+	union := domain.Operand(rules[len(rules)-1].Domain)
+	for i := len(rules) - 2; i >= 0; i-- {
+		union = []interface{}{"|", domain.Operand(rules[i].Domain), union}
+	}
+	return union
+}
+
 // ApplyRules applies record rules to a domain.
 //
 // Record rules follow Odoo semantics: rules bound to a user's groups are ORed
@@ -183,14 +195,10 @@ func (rc *RuleChecker) ApplyRules(ctx context.Context, model string, baseDomain 
 	case 1:
 		operands = append(operands, domain.Operand(groupRules[0].Domain))
 	default:
-		// Union the group rules in a proper n-ary prefix OR group whose
-		// operands are all plain []interface{}.
-		union := make([]interface{}, 0, len(groupRules)+1)
-		union = append(union, "|")
-		for _, rule := range groupRules {
-			union = append(union, domain.Operand(rule.Domain))
-		}
-		operands = append(operands, union)
+		// Union the group rules pairwise: the reference's "|" takes exactly
+		// two operands, so a flat ["|", r1, r2, r3] would be read as
+		// (r1 OR r2) AND r3 instead of a union of all three.
+		operands = append(operands, unionGroupRules(groupRules))
 	}
 
 	if len(operands) == 1 {

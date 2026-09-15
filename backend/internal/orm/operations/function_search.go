@@ -40,115 +40,14 @@ func RegisterFunctionSearch(model, field string, fn FunctionSearchFunc) {
 // rewrites that run on the caller's domain: a dotted path is resolved into an
 // id membership test (Search on the target model applies that model's own
 // function-search rewrites), then a function-search field is replaced by the
-// ids its registration computes. Finally the domain is nested, because the
-// reference's ir.rule.domain_force uses Odoo's flat prefix shape for mixed
-// operators -- e.g. ["|", "&", a, "|", b, c, ...] -- and the parser reads the
-// bare operator tokens that appear in operand position as separators, silently
-// turning the intended "a AND (b OR c)" into "a OR b OR c".
+// ids its registration computes. The parser reads the reference's flat prefix
+// shape correctly on its own, so the domain is returned as-is.
 func resolveRuleDomainFields(ctx context.Context, dbPool *db.Pool, model string, domain dom.Domain) (dom.Domain, error) {
 	resolved, err := resolveTraversalDomain(ctx, dbPool, model, domain)
 	if err != nil {
 		return nil, err
 	}
-	rewritten, err := rewriteFunctionSearchFields(ctx, dbPool, model, resolved)
-	if err != nil {
-		return nil, err
-	}
-	return dom.Domain(nestLogicalGroups([]interface{}(rewritten))), nil
-}
-
-// nestLogicalGroups rewrites the flat prefix shape a rule's domain_force uses
-// into the nested groups the parser compiles correctly. It only rewrites a
-// logical group that carries a bare operator token in operand position; groups
-// the rule checker composes itself (an n-ary OR of several rules, or a leaf
-// sequence joined with AND) have no such token and are left untouched so their
-// operator arity survives.
-func nestLogicalGroups(items []interface{}) []interface{} {
-	// A rule's domain_force can reach here as the whole domain (one applicable
-	// rule) or as a member of a composed group (several rules); both shapes must
-	// be rewritten when the operands carry their own operator tokens.
-	if hasEmbeddedOperator(items) {
-		if nested, next, ok := nestFlatExpression(items, 0); ok && next == len(items) {
-			items = nested.([]interface{})
-		}
-	}
-	out := make([]interface{}, 0, len(items))
-	for _, item := range items {
-		switch value := item.(type) {
-		case dom.Domain:
-			out = append(out, nestLogicalGroups([]interface{}(value)))
-		case []interface{}:
-			if hasEmbeddedOperator(value) {
-				if nested, next, ok := nestFlatExpression(value, 0); ok && next == len(value) {
-					out = append(out, nestLogicalGroups(nested.([]interface{})))
-					continue
-				}
-			}
-			out = append(out, nestLogicalGroups(value))
-		default:
-			out = append(out, item)
-		}
-	}
-	return out
-}
-
-// hasEmbeddedOperator reports whether a logical group starts with an operator
-// and also carries a bare operator token among its operands, the flat prefix
-// shape Odoo writes and the parser misreads.
-func hasEmbeddedOperator(group []interface{}) bool {
-	if len(group) == 0 {
-		return false
-	}
-	if _, ok := logicalOperator(group[0]); !ok {
-		return false
-	}
-	for _, item := range group[1:] {
-		if _, ok := logicalOperator(item); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func logicalOperator(value interface{}) (string, bool) {
-	token, ok := value.(string)
-	if !ok {
-		return "", false
-	}
-	switch token {
-	case "&", "|", "!":
-		return token, true
-	default:
-		return "", false
-	}
-}
-
-// nestFlatExpression parses one Odoo prefix expression -- binary "&"/"|" and
-// unary "!" -- into a nested group, returning the index just past it.
-func nestFlatExpression(tokens []interface{}, i int) (interface{}, int, bool) {
-	if i >= len(tokens) {
-		return nil, i, false
-	}
-	if _, ok := logicalOperator(tokens[i]); !ok {
-		return tokens[i], i + 1, true
-	}
-	operator, _ := logicalOperator(tokens[i])
-	if operator == "!" {
-		operand, next, ok := nestFlatExpression(tokens, i+1)
-		if !ok {
-			return nil, i, false
-		}
-		return []interface{}{"!", operand}, next, true
-	}
-	left, afterLeft, ok := nestFlatExpression(tokens, i+1)
-	if !ok {
-		return nil, i, false
-	}
-	right, afterRight, ok := nestFlatExpression(tokens, afterLeft)
-	if !ok {
-		return nil, i, false
-	}
-	return []interface{}{operator, left, right}, afterRight, true
+	return rewriteFunctionSearchFields(ctx, dbPool, model, resolved)
 }
 
 // rewriteFunctionSearchFields replaces every leaf on a registered function
