@@ -226,12 +226,21 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		idCondition = fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", "))
 	}
 	if len(companyScopeIDs) == 1 {
-		// A record with no company is shared, as in the reference's
-		// multi-company rules; see company.AddCompanyScopeDomain.
-		idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = $%d)", len(args)+1)
+		// A record with no company is shared, as in most of the reference's
+		// multi-company rules; sale.order's omits it and this follows
+		// company.CompanyScopeAdmitsShared.
+		if company.CompanyScopeAdmitsShared(model) {
+			idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = $%d)", len(args)+1)
+		} else {
+			idCondition += fmt.Sprintf(" AND \"company_id\" = $%d", len(args)+1)
+		}
 		args = append(args, companyScopeIDs[0])
 	} else if len(companyScopeIDs) > 1 {
-		idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = ANY($%d))", len(args)+1)
+		if company.CompanyScopeAdmitsShared(model) {
+			idCondition += fmt.Sprintf(" AND (\"company_id\" IS NULL OR \"company_id\" = ANY($%d))", len(args)+1)
+		} else {
+			idCondition += fmt.Sprintf(" AND \"company_id\" = ANY($%d)", len(args)+1)
+		}
 		args = append(args, companyScopeIDs)
 	}
 	builder.Where(idCondition, args...)
@@ -1009,9 +1018,9 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 	}
 	if envObj, ok := env.FromContext(ctx); ok && !isGlobalModel(model) {
 		if d, ok := domain.(dom.Domain); ok {
-			domain = company.AddCompanyScopeDomain(d, envObj.ReadScope(), "company_id")
+			domain = company.AddCompanyScopeDomainForModel(d, envObj.ReadScope(), model)
 		} else if d, ok := domain.([]interface{}); ok {
-			domain = company.AddCompanyScopeDomain(dom.Domain(d), envObj.ReadScope(), "company_id")
+			domain = company.AddCompanyScopeDomainForModel(dom.Domain(d), envObj.ReadScope(), model)
 		}
 	}
 	builder := query.NewBuilder(table)

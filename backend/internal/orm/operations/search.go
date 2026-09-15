@@ -95,7 +95,7 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
 	if hasEnv && !isGlobalModel(model) {
-		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
+		domain = company.AddCompanyScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 
 	builder := query.NewBuilder(table)
@@ -203,7 +203,7 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 	}
 	domain = ruleResolved
 	if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) {
-		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
+		domain = company.AddCompanyScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 	builder := query.NewBuilder(table)
 
@@ -279,7 +279,7 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
 	if hasEnv && !isGlobalModel(model) {
-		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
+		domain = company.AddCompanyScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 
 	builder := query.NewBuilder(table)

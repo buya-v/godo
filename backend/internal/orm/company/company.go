@@ -39,6 +39,29 @@ func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) d
 	return AddCompanyScopeDomain(domain, []int64{companyID}, companyField)
 }
 
+// CompanyScopeAdmitsShared reports whether a model's multi-company scope admits
+// records that carry no company. The reference expresses the scope as one
+// global ir.rule per model, and the domains are not uniform: crm.lead
+// ('CRM Lead Multi-Company'), project.project ('Project: multi-company') and
+// project.task ('Project/Task: multi-company') all read
+// ('company_id', 'in', company_ids + [False]), and res.partner carries the same
+// shape, but sale.order ('Sales Order multi-company') reads
+// ('company_id', 'in', company_ids) with no False, so a company-less order is
+// hidden. The reference also refuses to create one -- sale.order.company_id is
+// required there -- so the stricter rule is consistent with the data.
+//
+// Every other company-aware model keeps the shared-admitting default, which is
+// the behaviour godo already had; only models whose reference rule omits False
+// need an entry here.
+func CompanyScopeAdmitsShared(model string) bool {
+	switch model {
+	case "sale.order":
+		return false
+	default:
+		return true
+	}
+}
+
 // AddCompanyScopeDomain adds company filtering for a set of companies to a
 // domain. If companyIDs is empty, no filtering is applied.
 //
@@ -50,6 +73,18 @@ func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) d
 // the (field = X) leaf; several use (field in IDs), which is what the
 // reference's rule does with the list of allowed companies.
 func AddCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField string) dom.Domain {
+	return addCompanyScopeDomain(domain, companyIDs, companyField, true)
+}
+
+// AddCompanyScopeDomainForModel applies a model's multi-company scope using the
+// model's rule shape (CompanyScopeAdmitsShared). Read/search paths that know the
+// model use this; AddCompanyScopeDomain keeps the shared-admitting default for
+// callers that scope a bare company field without a model.
+func AddCompanyScopeDomainForModel(domain dom.Domain, companyIDs []int64, model string) dom.Domain {
+	return addCompanyScopeDomain(domain, companyIDs, "company_id", CompanyScopeAdmitsShared(model))
+}
+
+func addCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField string, admitsShared bool) dom.Domain {
 	if len(companyIDs) == 0 {
 		return domain
 	}
@@ -68,9 +103,15 @@ func AddCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField s
 		}
 		companyLeaf = []interface{}{companyField, "in", ids}
 	}
-	companyFilter := []interface{}{"|",
-		[]interface{}{companyField, "=", false},
-		companyLeaf,
+
+	var companyFilter []interface{}
+	if admitsShared {
+		companyFilter = []interface{}{"|",
+			[]interface{}{companyField, "=", false},
+			companyLeaf,
+		}
+	} else {
+		companyFilter = companyLeaf
 	}
 
 	// If domain is empty, return just the company filter

@@ -299,3 +299,40 @@ func TestAddCompanyScopeDomain_SingleCompanyKeepsEqualityLeaf(t *testing.T) {
 		t.Errorf("single-company filter = %#v, want %#v", scoped[0], want)
 	}
 }
+
+// The reference's global company rules are not uniform: sale.order's omits the
+// False alternative the other models carry, so a company-less order is hidden.
+func TestCompanyScopeAdmitsSharedPerModel(t *testing.T) {
+	if CompanyScopeAdmitsShared("sale.order") {
+		t.Error("sale.order's reference rule is [('company_id','in',company_ids)] with no False; it must not admit shared records")
+	}
+	for _, model := range []string{"res.partner", "crm.lead", "project.project", "project.task", "res.users"} {
+		if !CompanyScopeAdmitsShared(model) {
+			t.Errorf("%s keeps the shared-admitting default", model)
+		}
+	}
+}
+
+// AddCompanyScopeDomainForModel must compile sale.order's rule without the
+// IS NULL branch, and the other models with it.
+func TestAddCompanyScopeDomainForModelSaleOrderHidesShared(t *testing.T) {
+	sql, args := mustParse(t, AddCompanyScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, "sale.order"))
+	if strings.Contains(sql, "IS NULL") {
+		t.Errorf("sale.order scope still matches company-less rows: %q", sql)
+	}
+	if !strings.Contains(sql, "t.company_id = ") {
+		t.Errorf("sale.order scope lost its company leaf: %q", sql)
+	}
+	if len(args) == 0 {
+		t.Errorf("company id is not bound in %v", args)
+	}
+}
+
+func TestAddCompanyScopeDomainForModelAdmitsSharedElsewhere(t *testing.T) {
+	for _, model := range []string{"crm.lead", "project.project", "project.task", "res.partner"} {
+		sql, _ := mustParse(t, AddCompanyScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, model))
+		if !strings.Contains(sql, "t.company_id IS NULL") {
+			t.Errorf("%s must keep admitting company-less rows, got %q", model, sql)
+		}
+	}
+}
