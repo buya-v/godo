@@ -173,27 +173,98 @@ func mailSearchPartnerIDs(ctx context.Context, pool *db.Pool, value interface{})
 // registerMailUnlinkCleanup installs the post-delete step the reference's
 // mail.thread.unlink runs: deleting a record removes the thread that hangs off
 // it, so its mail_message and mail_followers rows (matched by model/res_model
-// and res_id) never outlive the record. godo's mail tables carry no foreign key
-// on the generic res_id, so nothing cascades those rows and without this step
-// every create-then-delete leaves follower rows behind. The step runs inside
-// the caller's unlink transaction.
+// and res_id) never outlive the record. The reference's mail.activity rows hang
+// off the same generic res_model/res_id and go with the record too, so they are
+// deleted in the same step. godo's mail tables carry no foreign key on the
+// generic res_id, so nothing cascades those rows and without this step every
+// create-then-delete leaves follower rows behind. The step runs inside the
+// caller's unlink transaction.
+//
+// project.task.project_id is a database foreign key ON DELETE CASCADE onto
+// project.project, so PostgreSQL deletes a project's tasks inside the project's
+// own DELETE and project.task's own post-delete step never runs for them: their
+// mail_followers, mail_message and mail_activity rows would survive the tasks.
+// The reference unlinks the tasks through the ORM, which removes their thread
+// rows with them, so the project's pre-delete step captures the task ids and
+// its post-delete step cleans their thread rows after the cascade.
 func registerMailUnlinkCleanup(reg *registry.Registry, model string) {
-	operations.RegisterUnlinkPostDelete(model, nil, func(ctx context.Context, pool *db.Pool, _ *registry.Registry, ids []int64, _ interface{}) error {
-		if len(ids) == 0 {
+	hasActivities := reg != nil && reg.Exists("mail.activity")
+	cascadeModel := ""
+	if model == "project.project" && reg != nil && reg.Exists("project.task") {
+		cascadeModel = "project.task"
+	}
+	var preDelete operations.UnlinkPreDeleteFunc
+	if cascadeModel != "" {
+		preDelete = func(ctx context.Context, pool *db.Pool, _ *registry.Registry, ids []int64) (interface{}, error) {
+			return mailCascadedThreadIDs(ctx, pool, reg, cascadeModel, "project_id", ids)
+		}
+	}
+	operations.RegisterUnlinkPostDelete(model, preDelete, func(ctx context.Context, pool *db.Pool, _ *registry.Registry, ids []int64, pre interface{}) error {
+		if err := mailDeleteThreadRows(ctx, pool, model, ids, hasActivities); err != nil {
+			return err
+		}
+		if cascadeModel == "" {
 			return nil
 		}
-		if _, err := pool.Exec(ctx,
-			`DELETE FROM `+mailFollowersTable+` WHERE res_model = $1 AND res_id = ANY($2)`,
-			model, ids); err != nil {
-			return fmt.Errorf("failed to delete mail followers of %s records: %w", model, err)
-		}
-		if _, err := pool.Exec(ctx,
-			`DELETE FROM `+mailMessageTable+` WHERE model = $1 AND res_id = ANY($2)`,
-			model, ids); err != nil {
-			return fmt.Errorf("failed to delete mail messages of %s records: %w", model, err)
-		}
-		return nil
+		cascadeIDs, _ := pre.([]int64)
+		return mailDeleteThreadRows(ctx, pool, cascadeModel, cascadeIDs, hasActivities)
 	})
+}
+
+// mailCascadedThreadIDs reads the ids of childTable rows whose fkColumn points
+// at one of the parent ids. It runs before the parent DELETE, while the
+// cascade's victims can still be found; the same ids cannot be read afterwards
+// because PostgreSQL removes them inside the DELETE.
+func mailCascadedThreadIDs(ctx context.Context, pool *db.Pool, reg *registry.Registry, childModel, fkColumn string, parentIDs []int64) ([]int64, error) {
+	if len(parentIDs) == 0 || reg == nil {
+		return nil, nil
+	}
+	child, ok := reg.Get(childModel)
+	if !ok {
+		return nil, nil
+	}
+	rows, err := pool.Query(ctx,
+		`SELECT id FROM `+child.Table()+` WHERE `+fkColumn+` = ANY($1)`, parentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s rows cascaded from unlink: %w", childModel, err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// mailDeleteThreadRows removes the thread rows (followers, messages and, when
+// the mail.activity table exists, activities) that hang off the given record
+// ids of one model.
+func mailDeleteThreadRows(ctx context.Context, pool *db.Pool, model string, ids []int64, hasActivities bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM `+mailFollowersTable+` WHERE res_model = $1 AND res_id = ANY($2)`,
+		model, ids); err != nil {
+		return fmt.Errorf("failed to delete mail followers of %s records: %w", model, err)
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM `+mailMessageTable+` WHERE model = $1 AND res_id = ANY($2)`,
+		model, ids); err != nil {
+		return fmt.Errorf("failed to delete mail messages of %s records: %w", model, err)
+	}
+	if hasActivities {
+		if _, err := pool.Exec(ctx,
+			`DELETE FROM `+mailActivityTable+` WHERE res_model = $1 AND res_id = ANY($2)`,
+			model, ids); err != nil {
+			return fmt.Errorf("failed to delete mail activities of %s records: %w", model, err)
+		}
+	}
+	return nil
 }
 
 // registerMailCreateAutoFollow installs the after-create hook the reference's
@@ -348,6 +419,13 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		// failing call leaves no activity behind.
 		pool := poolFor(ctx, dbPool)
 		for i, id := range ids {
+			// The reference refuses activity_schedule when the caller cannot
+			// write the document the activity is attached to (a lead another
+			// salesman owns is hidden by the Personal Leads rule, so the
+			// activity create is refused with AccessError).
+			if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
+				return nil, err
+			}
 			activityID, err := mailActivitySchedule(ctx, pool, model, id, args, kwargs)
 			if err != nil {
 				return nil, err
@@ -864,16 +942,26 @@ func registerMailActivityMethods(dbPool *db.Pool, reg *registry.Registry) {
 		var firstMessageID int64
 		for i, id := range ids {
 			var resModel string
-			var resID, typeID int64
+			var resID, typeID, assigneeID int64
 			var summary, note sql.NullString
 			if err := pool.QueryRow(ctx, `
-				SELECT COALESCE(res_model, ''), COALESCE(res_id, 0), COALESCE(activity_type_id, 0), summary, note
-				FROM `+mailActivityTable+` WHERE id = $1`, id).Scan(&resModel, &resID, &typeID, &summary, &note); err != nil {
+				SELECT COALESCE(res_model, ''), COALESCE(res_id, 0), COALESCE(activity_type_id, 0), COALESCE(user_id, 0), summary, note
+				FROM `+mailActivityTable+` WHERE id = $1`, id).Scan(&resModel, &resID, &typeID, &assigneeID, &summary, &note); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return nil, &operations.ClassifiedError{Class: operations.OdooUserError,
 						Message: fmt.Sprintf("mail.activity %d does not exist", id)}
 				}
 				return nil, fmt.Errorf("failed to read mail activity %d: %w", id, err)
+			}
+
+			// The reference exempts the activity's assignee (who can reach the
+			// activity even when the document itself is hidden, e.g. a lead
+			// another salesman owns) and otherwise checks the caller's access
+			// to the document before completing the activity.
+			if assigneeID != uid && resModel != "" && resID > 0 {
+				if err := mailRequireDocumentAccess(ctx, pool, reg, resModel, resID, security.PermWrite); err != nil {
+					return nil, err
+				}
 			}
 
 			typeName := ""

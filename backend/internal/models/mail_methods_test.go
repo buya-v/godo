@@ -72,6 +72,20 @@ CREATE TABLE IF NOT EXISTS mail_followers_mail_message_subtype_rel (
 	mail_message_subtype_id INTEGER NOT NULL REFERENCES mail_message_subtype(id) ON DELETE CASCADE,
 	PRIMARY KEY (mail_followers_id, mail_message_subtype_id)
 );
+
+-- mail.activity (migration 000004_mail_activities), trimmed to the columns the
+-- unlink cleanup touches.
+CREATE TABLE IF NOT EXISTS mail_activity (
+	id SERIAL PRIMARY KEY,
+	res_model VARCHAR(255),
+	res_id INTEGER,
+	summary VARCHAR(255),
+	note TEXT,
+	date_deadline DATE NOT NULL,
+	date_done DATE,
+	user_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+	active BOOLEAN NOT NULL DEFAULT true
+);
 `
 
 func ensureMailTestSchema(t *testing.T, pool *db.Pool) {
@@ -126,6 +140,29 @@ func ensureMailTestSubtype(t *testing.T, pool *db.Pool, module, name, subtypeNam
 func ensureMailTestPartnerModel(t *testing.T) {
 	t.Helper()
 	testutil.RegisterTestModels(t, registry.GetRegistry())
+}
+
+// ensureMailTestActivityModel registers a minimal mail.activity declaration when
+// the mail module's own init has not (this package does not import it), so
+// registerMailUnlinkCleanup is told the table exists and deletes a record's
+// activity rows alongside its messages and followers.
+func ensureMailTestActivityModel(t *testing.T) {
+	t.Helper()
+	reg := registry.GetRegistry()
+	if reg.Exists("mail.activity") {
+		return
+	}
+	fields := map[string]*registry.Field{
+		"id":        registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"res_model": registry.NewField("res_model", "char", "Related Document Model", false, false, true, "", "", "", "", nil),
+		"res_id":    registry.NewField("res_id", "integer", "Related Document ID", false, false, true, "", "", "", "", nil),
+		"summary":   registry.NewField("summary", "char", "Summary", false, false, true, "", "", "", "", nil),
+		"user_id":   registry.NewField("user_id", "many2one", "Assigned To", false, false, true, "res.users", "", "", "", nil),
+		"active":    registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+	}
+	if err := reg.Register(registry.NewModel("mail.activity", "mail_activity", "Activities", "", fields)); err != nil {
+		t.Fatalf("failed to register mail.activity: %v", err)
+	}
 }
 
 func mailTestMethod(t *testing.T, model, method string) registry.ModelMethod {
@@ -484,6 +521,7 @@ func TestMailUnlinkDeletesThread(t *testing.T) {
 
 	ctx := context.Background()
 	ensureMailTestSubtype(t, pool, "mail", "mt_comment", "Discussions", false, true, 10)
+	ensureMailTestActivityModel(t)
 	if err := RegisterMethods(pool, registry.GetRegistry()); err != nil {
 		t.Fatalf("RegisterMethods() error = %v", err)
 	}
@@ -520,10 +558,20 @@ func TestMailUnlinkDeletesThread(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_activity WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM res_partner WHERE id = $1`, recordID)
 	})
+
+	// An open activity on the record. The reference deletes a document's
+	// mail.activity rows when the document is unlinked (activity_schedule
+	// creates them; the ORM unlink removes them), so the hook must too.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO mail_activity (res_model, res_id, summary, date_deadline, user_id) VALUES ($1, $2, $3, CURRENT_DATE, $4)`,
+		mailTestModel, recordID, "ZQ7 unlink activity", uid); err != nil {
+		t.Fatalf("failed to seed mail_activity: %v", err)
+	}
 
 	messagePost := mailTestMethod(t, mailTestModel, "message_post")
 	messageSubscribe := mailTestMethod(t, mailTestModel, "message_subscribe")
@@ -546,6 +594,10 @@ func TestMailUnlinkDeletesThread(t *testing.T) {
 		`SELECT COUNT(*) FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 2 {
 		t.Fatalf("followers before unlink = %d, want 2", got)
 	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_activity WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 1 {
+		t.Fatalf("activities before unlink = %d, want 1", got)
+	}
 
 	if err := operations.Unlink(callCtx, pool, registry.GetRegistry(), nil, mailTestModel, "res_partner", []int64{recordID}); err != nil {
 		t.Fatalf("unlink res.partner: %v", err)
@@ -558,6 +610,10 @@ func TestMailUnlinkDeletesThread(t *testing.T) {
 	if got := mailTestCount(t, pool,
 		`SELECT COUNT(*) FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 0 {
 		t.Errorf("followers after unlink = %d, want 0", got)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_activity WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID); got != 0 {
+		t.Errorf("activities after unlink = %d, want 0", got)
 	}
 	// The follower rows' subtype links cascade away with the follower rows.
 	if got := mailTestCount(t, pool,

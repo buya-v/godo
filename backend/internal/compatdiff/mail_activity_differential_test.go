@@ -601,3 +601,401 @@ func mailActivityDate(value interface{}) string {
 	}
 	return ""
 }
+
+// mailActivityAccessPrefix names every record the MAIL-002b access/cleanup
+// scenario creates. It is broader than the zq7MailPrefix the other tests use so
+// its cleanup can match only its own rows.
+const mailActivityAccessPrefix = "ZQ7MailAct"
+
+// TestDifferentialMailActivityAccessAndCleanup covers MATRIX MAIL-002 (the
+// MAIL-002a review note's three gaps) on top of MAIL-001h's Personal Leads rule:
+//
+//  1. activity_schedule on a res.partner the caller may write (allowed) and on
+//     a crm.lead another salesman owns (refused with AccessError);
+//  2. action_feedback on an activity the caller is assigned (allowed, even when
+//     the document is hidden) and on one another user is assigned (refused);
+//  3. as admin, unlinking a ZQ7 partner that has an open activity and counting
+//     its mail.activity rows; and
+//  4. unlinking a ZQ7 project that has a task: project.task.project_id is a
+//     database FK ON DELETE CASCADE, so the task rows disappear inside the
+//     project DELETE and project.task's own thread cleanup never runs for them.
+//     The reference removes the tasks through the ORM and their thread rows
+//     with them; godo must match.
+//
+// Every ZQ7 record it creates on the pinned reference is deleted before the run
+// ends; no reference setting, group, company or installed module is touched.
+func TestDifferentialMailActivityAccessAndCleanup(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	version, err := pinnedReferenceVersion(refURL)
+	if err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping mail activity access differential. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	t.Logf("pinned Odoo reference reachable at %s (server_version=%q)", refURL, version)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	godoAdmin, err := h.godo.Login(ctx, "admin", "admin")
+	if err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	godoAdminUID := godoAdmin.UserID
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+	for _, model := range []string{mailActivityModel, "project.project", "project.task", "crm.lead"} {
+		var fieldInfo map[string]interface{}
+		if err := h.odoo.ExecuteKW(ctx, model, "fields_get", []interface{}{[]interface{}{"id"}}, nil, &fieldInfo); err != nil {
+			t.Skipf("Odoo reference database %q has no %s model (%v)", refDB, model, err)
+		}
+	}
+
+	godoAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+			[]interface{}{"godo", godoAdminUID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolve ACL groups: %v", err)
+	}
+	var salesmanRole aclRole
+	for _, role := range roles {
+		if role.key == "salesman" {
+			salesmanRole = role
+		}
+	}
+	if len(salesmanRole.godoGroups) == 0 || len(salesmanRole.odooGroups) == 0 {
+		t.Fatalf("could not resolve group_sale_salesman: godo=%v reference=%v", salesmanRole.godoGroups, salesmanRole.odooGroups)
+	}
+
+	prefix := mailActivityAccessPrefix
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	const password = "ZQ7-MailAct-pass-1"
+	loginFor := func(role string) string {
+		return fmt.Sprintf("%s.%s.%s@example.test", prefix, role, suffix)
+	}
+
+	cleanupMailActivityAccess(t, godoAdminCall, prefix)
+	cleanupMailActivityAccess(t, odooAdminCall, prefix)
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancelCleanup()
+		// The test context is canceled by the time cleanups run; point the
+		// harness at a live one so the deletions below reach the servers.
+		h.ctx = cleanupCtx
+		cleanupMailActivityAccess(t, godoAdminCall, prefix)
+		cleanupMailActivityAccess(t, odooAdminCall, prefix)
+	})
+
+	createAs := func(t *testing.T, call accessCall, model string, values map[string]interface{}) int64 {
+		t.Helper()
+		result, class := call(t, model, "create", []interface{}{values}, nil)
+		if class != nil {
+			t.Fatalf("%s.create %v refused by admin: %s %s", model, values, class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+
+	// The probe user and the other salesman both hold base.group_user plus
+	// group_sale_salesman, the role set MAIL-001h's Personal Leads rule needs.
+	createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+		"name": prefix + " User " + suffix, "login": loginFor("user"), "password": password,
+		"email": loginFor("user"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesmanRole.godoGroups)}},
+	})
+	createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+		"name": prefix + " User " + suffix, "login": loginFor("user"), "password": password,
+		"email": loginFor("user"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesmanRole.odooGroups)}},
+	})
+	gOther := createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+		"name": prefix + " Other " + suffix, "login": loginFor("other"), "password": password,
+		"email": loginFor("other"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesmanRole.godoGroups)}},
+	})
+	oOther := createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+		"name": prefix + " Other " + suffix, "login": loginFor("other"), "password": password,
+		"email": loginFor("other"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesmanRole.odooGroups)}},
+	})
+
+	// The document the salesman may write, and the lead another salesman owns
+	// that the Personal Leads rule hides.
+	gPartner := createAs(t, godoAdminCall, "res.partner", map[string]interface{}{"name": prefix + " Partner " + suffix})
+	oPartner := createAs(t, odooAdminCall, "res.partner", map[string]interface{}{"name": prefix + " Partner " + suffix})
+	gLead := createAs(t, godoAdminCall, "crm.lead", map[string]interface{}{
+		"name": prefix + " Lead " + suffix, "user_id": gOther})
+	oLead := createAs(t, odooAdminCall, "crm.lead", map[string]interface{}{
+		"name": prefix + " Lead " + suffix, "user_id": oOther})
+
+	godoSession := &GodoAdapter{BaseURL: godoURL}
+	godoSessionLogin, err := godoSession.Login(ctx, loginFor("user"), password)
+	if err != nil {
+		t.Fatalf("godo login as the ZQ7 salesman failed: %v", err)
+	}
+	godoSessionUID := godoSessionLogin.UserID
+	odooSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := odooSession.Authenticate(ctx, loginFor("user"), password); err != nil {
+		t.Fatalf("reference login as the ZQ7 salesman failed: %v", err)
+	}
+	godoUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", godoSession.Token,
+			[]interface{}{"godo", godoSessionUID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, odooSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	// scheduleAsAdmin creates an activity assigned to a chosen user before the
+	// salesman's own calls; mailActivityFindID reads its id back.
+	scheduleAsAdmin := func(t *testing.T, call accessCall, model string, resID, userID int64, summary string) int64 {
+		t.Helper()
+		_, class := call(t, model, "activity_schedule", []interface{}{[]interface{}{resID}}, map[string]interface{}{
+			"act_type_xmlid": mailActivityTodoXMLID,
+			"summary":        summary,
+			"user_id":        userID,
+		})
+		if class != nil {
+			t.Fatalf("admin activity_schedule on %s#%d failed: %s %s", model, resID, class.Name, class.Message)
+		}
+		return mailActivityFindID(t, call, model, resID, summary)
+	}
+
+	leadActorSummary := prefix + " lead actor " + suffix
+	leadOtherSummary := prefix + " lead other " + suffix
+	partnerOtherSummary := prefix + " partner other " + suffix
+	scheduleAsAdmin(t, godoAdminCall, "crm.lead", gLead, godoSessionUID, leadActorSummary)
+	scheduleAsAdmin(t, odooAdminCall, "crm.lead", oLead, odooSession.UID, leadActorSummary)
+	scheduleAsAdmin(t, godoAdminCall, "crm.lead", gLead, gOther, leadOtherSummary)
+	scheduleAsAdmin(t, odooAdminCall, "crm.lead", oLead, oOther, leadOtherSummary)
+	scheduleAsAdmin(t, godoAdminCall, "res.partner", gPartner, gOther, partnerOtherSummary)
+	scheduleAsAdmin(t, odooAdminCall, "res.partner", oPartner, oOther, partnerOtherSummary)
+
+	// 1. activity_schedule: writable partner allowed, hidden lead refused.
+	partnerScheduleGodo := exerciseProjectAccess(t, "godo", godoUserCall, "res.partner", "activity_schedule",
+		[]interface{}{[]interface{}{gPartner}}, map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": prefix + " actor partner " + suffix})
+	partnerScheduleOdoo := exerciseProjectAccess(t, "odoo", odooUserCall, "res.partner", "activity_schedule",
+		[]interface{}{[]interface{}{oPartner}}, map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": prefix + " actor partner " + suffix})
+	compareMailAccess(t, "salesman activity_schedule on a writable res.partner", partnerScheduleGodo, partnerScheduleOdoo, true)
+
+	leadScheduleGodo := exerciseProjectAccess(t, "godo", godoUserCall, "crm.lead", "activity_schedule",
+		[]interface{}{[]interface{}{gLead}}, map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": prefix + " actor lead " + suffix})
+	leadScheduleOdoo := exerciseProjectAccess(t, "odoo", odooUserCall, "crm.lead", "activity_schedule",
+		[]interface{}{[]interface{}{oLead}}, map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": prefix + " actor lead " + suffix})
+	compareMailAccess(t, "salesman activity_schedule on another salesman's hidden crm.lead", leadScheduleGodo, leadScheduleOdoo, false)
+
+	// 2. action_feedback: assigned user allowed, other assignee refused.
+	leadActorGodo := mailActivityFindID(t, godoAdminCall, "crm.lead", gLead, leadActorSummary)
+	leadActorOdoo := mailActivityFindID(t, odooAdminCall, "crm.lead", oLead, leadActorSummary)
+	leadOtherGodo := mailActivityFindID(t, godoAdminCall, "crm.lead", gLead, leadOtherSummary)
+	leadOtherOdoo := mailActivityFindID(t, odooAdminCall, "crm.lead", oLead, leadOtherSummary)
+	partnerOtherGodo := mailActivityFindID(t, godoAdminCall, "res.partner", gPartner, partnerOtherSummary)
+	partnerOtherOdoo := mailActivityFindID(t, odooAdminCall, "res.partner", oPartner, partnerOtherSummary)
+
+	feedbackOnAssignedGodo := exerciseProjectAccess(t, "godo", godoUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{leadActorGodo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	if feedbackOnAssignedGodo.class != nil {
+		t.Logf("DEBUG godo assigned feedback class=%s message=%s", feedbackOnAssignedGodo.class.Name, feedbackOnAssignedGodo.class.Message)
+	}
+	feedbackOnAssignedOdoo := exerciseProjectAccess(t, "odoo", odooUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{leadActorOdoo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	compareMailAccess(t, "salesman action_feedback on his hidden lead's activity assigned to him", feedbackOnAssignedGodo, feedbackOnAssignedOdoo, true)
+
+	feedbackOnOtherGodo := exerciseProjectAccess(t, "godo", godoUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{leadOtherGodo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	feedbackOnOtherOdoo := exerciseProjectAccess(t, "odoo", odooUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{leadOtherOdoo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	compareMailAccess(t, "salesman action_feedback on another user's activity on the hidden lead", feedbackOnOtherGodo, feedbackOnOtherOdoo, false)
+
+	feedbackOnPartnerGodo := exerciseProjectAccess(t, "godo", godoUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{partnerOtherGodo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	feedbackOnPartnerOdoo := exerciseProjectAccess(t, "odoo", odooUserCall, mailActivityModel, "action_feedback",
+		[]interface{}{[]interface{}{partnerOtherOdoo}}, map[string]interface{}{"feedback": prefix + " feedback"})
+	compareMailAccess(t, "salesman action_feedback on another user's activity on a writable res.partner", feedbackOnPartnerGodo, feedbackOnPartnerOdoo, true)
+
+	// 3. As admin, unlink a partner with an open activity: the activity row goes
+	//    with it on both sides.
+	t.Run("admin unlink res.partner deletes its mail.activity rows", func(t *testing.T) {
+		godoBefore := mailActivitySearchCount(t, godoAdminCall, mailActivityModel, [][]interface{}{
+			{"res_model", "=", "res.partner"}, {"res_id", "=", gPartner}})
+		odooBefore := mailActivitySearchCount(t, odooAdminCall, mailActivityModel, [][]interface{}{
+			{"res_model", "=", "res.partner"}, {"res_id", "=", oPartner}})
+		if godoBefore < 1 || odooBefore < 1 {
+			t.Fatalf("no open activity to unlink with the partner: godo=%d reference=%d", godoBefore, odooBefore)
+		}
+		godoUnlink := exerciseProjectAccess(t, "godo", godoAdminCall, "res.partner", "unlink", []interface{}{[]interface{}{gPartner}}, nil)
+		odooUnlink := exerciseProjectAccess(t, "odoo", odooAdminCall, "res.partner", "unlink", []interface{}{[]interface{}{oPartner}}, nil)
+		compareMailAccess(t, "admin unlink res.partner with an open activity", godoUnlink, odooUnlink, true)
+		godoAfter := mailActivitySearchCount(t, godoAdminCall, mailActivityModel, [][]interface{}{
+			{"res_model", "=", "res.partner"}, {"res_id", "=", gPartner}})
+		odooAfter := mailActivitySearchCount(t, odooAdminCall, mailActivityModel, [][]interface{}{
+			{"res_model", "=", "res.partner"}, {"res_id", "=", oPartner}})
+		if odooAfter != 0 {
+			t.Errorf("pinned reference left %d mail.activity rows after unlinking the partner, want 0", odooAfter)
+		}
+		if godoAfter != odooAfter {
+			t.Errorf("mail.activity rows after unlink diverges: godo=%d reference=%d", godoAfter, odooAfter)
+		}
+	})
+
+	// 4. As admin, unlink a project with a task whose thread rows must not
+	//    survive the database's ON DELETE CASCADE.
+	t.Run("admin unlink project with a task removes the task's thread rows", func(t *testing.T) {
+		gProject := createAs(t, godoAdminCall, "project.project", map[string]interface{}{"name": prefix + " Project " + suffix})
+		oProject := createAs(t, odooAdminCall, "project.project", map[string]interface{}{"name": prefix + " Project " + suffix})
+		gTask := createAs(t, godoAdminCall, "project.task", map[string]interface{}{"name": prefix + " Task " + suffix, "project_id": gProject})
+		oTask := createAs(t, odooAdminCall, "project.task", map[string]interface{}{"name": prefix + " Task " + suffix, "project_id": oProject})
+		taskSummary := prefix + " task summary " + suffix
+		scheduleAsAdmin(t, godoAdminCall, "project.task", gTask, gOther, taskSummary)
+		scheduleAsAdmin(t, odooAdminCall, "project.task", oTask, oOther, taskSummary)
+		for _, side := range []struct {
+			name string
+			call accessCall
+			task int64
+		}{{"godo", godoAdminCall, gTask}, {"odoo", odooAdminCall, oTask}} {
+			followers := mailActivitySearchCount(t, side.call, "mail.followers", [][]interface{}{
+				{"res_model", "=", "project.task"}, {"res_id", "=", side.task}})
+			activities := mailActivitySearchCount(t, side.call, mailActivityModel, [][]interface{}{
+				{"res_model", "=", "project.task"}, {"res_id", "=", side.task}})
+			t.Logf("%s: before project unlink task #%d has %d followers and %d activities", side.name, side.task, followers, activities)
+			if followers < 1 || activities < 1 {
+				t.Fatalf("%s: the task has no thread rows to lose (followers=%d activities=%d)", side.name, followers, activities)
+			}
+		}
+		godoUnlink := exerciseProjectAccess(t, "godo", godoAdminCall, "project.project", "unlink", []interface{}{[]interface{}{gProject}}, nil)
+		odooUnlink := exerciseProjectAccess(t, "odoo", odooAdminCall, "project.project", "unlink", []interface{}{[]interface{}{oProject}}, nil)
+		compareMailAccess(t, "admin unlink project with a task", godoUnlink, odooUnlink, true)
+		if !godoUnlink.allowed || !odooUnlink.allowed {
+			return
+		}
+		for _, side := range []struct {
+			name string
+			call accessCall
+			task int64
+		}{{"godo", godoAdminCall, gTask}, {"odoo", odooAdminCall, oTask}} {
+			tasks := mailActivitySearchCount(t, side.call, "project.task", [][]interface{}{{"id", "=", side.task}})
+			followers := mailActivitySearchCount(t, side.call, "mail.followers", [][]interface{}{
+				{"res_model", "=", "project.task"}, {"res_id", "=", side.task}})
+			activities := mailActivitySearchCount(t, side.call, mailActivityModel, [][]interface{}{
+				{"res_model", "=", "project.task"}, {"res_id", "=", side.task}})
+			if tasks != 0 {
+				t.Errorf("%s: task #%d survived the project unlink, want 0", side.name, side.task)
+			}
+			if followers != 0 || activities != 0 {
+				t.Errorf("%s: task thread rows survived the project unlink: followers=%d activities=%d, want 0/0",
+					side.name, followers, activities)
+			}
+		}
+	})
+}
+
+// mailActivityFindID returns the single mail.activity attached to resModel#resID
+// with the given summary, failing when the row is missing or ambiguous.
+func mailActivityFindID(t *testing.T, call accessCall, resModel string, resID int64, summary string) int64 {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"res_model", "=", resModel},
+		[]interface{}{"res_id", "=", resID},
+		[]interface{}{"summary", "=", summary},
+	}
+	result, class := call(t, mailActivityModel, "search", []interface{}{domain}, nil)
+	if class != nil {
+		t.Fatalf("mail.activity search for %s#%d %q failed: %s %s", resModel, resID, summary, class.Name, class.Message)
+	}
+	ids := toInt64Slice(result)
+	if len(ids) != 1 {
+		t.Fatalf("want exactly one mail.activity for %s#%d %q, got %v", resModel, resID, summary, ids)
+	}
+	return ids[0]
+}
+
+// mailActivitySearchCount runs one search_count and returns the row count.
+func mailActivitySearchCount(t *testing.T, call accessCall, model string, conditions [][]interface{}) int64 {
+	t.Helper()
+	domain := make([]interface{}, 0, len(conditions))
+	for _, condition := range conditions {
+		domain = append(domain, condition)
+	}
+	result, class := call(t, model, "search_count", []interface{}{domain}, nil)
+	if class != nil {
+		t.Fatalf("%s.search_count %v failed: %s %s", model, domain, class.Name, class.Message)
+	}
+	return asInt64(result)
+}
+
+// cleanupMailActivityAccess removes every ZQ7MailAct record on one side in
+// dependency order: a document's activities, messages and followers before the
+// document, tasks before their project, and users before their partners. It is
+// best-effort so it can run from t.Cleanup after a failed scenario.
+func cleanupMailActivityAccess(t *testing.T, call accessCall, prefix string) {
+	t.Helper()
+	unlink := func(model string, ids []int64) {
+		if len(ids) == 0 {
+			return
+		}
+		if _, class := call(t, model, "unlink", []interface{}{int64IDs(ids)}, nil); class != nil {
+			t.Logf("cleanup: unlink %s %v refused: %s", model, ids, class.Name)
+		}
+	}
+
+	activities := securityACLSearchIDs(t, call, mailActivityModel, [][]interface{}{{"summary", "ilike", prefix}})
+	messages := securityACLSearchIDs(t, call, "mail.message", [][]interface{}{{"body", "ilike", prefix}})
+	projects := securityACLSearchIDs(t, call, "project.project", [][]interface{}{{"name", "ilike", prefix}})
+	tasks := securityACLSearchIDs(t, call, "project.task", [][]interface{}{{"name", "ilike", prefix}})
+	leads := securityACLSearchIDs(t, call, "crm.lead", [][]interface{}{{"name", "ilike", prefix}})
+	users := securityACLSearchIDs(t, call, "res.users", [][]interface{}{{"login", "ilike", strings.ToLower(prefix)}})
+	partners := securityACLSearchIDs(t, call, "res.partner", [][]interface{}{{"name", "ilike", prefix}})
+
+	var userPartners []int64
+	for _, userID := range users {
+		result, class := call(t, "res.users", "read", []interface{}{[]interface{}{userID}, []interface{}{"partner_id"}}, nil)
+		if class != nil {
+			continue
+		}
+		for _, row := range asMapList(result) {
+			if partnerID, ok := relationID(row["partner_id"]); ok {
+				userPartners = append(userPartners, partnerID)
+			}
+		}
+	}
+	partners = uniqueIDs(append(partners, userPartners...))
+
+	var followers []int64
+	for _, document := range []struct {
+		model string
+		ids   []int64
+	}{{"project.task", tasks}, {"project.project", projects}, {"crm.lead", leads}, {"res.partner", partners}} {
+		if len(document.ids) == 0 {
+			continue
+		}
+		followers = append(followers, securityACLSearchIDs(t, call, "mail.followers", [][]interface{}{
+			{"res_model", "=", document.model}, {"res_id", "in", int64IDs(document.ids)},
+		})...)
+	}
+
+	unlink(mailActivityModel, activities)
+	unlink("mail.message", messages)
+	unlink("mail.followers", uniqueIDs(followers))
+	unlink("project.task", tasks)
+	unlink("project.project", projects)
+	unlink("crm.lead", leads)
+	unlink("res.users", users)
+	unlink("res.partner", partners)
+}
