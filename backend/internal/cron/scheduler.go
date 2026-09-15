@@ -365,28 +365,20 @@ func (s *Scheduler) updateJobState(ctx context.Context, pool *db.Pool, job *Cron
 }
 
 // updateJobStateAfterManualTrigger records a manual run the way
-// ir.cron.method_direct_trigger does: lastcall is stamped and godo's own
-// scheduling fields advance, but the failure bookkeeping columns are left
-// untouched. godo's legacy TriggerJob path (a cron with no linked
-// ir.actions.server) uses this so a manual trigger never resets or increments
-// failure_count / first_failure_date.
+// ir.cron.method_direct_trigger does: it stamps lastcall and write_date and
+// nothing else. The reference does not reschedule on a manual trigger, so
+// nextcall keeps its previous value, and a manual run never consumes a
+// scheduled call: numbercall and active are untouched too. (numbercall is a
+// godo-only column the reference removed; a manual run is not a scheduled
+// call, so godo must not decrement it here.) The failure bookkeeping columns
+// are likewise left alone. godo's legacy TriggerJob path (a cron with no
+// linked ir.actions.server) uses this.
 func (s *Scheduler) updateJobStateAfterManualTrigger(ctx context.Context, job *CronJob) error {
-	now := time.Now().UTC()
-	nextCall := s.calculateNextCall(job, now)
-
-	var newNumberCall int
-	if job.NumberCall > 0 {
-		newNumberCall = job.NumberCall - 1
-	} else {
-		newNumberCall = job.NumberCall
-	}
-	active := newNumberCall != 0
-
 	_, err := s.dbPool.Exec(ctx, `
 		UPDATE ir_cron
-		SET lastcall = $1, nextcall = $2, numbercall = $3, active = $4, write_date = NOW()
-		WHERE id = $5
-	`, now, nextCall, newNumberCall, active, job.ID)
+		SET lastcall = $1, write_date = NOW()
+		WHERE id = $2
+	`, time.Now().UTC(), job.ID)
 
 	return err
 }
@@ -561,8 +553,9 @@ func (s *Scheduler) ListJobs(ctx context.Context) ([]CronJob, error) {
 }
 
 // TriggerJob manually triggers a job execution. Like the reference's
-// ir.cron.method_direct_trigger, it does not touch failure_count or
-// first_failure_date; only lastcall and godo's own scheduling fields move.
+// ir.cron.method_direct_trigger, it does not reschedule and does not touch
+// numbercall, active, failure_count or first_failure_date; only lastcall and
+// write_date move.
 func (s *Scheduler) TriggerJob(ctx context.Context, id int64) error {
 	job, err := s.GetJob(ctx, id)
 	if err != nil {

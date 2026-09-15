@@ -729,6 +729,67 @@ func TestIntegration_ManualTriggerLeavesFailureFields(t *testing.T) {
 	}
 }
 
+// TestIntegration_ManualTriggerLeavesSchedule verifies that a manual trigger
+// leaves nextcall and numbercall untouched. The reference's
+// ir.cron.method_direct_trigger only stamps lastcall, so a manual run neither
+// reschedules the cron nor consumes one of its scheduled runs.
+func TestIntegration_ManualTriggerLeavesSchedule(t *testing.T) {
+	t.Parallel()
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_manual_schedule_%d", time.Now().UnixNano())
+	// A fixed future nextcall and a bounded numbercall so that a reschedule or a
+	// decrement would both be visible.
+	nextCall := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, 'test.model', 'manual_schedule', 1, 'days', $2, 3, true)
+		RETURNING id
+	`, name, nextCall).Scan(&id); err != nil {
+		t.Fatalf("insert test job: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_cron WHERE id = $1", id)
+	})
+
+	s.RegisterHandler("test.model.manual_schedule", func(ctx context.Context, job *CronJob) error {
+		return nil
+	})
+
+	if err := s.TriggerJob(ctx, id); err != nil {
+		t.Fatalf("TriggerJob() error = %v", err)
+	}
+
+	var (
+		lastCall   *time.Time
+		gotNext    time.Time
+		numberCall int
+		active     bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT lastcall, nextcall, numbercall, active FROM ir_cron WHERE id = $1
+	`, id).Scan(&lastCall, &gotNext, &numberCall, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if lastCall == nil {
+		t.Error("lastcall was not stamped by a manual trigger")
+	}
+	// The column is naive and holds a UTC wall clock; compare its wall fields.
+	gotUTC := time.Date(gotNext.Year(), gotNext.Month(), gotNext.Day(), gotNext.Hour(), gotNext.Minute(), gotNext.Second(), gotNext.Nanosecond(), time.UTC)
+	if !gotUTC.Equal(nextCall) {
+		t.Errorf("nextcall = %s, want %s unchanged (a manual trigger must not reschedule)", gotUTC, nextCall)
+	}
+	if numberCall != 3 {
+		t.Errorf("numbercall = %d, want 3 unchanged (a manual run is not a scheduled call)", numberCall)
+	}
+	if !active {
+		t.Error("active = false, want true unchanged")
+	}
+}
+
 // TestIntegration_GetPendingJobsOrdersByFailureCount pins the reference's
 // ORDER BY failure_count, priority, id: of two due jobs with equal priority,
 // the one that keeps failing (failure_count 2) is claimed after the healthy one

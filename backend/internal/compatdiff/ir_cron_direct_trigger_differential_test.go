@@ -83,6 +83,9 @@ func TestDifferentialCronDirectTrigger(t *testing.T) {
 	})
 
 	t.Run("field-surface", h.cronTriggerFieldSurface)
+	t.Run("legacy-no-action", func(t *testing.T) {
+		h.cronTriggerLegacyNoAction(t, &godoRec, &odooRec)
+	})
 	t.Run("success-object-write", func(t *testing.T) {
 		h.cronTriggerObjectWriteSuccess(t, &godoRec, &odooRec)
 	})
@@ -220,6 +223,75 @@ func (h *diffHarness) cronTriggerFieldSurface(t *testing.T) {
 	t.Logf("equivalent: aligned fields present on both sides: %s", strings.Join(aligned, ", "))
 	t.Logf("divergence: reference delegates/derives %s on ir.cron; godo keeps them on the cron", strings.Join(referenceOnly, ", "))
 	t.Logf("divergence: godo keeps legacy scheduler columns %s; the reference removed them", strings.Join(godoOnly, ", "))
+}
+
+// cronTriggerLegacyNoAction pins godo's legacy manual-trigger path: a godo cron
+// with no linked ir.actions.server (the reference requires ir_actions_server_id,
+// so this row cannot be represented there). That path used to reschedule the
+// cron and decrement numbercall; the reference's method_direct_trigger only
+// stamps lastcall, so nextcall must stay at its previous value. The reference
+// side is an equivalent cron linked to a succeeding action and pins the same
+// unchanged nextcall, so a regression in the legacy path shows up as a godo
+// difference.
+func (h *diffHarness) cronTriggerLegacyNoAction(t *testing.T, godoRec, odooRec *cronTriggerRecords) {
+	t.Helper()
+	stamp := time.Now().UnixNano()
+	partnerName := fmt.Sprintf("%s-%d-partner", cronTriggerPrefix, stamp)
+	cronName := fmt.Sprintf("%s-%d-legacycron", cronTriggerPrefix, stamp)
+
+	// The reference cannot create a cron without an action, so its side uses a
+	// linked object_write action that no-ops when run without an active record.
+	refPartner := h.cronTriggerCreate(t, "reference", "res.partner", map[string]interface{}{
+		"name": partnerName, "phone": "before"})
+	odooRec.add("res.partner", refPartner)
+	refAction := h.cronTriggerCreate(t, "reference", "ir.actions.server", map[string]interface{}{
+		"name": cronName + "-action", "model_id": h.cronTriggerModelID(t, "reference", "res.partner"),
+		"state": "object_write", "update_path": "phone", "evaluation_type": "value", "value": cronTriggerRan})
+	odooRec.add("ir.actions.server", refAction)
+	refCron := h.cronTriggerCreate(t, "reference", "ir.cron", map[string]interface{}{
+		"name": cronName, "ir_actions_server_id": refAction, "interval_number": 1,
+		"interval_type": "days", "priority": 5, "nextcall": cronTriggerFuture})
+	odooRec.add("ir.cron", refCron)
+
+	// godo's legacy row: no ir_actions_server_id, so method_direct_trigger takes
+	// the scheduler path. A bounded numbercall makes a decrement visible.
+	godoCron := h.cronTriggerCreate(t, "godo", "ir.cron", map[string]interface{}{
+		"name": cronName, "model_name": "res.partner", "code": cronTriggerPrefix + "-legacy",
+		"interval_number": 1, "interval_type": "days", "priority": 5,
+		"nextcall": cronTriggerFuture, "numbercall": 3})
+	godoRec.add("ir.cron", godoCron)
+
+	refResult, refClass := h.cronTriggerCall(t, "reference", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{refCron}})
+	if refClass != nil || refResult != true {
+		t.Fatalf("reference method_direct_trigger failed: result=%v class=%+v", refResult, refClass)
+	}
+	godoResult, godoClass := h.cronTriggerCall(t, "godo", "ir.cron", "method_direct_trigger", []interface{}{[]interface{}{godoCron}})
+	if godoClass != nil || godoResult != true {
+		t.Fatalf("godo legacy method_direct_trigger failed: result=%v class=%+v", godoResult, godoClass)
+	}
+
+	refAfter := h.cronTriggerRead(t, "reference", "ir.cron", refCron, []string{"lastcall", "nextcall"})
+	godoAfter := h.cronTriggerRead(t, "godo", "ir.cron", godoCron, []string{"lastcall", "nextcall", "numbercall"})
+
+	if cronTriggerUnset(refAfter["lastcall"]) || cronTriggerUnset(godoAfter["lastcall"]) {
+		t.Errorf("lastcall was not stamped on a manual trigger: reference=%v godo=%v",
+			refAfter["lastcall"], godoAfter["lastcall"])
+	} else {
+		t.Logf("equivalent: lastcall advanced on both sides")
+	}
+	if fmt.Sprintf("%v", refAfter["nextcall"]) != cronTriggerFuture || fmt.Sprintf("%v", godoAfter["nextcall"]) != cronTriggerFuture {
+		t.Errorf("nextcall changed on a manual trigger: reference=%v godo=%v, want %q",
+			refAfter["nextcall"], godoAfter["nextcall"], cronTriggerFuture)
+	} else {
+		t.Logf("equivalent: nextcall stayed %q on both sides, including godo's legacy no-action path", cronTriggerFuture)
+	}
+	if asInt64(godoAfter["numbercall"]) != 3 {
+		t.Errorf("godo numbercall = %v, want 3 unchanged (a manual run is not a scheduled call)",
+			godoAfter["numbercall"])
+	} else {
+		t.Logf("equivalent: godo numbercall stayed 3 on the legacy path")
+	}
+	t.Logf("divergence: the reference requires ir_actions_server_id, so godo's no-action legacy row is godo-only; both sides still leave nextcall alone")
 }
 
 // cronTriggerObjectWriteSuccess creates one cron per side linked to an
