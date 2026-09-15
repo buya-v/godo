@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -61,6 +62,13 @@ CREATE TABLE IF NOT EXISTS mail_followers (
 	write_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
 	create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
 	write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL
+);
+
+-- mail.followers.subtype_ids (migration 000002_mail_followers_subtypes).
+CREATE TABLE IF NOT EXISTS mail_followers_mail_message_subtype_rel (
+	mail_followers_id INTEGER NOT NULL REFERENCES mail_followers(id) ON DELETE CASCADE,
+	mail_message_subtype_id INTEGER NOT NULL REFERENCES mail_message_subtype(id) ON DELETE CASCADE,
+	PRIMARY KEY (mail_followers_id, mail_message_subtype_id)
 );
 `
 
@@ -127,6 +135,7 @@ func mailTestMethod(t *testing.T, model, method string) registry.ModelMethod {
 	return fn
 }
 
+// mailTestCount returns the first-column count of a query.
 func mailTestCount(t *testing.T, pool *db.Pool, query string, args ...interface{}) int {
 	t.Helper()
 	var count int
@@ -134,6 +143,35 @@ func mailTestCount(t *testing.T, pool *db.Pool, query string, args ...interface{
 		t.Fatalf("count query failed: %v", err)
 	}
 	return count
+}
+
+// mailTestFollowerSubtypeIDs returns the subtype ids linked to a partner's
+// follower row for a record, ascending. An empty slice means the follower has
+// no subtype links.
+func mailTestFollowerSubtypeIDs(t *testing.T, pool *db.Pool, model string, resID, partnerID int64) []int64 {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`SELECT r.mail_message_subtype_id
+		   FROM mail_followers_mail_message_subtype_rel r
+		   JOIN mail_followers f ON f.id = r.mail_followers_id
+		  WHERE f.res_model = $1 AND f.res_id = $2 AND f.partner_id = $3
+		  ORDER BY r.mail_message_subtype_id`, model, resID, partnerID)
+	if err != nil {
+		t.Fatalf("failed to read follower subtypes: %v", err)
+	}
+	defer rows.Close()
+	ids := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatalf("failed to scan follower subtype: %v", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("failed to iterate follower subtypes: %v", err)
+	}
+	return ids
 }
 
 // TestMailThreadMethods exercises message_post, message_subscribe and
@@ -316,5 +354,93 @@ func TestRegisterMailThreadMethodsKnownModels(t *testing.T) {
 		if mr.Has("zq7.mail.nonexistent", method) {
 			t.Errorf("%s registered on an unknown model", method)
 		}
+	}
+}
+
+// TestMailFollowerSubtypes pins the reference's mail.followers.subtype_ids
+// behaviour: a follower added without explicit subtypes is linked to the
+// default non-internal subtypes (mail.mt_comment), a non-empty subtype_ids
+// argument is stored as given and replaces the follower's existing subtypes,
+// and a repeated default subscribe leaves an existing follower untouched. Every
+// row the test creates is deleted.
+func TestMailFollowerSubtypes(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ensureMailTestSchema(t, pool)
+	ensureMailTestPartnerModel(t)
+
+	ctx := context.Background()
+	commentSubtypeID := ensureMailTestSubtype(t, pool, "mail", "mt_comment", "Discussions", false, true, 10)
+	noteSubtypeID := ensureMailTestSubtype(t, pool, "mail", "mt_note", "Note", true, false, 20)
+
+	if err := RegisterMethods(pool, registry.GetRegistry()); err != nil {
+		t.Fatalf("RegisterMethods() error = %v", err)
+	}
+	messageSubscribe := mailTestMethod(t, mailTestModel, "message_subscribe")
+
+	recordID := testutil.GetTestPartnerID(ctx, pool, t)
+	defaultPartnerID := testutil.GetTestPartnerID(ctx, pool, t)
+	explicitPartnerID := testutil.GetTestPartnerID(ctx, pool, t)
+
+	uid := testutil.GetTestUserID(ctx, pool, t)
+	var previousPartner sql.NullInt64
+	if err := pool.QueryRow(ctx, `SELECT partner_id FROM res_users WHERE id = $1`, uid).Scan(&previousPartner); err != nil {
+		t.Fatalf("failed to read user partner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, defaultPartnerID, uid); err != nil {
+		t.Fatalf("failed to link user partner: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		// Deleting the follower rows cascades to their subtype links.
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID)
+		var restore interface{}
+		if previousPartner.Valid {
+			restore = previousPartner.Int64
+		}
+		_, _ = pool.Exec(cleanupCtx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, restore, uid)
+	})
+
+	callCtx := env.WithEnv(ctx, env.New(ctx, pool, uid))
+	subscribe := func(partnerID int64, kwargs map[string]interface{}) {
+		t.Helper()
+		kwargs["partner_ids"] = []interface{}{float64(partnerID)}
+		if _, err := messageSubscribe(callCtx, []int64{recordID}, nil, kwargs); err != nil {
+			t.Fatalf("message_subscribe() error = %v", err)
+		}
+	}
+
+	// No subtype_ids: the default non-internal subtypes (mail.mt_comment).
+	subscribe(defaultPartnerID, map[string]interface{}{})
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, defaultPartnerID); !reflect.DeepEqual(got, []int64{commentSubtypeID}) {
+		t.Errorf("default follower subtypes = %v, want [%d] (mail.mt_comment)", got, commentSubtypeID)
+	}
+
+	// An explicit subtype_ids list (here an internal, non-default subtype) is
+	// stored as given instead of the defaults.
+	subscribe(explicitPartnerID, map[string]interface{}{"subtype_ids": []interface{}{float64(noteSubtypeID)}})
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, explicitPartnerID); !reflect.DeepEqual(got, []int64{noteSubtypeID}) {
+		t.Errorf("explicit follower subtypes = %v, want [%d] (mail.mt_note)", got, noteSubtypeID)
+	}
+
+	// Explicit subtypes replace the existing set: add mail.mt_comment, then
+	// replace with only mail.mt_note.
+	subscribe(explicitPartnerID, map[string]interface{}{"subtype_ids": []interface{}{float64(commentSubtypeID), float64(noteSubtypeID)}})
+	want := []int64{commentSubtypeID, noteSubtypeID}
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, explicitPartnerID); !reflect.DeepEqual(got, want) {
+		t.Errorf("follower subtypes after adding = %v, want %v", got, want)
+	}
+	subscribe(explicitPartnerID, map[string]interface{}{"subtype_ids": []interface{}{float64(noteSubtypeID)}})
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, explicitPartnerID); !reflect.DeepEqual(got, []int64{noteSubtypeID}) {
+		t.Errorf("follower subtypes after replace = %v, want [%d] (replaced)", got, noteSubtypeID)
+	}
+
+	// A repeated default subscribe skips the existing follower (the
+	// reference's 'skip' policy for missing subtypes), so its explicit set is
+	// left alone.
+	subscribe(explicitPartnerID, map[string]interface{}{})
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, recordID, explicitPartnerID); !reflect.DeepEqual(got, []int64{noteSubtypeID}) {
+		t.Errorf("existing follower subtypes after default subscribe = %v, want [%d] (untouched)", got, noteSubtypeID)
 	}
 }

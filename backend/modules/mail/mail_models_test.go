@@ -48,6 +48,10 @@ func TestMailModelsRegistered(t *testing.T) {
 	requireField(t, followers, "res_model", "char", true, "")
 	requireField(t, followers, "res_id", "integer", false, "")
 	requireField(t, followers, "partner_id", "many2one", true, "res.partner")
+	subtypeIDs := requireField(t, followers, "subtype_ids", "many2many", false, "mail.message.subtype")
+	if table, own, other := subtypeIDs.RelationTable(); table != "mail_followers_mail_message_subtype_rel" || own != "mail_followers_id" || other != "mail_message_subtype_id" {
+		t.Errorf("mail.followers.subtype_ids relation = (%q, %q, %q), want (mail_followers_mail_message_subtype_rel, mail_followers_id, mail_message_subtype_id)", table, own, other)
+	}
 
 	for _, model := range []*registry.Model{subtype, message, followers} {
 		for name, field := range model.Fields() {

@@ -47,6 +47,7 @@ func init() {
 		"res_model":   registry.NewField("res_model", "char", "Related Document Model", true, false, true, "", "", "", "", nil),
 		"res_id":      registry.NewField("res_id", "integer", "Related Document ID", false, false, true, "", "", "", "", nil),
 		"partner_id":  registry.NewField("partner_id", "many2one", "Related Partner", true, false, true, "res.partner", "", "", "", nil),
+		"subtype_ids": registry.NewField("subtype_ids", "many2many", "Subtypes", false, false, true, "mail.message.subtype", "", "", "", nil).SetRelationTable("mail_followers_mail_message_subtype_rel", "mail_followers_id", "mail_message_subtype_id"),
 		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
 		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),

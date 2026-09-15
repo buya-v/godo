@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,18 +14,19 @@ import (
 
 // TestMailCreateAutoFollow pins the reference's mail.thread.create behaviour
 // for the slice MAIL-001c covers: creating a res.partner subscribes the
-// creating user's partner as a follower. The reference stamps the Discussions
-// subtype (mail.mt_comment) on that row; godo's mail_followers has no subtype
-// column yet, so only the partner link is comparable today. The test links the
-// creator to a partner the way the reference always does, then creates through
-// operations.Create -- the ORM entry point the REST and JSON-RPC create paths
-// use -- and asserts the follower row is written in the same operation.
+// creating user's partner as a follower, linked to the default non-internal
+// subtype the reference stamps on that row (the Discussions subtype,
+// mail.mt_comment). The test links the creator to a partner the way the
+// reference always does, then creates through operations.Create -- the ORM
+// entry point the REST and JSON-RPC create paths use -- and asserts the
+// follower row and its subtype link are written in the same operation.
 func TestMailCreateAutoFollow(t *testing.T) {
 	pool := testutil.SharedTestDB(t)
 	ensureMailTestSchema(t, pool)
 	ensureMailTestPartnerModel(t)
 
 	ctx := context.Background()
+	commentSubtypeID := ensureMailTestSubtype(t, pool, "mail", "mt_comment", "Discussions", false, true, 10)
 	if err := RegisterMethods(pool, registry.GetRegistry()); err != nil {
 		t.Fatalf("RegisterMethods() error = %v", err)
 	}
@@ -56,6 +58,10 @@ func TestMailCreateAutoFollow(t *testing.T) {
 		`SELECT COUNT(*) FROM mail_followers WHERE res_model = $1 AND res_id = $2 AND partner_id = $3`,
 		mailTestModel, firstID, creatorPartnerID); got != 1 {
 		t.Errorf("create subscribed the creator's partner %d times, want exactly 1", got)
+	}
+	// The follower is linked to the default non-internal subtype.
+	if got := mailTestFollowerSubtypeIDs(t, pool, mailTestModel, firstID, creatorPartnerID); !reflect.DeepEqual(got, []int64{commentSubtypeID}) {
+		t.Errorf("creator follower subtypes = %v, want [%d] (mail.mt_comment)", got, commentSubtypeID)
 	}
 
 	// Each created record starts with no followers, so a second create is one

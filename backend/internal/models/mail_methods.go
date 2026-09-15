@@ -21,6 +21,14 @@ const (
 	mailFollowersTable   = "mail_followers"
 	mailIRModelDataTable = "ir_model_data"
 
+	// mailMessageSubtypeTable and the follower/subtype junction mirror the
+	// reference's mail.message.subtype and mail.followers.subtype_ids relation
+	// (migration 000002_mail_followers_subtypes).
+	mailMessageSubtypeTable     = "mail_message_subtype"
+	mailFollowerSubtypeRelTable = "mail_followers_mail_message_subtype_rel"
+	mailFollowerSubtypeRelOwn   = "mail_followers_id"
+	mailFollowerSubtypeRelOther = "mail_message_subtype_id"
+
 	// mailDefaultMessageType and mailDefaultSubtypeXMLID are the reference's
 	// message_post defaults when the caller does not pass them.
 	mailDefaultMessageType  = "comment"
@@ -54,12 +62,10 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 
 // registerMailCreateAutoFollow installs the after-create hook the reference's
 // mail.thread.create runs: creating a record subscribes the creating user's
-// partner as a follower, so the creator sees the record's thread. godo's
-// mail_followers has no subtype column yet, so the Discussions subtype
-// (mail.mt_comment) the reference stamps cannot be stored; the follower row
-// itself matches. A creator with no res_users.partner_id (the common case in
-// godo, where res.users carries no partner field) subscribes nobody, which the
-// MAIL-001 ledger records as a gap.
+// partner as a follower, so the creator sees the record's thread. The follower
+// is linked to the default non-internal subtypes the reference computes, which
+// on res.partner is the Discussions subtype (mail.mt_comment). A creator with
+// no res_users.partner_id subscribes nobody.
 func registerMailCreateAutoFollow(reg *registry.Registry, model string) {
 	operations.RegisterCreatePost(model, func(ctx context.Context, pool *db.Pool, _ *registry.Registry, hookModel string, ids []int64) error {
 		partnerID, err := mailAuthorPartnerID(ctx, pool)
@@ -70,7 +76,7 @@ func registerMailCreateAutoFollow(reg *registry.Registry, model string) {
 			return nil
 		}
 		for _, id := range ids {
-			if err := mailEnsureFollower(ctx, pool, hookModel, id, partnerID); err != nil {
+			if err := mailEnsureFollower(ctx, pool, hookModel, id, partnerID, nil); err != nil {
 				return err
 			}
 		}
@@ -125,7 +131,7 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 			// The reference subscribes the author when the message is created,
 			// but only if they are not a follower already.
 			if authorID > 0 {
-				if err := mailEnsureFollower(ctx, pool, model, id, authorID); err != nil {
+				if err := mailEnsureFollower(ctx, pool, model, id, authorID, nil); err != nil {
 					return nil, err
 				}
 			}
@@ -138,10 +144,11 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 			return nil, nil
 		}
 		partnerIDs := mailPartnerIDsArgument(args, kwargs)
+		subtypeIDs := mailSubtypeIDsArgument(args, kwargs)
 		pool := poolFor(ctx, dbPool)
 		for _, id := range ids {
 			for _, partnerID := range partnerIDs {
-				if err := mailEnsureFollower(ctx, pool, model, id, partnerID); err != nil {
+				if err := mailEnsureFollower(ctx, pool, model, id, partnerID, subtypeIDs); err != nil {
 					return nil, err
 				}
 			}
@@ -171,23 +178,67 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 }
 
 // mailEnsureFollower inserts a mail_followers row unless the partner already
-// follows the record.
-func mailEnsureFollower(ctx context.Context, pool *db.Pool, model string, resID, partnerID int64) error {
-	var exists bool
-	if err := pool.QueryRow(ctx,
-		`SELECT EXISTS(
-			SELECT 1 FROM `+mailFollowersTable+`
-			 WHERE res_model = $1 AND res_id = $2 AND partner_id = $3)`,
-		model, resID, partnerID).Scan(&exists); err != nil {
+// follows the record, and links the follower to its subtypes.
+//
+// subtypeIDs mirrors the reference's message_subscribe subtype_ids: an empty
+// list is the reference's "no subtypes given" case, so a new follower is linked
+// to the default non-internal subtypes (mail.message.subtype.default = true)
+// and an existing follower is left untouched; a non-empty list replaces the
+// follower's subtypes with exactly those ids (the reference's 'replace' policy
+// when subtypes are given).
+func mailEnsureFollower(ctx context.Context, pool *db.Pool, model string, resID, partnerID int64, subtypeIDs []int64) error {
+	var followerID int64
+	err := pool.QueryRow(ctx,
+		`SELECT id FROM `+mailFollowersTable+`
+		  WHERE res_model = $1 AND res_id = $2 AND partner_id = $3`,
+		model, resID, partnerID).Scan(&followerID)
+	if err == nil {
+		if len(subtypeIDs) == 0 {
+			return nil
+		}
+		return mailReplaceFollowerSubtypes(ctx, pool, followerID, subtypeIDs)
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("failed to check mail follower: %w", err)
 	}
-	if exists {
-		return nil
-	}
-	if _, err := pool.Exec(ctx,
-		`INSERT INTO `+mailFollowersTable+` (res_model, res_id, partner_id) VALUES ($1, $2, $3)`,
-		model, resID, partnerID); err != nil {
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO `+mailFollowersTable+` (res_model, res_id, partner_id) VALUES ($1, $2, $3) RETURNING id`,
+		model, resID, partnerID).Scan(&followerID); err != nil {
 		return fmt.Errorf("failed to add mail follower: %w", err)
+	}
+	if len(subtypeIDs) == 0 {
+		return mailLinkDefaultFollowerSubtypes(ctx, pool, followerID)
+	}
+	return mailReplaceFollowerSubtypes(ctx, pool, followerID, subtypeIDs)
+}
+
+// mailLinkDefaultFollowerSubtypes links a follower to the reference's default
+// subtypes: every mail.message.subtype with default = true and internal =
+// false. On a res.partner follower that is the Discussions subtype
+// (mail.mt_comment).
+func mailLinkDefaultFollowerSubtypes(ctx context.Context, pool *db.Pool, followerID int64) error {
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO `+mailFollowerSubtypeRelTable+` (`+mailFollowerSubtypeRelOwn+`, `+mailFollowerSubtypeRelOther+`)
+		 SELECT $1, id FROM `+mailMessageSubtypeTable+` WHERE internal = false AND "default" = true
+		 ON CONFLICT DO NOTHING`, followerID); err != nil {
+		return fmt.Errorf("failed to link default mail follower subtypes: %w", err)
+	}
+	return nil
+}
+
+// mailReplaceFollowerSubtypes replaces a follower's subtype links with exactly
+// the given ids, the reference's 'replace' policy for message_subscribe.
+func mailReplaceFollowerSubtypes(ctx context.Context, pool *db.Pool, followerID int64, subtypeIDs []int64) error {
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM `+mailFollowerSubtypeRelTable+` WHERE `+mailFollowerSubtypeRelOwn+` = $1`, followerID); err != nil {
+		return fmt.Errorf("failed to clear mail follower subtypes: %w", err)
+	}
+	for _, subtypeID := range subtypeIDs {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO `+mailFollowerSubtypeRelTable+` (`+mailFollowerSubtypeRelOwn+`, `+mailFollowerSubtypeRelOther+`)
+			 VALUES ($1, $2) ON CONFLICT DO NOTHING`, followerID, subtypeID); err != nil {
+			return fmt.Errorf("failed to link mail follower subtype %d: %w", subtypeID, err)
+		}
 	}
 	return nil
 }
@@ -304,6 +355,24 @@ func mailPartnerIDsArgument(args []interface{}, kwargs map[string]interface{}) [
 	}
 	if kwargs != nil {
 		if ids := mailToInt64List(kwargs["partner_ids"]); len(ids) > 0 {
+			return ids
+		}
+	}
+	return nil
+}
+
+// mailSubtypeIDsArgument reads message_subscribe's optional subtype_ids from
+// the second positional argument or the subtype_ids kwarg. An absent or empty
+// value means the reference computes the default subtypes; a non-empty list is
+// stored as given and replaces the follower's existing subtypes.
+func mailSubtypeIDsArgument(args []interface{}, kwargs map[string]interface{}) []int64 {
+	if len(args) > 1 {
+		if ids := mailToInt64List(args[1]); len(ids) > 0 {
+			return ids
+		}
+	}
+	if kwargs != nil {
+		if ids := mailToInt64List(kwargs["subtype_ids"]); len(ids) > 0 {
 			return ids
 		}
 	}

@@ -48,6 +48,13 @@ type mailPostView struct {
 	followersBefore []string
 	followersAfter  []string
 
+	// The subtype xmlid set linked to the record's followers, aggregated across
+	// follower rows. Before the post the only follower is the creator, so this
+	// is the creator follower's subtype set the reference stamps at create
+	// (mail.mt_comment).
+	followerSubtypesBefore []string
+	followerSubtypesAfter  []string
+
 	// Internals kept for cleanup.
 	messageID int64
 	partnerID int64
@@ -146,6 +153,7 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	})
 
 	view.followersBefore = mailFollowerNames(t, side, exec, partnerID)
+	view.followerSubtypesBefore = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
 
 	posted, class, err := exec(t, "res.partner", "message_post", []interface{}{[]interface{}{partnerID}}, map[string]interface{}{
 		"body":          "<p>ZQ7 hello</p>",
@@ -161,6 +169,7 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	view.messageModel, view.messageResID, view.messageType, view.body, view.subtypeXMLID, view.authorName, view.recordName =
 		mailMessageFacts(t, side, exec, view.messageID)
 	view.followersAfter = mailFollowerNames(t, side, exec, partnerID)
+	view.followerSubtypesAfter = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
 
 	// A missing message id makes every later comparison meaningless.
 	if view.messageResID != partnerID {
@@ -279,6 +288,41 @@ func mailFollowerRows(t *testing.T, side string, exec mailExecutor, recordID int
 	return asRecordList(t, side+" mail.followers search_read", result)
 }
 
+// mailFollowerSubtypeXMLIDs returns the sorted xmlid set of the subtypes linked
+// to the record's followers, resolved through ir_model_data. Before the post
+// the only follower is the creator, so this is the creator follower's subtype
+// set; the reference stamps mail.mt_comment on it at create.
+func mailFollowerSubtypeXMLIDs(t *testing.T, side string, exec mailExecutor, recordID int64) []string {
+	t.Helper()
+	rows := mailFollowerRows(t, side, exec, recordID, []interface{}{"subtype_ids"})
+	xmlids := []string{}
+	for _, row := range rows {
+		for _, id := range mailMany2manyIDs(row["subtype_ids"]) {
+			if xmlid := mailSubtypeXMLID(t, side, exec, id); xmlid != "" {
+				xmlids = append(xmlids, xmlid)
+			}
+		}
+	}
+	sort.Strings(xmlids)
+	return xmlids
+}
+
+// mailMany2manyIDs reads the ids from a JSON-RPC many2many value (a list of
+// ids).
+func mailMany2manyIDs(value interface{}) []int64 {
+	list, ok := value.([]interface{})
+	if !ok {
+		return nil
+	}
+	ids := make([]int64, 0, len(list))
+	for _, item := range list {
+		if id, ok := item.(float64); ok {
+			ids = append(ids, int64(id))
+		}
+	}
+	return ids
+}
+
 // mailMany2oneID reads the id from a JSON-RPC many2one pair ([id, name]);
 // absent relations decode to false.
 func mailMany2oneID(value interface{}) int64 {
@@ -343,16 +387,12 @@ func compareMailPostStructure(t *testing.T, scenario string, godo, odoo mailPost
 }
 
 // compareMailAutoFollow asserts the part of the reference behaviour MAIL-001c
-// adds and MAIL-001d completes: the creating user's partner follows the new
-// record, so the follower set and the message author are non-empty and equal
-// on both sides. MAIL-001d gives every user a partner (core migration 000060),
-// so the follower sets and the author are now compared for equality instead of
-// being logged as a divergence.
-//
-// One part of the reference's follower row still cannot be compared: the
-// reference stamps the Discussions subtype (mail.mt_comment) on the creator's
-// follower, while godo's mail_followers has res_model/res_id/partner_id only.
-// That subtype gap is recorded, not asserted.
+// adds, MAIL-001d completes and MAIL-001e extends: the creating user's partner
+// follows the new record linked to the default non-internal subtypes, so the
+// follower set, the creator follower's subtype xmlid set and the message author
+// are non-empty and equal on both sides. MAIL-001d gives every user a partner
+// (core migration 000060) and MAIL-001e gives mail.followers its subtype_ids
+// many2many (migration 000002), so all three are compared for equality.
 func compareMailAutoFollow(t *testing.T, godo, odoo mailPostView) {
 	t.Helper()
 	same := func(a, b []string) bool {
@@ -372,11 +412,15 @@ func compareMailAutoFollow(t *testing.T, godo, odoo mailPostView) {
 	if !same(godo.followersAfter, odoo.followersAfter) {
 		t.Errorf("MAIL-001d creator auto-follow after the post: godo=%v reference=%v", godo.followersAfter, odoo.followersAfter)
 	}
+	if !same(godo.followerSubtypesBefore, odoo.followerSubtypesBefore) {
+		t.Errorf("MAIL-001e creator follower subtype set before the post: godo=%v reference=%v", godo.followerSubtypesBefore, odoo.followerSubtypesBefore)
+	}
+	if !same(godo.followerSubtypesAfter, odoo.followerSubtypesAfter) {
+		t.Errorf("MAIL-001e creator follower subtype set after the post: godo=%v reference=%v", godo.followerSubtypesAfter, odoo.followerSubtypesAfter)
+	}
 	if godo.authorName != odoo.authorName {
 		t.Errorf("MAIL-001d message author: godo=%q reference=%q", godo.authorName, odoo.authorName)
 	}
-	t.Logf("equivalent: creator auto-follow matches the pinned reference (before=%v after=%v author=%q)",
-		godo.followersBefore, godo.followersAfter, godo.authorName)
-	t.Logf("recorded divergence: the reference stamps the Discussions subtype (mail.mt_comment) on the creator's " +
-		"follower; godo's mail_followers has no subtype column, so the follower link and author match but the subtype is not comparable.")
+	t.Logf("equivalent: creator auto-follow matches the pinned reference (before=%v subtypes=%v after=%v subtypes=%v author=%q)",
+		godo.followersBefore, godo.followerSubtypesBefore, godo.followersAfter, godo.followerSubtypesAfter, godo.authorName)
 }
