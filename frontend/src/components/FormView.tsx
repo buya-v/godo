@@ -27,6 +27,7 @@ import FavoriteButton from './FavoriteButton';
 import apiClient from '../services/api';
 import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from '../services/api';
 import { NULL_WHEN_EMPTY_FIELD_TYPES } from '../utils/emptyFieldValues';
+import evalModifier from '../utils/evalModifier';
 
 export interface Field {
   name: string;
@@ -35,6 +36,7 @@ export interface Field {
   required?: boolean;
   readonly?: boolean;
   computed?: boolean; // Indicates if field is computed
+  invisible?: string; // raw arch modifier expression; hidden when it evaluates true
   options?: { value: string | number; label: string }[];
   defaultValue?: any;
   relation?: string; // For many2one, one2many, many2many fields
@@ -628,10 +630,17 @@ const FormView: React.FC<FormViewProps> = ({
       type: fieldType,
       required: vf.required,
       readonly: vf.readonly,
+      invisible: vf.invisible,
       relation: vf.relation,
       fields: vf.fields?.map(viewFieldToField),
     };
   }
+
+  // A field whose arch invisible expression currently evaluates true is not
+  // rendered. Re-evaluated on every render, so it tracks the values as they
+  // change.
+  const isHidden = (invisible?: string): boolean =>
+    !!invisible && evalModifier(invisible, values);
 
   // Render a group of fields with optional header
   const renderGroup = (group: FormGroupType, index: number) => {
@@ -649,7 +658,7 @@ const FormView: React.FC<FormViewProps> = ({
           </>
         )}
         <Grid container spacing={2}>
-          {group.fields.map((vf) => {
+          {group.fields.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
             const field = viewFieldToField(vf);
             return (
               <Grid item xs={12} sm={smSize} key={field.name}>
@@ -689,7 +698,7 @@ const FormView: React.FC<FormViewProps> = ({
                 {/* Render page direct fields */}
                 {page.fields && page.fields.length > 0 && (
                   <Grid container spacing={2}>
-                    {page.fields.map((vf) => {
+                    {page.fields.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
                       const field = viewFieldToField(vf);
                       return (
                         <Grid item xs={12} sm={6} key={field.name}>
@@ -726,7 +735,7 @@ const FormView: React.FC<FormViewProps> = ({
   const renderFlatFields = () => {
     return (
       <Grid container spacing={2} sx={{ mt: 1 }}>
-        {fields.map((field) => (
+        {fields.filter((field) => !isHidden(field.invisible)).map((field) => (
           <Grid item xs={12} sm={6} key={field.name}>
             {renderField(field)}
           </Grid>
@@ -804,7 +813,7 @@ const FormView: React.FC<FormViewProps> = ({
           {/* Status/pipeline fields belong to the sticky action header. */}
           {layout?.header && layout.header.length > 0 && (
             <Grid container spacing={2} sx={{ mt: 0 }}>
-              {layout.header.map((vf) => {
+              {layout.header.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
                 const field = viewFieldToField(vf);
                 return (
                   <Grid item xs={12} key={field.name}>

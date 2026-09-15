@@ -719,6 +719,7 @@ export interface ViewField {
   relation?: string;         // target model for many2one/many2many/one2many fields
   optional?: string | null;  // null = always show, "show" = optional default visible, "hide" = optional default hidden
   visible: boolean;
+  invisible?: string;        // raw arch modifier expression; field hidden when it evaluates true
   readonly?: boolean;
   required?: boolean;
   fields?: ViewField[];      // child fields of an x2many field's editor

@@ -511,4 +511,49 @@ describe('FormView', () => {
     await waitFor(() => expect(onchangeMock).toHaveBeenCalledTimes(2));
     expect(screen.getByLabelText('Total')).toHaveValue(2);
   });
+
+  it('hides a field whose invisible expression is true and shows it once the value changes', async () => {
+    render(
+      <FormView
+        title="Conditional Form"
+        fields={[
+          { name: 'state', label: 'State', type: 'text' },
+          { name: 'note', label: 'Note', type: 'text', invisible: "state == 'draft'" },
+        ]}
+        initialValues={{ state: 'draft' }}
+        layout={{
+          sheet: [
+            {
+              label: 'Main',
+              fields: [
+                { name: 'state', label: 'State', type: 'text', visible: true },
+                {
+                  name: 'note',
+                  label: 'Note',
+                  type: 'text',
+                  visible: true,
+                  invisible: "state == 'draft'",
+                },
+              ],
+            },
+          ],
+        }}
+        onSubmit={mockOnSubmit}
+        onCancel={mockOnCancel}
+      />,
+    );
+
+    // While state is draft the hidden field is not rendered at all.
+    expect(screen.getByLabelText('State')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument();
+
+    // Changing the value re-evaluates the modifier: state == 'posted' is false,
+    // so the field becomes visible.
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'posted' } });
+    await waitFor(() => expect(screen.getByLabelText('Note')).toBeInTheDocument());
+
+    // Going back to draft hides it again.
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'draft' } });
+    await waitFor(() => expect(screen.queryByLabelText('Note')).not.toBeInTheDocument());
+  });
 });

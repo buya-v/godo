@@ -17,16 +17,20 @@ import (
 
 // ViewField represents a field in a view definition
 type ViewField struct {
-	Name     string      `json:"name"`
-	Label    string      `json:"label,omitempty"`
-	Type     string      `json:"type,omitempty"`
-	Widget   string      `json:"widget,omitempty"`
-	Relation string      `json:"relation,omitempty"` // target model for many2one/many2many/one2many fields
-	Optional *string     `json:"optional,omitempty"` // nil = always show, "show" = optional default visible, "hide" = optional default hidden
-	Visible  bool        `json:"visible"`            // computed based on optional + user preference
-	Readonly bool        `json:"readonly,omitempty"`
-	Required bool        `json:"required,omitempty"`
-	Fields   []ViewField `json:"fields,omitempty"` // child fields declared by an x2many field's editor
+	Name     string  `json:"name"`
+	Label    string  `json:"label,omitempty"`
+	Type     string  `json:"type,omitempty"`
+	Widget   string  `json:"widget,omitempty"`
+	Relation string  `json:"relation,omitempty"` // target model for many2one/many2many/one2many fields
+	Optional *string `json:"optional,omitempty"` // nil = always show, "show" = optional default visible, "hide" = optional default hidden
+	Visible  bool    `json:"visible"`            // computed based on optional + user preference
+	Readonly bool    `json:"readonly,omitempty"`
+	Required bool    `json:"required,omitempty"`
+	// Invisible holds the raw arch expression of a non-literal invisible (or
+	// list column_invisible) attribute. A literal invisible="1"/"True" is a
+	// static hide and stays out of this field.
+	Invisible string      `json:"invisible,omitempty"`
+	Fields    []ViewField `json:"fields,omitempty"` // child fields declared by an x2many field's editor
 }
 
 // FormGroup represents a group of fields in a form view
@@ -332,16 +336,39 @@ func parseViewDateStart(arch string) string {
 	}
 }
 
+// isLiteralInvisible reports whether an arch invisible/column_invisible value
+// is a literal boolean, which is a static hide rather than a modifier to
+// evaluate on the client.
+func isLiteralInvisible(expr string) bool {
+	switch strings.ToLower(strings.TrimSpace(expr)) {
+	case "0", "1", "true", "false":
+		return true
+	}
+	return false
+}
+
+// invisibleExpression returns the raw modifier expression to pass through to
+// the client, or "" when the attribute is absent or a literal static hide.
+func invisibleExpression(expr string) string {
+	expr = strings.TrimSpace(expr)
+	if expr == "" || isLiteralInvisible(expr) {
+		return ""
+	}
+	return expr
+}
+
 // parseViewFields parses field elements from view arch XML
 func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType string) ([]ViewField, error) {
 	// Parse XML to extract field elements
 	type xmlField struct {
-		Name     string `xml:"name,attr"`
-		Widget   string `xml:"widget,attr"`
-		Optional string `xml:"optional,attr"`
-		Readonly string `xml:"readonly,attr"`
-		Required string `xml:"required,attr"`
-		String   string `xml:"string,attr"` // Label override
+		Name            string `xml:"name,attr"`
+		Widget          string `xml:"widget,attr"`
+		Optional        string `xml:"optional,attr"`
+		Readonly        string `xml:"readonly,attr"`
+		Required        string `xml:"required,attr"`
+		Invisible       string `xml:"invisible,attr"`
+		ColumnInvisible string `xml:"column_invisible,attr"`
+		String          string `xml:"string,attr"` // Label override
 	}
 
 	// Wrap arch in a root element if needed for parsing
@@ -390,6 +417,10 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 					f.Readonly = attr.Value
 				case "required":
 					f.Required = attr.Value
+				case "invisible":
+					f.Invisible = attr.Value
+				case "column_invisible":
+					f.ColumnInvisible = attr.Value
 				case "string":
 					f.String = attr.Value
 				}
@@ -424,6 +455,14 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 				Readonly: f.Readonly == "1" || f.Readonly == "true",
 				Required: f.Required == "1" || f.Required == "true",
 			}
+
+			// A list hides a whole column with column_invisible; a form uses
+			// invisible. Pass through whichever is a non-literal expression.
+			invisible := f.Invisible
+			if viewType == "list" && f.ColumnInvisible != "" {
+				invisible = f.ColumnInvisible
+			}
+			field.Invisible = invisibleExpression(invisible)
 
 			if f.Optional != "" {
 				field.Optional = &f.Optional
@@ -491,12 +530,14 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 
 	// Define XML structures for form view elements
 	type xmlField struct {
-		Name     string `xml:"name,attr"`
-		Widget   string `xml:"widget,attr"`
-		Optional string `xml:"optional,attr"`
-		Readonly string `xml:"readonly,attr"`
-		Required string `xml:"required,attr"`
-		String   string `xml:"string,attr"`
+		Name            string `xml:"name,attr"`
+		Widget          string `xml:"widget,attr"`
+		Optional        string `xml:"optional,attr"`
+		Readonly        string `xml:"readonly,attr"`
+		Required        string `xml:"required,attr"`
+		Invisible       string `xml:"invisible,attr"`
+		ColumnInvisible string `xml:"column_invisible,attr"`
+		String          string `xml:"string,attr"`
 		// Child fields declared by an x2many field's editor.
 		List []xmlField `xml:"list>field"`
 		Tree []xmlField `xml:"tree>field"`
@@ -572,12 +613,13 @@ func parseFormLayout(ctx context.Context, pool *db.Pool, model, arch string) (*F
 		fieldMeta, _ := getFieldMetadata(ctx, pool, parentModel, f.Name)
 
 		field := ViewField{
-			Name:     f.Name,
-			Label:    f.String,
-			Widget:   f.Widget,
-			Readonly: f.Readonly == "1" || f.Readonly == "true",
-			Required: f.Required == "1" || f.Required == "true",
-			Visible:  true, // Default to visible in form layout
+			Name:      f.Name,
+			Label:     f.String,
+			Widget:    f.Widget,
+			Readonly:  f.Readonly == "1" || f.Readonly == "true",
+			Required:  f.Required == "1" || f.Required == "true",
+			Visible:   true, // Default to visible in form layout
+			Invisible: invisibleExpression(f.Invisible),
 		}
 
 		if f.Optional != "" {

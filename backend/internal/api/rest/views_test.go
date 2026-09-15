@@ -226,6 +226,58 @@ func TestParseViewFields_ReadonlyRequired(t *testing.T) {
 	}
 }
 
+func TestParseViewFields_Invisible(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<form>
+		<field name="state"/>
+		<field name="note" invisible="state == 'draft'"/>
+		<field name="legacy" invisible="1"/>
+	</form>`
+
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "form")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+	if len(fields) != 3 {
+		t.Fatalf("expected 3 fields, got %d", len(fields))
+	}
+
+	// A non-literal modifier is passed through raw for the client to evaluate.
+	if fields[1].Invisible != "state == 'draft'" {
+		t.Errorf("field 1 invisible = %q, want %q", fields[1].Invisible, "state == 'draft'")
+	}
+	// A literal invisible is a static hide and is not a client modifier.
+	if fields[2].Invisible != "" {
+		t.Errorf("field 2 invisible = %q, want empty", fields[2].Invisible)
+	}
+}
+
+func TestParseViewFields_ColumnInvisible(t *testing.T) {
+	ctx := context.Background()
+
+	arch := `<list>
+		<field name="state"/>
+		<field name="note" column_invisible="state == 'draft'"/>
+		<field name="legacy" column_invisible="1"/>
+	</list>`
+
+	fields, err := parseViewFields(ctx, nil, "test.model", arch, "list")
+	if err != nil {
+		t.Fatalf("parseViewFields failed: %v", err)
+	}
+	if len(fields) != 3 {
+		t.Fatalf("expected 3 fields, got %d", len(fields))
+	}
+
+	if fields[1].Invisible != "state == 'draft'" {
+		t.Errorf("field 1 invisible = %q, want %q", fields[1].Invisible, "state == 'draft'")
+	}
+	if fields[2].Invisible != "" {
+		t.Errorf("field 2 invisible = %q, want empty", fields[2].Invisible)
+	}
+}
+
 func TestParseViewFields_Widget(t *testing.T) {
 	ctx := context.Background()
 
