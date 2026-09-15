@@ -325,7 +325,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"task_completion_percentage", "task_count", "update_count", "user_id",
 		},
 		registeredHidden: []string{
-			"active", "company_id",
+			"active", "company_id", "privacy_visibility",
 		},
 		godo: []string{
 			"active", "company_id", "date_end", "date_start", "description",

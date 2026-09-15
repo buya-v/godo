@@ -1,0 +1,27 @@
+-- APP-PROJ-001: project.project.privacy_visibility.
+--
+-- The pinned Odoo 18 reference declares privacy_visibility as a required
+-- selection (fields_get string "Visibility") whose legal values are
+-- followers / employees / portal, and default_get answers 'portal'. godo had no
+-- such field, so a followers-only project could not even be expressed.
+--
+-- The values, labels and default above come from the reference's fields_get and
+-- default_get, not from documentation; TestProjectAccessDifferential re-reads
+-- them at run time and compares godo's field definition against them.
+--
+-- Only the field is added here. The reference also enforces followers-only
+-- visibility through non-global ir.rule domains that test a non-stored
+-- message_partner_ids field (searched through mail.followers) against
+-- user.partner_id. godo does apply record rules on read and search
+-- (operations.read/search call ApplyRecordRules), but its rule domains cannot
+-- express "the user's partner follows this record": the registry has no
+-- searchable/computed-search field facility to expose mail.followers as
+-- message_partner_ids, and project.project is not a mail.thread model (only
+-- res.partner, crm.lead, sale.order and project.task are registered), so the
+-- record cannot gain followers through message_subscribe at all. Adding the
+-- rule without the field would resolve the domain to false and hide every
+-- followers-only project from everyone, so the follower-only *access rules*
+-- are deliberately not added. The access gap is recorded in MATRIX.md
+-- APP-PROJ-001 and exercised by TestProjectAccessDifferential.
+ALTER TABLE project_project
+    ADD COLUMN IF NOT EXISTS privacy_visibility VARCHAR(20) NOT NULL DEFAULT 'portal';

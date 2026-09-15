@@ -12,15 +12,26 @@ func init() {
 		// display_name is what the reference's project list shows (its name column
 		// is declared column-invisible); computed from name, never stored.
 		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name"}),
-		"name":        registry.NewField("name", "char", "Project Name", true, false, true, "", "", "", "", []string{}),
-		"partner_id":  registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
-		"user_id":     registry.NewField("user_id", "many2one", "Project Manager", false, false, true, "res.users", "", "", "", []string{}),
-		"date_start":  registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
-		"date_end":    registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
-		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"description": registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
-		"color":       registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
-		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"name":         registry.NewField("name", "char", "Project Name", true, false, true, "", "", "", "", []string{}),
+		"partner_id":   registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
+		"user_id":      registry.NewField("user_id", "many2one", "Project Manager", false, false, true, "res.users", "", "", "", []string{}),
+		"date_start":   registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
+		"date_end":     registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
+		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"description":  registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
+		"color":        registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
+		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// privacy_visibility is the reference's required selection with string
+		// "Visibility"; values, labels and the 'portal' column default are read
+		// from the pinned reference's fields_get/default_get by
+		// TestProjectAccessDifferential. Follower-only *enforcement* is not
+		// implemented: see migration 000008 and MATRIX.md APP-PROJ-001.
+		"privacy_visibility": registry.NewField("privacy_visibility", "selection", "Visibility", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"followers", "Invited internal users (private)",
+				"employees", "All internal users",
+				"portal", "Invited portal users and all internal users (public)",
+			),
 	}
 	projectModel := registry.NewModel("project.project", "project_project", "Project", "project", projectFields)
 	reg.Register(projectModel)
