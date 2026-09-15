@@ -49,6 +49,13 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		return []map[string]interface{}{}, nil
 	}
 
+	// A caller who knows an id must not read a record that a record rule hides
+	// from them, exactly as the reference refuses it (SEC-002c). The same check
+	// covers REST, JSON-RPC and method calls because they all enter through Read.
+	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
+		return nil, err
+	}
+
 	// Note: Model-level read permission is checked by the API handler before calling Read.
 	// We skip the redundant check here to avoid duplicate DB queries.
 	// Field-level access filtering is still applied below.

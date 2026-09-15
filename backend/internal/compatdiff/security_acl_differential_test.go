@@ -357,43 +357,45 @@ func TestSecurityACLDifferential(t *testing.T) {
 			t.Logf("equivalent: salesman/sale.order/unassigned/search_read lists 1 row on both systems")
 		}
 
-		// Recorded divergence, not fixed: godo's generic by-id read/write path
-		// (operations.Read/Write) checks the model ACL and the multi-company
-		// scope but does not consult ir.rule -- only search/count/read_group
-		// (and mail thread methods) apply record rules. The reference refuses
-		// another salesman's order with AccessError; godo allows it. Making the
-		// direct read/write paths enforce record rules is an ORM change outside
-		// this item's named files, so the reference outcome is pinned and the
-		// gap is logged instead of asserted equal.
+		// SEC-002c: the by-id read/write paths now consult ir.rule (operations
+		// RequireRecordRules), so another salesman's order is refused on both
+		// sides, not only in search.
 		g := exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "read",
 			[]interface{}{int64IDs([]int64{gForeign}), []interface{}{"id"}}, nil)
 		o := exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "read",
 			[]interface{}{int64IDs([]int64{oForeign}), []interface{}{"id"}}, nil)
-		if o.allowed || o.class == nil || o.class.Name != accessErrorClass {
-			t.Errorf("pinned reference no longer refuses another salesman's order on read with %s (allowed=%v class=%s)",
-				accessErrorClass, o.allowed, accessClassString(o.class))
-		} else if g.allowed == o.allowed {
-			t.Logf("equivalent: salesman/sale.order/foreign/read allowed=%v on both systems", g.allowed)
-		} else {
-			t.Logf("recorded divergence: salesman/sale.order/foreign/read refused by the reference (%s) but allowed on godo (%s); "+
-				"godo applies ir.rule on search/count/read_group only, not on read/write by id",
-				accessClassString(o.class), accessClassString(g.class))
-		}
+		compareProjectAccess(t, "salesman/sale.order/foreign/read", g, o, false)
 
 		g = exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "write",
 			[]interface{}{int64IDs([]int64{gForeign}), map[string]interface{}{"origin": securityACLPrefix + " Foreign W"}}, nil)
 		o = exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "write",
 			[]interface{}{int64IDs([]int64{oForeign}), map[string]interface{}{"origin": securityACLPrefix + " Foreign W"}}, nil)
-		if o.allowed || o.class == nil || o.class.Name != accessErrorClass {
-			t.Errorf("pinned reference no longer refuses another salesman's order on write with %s (allowed=%v class=%s)",
-				accessErrorClass, o.allowed, accessClassString(o.class))
-		} else if g.allowed == o.allowed {
-			t.Logf("equivalent: salesman/sale.order/foreign/write allowed=%v on both systems", g.allowed)
-		} else {
-			t.Logf("recorded divergence: salesman/sale.order/foreign/write refused by the reference (%s) but allowed on godo (%s); "+
-				"godo applies ir.rule on search/count/read_group only, not on read/write by id",
-				accessClassString(o.class), accessClassString(g.class))
-		}
+		compareProjectAccess(t, "salesman/sale.order/foreign/write", g, o, false)
+
+		// SEC-002c: the same enforcement covers crm.lead, whose reference
+		// 'Personal Leads' rule hides another salesman's lead. A foreign lead
+		// is created by admin (owner is the other salesman) and read/written as
+		// the reader; both sides must refuse.
+		gForeignLead := createAs(t, godoAdminCall, "crm.lead", map[string]interface{}{
+			"name": securityACLPrefix + " Foreign Lead " + suffix, "user_id": gOwner,
+		})
+		oForeignLead := createAs(t, odooAdminCall, "crm.lead", map[string]interface{}{
+			"name": securityACLPrefix + " Foreign Lead " + suffix, "user_id": oOwner,
+		})
+		addRecord(gRecords, "crm.lead", gForeignLead)
+		addRecord(oRecords, "crm.lead", oForeignLead)
+
+		g = exerciseProjectAccess(t, "godo", godoReaderCall, "crm.lead", "read",
+			[]interface{}{int64IDs([]int64{gForeignLead}), []interface{}{"id"}}, nil)
+		o = exerciseProjectAccess(t, "reference", odooReaderCall, "crm.lead", "read",
+			[]interface{}{int64IDs([]int64{oForeignLead}), []interface{}{"id"}}, nil)
+		compareProjectAccess(t, "salesman/crm.lead/foreign/read", g, o, false)
+
+		g = exerciseProjectAccess(t, "godo", godoReaderCall, "crm.lead", "write",
+			[]interface{}{int64IDs([]int64{gForeignLead}), map[string]interface{}{"name": securityACLPrefix + " Foreign Lead W"}}, nil)
+		o = exerciseProjectAccess(t, "reference", odooReaderCall, "crm.lead", "write",
+			[]interface{}{int64IDs([]int64{oForeignLead}), map[string]interface{}{"name": securityACLPrefix + " Foreign Lead W"}}, nil)
+		compareProjectAccess(t, "salesman/crm.lead/foreign/write", g, o, false)
 
 		// Allowed on both: an unassigned order.
 		g = exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "read",

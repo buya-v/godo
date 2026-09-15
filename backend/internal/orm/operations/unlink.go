@@ -33,6 +33,13 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// A record rule that hides a record from the caller also forbids deleting it,
+	// even when the caller knows the id; the reference raises AccessError
+	// (SEC-002c).
+	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
+		return err
+	}
+
 	// Odoo raises MissingError when an unlink targets ids that no longer exist.
 	// The DELETE below matches no rows in that case and reports success, so the
 	// caller is told a record was deleted that was never there.

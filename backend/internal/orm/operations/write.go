@@ -52,6 +52,13 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// A record rule that hides a record from the caller also forbids writing it,
+	// even when the caller knows the id; the reference raises AccessError
+	// (SEC-002c).
+	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
+		return err
+	}
+
 	// Rewriting an ir.attachment's content re-derives its type, mimetype, byte
 	// size and checksum, as the reference does and as create does.
 	if model == "ir.attachment" {
