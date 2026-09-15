@@ -746,6 +746,37 @@ class ApiClient {
     if (params.lang) queryParams.append('lang', params.lang);
     return this.request(`/i18n/format/currency?${queryParams.toString()}`);
   }
+
+  // Workflow (TECH-005). The transitions the record's current state allows,
+  // the execution of one of them, and the record's transition history. The
+  // transitions endpoint answers with an empty list when the model has no
+  // active workflow, so "no workflow" and "no transition available" look the
+  // same to the caller.
+  async getAvailableTransitions(model: string, id: number): Promise<WorkflowTransitionsResponse> {
+    return this.request<WorkflowTransitionsResponse>(`/workflow/${model}/${id}/transitions`, {
+      method: 'POST',
+    });
+  }
+
+  async executeTransition(
+    model: string,
+    id: number,
+    toState: string,
+    reason?: string,
+  ): Promise<WorkflowExecuteResponse> {
+    const payload: { to_state: string; reason?: string } = { to_state: toState };
+    if (reason !== undefined) {
+      payload.reason = reason;
+    }
+    return this.request<WorkflowExecuteResponse>(`/workflow/${model}/${id}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getWorkflowHistory(model: string, id: number): Promise<WorkflowHistoryResponse> {
+    return this.request<WorkflowHistoryResponse>(`/workflow/${model}/${id}/history`);
+  }
 }
 
 // Menu action types
@@ -1036,6 +1067,82 @@ export interface FormatCurrencyResponse {
   formatted: string;
   locale: string;
   currency: string;
+}
+
+// Workflow types. They mirror the JSON the workflow engine's Transition and
+// State structs marshal (backend/internal/workflow/engine.go) and the three
+// REST handlers in backend/internal/api/rest/router_workflow.go.
+export interface WorkflowState {
+  id: number;
+  name: string;
+  label: string;
+  sequence: number;
+  description?: string;
+  fold?: boolean;
+  is_start?: boolean;
+  is_terminal?: boolean;
+}
+
+export interface WorkflowTransition {
+  id: number;
+  name: string;
+  from_state_id: number;
+  from_state: string;
+  to_state_id: number;
+  to_state: string;
+  condition?: Domain | null;
+  action_type?: string;
+  action_data?: string;
+  group_ids?: number[] | null;
+  sequence: number;
+  active: boolean;
+}
+
+export interface WorkflowDefinition {
+  id: number;
+  name: string;
+  model: string;
+  state_field: string;
+  active: boolean;
+  states?: WorkflowState[];
+  transitions?: WorkflowTransition[];
+}
+
+export interface WorkflowTransitionsResponse {
+  model: string;
+  record_id: number;
+  current_state?: string;
+  transitions: WorkflowTransition[];
+  message?: string;
+}
+
+export interface WorkflowExecuteResponse {
+  success: boolean;
+  model: string;
+  record_id: number;
+  from_state: string;
+  to_state: string;
+  message?: string;
+}
+
+export interface WorkflowHistoryEntry {
+  id: number;
+  workflow_id: number;
+  model: string;
+  record_id: number;
+  from_state?: string;
+  to_state: string;
+  transition_id?: number;
+  user_id?: number;
+  reason?: string;
+  create_date?: string;
+}
+
+export interface WorkflowHistoryResponse {
+  model: string;
+  record_id: number;
+  history: WorkflowHistoryEntry[];
+  count: number;
 }
 
 export const apiClient = new ApiClient();

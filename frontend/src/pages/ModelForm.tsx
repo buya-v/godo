@@ -5,6 +5,7 @@ import apiClient, { FormLayout } from '../services/api';
 import FormView from '../components/FormView';
 import AttachmentPanel from '../components/AttachmentPanel';
 import Chatter from '../components/Chatter';
+import WorkflowButtons from '../components/WorkflowButtons';
 
 // Models that carry the mail.thread mixin get the chatter on saved records.
 const MAIL_THREAD_MODELS = ['res.partner', 'crm.lead', 'sale.order', 'project.task'];
@@ -278,6 +279,10 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError(null)}>
           {error}
         </Alert>
+      )}
+
+      {recordId !== undefined && (
+        <WorkflowButtons model={model} recordId={recordId} onTransition={loadRecord} />
       )}
 
       <Paper sx={{ p: 3 }}>
