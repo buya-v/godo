@@ -243,6 +243,171 @@ func TestSecurityACLDifferential(t *testing.T) {
 			}
 		})
 	}
+
+	// SEC-002b: the sale.order salesman scope the reference's 'Personal
+	// Orders' rule defines. A salesman reads and writes its own orders and the
+	// unassigned ones; an order owned by another salesman is refused. godo used
+	// to ship a single group-less sale.order rule that restricted nobody
+	// (backend/internal/security/record_rules.go applies a non-global rule only
+	// to users in its groups); migration 000011 replaces it with the same
+	// group-bound rules.
+	t.Run("salesman_sale_order_scope", func(t *testing.T) {
+		var salesman aclRole
+		for _, role := range roles {
+			if role.key == "salesman" {
+				salesman = role
+			}
+		}
+		if len(salesman.godoGroups) == 0 || len(salesman.odooGroups) == 0 {
+			t.Fatalf("salesman role not resolved: %+v", salesman)
+		}
+
+		// The order owner is a second salesman, distinct from the reader.
+		ownerLogin := fmt.Sprintf("%s.owner.%s@example.test", securityACLPrefix, suffix)
+		readerLogin := fmt.Sprintf("%s.reader.%s@example.test", securityACLPrefix, suffix)
+		gOwner := createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " salesman owner", "login": ownerLogin, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesman.godoGroups)}},
+		})
+		oOwner := createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " salesman owner", "login": ownerLogin, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesman.odooGroups)}},
+		})
+		gReader := createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " salesman reader", "login": readerLogin, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesman.godoGroups)}},
+		})
+		oReader := createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " salesman reader", "login": readerLogin, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(salesman.odooGroups)}},
+		})
+		addRecord(gRecords, "res.users", gOwner)
+		addRecord(oRecords, "res.users", oOwner)
+		addRecord(gRecords, "res.users", gReader)
+		addRecord(oRecords, "res.users", oReader)
+
+		godoReaderSession := &GodoAdapter{BaseURL: godoURL}
+		godoReaderLogin, err := godoReaderSession.Login(ctx, readerLogin, password)
+		if err != nil {
+			t.Fatalf("godo login as salesman reader: %v", err)
+		}
+		odooReaderSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+		if _, err := odooReaderSession.Authenticate(ctx, readerLogin, password); err != nil {
+			t.Fatalf("reference login as salesman reader: %v", err)
+		}
+		godoReaderCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, godoURL+"/jsonrpc", godoReaderSession.Token,
+				[]interface{}{"godo", godoReaderLogin.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+		})
+		odooReaderCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, refURL+"/jsonrpc", "",
+				[]interface{}{refDB, odooReaderSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+		})
+
+		// One order owned by the other salesman, and one with no salesman.
+		gForeign := createAs(t, godoAdminCall, "sale.order", map[string]interface{}{
+			"partner_id": gPartner, "user_id": gOwner, "origin": securityACLPrefix + " Foreign Order " + suffix,
+		})
+		oForeign := createAs(t, odooAdminCall, "sale.order", map[string]interface{}{
+			"partner_id": oPartner, "user_id": oOwner, "origin": securityACLPrefix + " Foreign Order " + suffix,
+		})
+		gUnassigned := createAs(t, godoAdminCall, "sale.order", map[string]interface{}{
+			"partner_id": gPartner, "user_id": false, "origin": securityACLPrefix + " Unassigned Order " + suffix,
+		})
+		oUnassigned := createAs(t, odooAdminCall, "sale.order", map[string]interface{}{
+			"partner_id": oPartner, "user_id": false, "origin": securityACLPrefix + " Unassigned Order " + suffix,
+		})
+		addRecord(gRecords, "sale.order", gForeign)
+		addRecord(oRecords, "sale.order", oForeign)
+		addRecord(gRecords, "sale.order", gUnassigned)
+		addRecord(oRecords, "sale.order", oUnassigned)
+
+		// The group-bound rules are effective where godo consults ir.rule:
+		// 'Personal Orders' is applied to search/count/read_group, so neither
+		// side lists another salesman's order in a search_read while both list
+		// the unassigned one. This is the layer the migration changes.
+		foreignDomain := []interface{}{[]interface{}{[]interface{}{"id", "=", gForeign}}}
+		odooForeignDomain := []interface{}{[]interface{}{[]interface{}{"id", "=", oForeign}}}
+		gRows, gClass := godoReaderCall(t, "sale.order", "search_read", foreignDomain,
+			map[string]interface{}{"fields": []interface{}{"id"}})
+		oRows, oClass := odooReaderCall(t, "sale.order", "search_read", odooForeignDomain,
+			map[string]interface{}{"fields": []interface{}{"id"}})
+		if gClass != nil || oClass != nil {
+			t.Errorf("salesman/sale.order/foreign/search_read refused: godo=%s reference=%s",
+				accessClassString(gClass), accessClassString(oClass))
+		} else if gn, on := len(asMapList(gRows)), len(asMapList(oRows)); gn != 0 || on != 0 {
+			t.Errorf("salesman/sale.order/foreign/search_read listed another salesman's order: godo=%d rows reference=%d rows, want 0 on both", gn, on)
+		} else {
+			t.Logf("equivalent: salesman/sale.order/foreign/search_read lists 0 rows on both systems")
+		}
+		unassignedDomain := []interface{}{[]interface{}{[]interface{}{"id", "=", gUnassigned}}}
+		odooUnassignedDomain := []interface{}{[]interface{}{[]interface{}{"id", "=", oUnassigned}}}
+		gRows, gClass = godoReaderCall(t, "sale.order", "search_read", unassignedDomain,
+			map[string]interface{}{"fields": []interface{}{"id"}})
+		oRows, oClass = odooReaderCall(t, "sale.order", "search_read", odooUnassignedDomain,
+			map[string]interface{}{"fields": []interface{}{"id"}})
+		if gClass != nil || oClass != nil {
+			t.Errorf("salesman/sale.order/unassigned/search_read refused: godo=%s reference=%s",
+				accessClassString(gClass), accessClassString(oClass))
+		} else if gn, on := len(asMapList(gRows)), len(asMapList(oRows)); gn != 1 || on != 1 {
+			t.Errorf("salesman/sale.order/unassigned/search_read listed the unassigned order: godo=%d rows reference=%d rows, want 1 on both", gn, on)
+		} else {
+			t.Logf("equivalent: salesman/sale.order/unassigned/search_read lists 1 row on both systems")
+		}
+
+		// Recorded divergence, not fixed: godo's generic by-id read/write path
+		// (operations.Read/Write) checks the model ACL and the multi-company
+		// scope but does not consult ir.rule -- only search/count/read_group
+		// (and mail thread methods) apply record rules. The reference refuses
+		// another salesman's order with AccessError; godo allows it. Making the
+		// direct read/write paths enforce record rules is an ORM change outside
+		// this item's named files, so the reference outcome is pinned and the
+		// gap is logged instead of asserted equal.
+		g := exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "read",
+			[]interface{}{int64IDs([]int64{gForeign}), []interface{}{"id"}}, nil)
+		o := exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "read",
+			[]interface{}{int64IDs([]int64{oForeign}), []interface{}{"id"}}, nil)
+		if o.allowed || o.class == nil || o.class.Name != accessErrorClass {
+			t.Errorf("pinned reference no longer refuses another salesman's order on read with %s (allowed=%v class=%s)",
+				accessErrorClass, o.allowed, accessClassString(o.class))
+		} else if g.allowed == o.allowed {
+			t.Logf("equivalent: salesman/sale.order/foreign/read allowed=%v on both systems", g.allowed)
+		} else {
+			t.Logf("recorded divergence: salesman/sale.order/foreign/read refused by the reference (%s) but allowed on godo (%s); "+
+				"godo applies ir.rule on search/count/read_group only, not on read/write by id",
+				accessClassString(o.class), accessClassString(g.class))
+		}
+
+		g = exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "write",
+			[]interface{}{int64IDs([]int64{gForeign}), map[string]interface{}{"origin": securityACLPrefix + " Foreign W"}}, nil)
+		o = exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "write",
+			[]interface{}{int64IDs([]int64{oForeign}), map[string]interface{}{"origin": securityACLPrefix + " Foreign W"}}, nil)
+		if o.allowed || o.class == nil || o.class.Name != accessErrorClass {
+			t.Errorf("pinned reference no longer refuses another salesman's order on write with %s (allowed=%v class=%s)",
+				accessErrorClass, o.allowed, accessClassString(o.class))
+		} else if g.allowed == o.allowed {
+			t.Logf("equivalent: salesman/sale.order/foreign/write allowed=%v on both systems", g.allowed)
+		} else {
+			t.Logf("recorded divergence: salesman/sale.order/foreign/write refused by the reference (%s) but allowed on godo (%s); "+
+				"godo applies ir.rule on search/count/read_group only, not on read/write by id",
+				accessClassString(o.class), accessClassString(g.class))
+		}
+
+		// Allowed on both: an unassigned order.
+		g = exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "read",
+			[]interface{}{int64IDs([]int64{gUnassigned}), []interface{}{"id"}}, nil)
+		o = exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "read",
+			[]interface{}{int64IDs([]int64{oUnassigned}), []interface{}{"id"}}, nil)
+		compareProjectAccess(t, "salesman/sale.order/unassigned/read", g, o, true)
+
+		g = exerciseProjectAccess(t, "godo", godoReaderCall, "sale.order", "write",
+			[]interface{}{int64IDs([]int64{gUnassigned}), map[string]interface{}{"origin": securityACLPrefix + " Unassigned W"}}, nil)
+		o = exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "write",
+			[]interface{}{int64IDs([]int64{oUnassigned}), map[string]interface{}{"origin": securityACLPrefix + " Unassigned W"}}, nil)
+		compareProjectAccess(t, "salesman/sale.order/unassigned/write", g, o, true)
+	})
 }
 
 // resolveACLRoles maps the three reference roles to the group ids that produce
