@@ -17,11 +17,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 
+	"github.com/buya-v/godo/internal/cron"
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
 )
@@ -37,6 +40,22 @@ const (
 	// redisPrefix namespaces godo's bus wake-up channels inside Redis so they
 	// cannot collide with other Redis users.
 	redisPrefix = "godo:bus:"
+
+	// redisPattern is what the single process-wide subscriber listens on. One
+	// PSUBSCRIBE covers every bus channel, so opening a stream costs a registry
+	// entry rather than a Redis connection.
+	redisPattern = redisPrefix + "*"
+
+	// DefaultGCRetention mirrors the reference's DEFAULT_GC_RETENTION_SECONDS
+	// (addons/bus/models/bus.py: 60 * 60 * 24 = 24h). The reference's
+	// _gc_messages deletes every bus row older than this; an
+	// ir.config_parameter can raise or lower it, which godo does not model.
+	DefaultGCRetention = 24 * time.Hour
+
+	// GCMethod is the model.method of the ir_cron row migration 000062 inserts
+	// and RegisterCron binds to GC. It mirrors the reference's bus.bus model
+	// and its _gc_messages garbage-collection method.
+	GCMethod = "bus.bus._gc_messages"
 )
 
 // PartnerChannel renders the bus channel a res.partner listens on. The
@@ -49,15 +68,38 @@ func PartnerChannel(partnerID int64) string {
 var (
 	redisMu      sync.RWMutex
 	redisDefault *redis.Client
+	hub          *busHub
 )
 
-// InitRedis installs the Redis client Publish wakes subscribers with. A nil
-// client disables wake-ups; streams then fall back to polling the table, which
-// is correct but slower. main wires it from the redis.* configuration.
+// busHub owns the single process-wide Redis pattern subscriber. Every open
+// stream registers its wake channel here instead of opening a Redis
+// subscription of its own, so N streams cost one connection and one PSUBSCRIBE.
+// A wake-up is fanned out to every stream registered on the channel; streams
+// unregister when they close.
+type busHub struct {
+	pubsub *redis.PubSub
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	listeners map[string]map[chan struct{}]struct{}
+}
+
+// InitRedis installs the Redis client Publish wakes subscribers with and starts
+// the process-wide subscriber on the bus key prefix. A nil client disables
+// wake-ups; streams then fall back to polling the table, which is correct but
+// slower. main wires it from the redis.* configuration, but only when the
+// client pinged successfully.
 func InitRedis(client *redis.Client) {
 	redisMu.Lock()
+	defer redisMu.Unlock()
+	if hub != nil {
+		hub.close()
+		hub = nil
+	}
 	redisDefault = client
-	redisMu.Unlock()
+	if client != nil {
+		hub = startHub(client)
+	}
 }
 
 // Redis returns the installed client, or nil when none was installed.
@@ -65,6 +107,143 @@ func Redis() *redis.Client {
 	redisMu.RLock()
 	defer redisMu.RUnlock()
 	return redisDefault
+}
+
+// startHub opens the one PSubscribe connection and waits for the server to
+// confirm it before returning, so a notification published after InitRedis
+// cannot slip through the gap between subscribing and listening. On failure
+// there is no hub and every stream's table poll is the safety net.
+func startHub(client *redis.Client) *busHub {
+	ctx, cancel := context.WithCancel(context.Background())
+	pubsub := client.PSubscribe(ctx, redisPattern)
+	if _, err := pubsub.Receive(ctx); err != nil {
+		log.Warn().Err(err).Str("pattern", redisPattern).Msg("bus: pattern subscribe failed; streams will poll")
+		_ = pubsub.Close()
+		cancel()
+		return nil
+	}
+	h := &busHub{
+		pubsub:    pubsub,
+		cancel:    cancel,
+		listeners: make(map[string]map[chan struct{}]struct{}),
+	}
+	go h.run()
+	return h
+}
+
+// run fans every wake-up on the bus key prefix out to the streams registered on
+// that channel. go-redis reconnects and re-subscribes the pattern underneath, so
+// the loop resumes after a Redis restart; a wake-up missed in the gap is caught
+// by the stream's table poll.
+func (h *busHub) run() {
+	for msg := range h.pubsub.Channel() {
+		channel := strings.TrimPrefix(msg.Channel, redisPrefix)
+		if channel == msg.Channel {
+			continue
+		}
+		h.dispatch(channel)
+	}
+}
+
+func (h *busHub) dispatch(channel string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for wake := range h.listeners[channel] {
+		select {
+		case wake <- struct{}{}:
+		default: // a wake-up is already pending; coalescing is enough
+		}
+	}
+}
+
+func (h *busHub) register(channels []string, wake chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, channel := range channels {
+		if h.listeners[channel] == nil {
+			h.listeners[channel] = make(map[chan struct{}]struct{})
+		}
+		h.listeners[channel][wake] = struct{}{}
+	}
+}
+
+func (h *busHub) unregister(channels []string, wake chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, channel := range channels {
+		set := h.listeners[channel]
+		if set == nil {
+			continue
+		}
+		delete(set, wake)
+		if len(set) == 0 {
+			delete(h.listeners, channel)
+		}
+	}
+}
+
+func (h *busHub) close() {
+	if h.cancel != nil {
+		h.cancel()
+	}
+	if h.pubsub != nil {
+		_ = h.pubsub.Close()
+	}
+	h.mu.Lock()
+	h.listeners = make(map[string]map[chan struct{}]struct{})
+	h.mu.Unlock()
+}
+
+// SubscriberCount reports how many open streams are registered on channel. It
+// exposes the process-wide registry to tests and diagnostics.
+func SubscriberCount(channel string) int {
+	redisMu.RLock()
+	h := hub
+	redisMu.RUnlock()
+	if h == nil {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.listeners[channel])
+}
+
+// GC deletes every bus notification older than retention and returns how many
+// rows it removed. A non-positive retention uses DefaultGCRetention, mirroring
+// the reference's bus.bus._gc_messages, which the base autovacuum cron runs and
+// which expires rows at DEFAULT_GC_RETENTION_SECONDS unless
+// bus.gc_retention_seconds overrides it.
+func GC(ctx context.Context, pool *db.Pool, retention time.Duration) (int64, error) {
+	if retention <= 0 {
+		retention = DefaultGCRetention
+	}
+	tag, err := pool.Exec(ctx,
+		`DELETE FROM `+Table+` WHERE create_date < $1`,
+		time.Now().Add(-retention))
+	if err != nil {
+		return 0, fmt.Errorf("bus: gc notifications: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// RegisterCron binds the ir_cron row migration 000062 inserts (GCMethod) to
+// GC. Called once by main after the scheduler is initialized and the pool is
+// open. The scheduler passes the job through unchanged; retention comes from
+// the reference default.
+func RegisterCron(scheduler *cron.Scheduler, pool *db.Pool) {
+	if scheduler == nil || pool == nil {
+		return
+	}
+	scheduler.RegisterHandler(GCMethod, func(ctx context.Context, _ *cron.CronJob) error {
+		removed, err := GC(ctx, pool, DefaultGCRetention)
+		if err != nil {
+			return err
+		}
+		if removed > 0 {
+			log.Info().Int64("removed", removed).Msg("bus: pruned old notifications")
+		}
+		return nil
+	})
 }
 
 // Publish inserts one notification on channel and wakes the streams waiting on
@@ -112,51 +291,30 @@ func Wake(ctx context.Context, channel string, id int64) {
 	}
 }
 
-// Watch returns a stream that receives one value per notification published on
-// any of the given bus channels, plus a stop function. With no Redis client
-// installed, or no channels, the returned channel is nil and never fires: a
-// nil channel blocks forever in a select, and the caller must still poll the
-// table so a lost wake-up cannot strand it.
+// Watch registers a stream on the process-wide subscriber and returns a channel
+// that receives one value per notification published on any of the given bus
+// channels, plus a stop function. Registering is a map insert: the single
+// process-wide PSUBSCRIBE already covers every bus channel, so N streams share
+// one Redis connection. With no Redis client installed, or no channels, the
+// returned channel is nil and never fires: a nil channel blocks forever in a
+// select, and the caller must still poll the table so a lost wake-up cannot
+// strand it. stop is idempotent and is also run when ctx is cancelled, so a
+// stream unregisters whether it exits through stop or through its request
+// context.
 func Watch(ctx context.Context, channels []string) (<-chan struct{}, func()) {
-	client := Redis()
-	if client == nil || len(channels) == 0 {
-		return nil, func() {}
-	}
-	keys := make([]string, len(channels))
-	for i, channel := range channels {
-		keys[i] = redisPrefix + channel
-	}
-	sub := client.Subscribe(ctx, keys...)
-	// Wait for the server to confirm the subscription before returning, so a
-	// notification published after Watch returns cannot slip through the gap
-	// between Subscribe and the server actually listening. On failure there is
-	// no waker and the caller's table poll is the safety net.
-	if _, err := sub.Receive(ctx); err != nil {
-		log.Warn().Err(err).Strs("channels", channels).Msg("bus: subscribe failed")
-		_ = sub.Close()
+	redisMu.RLock()
+	h := hub
+	redisMu.RUnlock()
+	if h == nil || len(channels) == 0 {
 		return nil, func() {}
 	}
 	wake := make(chan struct{}, 1)
-	go func() {
-		defer close(wake)
-		defer func() { _ = sub.Close() }()
-		messages := sub.Channel()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case _, ok := <-messages:
-				if !ok {
-					return
-				}
-				select {
-				case wake <- struct{}{}:
-				default: // a wake-up is already pending; coalescing is enough
-				}
-			}
-		}
-	}()
+	h.register(channels, wake)
 	var once sync.Once
-	stop := func() { once.Do(func() { _ = sub.Close() }) }
+	stop := func() { once.Do(func() { h.unregister(channels, wake) }) }
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 	return wake, stop
 }

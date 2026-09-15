@@ -98,6 +98,15 @@ func userWithPartner(t *testing.T, pool *db.Pool) (int64, int64, string) {
 // older rows.
 func openStream(t *testing.T, srv *httptest.Server, token, query string) <-chan sseEvent {
 	t.Helper()
+	events, _ := openStreamWithCancel(t, srv, token, query)
+	return events
+}
+
+// openStreamWithCancel is openStream plus the request's cancel function, so a
+// test can close just this stream (and assert the handler unregisters it)
+// without waiting for cleanup.
+func openStreamWithCancel(t *testing.T, srv *httptest.Server, token, query string) (<-chan sseEvent, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+bus.StreamPath+query, nil)
 	if err != nil {
@@ -120,7 +129,24 @@ func openStream(t *testing.T, srv *httptest.Server, token, query string) <-chan 
 		cancel()
 		resp.Body.Close()
 	})
-	return readSSE(resp.Body)
+	return readSSE(resp.Body), cancel
+}
+
+// waitForSubscribers blocks until the process-wide subscriber has exactly want
+// streams registered on channel, so a test does not race the handler's
+// asynchronous registration and unregistration.
+func waitForSubscribers(t *testing.T, channel string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if got := bus.SubscriberCount(channel); got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subscriber count for %s = %d, want %d", channel, bus.SubscriberCount(channel), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // readSSE parses id/data pairs out of an event stream.
@@ -322,15 +348,7 @@ func TestStreamRequiresAuthentication(t *testing.T) {
 // table poll effectively disabled, a notification can only arrive if the
 // publish woke the waiting subscription. It skips when Redis is unreachable.
 func TestStreamWakesOnRedisPublish(t *testing.T) {
-	addr := net.JoinHostPort(envOr("REDIS_HOST", "localhost"), envOr("REDIS_PORT", "6380"))
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	pingCtx, cancelPing := context.WithTimeout(context.Background(), 2*time.Second)
-	err := client.Ping(pingCtx).Err()
-	cancelPing()
-	if err != nil {
-		client.Close()
-		t.Skipf("Redis not available at %s: %v", addr, err)
-	}
+	client := redisTestClient(t)
 	bus.InitRedis(client)
 	t.Cleanup(func() {
 		bus.InitRedis(nil)
@@ -346,6 +364,75 @@ func TestStreamWakesOnRedisPublish(t *testing.T) {
 	body := uniqueBody(t)
 	id := publish(t, pool, bus.PartnerChannel(partner), body)
 	assertEvent(t, waitEvent(t, events, 3*time.Second, "redis wake-up"), id, bus.PartnerChannel(partner), body)
+}
+
+// TestStreamTwoStreamsShareSubscriberAndUnregister checks the single
+// process-wide subscriber: two open streams on one channel both wake from one
+// publish, and a stream that closes is removed from the registry.
+func TestStreamTwoStreamsShareSubscriberAndUnregister(t *testing.T) {
+	client := redisTestClient(t)
+	bus.InitRedis(client)
+	t.Cleanup(func() {
+		bus.InitRedis(nil)
+		client.Close()
+	})
+
+	pool := busTestPool(t)
+	srv := newBusServer(t, pool, time.Hour)
+
+	_, partner, token := userWithPartner(t, pool)
+	channel := bus.PartnerChannel(partner)
+
+	eventsA, cancelA := openStreamWithCancel(t, srv, token, "")
+	eventsB, cancelB := openStreamWithCancel(t, srv, token, "")
+	defer cancelB()
+
+	waitForSubscribers(t, channel, 2)
+
+	body := uniqueBody(t)
+	id := publish(t, pool, channel, body)
+	assertEvent(t, waitEvent(t, eventsA, 3*time.Second, "stream A"), id, channel, body)
+	assertEvent(t, waitEvent(t, eventsB, 3*time.Second, "stream B"), id, channel, body)
+
+	cancelA()
+	waitForSubscribers(t, channel, 1)
+}
+
+// redisTestClient connects to the Redis instance the bus wake-up uses and skips
+// the test when it is unreachable, so the Redis-dependent tests do not fail on
+// a machine without one.
+func redisTestClient(t *testing.T) *redis.Client {
+	t.Helper()
+	addr := net.JoinHostPort(envOr("REDIS_HOST", "localhost"), envOr("REDIS_PORT", "6380"))
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	pingCtx, cancelPing := context.WithTimeout(context.Background(), 2*time.Second)
+	err := client.Ping(pingCtx).Err()
+	cancelPing()
+	if err != nil {
+		client.Close()
+		t.Skipf("Redis not available at %s: %v", addr, err)
+	}
+	return client
+}
+
+// TestPartnerChannelForUserMissingUser checks the no-row branch: the pgx pool
+// reports a missing row as pgx.ErrNoRows, so an id with no res_users row must
+// resolve to no channel and no error. Before the fix the sql.ErrNoRows
+// sentinel never matched and the handler returned a wrapped query error.
+func TestPartnerChannelForUserMissingUser(t *testing.T) {
+	pool := busTestPool(t)
+	ctx := context.Background()
+	var missingID int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM res_users`).Scan(&missingID); err != nil {
+		t.Fatalf("pick a missing user id: %v", err)
+	}
+	channel, err := bus.PartnerChannelForUser(ctx, pool, missingID)
+	if err != nil {
+		t.Fatalf("missing user %d should not error: %v", missingID, err)
+	}
+	if channel != "" {
+		t.Fatalf("channel for missing user = %q, want empty", channel)
+	}
 }
 
 func envOr(key, fallback string) string {

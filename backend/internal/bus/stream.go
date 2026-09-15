@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/buya-v/godo/internal/db"
 )
@@ -220,7 +221,10 @@ func PartnerChannelForUser(ctx context.Context, pool *db.Pool, userID int64) (st
 	}
 	var partnerID sql.NullInt64
 	if err := pool.QueryRow(ctx, `SELECT partner_id FROM res_users WHERE id = $1`, userID).Scan(&partnerID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		// The pgx pool reports a missing row as pgx.ErrNoRows, not
+		// database/sql's sql.ErrNoRows, so a user with no row must be matched
+		// against the pgx sentinel.
+		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
 		}
 		return "", fmt.Errorf("bus: resolve partner for user %d: %w", userID, err)

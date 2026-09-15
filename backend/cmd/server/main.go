@@ -169,6 +169,9 @@ func main() {
 
 	// Initialize cron scheduler
 	cronScheduler := cron.InitScheduler(dbPool)
+	// Bind the scheduled bus-notification GC (migration 000062, BUS-001c) to
+	// bus.GC; the scheduler has no handler for a code it does not know.
+	bus.RegisterCron(cronScheduler, dbPool)
 	cronScheduler.Start()
 	defer cronScheduler.Stop()
 	log.Info().Msg("Cron scheduler started")
