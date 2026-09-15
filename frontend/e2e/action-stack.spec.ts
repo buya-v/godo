@@ -188,7 +188,9 @@ test.describe('ACT-002 navigation/dialog/restore action stack', () => {
   test('deep-linking straight to a record URL renders the form directly', async ({ page }) => {
     await login(page);
     await page.goto(`/res/partner/${partnerListId}/edit`);
-    await page.waitForLoadState('networkidle');
+    // A saved record's form keeps the chatter's live bus stream open, so the network
+    // never goes idle there; wait for the page load and then for the element below.
+    await page.waitForLoadState('load');
 
     // The deep link stays put (no redirect through a list route) ...
     await expect(page).toHaveURL(new RegExp(`/res/partner/${partnerListId}/edit$`));

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 
 vi.mock('../services/api', () => ({
   default: {
@@ -8,7 +8,13 @@ vi.mock('../services/api', () => ({
   },
 }));
 
+vi.mock('../services/bus', () => ({
+  subscribe: vi.fn(() => () => {}),
+}));
+
 import apiClient from '../services/api';
+import { subscribe } from '../services/bus';
+import type { BusEvent } from '../services/bus';
 import Chatter from './Chatter';
 
 const mockedApi = apiClient as unknown as {
@@ -37,6 +43,7 @@ describe('Chatter', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedApi.getCurrentUserPartnerId.mockResolvedValue(null);
+    vi.mocked(subscribe).mockReturnValue(() => {});
   });
 
   it('renders the record messages newest first with their author', async () => {
@@ -105,5 +112,41 @@ describe('Chatter', () => {
 
     expect(await screen.findByText('mail.message read failed')).toBeInTheDocument();
     expect(screen.queryByTestId('chatter-message')).not.toBeInTheDocument();
+  });
+
+  it('reloads the thread when a notification for this record arrives', async () => {
+    serveThread(
+      [{ id: 1, author_id: [7, 'Administrator'], date: '2026-09-15 10:00:00', body: '<p>First</p>' }],
+      [],
+    );
+
+    let listener: ((event: BusEvent) => void) | undefined;
+    const unsubscribe = vi.fn();
+    vi.mocked(subscribe).mockImplementation((next) => {
+      listener = next;
+      return unsubscribe;
+    });
+
+    const { unmount } = render(<Chatter model="res.partner" recordId={5} />);
+    await screen.findByText('First');
+    const afterMount = searchReadCalls().length;
+
+    // A notification for another record is ignored...
+    act(() => {
+      listener?.({ id: 9, channel: 'res.partner,7', message: { model: 'res.partner', res_id: 6 }, create_date: '2026-09-15 11:00:00' });
+    });
+    expect(searchReadCalls()).toHaveLength(afterMount);
+
+    // ...one for this record reloads the messages.
+    act(() => {
+      listener?.({ id: 10, channel: 'res.partner,7', message: { model: 'res.partner', res_id: 5 }, create_date: '2026-09-15 11:00:01' });
+    });
+    await waitFor(() => {
+      expect(searchReadCalls()).toHaveLength(afterMount + 2);
+    });
+
+    // Unmounting releases the subscription.
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

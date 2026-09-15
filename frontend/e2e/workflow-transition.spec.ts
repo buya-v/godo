@@ -115,7 +115,9 @@ test.describe('workflow transitions', () => {
   }) => {
     await login(page);
     await page.goto(`/res/partner/${partnerId}/edit`);
-    await page.waitForLoadState('networkidle');
+    // A saved record's form keeps the chatter's live bus stream open, so the network
+    // never goes idle there; wait for the page load and then for the element below.
+    await page.waitForLoadState('load');
 
     const typeField = page.locator('input[name="type"]');
     await expect(typeField).toHaveValue('contact', { timeout: 15000 });

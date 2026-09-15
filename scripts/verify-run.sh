@@ -211,7 +211,7 @@ step "frontend build" "$out/fe-build.log" npm run build
 if (( skip_e2e )); then
   record "browser specs" "SKIPPED (--skip-e2e)"
 else
-  specs=(e2e/view-arch.spec.ts e2e/relational-widgets.spec.ts e2e/action-stack.spec.ts e2e/chatter.spec.ts e2e/workflow-transition.spec.ts)
+  specs=(e2e/view-arch.spec.ts e2e/relational-widgets.spec.ts e2e/action-stack.spec.ts e2e/chatter.spec.ts e2e/workflow-transition.spec.ts e2e/chatter-live.spec.ts)
   while IFS= read -r f; do
     f="${f#frontend/}"
     case " ${specs[*]} " in *" $f "*) ;; *) [[ -f "$f" ]] && specs+=("$f") ;; esac

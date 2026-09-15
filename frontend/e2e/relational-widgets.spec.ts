@@ -297,7 +297,9 @@ test.describe('WEB-002 relational widgets/onchange', () => {
   test('discard/cancel abandons pending edits and leaves the stored record unchanged', async ({ page }) => {
     await login(page);
     await page.goto(`/sale/order/${orderEditId}/edit`);
-    await page.waitForLoadState('networkidle');
+    // A saved record's form keeps the chatter's live bus stream open, so the network
+    // never goes idle there; wait for the page load and then for the element below.
+    await page.waitForLoadState('load');
 
     const nameField = page.locator('input[name="name"]');
     await expect(nameField).toBeVisible({ timeout: 15000 });

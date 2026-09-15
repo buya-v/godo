@@ -83,7 +83,9 @@ test.describe('MAIL-001i chatter', () => {
   test('posts a message and it survives a reload', async ({ page }) => {
     await login(page);
     await page.goto(`/res/partner/${partnerId}/edit`);
-    await page.waitForLoadState('networkidle');
+    // A saved record's form keeps the chatter's live bus stream open, so the network
+    // never goes idle there; wait for the page load and then for the element below.
+    await page.waitForLoadState('load');
 
     const composer = page.getByTestId('chatter-composer-input');
     await expect(composer).toBeVisible({ timeout: 15000 });

@@ -12,6 +12,7 @@ import {
   CircularProgress,
 } from '@mui/material';
 import apiClient, { MailMessageRecord, MailFollowerRecord, Many2oneValue } from '../services/api';
+import { subscribe } from '../services/bus';
 
 interface ChatterProps {
   model: string;
@@ -83,6 +84,18 @@ const Chatter: React.FC<ChatterProps> = ({ model, recordId }) => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Live updates: a notification for this exact record reloads the thread, so a
+  // message posted in another tab appears here without a reload. Notifications
+  // for other records are ignored.
+  useEffect(() => {
+    return subscribe((event) => {
+      const message = event.message;
+      if (message && message.model === model && message.res_id === recordId) {
+        void load();
+      }
+    });
+  }, [load, model, recordId]);
 
   // The current user's partner decides whether the button follows or
   // unfollows. A failed lookup (or no signed-in partner) hides it.
