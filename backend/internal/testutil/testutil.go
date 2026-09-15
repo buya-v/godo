@@ -226,6 +226,15 @@ func SetupCleanTestDB(t *testing.T) *db.Pool {
 func runMigrations(ctx context.Context, pool *db.Pool) error {
 	// First, add missing columns to existing tables (idempotent)
 	alterSQL := `
+	-- ORM-007b: res.partner.industry exists before the industry_id column that
+	-- references it (mirrors base module migration 000004_res_partner_industry).
+	CREATE TABLE IF NOT EXISTS res_partner_industry (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255),
+		full_name VARCHAR(255),
+		active BOOLEAN DEFAULT TRUE
+	);
+
 	-- Add is_superuser column if it doesn't exist
 	DO $$
 	BEGIN
@@ -279,6 +288,12 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
 			WHERE table_name = 'res_partner' AND column_name = 'company_registry') THEN
 			ALTER TABLE res_partner ADD COLUMN company_registry VARCHAR(255);
+		END IF;
+		-- ORM-007b: the commercial-field many2one to res.partner.industry
+		-- (mirrors base module migration 000004_res_partner_industry).
+		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+			WHERE table_name = 'res_partner' AND column_name = 'industry_id') THEN
+			ALTER TABLE res_partner ADD COLUMN industry_id INTEGER REFERENCES res_partner_industry(id) ON DELETE SET NULL;
 		END IF;
 		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
 			WHERE table_name = 'res_partner' AND column_name = 'complete_name') THEN
@@ -381,6 +396,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		ref VARCHAR(255),
 		vat VARCHAR(255),
 		company_registry VARCHAR(255),
+		industry_id INTEGER REFERENCES res_partner_industry(id) ON DELETE SET NULL,
 		complete_name VARCHAR(255),
 		active BOOLEAN DEFAULT true,
 		is_company BOOLEAN DEFAULT false,

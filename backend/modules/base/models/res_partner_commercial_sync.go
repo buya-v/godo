@@ -25,10 +25,9 @@ import (
 //     parentless contact) propagates the written field to its non-company
 //     descendants.
 //
-// The reference's _commercial_fields() also lists `industry_id`, which godo
-// does not register at all, so it is left out and recorded as an open gap in
-// MATRIX.md rather than invented here.
-var resPartnerCommercialFields = []string{"vat", "company_registry"}
+// industry_id is the third entry of the reference's _commercial_fields(): it is
+// a many2one to res.partner.industry, which base ships with seeded industries.
+var resPartnerCommercialFields = []string{"vat", "company_registry", "industry_id"}
 
 func init() {
 	// The create-time copy runs as a create-time default (before the INSERT)
@@ -53,21 +52,24 @@ func resPartnerCreateCommercialDefaults(ctx context.Context, dbPool *db.Pool, re
 	if !ok || parentID <= 0 {
 		return nil
 	}
-	vat, companyRegistry, err := resPartnerCommercialPartnerValues(ctx, dbPool, parentID)
+	fields, err := resPartnerCommercialPartnerValues(ctx, dbPool, parentID)
 	if err != nil {
 		return err
 	}
-	values["vat"] = vat
-	values["company_registry"] = companyRegistry
+	for _, field := range resPartnerCommercialFields {
+		values[field] = fields[field]
+	}
 	return nil
 }
 
 // resPartnerCommercialPartnerValues resolves the commercial partner of
 // parentID -- the nearest is_company ancestor, or the topmost parentless
-// contact -- and returns its two commercial fields. An unset field stays nil
-// (SQL NULL), as the reference reads it back as False rather than "".
-func resPartnerCommercialPartnerValues(ctx context.Context, dbPool *db.Pool, parentID int64) (interface{}, interface{}, error) {
+// contact -- and returns its commercial fields keyed by column name. An unset
+// field stays nil (SQL NULL), as the reference reads it back as False rather
+// than "".
+func resPartnerCommercialPartnerValues(ctx context.Context, dbPool *db.Pool, parentID int64) (map[string]interface{}, error) {
 	var vat, companyRegistry *string
+	var industryID *int64
 	err := dbPool.QueryRow(ctx, `
 WITH RECURSIVE chain(cur, depth) AS (
     SELECT id, 0 FROM res_partner WHERE id = $1
@@ -76,18 +78,30 @@ WITH RECURSIVE chain(cur, depth) AS (
     FROM chain c JOIN res_partner p ON p.id = c.cur
     WHERE NOT COALESCE(p.is_company, false) AND p.parent_id IS NOT NULL AND c.depth < 100
 )
-SELECT p.vat, p.company_registry
+SELECT p.vat, p.company_registry, p.industry_id
 FROM res_partner p
-WHERE p.id = (SELECT cur FROM chain ORDER BY depth DESC LIMIT 1)`, parentID).Scan(&vat, &companyRegistry)
+WHERE p.id = (SELECT cur FROM chain ORDER BY depth DESC LIMIT 1)`, parentID).Scan(&vat, &companyRegistry, &industryID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve commercial partner of res.partner %d: %w", parentID, err)
+		return nil, fmt.Errorf("resolve commercial partner of res.partner %d: %w", parentID, err)
 	}
-	return nullableString(vat), nullableString(companyRegistry), nil
+	return map[string]interface{}{
+		"vat":              nullableString(vat),
+		"company_registry": nullableString(companyRegistry),
+		"industry_id":      nullableInt64(industryID),
+	}, nil
 }
 
 // nullableString turns a scanned nullable text column into a create value:
 // nil for NULL, the string otherwise.
 func nullableString(value *string) interface{} {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+// nullableInt64 is nullableString for an integer (many2one) column.
+func nullableInt64(value *int64) interface{} {
 	if value == nil {
 		return nil
 	}
@@ -165,7 +179,12 @@ func resPartnerCopyCommercialFromPartner(ctx context.Context, dbPool *db.Pool, i
 	if len(ids) == 0 {
 		return nil
 	}
-	_, err := dbPool.Exec(ctx, `
+	assignments := make([]string, 0, len(resPartnerCommercialFields)+1)
+	for _, field := range resPartnerCommercialFields {
+		assignments = append(assignments, fmt.Sprintf("%s = cp.%s", field, field))
+	}
+	assignments = append(assignments, "write_date = (now() AT TIME ZONE 'UTC')")
+	query := fmt.Sprintf(`
 WITH RECURSIVE chain(id, cur, depth) AS (
     SELECT p.id, p.id, 0 FROM res_partner p WHERE p.id = ANY($1)
     UNION ALL
@@ -180,10 +199,10 @@ resolved AS (
     ORDER BY id, depth DESC
 )
 UPDATE res_partner target
-SET vat = cp.vat, company_registry = cp.company_registry, write_date = (now() AT TIME ZONE 'UTC')
+SET %s
 FROM resolved r JOIN res_partner cp ON cp.id = r.cur
-WHERE target.id = r.id`, ids)
-	if err != nil {
+WHERE target.id = r.id`, strings.Join(assignments, ", "))
+	if _, err := dbPool.Exec(ctx, query, ids); err != nil {
 		return fmt.Errorf("sync res.partner commercial fields from commercial partner: %w", err)
 	}
 	return nil

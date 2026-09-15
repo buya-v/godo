@@ -71,8 +71,8 @@ var (
 	}
 	view001GodoFormFields = []string{
 		"active", "city", "company_id", "company_name", "company_registry",
-		"email", "is_company", "name", "parent_id", "phone", "ref", "type",
-		"vat", "website",
+		"email", "industry_id", "is_company", "name", "parent_id", "phone",
+		"ref", "type", "vat", "website",
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
@@ -106,7 +106,7 @@ var (
 	view001FormReferenceOnly = []string{
 		"active_lang_count", "avatar_128", "category_id", "child_ids", "color",
 		"comment", "company_registry_label",
-		"company_type", "country_id", "function", "image_1920", "industry_id",
+		"company_type", "country_id", "function", "image_1920",
 		"lang", "mobile", "same_company_registry_partner_id",
 		"same_vat_partner_id", "state_id", "street", "street2", "title",
 		"user_id", "user_ids", "vat_label", "zip",

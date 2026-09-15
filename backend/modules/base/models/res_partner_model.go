@@ -18,6 +18,7 @@ func init() {
 		"ref":              registry.NewField("ref", "char", "Reference", false, false, true, "", "", "", "", nil),
 		"vat":              registry.NewField("vat", "char", "Tax ID", false, false, true, "", "", "", "", nil),
 		"company_registry": registry.NewField("company_registry", "char", "Company Registry", false, false, true, "", "", "", "", nil),
+		"industry_id":      registry.NewField("industry_id", "many2one", "Industry", false, false, true, "res.partner.industry", "", "", "", nil),
 		"is_company":       registry.NewField("is_company", "boolean", "Is Company", false, false, true, "", "", "", "", nil),
 		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
 		// The address type _get_complete_name reads: a nameless partner of a
