@@ -75,13 +75,7 @@ type mailAccessRow struct {
 // mailAccessDivergences records reference behaviours that godo cannot yet
 // reproduce for a cause outside this slice, so the differential reports them
 // instead of failing. Each entry names the reason the review can act on.
-var mailAccessDivergences = map[string]string{
-	"crm.lead/message_post": "the reference's sales_team record rule hides leads owned by another " +
-		"salesman, so message_post on such a lead raises AccessError; godo has no crm.lead record rule, " +
-		"so mailRequireDocumentAccess finds the lead through the ORM and allows the post. The mail-model " +
-		"ACL and the document check this slice adds are correct; the missing owner rule belongs to the " +
-		"CRM record-rule capability, not MAIL-001g.",
-}
+var mailAccessDivergences = map[string]string{}
 
 func mailBool(value interface{}) bool {
 	b, _ := value.(bool)
