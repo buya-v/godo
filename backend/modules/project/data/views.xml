@@ -90,7 +90,7 @@
                     <field name="sequence" widget="handle"/>
                     <field name="name"/>
                     <field name="fold"/>
-                    <field name="project_id"/>
+                    <field name="project_id" optional="hide"/>
                 </list>
             </field>
         </record>

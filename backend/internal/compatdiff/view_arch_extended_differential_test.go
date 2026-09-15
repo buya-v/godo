@@ -2,6 +2,8 @@ package compatdiff
 
 import (
 	"encoding/xml"
+	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 	"testing"
@@ -58,6 +60,16 @@ type view001ArchPin struct {
 	// carries it under a REF-001 generation rename, so the renamed column keeps
 	// the reference column's default visibility.
 	defaultVisibleRenames map[string]string
+	// referenceModel overrides the model name used for the reference get_views
+	// call when godo's model is a REF-001 generation rename of the reference's.
+	// project.task.stage is project.task.type on the reference. Empty means the
+	// pin's own model.
+	referenceModel string
+	// godoAbsent records that godo serves no view of this type at all: the
+	// model has no ir_ui_view row of the type and GET
+	// /api/v1/views/<model>/<type> answers 404. The reference's declared set is
+	// still pinned and recorded as reference-only; no view is created on godo.
+	godoAbsent bool
 }
 
 // Reference sets captured from the pinned Odoo 18 reference (godo_ref_apps) via
@@ -394,31 +406,40 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 	for _, pin := range pins {
 		t.Run(pin.model+"/"+pin.viewType, func(t *testing.T) {
 			registry := registries[pin.model]
+			referenceModel := pin.model
+			if pin.referenceModel != "" {
+				referenceModel = pin.referenceModel
+			}
 
-			arch := view001ReferenceArch(t, h, pin.model, pin.viewType)
+			arch := view001ReferenceArch(t, h, referenceModel, pin.viewType)
 			declared, hidden := view001ArchFieldSet(t, arch)
 			if diff := view001DiffSorted(declared, pin.reference); len(diff) != 0 {
-				t.Fatalf("reference %s %s arch fields drift from the pinned Odoo 18 reference: %v", pin.model, pin.viewType, diff)
+				t.Fatalf("reference %s %s arch fields drift from the pinned Odoo 18 reference: %v", referenceModel, pin.viewType, diff)
 			}
 			if got := view001RegisteredNames(hidden, registry); !view001Equal(got, pin.registeredHidden) {
 				t.Errorf("%s %s reference registered-hidden fields = %v, want %v", pin.model, pin.viewType, got, pin.registeredHidden)
 			}
 
-			godoFields := view001GodoArchFields(t, h, pin.model, pin.viewType)
-			if diff := view001DiffSorted(godoFields, pin.godo); len(diff) != 0 {
-				t.Fatalf("godo %s %s arch fields changed: %v", pin.model, pin.viewType, diff)
-			}
-
-			// A list's columns are only equivalent if the same fields show by
-			// default, in the same order. Comparing field names alone let a
-			// list pass while godo showed columns the reference hides by
-			// default (a0d10ed, 79849ab).
-			if pin.viewType == "list" {
-				if got := view001ReferenceDefaultVisibleRenamed(t, arch, registry, pin.defaultVisibleRenames); !view001Equal(got, pin.defaultVisible) {
-					t.Errorf("%s list reference default-visible columns = %v, want %v", pin.model, got, pin.defaultVisible)
+			var godoFields []string
+			if pin.godoAbsent {
+				view001AssertGodoViewAbsent(t, h, pin.model, pin.viewType)
+			} else {
+				godoFields = view001GodoArchFields(t, h, pin.model, pin.viewType)
+				if diff := view001DiffSorted(godoFields, pin.godo); len(diff) != 0 {
+					t.Fatalf("godo %s %s arch fields changed: %v", pin.model, pin.viewType, diff)
 				}
-				if got := view001GodoDefaultVisible(t, h, pin.model, registry); !view001Equal(got, pin.defaultVisible) {
-					t.Errorf("%s list godo default-visible columns = %v, want reference %v", pin.model, got, pin.defaultVisible)
+
+				// A list's columns are only equivalent if the same fields show by
+				// default, in the same order. Comparing field names alone let a
+				// list pass while godo showed columns the reference hides by
+				// default (a0d10ed, 79849ab).
+				if pin.viewType == "list" {
+					if got := view001ReferenceDefaultVisibleRenamed(t, arch, registry, pin.defaultVisibleRenames); !view001Equal(got, pin.defaultVisible) {
+						t.Errorf("%s list reference default-visible columns = %v, want %v", pin.model, got, pin.defaultVisible)
+					}
+					if got := view001GodoDefaultVisible(t, h, pin.model, registry); !view001Equal(got, pin.defaultVisible) {
+						t.Errorf("%s list godo default-visible columns = %v, want reference %v", pin.model, got, pin.defaultVisible)
+					}
 				}
 			}
 
@@ -439,7 +460,11 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 
 			// Conversely, any field the reference shows that godo registers and
 			// does not statically hide must be shown by godo. This is the gap
-			// VIEW-001 closes for these models.
+			// VIEW-001 closes for these models. It does not apply to a view type
+			// godo does not serve: that absence is recorded, not filled.
+			if pin.godoAbsent {
+				return
+			}
 			hiddenRegistered := make(map[string]bool, len(pin.registeredHidden))
 			for _, name := range pin.registeredHidden {
 				hiddenRegistered[name] = true
@@ -456,6 +481,24 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 				}
 			}
 		})
+	}
+}
+
+// view001AssertGodoViewAbsent asserts that godo serves no view of the given
+// model/type. A pin records such an absence explicitly (godoAbsent) instead of
+// creating a view godo never had; if the view is added deliberately later, the
+// pin must be replaced with its field set.
+func view001AssertGodoViewAbsent(t *testing.T, h *diffHarness, model, viewType string) {
+	t.Helper()
+	var response view001ViewResponse
+	path := fmt.Sprintf("/api/v1/views/%s/%s", model, viewType)
+	err := h.godo.ModelRequest(h.ctx, http.MethodGet, path, nil, &response)
+	if err == nil {
+		t.Fatalf("godo now serves %s (view %q) but this pin records no view of that type; "+
+			"pin its field set instead", path, response.Name)
+	}
+	if !strings.Contains(err.Error(), "404") {
+		t.Fatalf("godo %s failed with %v, want HTTP 404 (no view)", path, err)
 	}
 }
 
