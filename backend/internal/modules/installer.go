@@ -597,6 +597,33 @@ func (i *Installer) removeModuleData(ctx context.Context, moduleName string) err
 		if err != nil {
 			return fmt.Errorf("failed to remove views: %w", err)
 		}
+
+		// 8b. Remove every view the module owns by external ID, together with
+		// any view inheriting from it. Step 8 only catches views whose model is
+		// named after the module (accounting.%, inventory.%), so a module that
+		// extends a core model (accounting's account.journal list, inventory's
+		// stock.warehouse list) left its views behind when their ir_model_data
+		// rows were cleared in step 10; each reinstall then inserted another
+		// copy and a query that resolves a view by name could serve the stale
+		// row. This mirrors Odoo's ir.model.data._module_data_uninstall, and
+		// must run before step 10 because those rows are the ownership
+		// evidence.
+		_, err = tx.Exec(ctx, `
+			WITH RECURSIVE module_views AS (
+				SELECT v.id
+				FROM ir_ui_view v
+				JOIN ir_model_data d ON d.model = 'ir.ui.view' AND d.res_id = v.id
+				WHERE d.module = $1
+				UNION
+				SELECT c.id
+				FROM ir_ui_view c
+				JOIN module_views p ON c.inherit_id = p.id
+			)
+			DELETE FROM ir_ui_view WHERE id IN (SELECT id FROM module_views)
+		`, moduleName)
+		if err != nil {
+			return fmt.Errorf("failed to remove module views: %w", err)
+		}
 	}
 
 	// 9. Remove translations for module (if table exists)
