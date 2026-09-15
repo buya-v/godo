@@ -11,8 +11,8 @@
                 <list string="Locations">
                     <field name="complete_name"/>
                     <field name="usage"/>
-                    <field name="company_id"/>
-                    <field name="active"/>
+                    <field name="company_id" optional="hide"/>
+                    <field name="active" optional="hide"/>
                 </list>
             </field>
         </record>
@@ -105,13 +105,13 @@
             <field name="priority" eval="10"/>
             <field name="arch" type="xml">
                 <list string="Stock Moves">
-                    <field name="date"/>
-                    <field name="reference"/>
+                    <field name="date" optional="hide"/>
+                    <field name="reference" optional="hide"/>
                     <field name="product_id"/>
-                    <field name="location_id"/>
-                    <field name="location_dest_id"/>
+                    <field name="location_id" optional="hide"/>
+                    <field name="location_dest_id" optional="hide"/>
                     <field name="product_uom_qty"/>
-                    <field name="quantity"/>
+                    <field name="quantity" optional="hide"/>
                     <field name="state"/>
                 </list>
             </field>
@@ -159,11 +159,11 @@
             <field name="priority" eval="10"/>
             <field name="arch" type="xml">
                 <list string="Inventory">
-                    <field name="product_id"/>
                     <field name="location_id"/>
-                    <field name="quantity"/>
+                    <field name="product_id"/>
+                    <field name="quantity" optional="hide"/>
                     <field name="reserved_quantity"/>
-                    <field name="company_id"/>
+                    <field name="company_id" optional="hide"/>
                 </list>
             </field>
         </record>
