@@ -100,6 +100,17 @@ func emptyIfNil(kwargs map[string]interface{}) map[string]interface{} {
 	return kwargs
 }
 
+// accessMailExecutor adapts the two-value accessCall transport to the
+// three-value mailExecutor the mail helpers expect, so the project access test
+// can reuse mailMessageFacts on its user and admin transports.
+func accessMailExecutor(call accessCall) mailExecutor {
+	return func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error) {
+		t.Helper()
+		result, class := call(t, model, method, args, kwargs)
+		return result, class, nil
+	}
+}
+
 func toInt64Slice(value interface{}) []int64 {
 	list, ok := value.([]interface{})
 	if !ok {
@@ -591,6 +602,103 @@ func TestProjectAccessDifferential(t *testing.T) {
 		g := exerciseProjectAccess(t, "godo", godoUserCall, "project.task", "read", projectReadArgs(gFTask), nil)
 		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.task", "read", projectReadArgs(oFTask), nil)
 		compareProjectAccess(t, "followers-only task read", g, o, false)
+	})
+
+	// APP-PROJ-001c: the activity leg. MAIL-002 added mail.activity (with
+	// activity_schedule and action_feedback) to every mail-thread model,
+	// project.task included. As the non-manager project user this schedules a
+	// To-Do on the employees-visible task, reads the activity back, completes it
+	// with action_feedback, and compares both sides: the calls are allowed, the
+	// row is gone afterwards, and the completion message carries the same subtype
+	// xmlid and author. It then tries activity_schedule on the followers-only
+	// task while the user's partner is not yet a follower; both sides refuse it.
+	// These subtests run before the subscribe subtest below, which is what makes
+	// the not-yet-followed refusal observable.
+	t.Run("project user schedules, reads and completes a task To-Do", func(t *testing.T) {
+		summary := projectAccessPrefix + " activity " + suffix
+		feedback := projectAccessPrefix + " feedback " + suffix
+
+		gSchedule := exerciseProjectAccess(t, "godo", godoUserCall, "project.task", "activity_schedule",
+			[]interface{}{[]interface{}{gTask}},
+			map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": summary})
+		oSchedule := exerciseProjectAccess(t, "reference", odooUserCall, "project.task", "activity_schedule",
+			[]interface{}{[]interface{}{oTask}},
+			map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": summary})
+		compareProjectAccess(t, "project user activity_schedule on an employees-visible task", gSchedule, oSchedule, true)
+		if !gSchedule.allowed || !oSchedule.allowed {
+			return
+		}
+
+		gActivity := mailActivityFindID(t, godoUserCall, "project.task", gTask, summary)
+		oActivity := mailActivityFindID(t, odooUserCall, "project.task", oTask, summary)
+
+		// Track the rows so a refused completion still leaves nothing behind.
+		t.Cleanup(func() {
+			unlinkIDs(t, godoAdminCall, mailActivityModel, []int64{gActivity})
+			unlinkIDs(t, odooAdminCall, mailActivityModel, []int64{oActivity})
+		})
+
+		gRead := exerciseProjectAccess(t, "godo", godoUserCall, mailActivityModel, "read",
+			[]interface{}{[]interface{}{gActivity}, []interface{}{"summary", "res_model", "res_id"}}, nil)
+		oRead := exerciseProjectAccess(t, "reference", odooUserCall, mailActivityModel, "read",
+			[]interface{}{[]interface{}{oActivity}, []interface{}{"summary", "res_model", "res_id"}}, nil)
+		compareProjectAccess(t, "project user reads the scheduled activity back", gRead, oRead, true)
+
+		gResult, gClass := godoUserCall(t, mailActivityModel, "action_feedback",
+			[]interface{}{[]interface{}{gActivity}}, map[string]interface{}{"feedback": feedback})
+		oResult, oClass := odooUserCall(t, mailActivityModel, "action_feedback",
+			[]interface{}{[]interface{}{oActivity}}, map[string]interface{}{"feedback": feedback})
+		gDone := accessOutcome{allowed: gClass == nil, class: gClass}
+		oDone := accessOutcome{allowed: oClass == nil, class: oClass}
+		compareProjectAccess(t, "project user action_feedback on the assigned To-Do", gDone, oDone, true)
+		if gClass != nil || oClass != nil {
+			return
+		}
+
+		activityConditions := func(task int64) [][]interface{} {
+			return [][]interface{}{
+				{"res_model", "=", "project.task"},
+				{"res_id", "=", task},
+				{"summary", "=", summary},
+			}
+		}
+		gCount := mailActivitySearchCount(t, godoAdminCall, mailActivityModel, activityConditions(gTask))
+		oCount := mailActivitySearchCount(t, odooAdminCall, mailActivityModel, activityConditions(oTask))
+		if oCount != 0 {
+			t.Errorf("pinned reference left %d activities after completing the To-Do, want 0", oCount)
+		}
+		if gCount != oCount {
+			t.Errorf("activities left after completion diverge: godo=%d reference=%d, want both 0", gCount, oCount)
+		}
+
+		// The completion posts a message; its subtype and author must match. It is
+		// read with the admin transports so the comparison is about the stored
+		// data, not the reader's access.
+		gMessageID := mailInt(t, "godo", "action_feedback return", gResult)
+		oMessageID := mailInt(t, "reference", "action_feedback return", oResult)
+		_, _, _, _, gSubtype, gAuthor, _ := mailMessageFacts(t, "godo", accessMailExecutor(godoAdminCall), gMessageID)
+		_, _, _, _, oSubtype, oAuthor, _ := mailMessageFacts(t, "reference", accessMailExecutor(odooAdminCall), oMessageID)
+		if oSubtype != mailActivityDoneXMLID {
+			t.Errorf("pinned reference completion message subtype changed: got %q, want %q", oSubtype, mailActivityDoneXMLID)
+		}
+		if gSubtype != oSubtype {
+			t.Errorf("completion message subtype diverges: godo=%q reference=%q", gSubtype, oSubtype)
+		}
+		if gAuthor != oAuthor {
+			t.Errorf("completion message author diverges: godo=%q reference=%q", gAuthor, oAuthor)
+		}
+		t.Logf("equivalent: activity completion message subtype=%q author=%q on both systems", gSubtype, gAuthor)
+	})
+
+	t.Run("project user activity_schedule on a followers-only task refused", func(t *testing.T) {
+		summary := projectAccessPrefix + " followers activity " + suffix
+		g := exerciseProjectAccess(t, "godo", godoUserCall, "project.task", "activity_schedule",
+			[]interface{}{[]interface{}{gFTask}},
+			map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": summary})
+		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.task", "activity_schedule",
+			[]interface{}{[]interface{}{oFTask}},
+			map[string]interface{}{"act_type_xmlid": mailActivityTodoXMLID, "summary": summary})
+		compareProjectAccess(t, "project user activity_schedule on a not-yet-followed followers-only task", g, o, false)
 	})
 
 	// The followers-only rule allows a project user once the user's own partner
