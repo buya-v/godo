@@ -94,6 +94,16 @@ func RequireRecordRules(ctx context.Context, dbPool *db.Pool, model, table strin
 		return fmt.Errorf("failed to apply record rules: %w", err)
 	}
 
+	// A rule may filter on a function-search field (mail.thread's
+	// message_partner_ids) or a dotted path into one; resolve those leaves into
+	// an id membership test before the parser compiles this WHERE clause, the
+	// same rewrite Search/Count/Exists apply to the caller's domain (APP-PROJ-001b).
+	resolved, err := resolveRuleDomainFields(ctx, dbPool, model, restricted)
+	if err != nil {
+		return err
+	}
+	restricted = resolved
+
 	visible, err := recordRuleVisibleIDs(ctx, dbPool, model, table, restricted)
 	if err != nil {
 		return err

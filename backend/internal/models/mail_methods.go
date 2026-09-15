@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,8 +51,17 @@ const (
 // mailThreadModels are the models that carry the reference's mail.thread mixin
 // in the slice this task covers. res.partner always exists once base is
 // installed; the transactional models are registered only when their module
-// registered them.
-var mailThreadModels = []string{"res.partner", "crm.lead", "sale.order", "project.task"}
+// registered them. project.project is a mail.thread in the reference, which is
+// what lets the followers-only record rules keep a non-follower out of a
+// private project.
+var mailThreadModels = []string{"res.partner", "crm.lead", "sale.order", "project.project", "project.task"}
+
+// mailMessagePartnerIDsField is the reference's non-stored mail.thread field
+// behind the followers-only record rules. Its search is a function over
+// mail.followers, not a column, so it is registered with the ORM's
+// function-search facility instead of the field registry: a domain leaf on it
+// is rewritten into an id membership test before the parser compiles SQL.
+const mailMessagePartnerIDsField = "message_partner_ids"
 
 // registerMailThreadMethods wires the mail.thread methods godo models so far:
 // message_post, message_subscribe and message_unsubscribe. A method is only
@@ -70,10 +80,94 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 		registerMailThreadModel(dbPool, reg, model)
 		registerMailCreateAutoFollow(reg, model)
 		registerMailUnlinkCleanup(reg, model)
+		registerMailMessagePartnerIDsSearch(model)
 	}
 	if reg.Exists("mail.activity") {
 		registerMailActivityMethods(dbPool, reg)
 	}
+}
+
+// registerMailMessagePartnerIDsSearch exposes the reference's non-stored
+// mail.thread.message_partner_ids field as a searchable field on a mail-thread
+// model. The followers-only record rules are written against it, so without the
+// registration their domain would reach the parser as an unknown column.
+func registerMailMessagePartnerIDsSearch(model string) {
+	operations.RegisterFunctionSearch(model, mailMessagePartnerIDsField, mailMessagePartnerIDsSearch)
+}
+
+// mailMessagePartnerIDsSearch searches message_partner_ids: the records of the
+// model followed by any of the given partners, read from mail.followers. The
+// value is the rule's right-hand side, normally the token ["user.partner_id"]
+// the reference's followers-only domains use.
+func mailMessagePartnerIDsSearch(ctx context.Context, pool *db.Pool, model, _ string, value interface{}) ([]int64, error) {
+	partnerIDs, err := mailSearchPartnerIDs(ctx, pool, value)
+	if err != nil {
+		return nil, err
+	}
+	if len(partnerIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := pool.Query(ctx,
+		`SELECT DISTINCT res_id FROM `+mailFollowersTable+`
+		 WHERE res_model = $1 AND res_id IS NOT NULL AND partner_id = ANY($2)`,
+		model, partnerIDs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search %s on %s: %w", mailMessagePartnerIDsField, model, err)
+	}
+	defer rows.Close()
+
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// mailSearchPartnerIDs resolves the right-hand side of a message_partner_ids
+// leaf to partner ids. A domain written the way the reference writes it carries
+// the token "user.partner_id", which resolves to the calling user's partner;
+// numeric ids and lists of either are also accepted so the field behaves like
+// the reference's many2many search, which takes an id or a list of ids.
+func mailSearchPartnerIDs(ctx context.Context, pool *db.Pool, value interface{}) ([]int64, error) {
+	switch typed := value.(type) {
+	case nil:
+		return nil, nil
+	case string:
+		if typed == "user.partner_id" || typed == "user_id.partner_id" {
+			partnerID, err := mailAuthorPartnerID(ctx, pool)
+			if err != nil || partnerID <= 0 {
+				return nil, err
+			}
+			return []int64{partnerID}, nil
+		}
+		if id, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64); err == nil {
+			return []int64{id}, nil
+		}
+		return nil, nil
+	case int:
+		return []int64{int64(typed)}, nil
+	case int64:
+		return []int64{typed}, nil
+	case float64:
+		return []int64{int64(typed)}, nil
+	case []int64:
+		return typed, nil
+	case []interface{}:
+		var ids []int64
+		for _, item := range typed {
+			itemIDs, err := mailSearchPartnerIDs(ctx, pool, item)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, itemIDs...)
+		}
+		return ids, nil
+	}
+	return nil, nil
 }
 
 // registerMailUnlinkCleanup installs the post-delete step the reference's

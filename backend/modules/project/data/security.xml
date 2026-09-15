@@ -72,13 +72,5 @@
             <field name="perm_create" eval="True"/>
             <field name="perm_unlink" eval="True"/>
         </record>
-
-        <!-- Record Rule: Users see tasks assigned to them or public tasks -->
-        <record id="rule_project_task_user" model="ir.rule">
-            <field name="name">Task: User sees own tasks</field>
-            <field name="model_id" ref_model="project.task"/>
-            <field name="domain_force">["|", ["user_id", "=", false], ["user_id", "=", user.id]]</field>
-            <field name="global" eval="False"/>
-        </record>
     </data>
 </odoo>

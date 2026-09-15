@@ -81,6 +81,15 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 		}
 	}
 
+	// Record rule domains, and a caller's own domain, may address a field whose
+	// search is a function (mail.followers' message_partner_ids) or a dotted
+	// path into one; rewrite them before the parser compiles the WHERE clause.
+	ruleResolved, ruleErr := resolveRuleDomainFields(ctx, dbPool, model, domain)
+	if ruleErr != nil {
+		return nil, ruleErr
+	}
+	domain = ruleResolved
+
 	// Apply company filtering. A JSON-RPC call sets an explicit read scope from
 	// context.allowed_company_ids; every other caller falls back to the single
 	// environment company. Only models with a company_id column are scoped.
@@ -188,6 +197,11 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 		}
 		domain = modifiedDomain
 	}
+	ruleResolved, ruleErr := resolveRuleDomainFields(ctx, dbPool, model, domain)
+	if ruleErr != nil {
+		return 0, ruleErr
+	}
+	domain = ruleResolved
 	if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) {
 		domain = company.AddCompanyScopeDomain(domain, envObj.ReadScope(), "company_id")
 	}
@@ -253,6 +267,12 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 			domain = modifiedDomain
 		}
 	}
+
+	ruleResolved, ruleErr := resolveRuleDomainFields(ctx, dbPool, model, domain)
+	if ruleErr != nil {
+		return false, ruleErr
+	}
+	domain = ruleResolved
 
 	// Apply company filtering. A JSON-RPC call sets an explicit read scope from
 	// context.allowed_company_ids; every other caller falls back to the single

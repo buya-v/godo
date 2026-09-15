@@ -991,6 +991,22 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 			domain = modified
 		}
 	}
+	// A record rule may address a function-search field (message_partner_ids) or
+	// a dotted path into one; resolve those leaves before the parser compiles the
+	// grouped WHERE clause, as search/count/exists do.
+	if d, ok := domain.(dom.Domain); ok {
+		resolved, err := resolveRuleDomainFields(ctx, dbPool, model, d)
+		if err != nil {
+			return nil, 0, err
+		}
+		domain = resolved
+	} else if d, ok := domain.([]interface{}); ok {
+		resolved, err := resolveRuleDomainFields(ctx, dbPool, model, dom.Domain(d))
+		if err != nil {
+			return nil, 0, err
+		}
+		domain = []interface{}(resolved)
+	}
 	if envObj, ok := env.FromContext(ctx); ok && !isGlobalModel(model) {
 		if d, ok := domain.(dom.Domain); ok {
 			domain = company.AddCompanyScopeDomain(d, envObj.ReadScope(), "company_id")

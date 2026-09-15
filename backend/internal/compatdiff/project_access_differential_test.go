@@ -23,14 +23,12 @@ import (
 //
 // Odoo's followers-only project visibility is enforced by record rules whose
 // domains read the non-stored message_partner_ids field (searched through
-// mail.followers) against user.partner_id. godo now has the privacy_visibility
-// field (migration 000008) and does apply record rules on read/search, but it
-// cannot express "the user's partner follows this record": the registry has no
-// searchable/computed-search field backed by mail.followers, and project.project
-// is not a mail.thread model, so it has no followers and no message_subscribe.
-// The followers-only case is therefore recorded as a known divergence instead
-// of being asserted equal. The field definition itself -- values, labels,
-// required and default -- is read from the pinned reference's
+// mail.followers) against user.partner_id. godo reproduces those rules (project
+// migration 000009) and registers message_partner_ids as a function search on
+// the mail.thread models, so the followers-only case is asserted equal: a
+// non-follower project user is refused, and after the user's partner follows
+// the record the read succeeds on both sides. The field definition itself --
+// values, labels, required and default -- is read from the pinned reference's
 // fields_get/default_get and compared against godo's.
 //
 // The project module lives in the reference database named by
@@ -281,6 +279,25 @@ func TestProjectAccessDifferential(t *testing.T) {
 		t.Fatalf("godo project.project user ACL has no group_id: %v", godoACLRows[0]["group_id"])
 	}
 
+	// godo keeps no implied-groups relation, so the reference's
+	// project.group_project_user -> base.group_user implication is reproduced by
+	// adding the internal-user group explicitly. Without it the followers-only
+	// rule (bound to base.group_user) would not reach the project user at all.
+	godoBaseGroup, class := godoAdminCall(t, "res.groups", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"name", "=", "Internal User"}}},
+		map[string]interface{}{"fields": []interface{}{"id"}})
+	if class != nil {
+		t.Fatalf("godo res.groups search_read failed: %s %s", class.Name, class.Message)
+	}
+	godoBaseGroupRows := asMapList(godoBaseGroup)
+	if len(godoBaseGroupRows) != 1 {
+		t.Fatalf("godo Internal User group rows = %d, want 1", len(godoBaseGroupRows))
+	}
+	godoBaseGroupID := asInt64(godoBaseGroupRows[0]["id"])
+	if godoBaseGroupID == 0 {
+		t.Fatalf("godo Internal User group id is zero: %v", godoBaseGroupRows[0])
+	}
+
 	odooGroup, class := odooAdminCall(t, "ir.model.data", "search_read",
 		[]interface{}{[]interface{}{[]interface{}{"module", "=", "project"}, []interface{}{"name", "=", "group_project_user"}}},
 		map[string]interface{}{"fields": []interface{}{"res_id"}})
@@ -324,7 +341,7 @@ func TestProjectAccessDifferential(t *testing.T) {
 
 	gUserID = createAs(t, godoAdminCall, "res.users", map[string]interface{}{
 		"name": projectAccessPrefix + " User", "login": login, "password": password, "active": true,
-		"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{godoGroupID}}},
+		"groups_id": []interface{}{[]interface{}{6, 0, []interface{}{godoGroupID, godoBaseGroupID}}},
 	})
 	oUserID = createAs(t, odooAdminCall, "res.users", map[string]interface{}{
 		"name": projectAccessPrefix + " User", "login": login, "password": password, "active": true,
@@ -559,100 +576,60 @@ func TestProjectAccessDifferential(t *testing.T) {
 		}
 	})
 
-	// Recorded divergence: followers-only visibility is enforced by record
-	// rules whose domains search mail.followers through the non-stored
-	// message_partner_ids field. godo now stores privacy_visibility and applies
-	// record rules on read, but cannot express the follower predicate, so the
-	// non-follower read cannot raise the reference's AccessError. Assert only
-	// that the reference still hides the project and its task, then record the
-	// gap.
-	t.Run("followers-only project read (recorded divergence)", func(t *testing.T) {
+	// Followers-only visibility is enforced with record rules whose domains
+	// search mail.followers through the non-stored message_partner_ids field.
+	// godo reproduces the reference's rules (project migration 000009) and now
+	// registers message_partner_ids as a function search on project.project and
+	// project.task, so a non-follower project user is refused on both sides.
+	t.Run("followers-only project read refused", func(t *testing.T) {
 		g := exerciseProjectAccess(t, "godo", godoUserCall, "project.project", "read", projectReadArgs(gFProj), nil)
 		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.project", "read", projectReadArgs(oFProj), nil)
-		if o.allowed {
-			t.Errorf("pinned reference no longer hides a followers-only project from a non-follower project user (class %s)",
-				accessClassString(o.class))
-			return
-		}
-		if g.allowed == o.allowed {
-			t.Logf("equivalent: followers-only project read allowed=%v on both systems", g.allowed)
-			return
-		}
-		t.Logf("recorded divergence: reference refuses read of a followers-only project to a non-follower project user (%s) while godo allows it; "+
-			"godo stores privacy_visibility but has no searchable message_partner_ids backed by mail.followers, so its rule domains cannot express the follower predicate",
-			accessClassString(o.class))
+		compareProjectAccess(t, "followers-only project read", g, o, false)
 	})
 
-	t.Run("followers-only task read (recorded divergence)", func(t *testing.T) {
+	t.Run("followers-only task read refused", func(t *testing.T) {
 		g := exerciseProjectAccess(t, "godo", godoUserCall, "project.task", "read", projectReadArgs(gFTask), nil)
 		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.task", "read", projectReadArgs(oFTask), nil)
-		if o.allowed {
-			t.Errorf("pinned reference no longer hides a task in a followers-only project from a non-follower project user (class %s)",
-				accessClassString(o.class))
-			return
-		}
-		if g.allowed == o.allowed {
-			t.Logf("equivalent: followers-only task read allowed=%v on both systems", g.allowed)
-			return
-		}
-		t.Logf("recorded divergence: reference refuses read of a task in a followers-only project to a non-follower project user (%s) while godo allows it; "+
-			"godo cannot express project_id.message_partner_ids in a rule domain",
-			accessClassString(o.class))
+		compareProjectAccess(t, "followers-only task read", g, o, false)
 	})
 
 	// The followers-only rule allows a project user once the user's own partner
-	// follows the project (message_partner_ids contains user.partner_id). On the
-	// pinned reference this subscribes the partner and the read then succeeds.
-	// godo cannot reproduce either half: project.project is not a mail.thread
-	// model, so message_subscribe is not even available on it, and without the
-	// follower predicate godo allows the read before and after. Assert the
-	// reference behavior strictly and record godo's capability gap instead of
-	// failing on it.
-	t.Run("followers-only read after the user's partner follows (recorded divergence)", func(t *testing.T) {
+	// follows the record (message_partner_ids contains user.partner_id).
+	// Subscribing the partner on both sides must let both reads through.
+	t.Run("followers-only read after the user's partner follows", func(t *testing.T) {
 		gPartners := partnerIDsOf(godoAdminCall, gUserID)
 		oPartners := partnerIDsOf(odooAdminCall, oUserID)
 		if len(gPartners) == 0 || len(oPartners) == 0 {
 			t.Fatalf("could not resolve the project user's partner (godo %v, reference %v)", gPartners, oPartners)
 		}
 
-		// Reference: subscribe the user's partner to the followers-only project
-		// and its task; the read must then succeed.
 		for _, target := range []struct {
 			model string
 			id    int64
-		}{
-			{"project.project", oFProj},
-			{"project.task", oFTask},
-		} {
+		}{{"project.project", gFProj}, {"project.task", gFTask}} {
+			if _, class := godoAdminCall(t, target.model, "message_subscribe",
+				[]interface{}{[]interface{}{target.id}},
+				map[string]interface{}{"partner_ids": int64IDs(gPartners)}); class != nil {
+				t.Fatalf("godo %s.message_subscribe failed: %s %s", target.model, class.Name, class.Message)
+			}
+		}
+		for _, target := range []struct {
+			model string
+			id    int64
+		}{{"project.project", oFProj}, {"project.task", oFTask}} {
 			if _, class := odooAdminCall(t, target.model, "message_subscribe",
 				[]interface{}{[]interface{}{target.id}},
 				map[string]interface{}{"partner_ids": int64IDs(oPartners)}); class != nil {
 				t.Fatalf("reference %s.message_subscribe failed: %s %s", target.model, class.Name, class.Message)
 			}
 		}
-		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.project", "read", projectReadArgs(oFProj), nil)
-		if !o.allowed {
-			t.Errorf("pinned reference still hides a followers-only project after the user's partner subscribed (class %s)",
-				accessClassString(o.class))
-			return
-		}
 
-		// godo: project.project is not a mail.thread model, so the record cannot
-		// gain followers and message_subscribe is not available on it. Record the
-		// capability gap; the read stays allowed because the follower predicate
-		// cannot be expressed.
-		if _, class := godoAdminCall(t, "project.project", "message_subscribe",
-			[]interface{}{[]interface{}{gFProj}},
-			map[string]interface{}{"partner_ids": int64IDs(gPartners)}); class != nil {
-			t.Logf("recorded capability gap: godo project.project has no message_subscribe (%s); it is not a mail.thread model, so the record cannot gain followers",
-				accessClassString(class))
-		}
 		g := exerciseProjectAccess(t, "godo", godoUserCall, "project.project", "read", projectReadArgs(gFProj), nil)
-		if g.allowed == o.allowed {
-			t.Logf("equivalent after partner subscribed: followers-only project read allowed=%v on both systems", g.allowed)
-			return
-		}
-		t.Logf("recorded divergence: after the user's partner follows the project the reference allows read (allowed=%v) while godo read is allowed=%v; "+
-			"godo has no searchable message_partner_ids and project.project has no followers", o.allowed, g.allowed)
+		o := exerciseProjectAccess(t, "reference", odooUserCall, "project.project", "read", projectReadArgs(oFProj), nil)
+		compareProjectAccess(t, "followers-only project read after partner followed", g, o, true)
+
+		gTaskRead := exerciseProjectAccess(t, "godo", godoUserCall, "project.task", "read", projectReadArgs(gFTask), nil)
+		oTaskRead := exerciseProjectAccess(t, "reference", odooUserCall, "project.task", "read", projectReadArgs(oFTask), nil)
+		compareProjectAccess(t, "followers-only task read after partner followed", gTaskRead, oTaskRead, true)
 	})
 }
