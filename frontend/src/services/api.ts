@@ -264,12 +264,19 @@ class ApiClient {
     return this.request(`/${model}/${id}`);
   }
 
-  // The server's defaults for a new record (Odoo default_get over JSON-RPC):
-  // column and model defaults, e.g. account.move state 'draft'. A new form
-  // starts from these, as the reference's form does.
-  async defaultGet(model: string, fields: string[]): Promise<Record<string, unknown>> {
+  // Generic Odoo-style model method call over JSON-RPC. `args` carries the
+  // positional arguments (for a model method the first element is the id list,
+  // e.g. [[42]] for record 42) and `kwargs` the named ones. defaultGet and
+  // onchange are thin wrappers over it, and the chatter calls message_post,
+  // message_subscribe and message_unsubscribe through it.
+  async callModelMethod<T = unknown>(
+    model: string,
+    method: string,
+    args: unknown[] = [],
+    kwargs: Record<string, unknown> = {},
+  ): Promise<T> {
     const response = await this.request<{
-      result?: Record<string, unknown>;
+      result?: T;
       error?: { message?: string };
     }>('/jsonrpc', {
       method: 'POST',
@@ -277,13 +284,26 @@ class ApiClient {
         jsonrpc: '2.0',
         method: 'call',
         id: 1,
-        params: { model, method: 'default_get', args: [fields], kwargs: {} },
+        params: { model, method, args, kwargs },
       }),
     });
     if (response?.error) {
-      throw new Error(response.error.message || 'default_get failed');
+      throw new Error(response.error.message || `${method} failed`);
     }
-    return response?.result ?? {};
+    return response?.result as T;
+  }
+
+  // The server's defaults for a new record (Odoo default_get over JSON-RPC):
+  // column and model defaults, e.g. account.move state 'draft'. A new form
+  // starts from these, as the reference's form does.
+  async defaultGet(model: string, fields: string[]): Promise<Record<string, unknown>> {
+    const result = await this.callModelMethod<Record<string, unknown> | undefined>(
+      model,
+      'default_get',
+      [fields],
+      {},
+    );
+    return result ?? {};
   }
 
   // Odoo-style transient onchange over JSON-RPC. The form sends the in-flight
@@ -297,27 +317,46 @@ class ApiClient {
     changedFields: string[],
     fieldsSpec: Record<string, unknown>,
   ): Promise<OnchangeResponse> {
-    const response = await this.request<{
-      result?: OnchangeResponse;
-      error?: { message?: string };
-    }>('/jsonrpc', {
-      method: 'POST',
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'call',
-        id: 1,
-        params: {
-          model,
-          method: 'onchange',
-          args: [ids, values, changedFields, fieldsSpec],
-          kwargs: {},
-        },
-      }),
-    });
-    if (response?.error) {
-      throw new Error(response.error.message || 'onchange failed');
+    const result = await this.callModelMethod<OnchangeResponse | undefined>(
+      model,
+      'onchange',
+      [ids, values, changedFields, fieldsSpec],
+      {},
+    );
+    return result ?? {};
+  }
+
+  // The signed-in user's res.partner id, which the chatter's Follow/Unfollow
+  // button subscribes and unsubscribes (message_subscribe / message_unsubscribe
+  // take explicit partner_ids). The user id is the one the login flow persists
+  // in auth_user; a browser without it or a user with no partner yields null,
+  // and the chatter hides the button.
+  async getCurrentUserPartnerId(): Promise<number | null> {
+    let userId = 0;
+    try {
+      const raw = localStorage.getItem('auth_user');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { id?: unknown };
+        if (typeof parsed.id === 'number' && parsed.id > 0) {
+          userId = parsed.id;
+        }
+      }
+    } catch {
+      userId = 0;
     }
-    return response?.result ?? {};
+    if (userId === 0) {
+      return null;
+    }
+    // JSON-RPC search_read returns the many2one as [id, name]; the REST
+    // search_read would return the bare id.
+    const records = await this.callModelMethod<Array<{ id: number; partner_id?: [number, string] | false }>>(
+      'res.users',
+      'search_read',
+      [[['id', '=', userId]]],
+      { fields: ['id', 'partner_id'], limit: 1 },
+    );
+    const partner = records?.[0]?.partner_id;
+    return Array.isArray(partner) ? partner[0] : null;
   }
 
   async create<T = ModelRecord>(model: string, values: Partial<T>): Promise<{ model: string; id: number; record: T }> {
@@ -832,6 +871,28 @@ export interface UploadAttachmentResponse {
   file_size?: number;
   mimetype?: string;
   message?: string;
+}
+
+// Mail thread records the chatter reads and renders. A many2one comes back as
+// [id, name] (or false when unset).
+export type Many2oneValue = [number, string] | false | null;
+
+export interface MailMessageRecord {
+  id: number;
+  model?: string;
+  res_id?: number;
+  body?: string | null;
+  message_type?: string;
+  author_id?: Many2oneValue;
+  date?: string;
+  record_name?: string;
+}
+
+export interface MailFollowerRecord {
+  id: number;
+  res_model?: string;
+  res_id?: number;
+  partner_id?: Many2oneValue;
 }
 
 // Favorites types

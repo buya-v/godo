@@ -4,6 +4,10 @@ import { Box, CircularProgress, Paper, Typography, Alert } from '@mui/material';
 import apiClient, { FormLayout } from '../services/api';
 import FormView from '../components/FormView';
 import AttachmentPanel from '../components/AttachmentPanel';
+import Chatter from '../components/Chatter';
+
+// Models that carry the mail.thread mixin get the chatter on saved records.
+const MAIL_THREAD_MODELS = ['res.partner', 'crm.lead', 'sale.order', 'project.task'];
 
 interface ModelFormProps {
   modelPath: string;
@@ -293,9 +297,16 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
       </Paper>
 
       {recordId !== undefined && (
-        <Paper sx={{ p: 3, mt: 2 }}>
-          <AttachmentPanel model={model} recordId={recordId} />
-        </Paper>
+        <>
+          <Paper sx={{ p: 3, mt: 2 }}>
+            <AttachmentPanel model={model} recordId={recordId} />
+          </Paper>
+          {MAIL_THREAD_MODELS.includes(model) && (
+            <Paper sx={{ p: 3, mt: 2 }}>
+              <Chatter model={model} recordId={recordId} />
+            </Paper>
+          )}
+        </>
       )}
     </Box>
   );
