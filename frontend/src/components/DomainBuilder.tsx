@@ -20,6 +20,7 @@ import {
   Delete as DeleteIcon,
   ExpandMore as ExpandMoreIcon,
 } from '@mui/icons-material';
+import type { Domain, DomainLogicalOperator, DomainCondition as ApiDomainCondition } from '../types';
 
 interface DomainCondition {
   field: string;
@@ -106,23 +107,21 @@ const DomainBuilder: React.FC<DomainBuilderProps> = ({ value, onChange, fields =
     }
   }, [value]);
 
-  // Update text value when conditions change
+  // Update text value when conditions change. The reference writes operators in
+  // prefix notation, so the n - 1 operators go first and the conditions follow.
   useEffect(() => {
     if (!textMode && conditions.length > 0) {
-      const domain: any[] = [];
-      
-      if (conditions.length > 1) {
-        // Add logical operator between conditions
-        for (let i = 0; i < conditions.length; i++) {
-          if (i > 0) {
-            domain.push(logicalOp);
-          }
-          domain.push([conditions[i].field, conditions[i].operator, conditions[i].value]);
-        }
-      } else if (conditions.length === 1) {
-        domain.push([conditions[0].field, conditions[0].operator, conditions[0].value]);
+      const operators: DomainLogicalOperator[] = [];
+      for (let i = 1; i < conditions.length; i += 1) {
+        operators.push(logicalOp);
       }
-      
+      const leaves: ApiDomainCondition[] = conditions.map((condition) => [
+        condition.field,
+        condition.operator as ApiDomainCondition[1],
+        condition.value,
+      ]);
+      const domain: Domain = [...operators, ...leaves];
+
       const domainStr = JSON.stringify(domain);
       setTextValue(domainStr);
       onChange(domainStr);

@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient, { ViewField } from '../services/api';
+import { andDomains, orDomain } from '../utils/domain';
+import type { DomainCondition } from '../types';
 import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
@@ -139,31 +141,18 @@ const Partners: React.FC = () => {
       setLoading(true);
       setError(null);
       
-      const domain: any[] = [];
-      
-      // Add advanced search domain first
-      if (advancedDomain.length > 0) {
-        domain.push(...advancedDomain);
-      }
-      
-      // Add simple search query (combine with AND if advanced domain exists)
-      if (searchQuery) {
-        const searchDomain: any[] = ['|'];
-        searchDomain.push(['name', 'ilike', `%${searchQuery}%`]);
-        searchDomain.push(['email', 'ilike', `%${searchQuery}%`]);
-        searchDomain.push(['phone', 'ilike', `%${searchQuery}%`]);
-        
-        if (domain.length > 0) {
-          // Combine with AND
-          domain.push('&');
-          domain.push(searchDomain);
-        } else {
-          domain.push(...searchDomain);
-        }
-      }
-      
+      const searchLeaves: DomainCondition[] = searchQuery
+        ? [
+            ['name', 'ilike', `%${searchQuery}%`],
+            ['email', 'ilike', `%${searchQuery}%`],
+            ['phone', 'ilike', `%${searchQuery}%`],
+          ]
+        : [];
+
+      const domain = andDomains(advancedDomain, orDomain(searchLeaves));
+
       const response = await apiClient.searchRead<Partner>('res.partner', {
-        domain: domain.length > 0 ? domain : [],
+        domain,
         fields: ['id', 'display_name', 'name', 'email', 'phone', 'address', 'city', 'country', 'website', 'is_company', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
@@ -537,7 +526,7 @@ const Partners: React.FC = () => {
               onBulkUpdate={handleBulkUpdate}
               enableBulkOperations={true}
               fields={bulkUpdateFields}
-              exportDomain={advancedDomain.length > 0 ? advancedDomain : (searchQuery ? ['|', ['name', 'ilike', `%${searchQuery}%`], ['email', 'ilike', `%${searchQuery}%`], ['phone', 'ilike', `%${searchQuery}%`]] : [])}
+              exportDomain={advancedDomain.length > 0 ? advancedDomain : orDomain(searchQuery ? [['name', 'ilike', `%${searchQuery}%`], ['email', 'ilike', `%${searchQuery}%`], ['phone', 'ilike', `%${searchQuery}%`]] : [])}
               exportFields={columns.map(col => col.id)}
               viewFields={viewFields}
               onColumnsChange={handleColumnsChange}

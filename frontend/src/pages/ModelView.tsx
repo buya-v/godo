@@ -35,6 +35,8 @@ import {
   Upload as UploadIcon,
 } from '@mui/icons-material';
 import apiClient, { MenuItem as ApiMenuItem, ViewField } from '../services/api';
+import { andDomains, orDomain } from '../utils/domain';
+import type { DomainCondition } from '../types';
 import ListView from '../components/ListView';
 import GroupedListView from '../components/GroupedListView';
 import AdvancedSearchDialog from '../components/AdvancedSearchDialog';
@@ -246,7 +248,7 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   const effectiveDomain = useMemo(() => {
     const actionDomain = actionState?.domain || [];
     // Combine action domain with search domain (both must match - AND logic)
-    return [...actionDomain, ...searchDomain];
+    return andDomains(actionDomain, searchDomain);
   }, [actionState?.domain, searchDomain]);
 
   // Search input ref for focus
@@ -521,18 +523,14 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
         );
 
         if (availableSearchFields.length > 0) {
-          // Create OR domain: ['|', ['name', 'ilike', value], ['email', 'ilike', value]]
-          const domain: any[] = [];
-          if (availableSearchFields.length > 1) {
-            // Add OR operators for multiple fields
-            for (let i = 0; i < availableSearchFields.length - 1; i++) {
-              domain.push('|');
-            }
-          }
-          availableSearchFields.forEach(field => {
-            domain.push([field, 'ilike', value.trim()]);
-          });
-          setSearchDomain(domain);
+          // OR the searchable fields in the reference's binary prefix form
+          setSearchDomain(
+            orDomain(
+              availableSearchFields.map(
+                (field): DomainCondition => [field, 'ilike', value.trim()]
+              )
+            )
+          );
         } else {
           // Fall back to searching 'name' field
           setSearchDomain([['name', 'ilike', value.trim()]]);

@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient from '../services/api';
+import { orDomain } from '../utils/domain';
+import type { DomainCondition } from '../types';
 import ErrorAlert from '../components/ErrorAlert';
 import ListView, { Column } from '../components/ListView';
 import SearchBar from '../components/SearchBar';
@@ -64,16 +66,18 @@ const Home: React.FC = () => {
       setError(null);
       
       // Build domain based on search query
-      const domain: any[] = [];
-      if (searchQuery) {
-        domain.push('|');
-        domain.push(['name', 'ilike', `%${searchQuery}%`]);
-        domain.push(['login', 'ilike', `%${searchQuery}%`]);
-        domain.push(['email', 'ilike', `%${searchQuery}%`]);
-      }
-      
+      const searchLeaves: DomainCondition[] = searchQuery
+        ? [
+            ['name', 'ilike', `%${searchQuery}%`],
+            ['login', 'ilike', `%${searchQuery}%`],
+            ['email', 'ilike', `%${searchQuery}%`],
+          ]
+        : [];
+
+      const domain = orDomain(searchLeaves);
+
       const response = await apiClient.searchRead<User>('res.users', {
-        domain: domain.length > 0 ? domain : [],
+        domain,
         fields: ['id', 'name', 'login', 'email', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,

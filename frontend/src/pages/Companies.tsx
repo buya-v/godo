@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient, { ViewField } from '../services/api';
+import { orDomain } from '../utils/domain';
+import type { DomainCondition } from '../types';
 import ErrorAlert from '../components/ErrorAlert';
 import { isExpectedError } from '../utils/errorHandler';
 import ListView, { Column } from '../components/ListView';
@@ -90,16 +92,18 @@ const Companies: React.FC = () => {
       setLoading(true);
       setError(null);
       
-      const domain: any[] = [];
-      if (searchQuery) {
-        domain.push('|');
-        domain.push(['name', 'ilike', `%${searchQuery}%`]);
-        domain.push(['email', 'ilike', `%${searchQuery}%`]);
-        domain.push(['website', 'ilike', `%${searchQuery}%`]);
-      }
-      
+      const searchLeaves: DomainCondition[] = searchQuery
+        ? [
+            ['name', 'ilike', `%${searchQuery}%`],
+            ['email', 'ilike', `%${searchQuery}%`],
+            ['website', 'ilike', `%${searchQuery}%`],
+          ]
+        : [];
+
+      const domain = orDomain(searchLeaves);
+
       const response = await apiClient.searchRead<Company>('res.company', {
-        domain: domain.length > 0 ? domain : [],
+        domain,
         fields: ['id', 'name', 'email', 'phone', 'website', 'logo', 'vat', 'company_registry', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,

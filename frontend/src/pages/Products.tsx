@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { AppDispatch, RootState } from '../store/store';
 import { logout, clearError } from '../store/slices/authSlice';
 import apiClient, { ViewField } from '../services/api';
+import { andDomains, orDomain } from '../utils/domain';
+import type { DomainCondition } from '../types';
 import ErrorAlert from '../components/ErrorAlert';
 import SuccessAlert from '../components/SuccessAlert';
 import ListView, { Column } from '../components/ListView';
@@ -129,28 +131,18 @@ const Products: React.FC = () => {
       setLoading(true);
       setError(null);
       
-      const domain: any[] = [];
-      
-      if (advancedDomain.length > 0) {
-        domain.push(...advancedDomain);
-      }
-      
-      if (searchQuery) {
-        const searchDomain: any[] = ['|'];
-        searchDomain.push(['name', 'ilike', `%${searchQuery}%`]);
-        searchDomain.push(['default_code', 'ilike', `%${searchQuery}%`]);
-        searchDomain.push(['barcode', 'ilike', `%${searchQuery}%`]);
-        
-        if (domain.length > 0) {
-          domain.push('&');
-          domain.push(searchDomain);
-        } else {
-          domain.push(...searchDomain);
-        }
-      }
-      
+      const searchLeaves: DomainCondition[] = searchQuery
+        ? [
+            ['name', 'ilike', `%${searchQuery}%`],
+            ['default_code', 'ilike', `%${searchQuery}%`],
+            ['barcode', 'ilike', `%${searchQuery}%`],
+          ]
+        : [];
+
+      const domain = andDomains(advancedDomain, orDomain(searchLeaves));
+
       const response = await apiClient.searchRead<Product>('product.product', {
-        domain: domain.length > 0 ? domain : [],
+        domain,
         fields: ['id', 'name', 'list_price', 'standard_price', 'categ_id', 'type', 'sale_ok', 'purchase_ok', 'active', 'barcode', 'default_code', 'uom_id'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
