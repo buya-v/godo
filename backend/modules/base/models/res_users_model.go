@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/operations"
@@ -17,8 +18,14 @@ func init() {
 		// The reference declares password copy=False, so copying a user must
 		// not carry the source's credential and the copy cannot authenticate
 		// with it.
-		"password":     registry.NewField("password", "char", "Password", false, false, true, "", "", "", "", nil).SetCopy(false),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"password":   registry.NewField("password", "char", "Password", false, false, true, "", "", "", "", nil).SetCopy(false),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		// The reference's res.users _inherits res.partner, so partner_id is a
+		// stored many2one to res.partner and the user's name/email live on that
+		// partner. The column and the users' partners are created by core
+		// migration 000060; the create default below creates one for a user
+		// created without it, and mail.message uses it to find the author.
+		"partner_id":   registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		"is_superuser": registry.NewField("is_superuser", "boolean", "Is Superuser", false, false, true, "", "", "", "", nil),
 		// The column has existed since the initial schema and the user form
@@ -54,7 +61,7 @@ func init() {
 	// godo stores it in a plain column, so a create that omits it must still
 	// write the empty credential the reference exposes; otherwise the INSERT
 	// hits the column's NOT NULL constraint.
-	operations.RegisterCreateDefaults("res.users", defaultUserPassword)
+	operations.RegisterCreateDefaults("res.users", defaultUserCreateValues)
 	// res.users.company_id defaults to env.company in the reference, so a new
 	// user form arrives with the current company already selected. The column
 	// has no PostgreSQL default, so the JSON-RPC onchange first_call needs the
@@ -77,6 +84,16 @@ func resUsersDefaults(ctx context.Context, dbPool *db.Pool, requested []string) 
 	return nil
 }
 
+// defaultUserCreateValues is the res.users create-time default: the password
+// fallback plus the partner the reference's _inherits res.partner creates for
+// a user that has none.
+func defaultUserCreateValues(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, values map[string]interface{}) error {
+	if err := defaultUserPassword(ctx, dbPool, reg, values); err != nil {
+		return err
+	}
+	return defaultUserPartner(ctx, dbPool, values)
+}
+
 // defaultUserPassword gives a user created without a password the empty
 // credential the reference's _compute_password produces, instead of leaving
 // the NOT NULL column unset.
@@ -84,6 +101,34 @@ func defaultUserPassword(_ context.Context, _ *db.Pool, _ *registry.Registry, va
 	if _, provided := values["password"]; !provided {
 		values["password"] = ""
 	}
+	return nil
+}
+
+// defaultUserPartner mirrors res.users._inherits res.partner: when a user is
+// created without partner_id, the reference creates a res.partner carrying the
+// user's name, email and active flag and links it through partner_id. The row
+// is inserted directly rather than through operations.Create so the partner
+// create-post hook (mail.thread.create auto-follow) does not subscribe a
+// follower for a partner that is an implementation detail of the user.
+func defaultUserPartner(ctx context.Context, dbPool *db.Pool, values map[string]interface{}) error {
+	if partnerID, provided := values["partner_id"]; provided && partnerID != nil {
+		return nil
+	}
+	name, _ := values["name"].(string)
+	email, _ := values["email"].(string)
+	active := true
+	if rawActive, provided := values["active"]; provided {
+		if boolActive, ok := rawActive.(bool); ok {
+			active = boolActive
+		}
+	}
+	var partnerID int64
+	if err := dbPool.QueryRow(ctx,
+		`INSERT INTO res_partner (name, email, active) VALUES ($1, $2, $3) RETURNING id`,
+		name, email, active).Scan(&partnerID); err != nil {
+		return fmt.Errorf("create partner for res.users: %w", err)
+	}
+	values["partner_id"] = partnerID
 	return nil
 }
 

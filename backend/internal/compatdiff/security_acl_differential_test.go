@@ -454,7 +454,13 @@ func cleanupSecurityACLRecords(t *testing.T, call accessCall) {
 		}
 	}
 	cleanupSecurityACLUsers(t, call)
-	if len(partners) > 0 {
+	// Search the partners again: since MAIL-001d every godo user owns a
+	// partner named after it, which cleanupSecurityACLUsers has just deleted,
+	// and an unlink naming a deleted id is refused as a whole, leaving the
+	// remaining probe partners behind.
+	if partners = securityACLSearchIDs(t, call, "res.partner", [][]interface{}{
+		{"name", "ilike", securityACLPrefix},
+	}); len(partners) > 0 {
 		call(t, "res.partner", "unlink", []interface{}{int64IDs(partners)}, nil)
 	}
 }

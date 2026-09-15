@@ -342,12 +342,17 @@ func compareMailPostStructure(t *testing.T, scenario string, godo, odoo mailPost
 	t.Logf("equivalent: godo matches the pinned Odoo reference for %q", scenario)
 }
 
-// compareMailAutoFollow compares the part of the reference behaviour MAIL-001c
-// adds: the creating user's partner follows the new record, so the follower
-// set (and therefore the message author) is not empty. godo's res.users
-// carries no partner field, so a godo creator without res_users.partner_id
-// subscribes nobody; that is recorded here as a divergence, not hidden behind
-// an equality assert. The message's structural fields above are still asserted.
+// compareMailAutoFollow asserts the part of the reference behaviour MAIL-001c
+// adds and MAIL-001d completes: the creating user's partner follows the new
+// record, so the follower set and the message author are non-empty and equal
+// on both sides. MAIL-001d gives every user a partner (core migration 000060),
+// so the follower sets and the author are now compared for equality instead of
+// being logged as a divergence.
+//
+// One part of the reference's follower row still cannot be compared: the
+// reference stamps the Discussions subtype (mail.mt_comment) on the creator's
+// follower, while godo's mail_followers has res_model/res_id/partner_id only.
+// That subtype gap is recorded, not asserted.
 func compareMailAutoFollow(t *testing.T, godo, odoo mailPostView) {
 	t.Helper()
 	same := func(a, b []string) bool {
@@ -361,17 +366,17 @@ func compareMailAutoFollow(t *testing.T, godo, odoo mailPostView) {
 		}
 		return true
 	}
-	authorMatches := godo.authorName == odoo.authorName
-	followersMatch := same(godo.followersBefore, odoo.followersBefore) && same(godo.followersAfter, odoo.followersAfter)
-	if authorMatches && followersMatch {
-		t.Logf("equivalent: creator auto-follow matches the pinned reference (before=%v after=%v author=%q)",
-			godo.followersBefore, godo.followersAfter, godo.authorName)
-		return
+	if !same(godo.followersBefore, odoo.followersBefore) {
+		t.Errorf("MAIL-001d creator auto-follow before the post: godo=%v reference=%v", godo.followersBefore, odoo.followersBefore)
 	}
-	t.Logf("recorded divergence: MAIL-001c creator auto-follow differs from the pinned reference. "+
-		"godo before=%v after=%v author=%q; reference before=%v after=%v author=%q. "+
-		"The reference subscribes the creating user's partner (res_users.partner_id) with the Discussions subtype; "+
-		"godo's res.users has no partner field yet, so admin's res_users.partner_id is NULL and no creator partner exists to subscribe.",
-		godo.followersBefore, godo.followersAfter, godo.authorName,
-		odoo.followersBefore, odoo.followersAfter, odoo.authorName)
+	if !same(godo.followersAfter, odoo.followersAfter) {
+		t.Errorf("MAIL-001d creator auto-follow after the post: godo=%v reference=%v", godo.followersAfter, odoo.followersAfter)
+	}
+	if godo.authorName != odoo.authorName {
+		t.Errorf("MAIL-001d message author: godo=%q reference=%q", godo.authorName, odoo.authorName)
+	}
+	t.Logf("equivalent: creator auto-follow matches the pinned reference (before=%v after=%v author=%q)",
+		godo.followersBefore, godo.followersAfter, godo.authorName)
+	t.Logf("recorded divergence: the reference stamps the Discussions subtype (mail.mt_comment) on the creator's " +
+		"follower; godo's mail_followers has no subtype column, so the follower link and author match but the subtype is not comparable.")
 }
