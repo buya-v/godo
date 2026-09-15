@@ -25,6 +25,7 @@ func init() {
 		"id":           registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
 		"model":        registry.NewField("model", "char", "Model", false, false, true, "", "", "", "", nil),
 		"res_id":       registry.NewField("res_id", "integer", "Related Document ID", false, false, true, "", "", "", "", nil),
+		"subject":      registry.NewField("subject", "char", "Subject", false, false, true, "", "", "", "", nil),
 		"body":         registry.NewField("body", "text", "Body", false, false, true, "", "", "", "", nil),
 		"message_type": registry.NewField("message_type", "selection", "Type", true, false, true, "", "", "", "", nil).SetSelection("email", "Email", "comment", "Comment", "email_outgoing", "Outgoing Email", "notification", "Notification", "auto_comment", "Automated Comment", "user_notification", "User Notification", "sms", "SMS", "snailmail", "Snailmail"),
 		"subtype_id":   registry.NewField("subtype_id", "many2one", "Subtype", false, false, true, "mail.message.subtype", "", "", "", nil),
@@ -112,6 +113,37 @@ func init() {
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("mail.activity", "mail_activity", "Activities", "", mailActivityFields),
+	); err != nil {
+		panic(err)
+	}
+
+	// MAIL-002d: mail.template, the reference's template model. Only the
+	// fields the reference exposes that godo can store and render are declared.
+	// The reference renders subject with the inline-template engine and
+	// body_html with QWeb by default; godo has no QWeb engine, so render_engine
+	// (a godo-side selection, the reference keeps the engine as a field
+	// parameter) records which engine a template asks for and message_post_with_source
+	// refuses qweb/qweb_view with a clear exclusion error. The reference's
+	// recipient/mail-server/attachment/report/scheduling fields are not built.
+	mailTemplateFields := map[string]*registry.Field{
+		"id":            registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":          registry.NewField("name", "char", "Name", false, false, true, "", "", "", "", nil),
+		"model_id":      registry.NewField("model_id", "many2one", "Applies to", false, false, true, "ir.model", "", "", "", nil),
+		"model":         registry.NewField("model", "char", "Related Document Model", false, false, true, "", "", "", "", nil),
+		"subject":       registry.NewField("subject", "char", "Subject", false, false, true, "", "", "", "", nil),
+		"body_html":     registry.NewField("body_html", "html", "Body", false, false, true, "", "", "", "", nil),
+		"render_engine": registry.NewField("render_engine", "selection", "Render Engine", false, false, true, "", "", "", "", nil).SetSelection("inline_template", "Inline Template", "qweb", "QWeb", "qweb_view", "QWeb View"),
+		"email_from":    registry.NewField("email_from", "char", "From", false, false, true, "", "", "", "", nil),
+		"user_id":       registry.NewField("user_id", "many2one", "User", false, false, true, "res.users", "", "", "", nil),
+		"description":   registry.NewField("description", "text", "Template Description", false, false, true, "", "", "", "", nil),
+		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"create_date":   registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":    registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
+		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("mail.template", "mail_template", "Email Templates", "", mailTemplateFields),
 	); err != nil {
 		panic(err)
 	}

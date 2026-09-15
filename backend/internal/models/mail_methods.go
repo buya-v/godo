@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,15 @@ const (
 	// message_post defaults when the caller does not pass them.
 	mailDefaultMessageType  = "comment"
 	mailDefaultSubtypeXMLID = "mail.mt_comment"
+
+	// MAIL-002d: message_post_with_source defaults to a notification on the
+	// internal note subtype, and mail.template is the source model it resolves.
+	mailNotificationMessageType  = "notification"
+	mailNotificationSubtypeXMLID = "mail.mt_note"
+	mailTemplateTable            = "mail_template"
+	mailInlineTemplateEngine     = "inline_template"
+	mailQWebRenderEngine         = "qweb"
+	mailQWebViewRenderEngine     = "qweb_view"
 
 	// MAIL-002a: mail.activity tables and the reference's subtype and default
 	// type. Completing an activity posts on the record with the internal
@@ -368,39 +378,69 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		escapedBody := "<p>" + html.EscapeString(body) + "</p>"
 		var firstMessageID int64
 		for i, id := range ids {
-			if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
-				return nil, err
-			}
-			recordName, err := mailRecordDisplayName(ctx, pool, reg, model, id)
+			messageID, err := mailPostRecordMessage(ctx, pool, dbPool, reg, model, id, escapedBody, messageType, subtypeID, authorID, uid, "")
 			if err != nil {
 				return nil, err
-			}
-			var messageID int64
-			if err := pool.QueryRow(ctx, `
-				INSERT INTO `+mailMessageTable+`
-					(model, res_id, body, message_type, subtype_id, author_id, date, record_name, create_uid, write_uid)
-				VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, $7, $8, $9)
-				RETURNING id`,
-				model, id, escapedBody, messageType, mailNullableID(subtypeID), mailNullableID(authorID), recordName,
-				mailNullableID(uid), mailNullableID(uid),
-			).Scan(&messageID); err != nil {
-				return nil, fmt.Errorf("failed to create mail message: %w", err)
 			}
 			if i == 0 {
 				firstMessageID = messageID
 			}
-			// The reference subscribes the author when the message is created,
-			// but only if they are not a follower already.
-			if authorID > 0 {
-				if err := mailEnsureFollower(ctx, pool, model, id, authorID, nil); err != nil {
-					return nil, err
-				}
-			}
-			// BUS-001a: queue one realtime notification per follower, each on
-			// the follower partner's own channel. The queue runs once the
-			// post has committed, so a rollback leaves no notification.
-			if err := publishMessageNotifications(ctx, dbPool, model, id, messageID, escapedBody, messageType); err != nil {
+		}
+		return firstMessageID, nil
+	})
+
+	// MAIL-002d: the reference's mail.thread.message_post_with_source renders a
+	// mail.template onto the record and posts the result. The reference renders
+	// the subject with the inline-template engine ({{ object.field }}
+	// placeholders) and the body with QWeb by default; QWeb rendering is an
+	// accepted exclusion (user decision 2026-09-14, TECH-004), so this slice
+	// implements only the placeholder engine and refuses a template whose
+	// render_engine is qweb/qweb_view with a clear error. The reference's
+	// render_values, email sending, attachments and mass-mailing are not built.
+	methodRegistry.Register(model, "message_post_with_source", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		pool := poolFor(ctx, dbPool)
+
+		template, err := mailResolvePostSourceTemplate(ctx, pool, mailSourceRefArgument(args, kwargs))
+		if err != nil {
+			return nil, err
+		}
+		if err := mailRequireInlineTemplateEngine(template); err != nil {
+			return nil, err
+		}
+		// The reference's message_post_with_source defaults to a notification
+		// on the internal NOTE subtype (mail.mt_note), not message_post's
+		// comment/mt_comment pair.
+		messageType := mailStringArgumentDefault(args, kwargs, 2, "message_type", mailNotificationMessageType)
+		subtypeXMLID := mailStringArgumentDefault(args, kwargs, 3, "subtype_xmlid", mailNotificationSubtypeXMLID)
+		subtypeID, err := mailSubtypeIDByXMLID(ctx, pool, subtypeXMLID)
+		if err != nil {
+			return nil, err
+		}
+		authorID, err := mailAuthorPartnerID(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		uid := mailEnvironmentUID(ctx)
+
+		var firstMessageID int64
+		for i, id := range ids {
+			renderedSubject, err := mailRenderInlineTemplate(ctx, pool, reg, model, id, template.Subject)
+			if err != nil {
 				return nil, err
+			}
+			renderedBody, err := mailRenderInlineTemplate(ctx, pool, reg, model, id, template.BodyHTML)
+			if err != nil {
+				return nil, err
+			}
+			messageID, err := mailPostRecordMessage(ctx, pool, dbPool, reg, model, id, renderedBody, messageType, subtypeID, authorID, uid, renderedSubject)
+			if err != nil {
+				return nil, err
+			}
+			if i == 0 {
+				firstMessageID = messageID
 			}
 		}
 		return firstMessageID, nil
@@ -1051,4 +1091,264 @@ func mailActivityFeedbackBody(typeName, summary, note, feedback string) string {
 	}
 	builder.WriteString("</div>")
 	return builder.String()
+}
+
+// MAIL-002d: mail.template rendering for message_post_with_source.
+
+// mailTemplateData is the subset of mail.template message_post_with_source
+// needs: the subject and body templates and the engine they ask for.
+type mailTemplateData struct {
+	ID           int64
+	Name         string
+	Model        string
+	Subject      string
+	BodyHTML     string
+	RenderEngine string
+}
+
+// mailPostRecordMessage writes one mail.message on (model, id) inside the
+// caller's transaction and performs the subscriber and realtime side effects
+// message_post and message_post_with_source share. subject is stored when
+// non-empty (message_post leaves it NULL, the reference's behaviour when no
+// template is involved).
+func mailPostRecordMessage(ctx context.Context, pool, dbPool *db.Pool, reg *registry.Registry, model string, id int64, body, messageType string, subtypeID, authorID, uid int64, subject string) (int64, error) {
+	if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
+		return 0, err
+	}
+	recordName, err := mailRecordDisplayName(ctx, pool, reg, model, id)
+	if err != nil {
+		return 0, err
+	}
+	var messageID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO `+mailMessageTable+`
+			(model, res_id, body, message_type, subtype_id, author_id, date, record_name, create_uid, write_uid)
+		VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, $7, $8, $9)
+		RETURNING id`,
+		model, id, body, messageType, mailNullableID(subtypeID), mailNullableID(authorID), recordName,
+		mailNullableID(uid), mailNullableID(uid),
+	).Scan(&messageID); err != nil {
+		return 0, fmt.Errorf("failed to create mail message: %w", err)
+	}
+	if subject != "" {
+		if _, err := pool.Exec(ctx,
+			`UPDATE `+mailMessageTable+` SET subject = $1 WHERE id = $2`, subject, messageID); err != nil {
+			return 0, fmt.Errorf("failed to store the mail message subject: %w", err)
+		}
+	}
+	// The reference subscribes the author when the message is created, but only
+	// if they are not a follower already.
+	if authorID > 0 {
+		if err := mailEnsureFollower(ctx, pool, model, id, authorID, nil); err != nil {
+			return 0, err
+		}
+	}
+	// BUS-001a: queue one realtime notification per follower, each on the
+	// follower partner's own channel. The queue runs once the post has
+	// committed, so a rollback leaves no notification.
+	if err := publishMessageNotifications(ctx, dbPool, model, id, messageID, body, messageType); err != nil {
+		return 0, err
+	}
+	return messageID, nil
+}
+
+// mailSourceRefArgument reads message_post_with_source's source_ref from the
+// first positional argument or the source_ref kwarg.
+func mailSourceRefArgument(args []interface{}, kwargs map[string]interface{}) interface{} {
+	if len(args) > 0 && args[0] != nil {
+		return args[0]
+	}
+	if kwargs != nil {
+		if value, ok := kwargs["source_ref"]; ok && value != nil {
+			return value
+		}
+	}
+	return nil
+}
+
+// mailTemplateIDFromRef resolves a source_ref to a mail.template id. Over RPC
+// a recordset arrives as its id (a JSON number) and a caller may also pass the
+// template's external id, the reference's other supported source. The
+// reference also accepts an ir.ui.view xmlid; godo only implements template
+// sources, so anything else is a clear error.
+func mailTemplateIDFromRef(ctx context.Context, pool *db.Pool, ref interface{}) (int64, error) {
+	switch typed := ref.(type) {
+	case nil:
+		return 0, errors.New("message_post_with_source requires a mail.template source_ref")
+	case string:
+		module, name, ok := strings.Cut(typed, ".")
+		if !ok || module == "" || name == "" {
+			return 0, fmt.Errorf("message_post_with_source source_ref %q is not a mail.template xmlid (module.name)", typed)
+		}
+		var id int64
+		err := pool.QueryRow(ctx,
+			`SELECT res_id FROM `+mailIRModelDataTable+` WHERE module = $1 AND name = $2 AND model = 'mail.template'`,
+			module, name).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("message_post_with_source found no mail.template external id %q", typed)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("failed to resolve mail template xmlid %q: %w", typed, err)
+		}
+		return id, nil
+	case float64:
+		return int64(typed), nil
+	case int64:
+		return typed, nil
+	case int:
+		return int64(typed), nil
+	case []interface{}:
+		if len(typed) == 0 {
+			return 0, errors.New("message_post_with_source requires a mail.template source_ref")
+		}
+		return mailTemplateIDFromRef(ctx, pool, typed[0])
+	case map[string]interface{}:
+		return mailTemplateIDFromRef(ctx, pool, typed["id"])
+	default:
+		return 0, fmt.Errorf("message_post_with_source source_ref has unsupported type %T; pass a mail.template id or xmlid", ref)
+	}
+}
+
+// mailResolvePostSourceTemplate reads the template behind a source_ref.
+func mailResolvePostSourceTemplate(ctx context.Context, pool *db.Pool, ref interface{}) (*mailTemplateData, error) {
+	id, err := mailTemplateIDFromRef(ctx, pool, ref)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		name, subject, body, engine, tplModel sql.NullString
+		modelID                               sql.NullInt64
+	)
+	err = pool.QueryRow(ctx, `
+		SELECT name, subject, body_html, render_engine, model, model_id
+		  FROM `+mailTemplateTable+`
+		 WHERE id = $1`, id).Scan(&name, &subject, &body, &engine, &tplModel, &modelID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("mail template with id %d does not exist", id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read mail template %d: %w", id, err)
+	}
+	return &mailTemplateData{
+		ID:           id,
+		Name:         name.String,
+		Model:        tplModel.String,
+		Subject:      subject.String,
+		BodyHTML:     body.String,
+		RenderEngine: engine.String,
+	}, nil
+}
+
+// mailRequireInlineTemplateEngine refuses the QWeb engines. The reference
+// renders mail.template.body_html with QWeb by default; QWeb template
+// rendering is an accepted exclusion (user decision 2026-09-14, TECH-004), so
+// a template that asks for it fails loudly instead of posting an unrendered
+// body.
+func mailRequireInlineTemplateEngine(template *mailTemplateData) error {
+	engine := strings.TrimSpace(template.RenderEngine)
+	switch engine {
+	case "", mailInlineTemplateEngine:
+		return nil
+	case mailQWebRenderEngine, mailQWebViewRenderEngine:
+		return fmt.Errorf("cannot render mail template %q: render_engine %q renders its body with QWeb, which is an accepted exclusion (TECH-004); only the %q placeholder engine is implemented",
+			template.Name, engine, mailInlineTemplateEngine)
+	default:
+		return fmt.Errorf("cannot render mail template %q: unsupported render_engine %q; only %q is implemented",
+			template.Name, engine, mailInlineTemplateEngine)
+	}
+}
+
+// mailInlineTemplateRegex matches the inline-template placeholder {{ ... }}.
+var mailInlineTemplateRegex = regexp.MustCompile(`(?s)\{\{(.*?)\}\}`)
+
+// mailRenderInlineTemplate substitutes every {{ object.<field> }} placeholder
+// in source with the field's value read through the ORM for the given record.
+// Placeholder values are HTML-escaped so a template cannot inject markup
+// through a record's text field. The reference's broader Python-expression
+// support is not implemented and a placeholder that is not that direct form is
+// an error rather than a silent empty string.
+func mailRenderInlineTemplate(ctx context.Context, pool *db.Pool, reg *registry.Registry, model string, id int64, source string) (string, error) {
+	if source == "" {
+		return "", nil
+	}
+	matches := mailInlineTemplateRegex.FindAllStringSubmatchIndex(source, -1)
+	if len(matches) == 0 {
+		return source, nil
+	}
+	var builder strings.Builder
+	last := 0
+	for _, match := range matches {
+		builder.WriteString(source[last:match[0]])
+		expression := strings.TrimSpace(source[match[2]:match[3]])
+		value, err := mailRenderInlineExpression(ctx, pool, reg, model, id, expression)
+		if err != nil {
+			return "", err
+		}
+		builder.WriteString(html.EscapeString(value))
+		last = match[1]
+	}
+	builder.WriteString(source[last:])
+	return builder.String(), nil
+}
+
+// mailRenderInlineExpression resolves a single placeholder expression. Only
+// the reference's direct {{ object.field }} form is implemented; the
+// reference's broader Python expression support is an accepted limitation and
+// a missing field is an error rather than an empty string, so a typo cannot
+// silently post an empty subject.
+func mailRenderInlineExpression(ctx context.Context, pool *db.Pool, reg *registry.Registry, model string, id int64, expression string) (string, error) {
+	const prefix = "object."
+	if !strings.HasPrefix(expression, prefix) || expression == prefix {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: only {{ object.<field> }} placeholders are implemented", expression)
+	}
+	fieldName := expression[len(prefix):]
+	if strings.ContainsAny(fieldName, ". [](){}") {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: only a direct {{ object.<field> }} placeholder is implemented", expression)
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: model %q is not registered", expression, model)
+	}
+	if _, ok := modelDef.Fields()[fieldName]; !ok {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: %s has no field %q", expression, model, fieldName)
+	}
+	record, err := operations.ReadOne(ctx, pool, reg, model, modelDef.Table(), id, []string{fieldName})
+	if err != nil {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: %w", expression, err)
+	}
+	value, ok := record[fieldName]
+	if !ok {
+		return "", fmt.Errorf("cannot render inline-template placeholder %q: %s record %d has no value for %q", expression, model, id, fieldName)
+	}
+	return mailInlineValueString(value), nil
+}
+
+// mailInlineValueString formats an ORM value the way the reference's inline
+// engine stringifies it: NULL is empty, a boolean is Python's True/False, and
+// a many2one is its display name.
+func mailInlineValueString(value interface{}) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return typed
+	case []byte:
+		return string(typed)
+	case bool:
+		if typed {
+			return "True"
+		}
+		return "False"
+	case time.Time:
+		return typed.Format("2006-01-02 15:04:05")
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	case []interface{}:
+		if len(typed) >= 2 && typed[1] != nil {
+			return fmt.Sprint(typed[1])
+		}
+		return ""
+	default:
+		return fmt.Sprint(value)
+	}
 }
