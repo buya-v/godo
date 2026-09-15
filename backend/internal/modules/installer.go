@@ -178,15 +178,19 @@ func (i *Installer) installModule(ctx context.Context, moduleName string) error 
 		return nil // Already installed
 	}
 
+	// Bootstrap models for this module (add to ir_model table with external IDs)
+	// BEFORE its migrations run: a migration that joins ir_model for a model the
+	// module introduces in the same install must find the row, otherwise the
+	// join matches nothing and the migration silently does nothing (MAIL-002b:
+	// mail migration 000004's base.group_user access rows for mail.activity).
+	// This also needs to happen before loading data so model references resolve.
+	if err := i.BootstrapModuleModels(ctx, moduleName); err != nil {
+		return fmt.Errorf("failed to bootstrap module models: %w", err)
+	}
+
 	// Create database schema
 	if err := i.createSchema(ctx, module); err != nil {
 		return fmt.Errorf("failed to create schema: %w", err)
-	}
-
-	// Bootstrap models for this module (add to ir_model table with external IDs)
-	// This needs to be done BEFORE loading data so model references can be resolved
-	if err := i.BootstrapModuleModels(ctx, moduleName); err != nil {
-		return fmt.Errorf("failed to bootstrap module models: %w", err)
 	}
 
 	// Load module assets (views, data files)
@@ -284,6 +288,14 @@ func (i *Installer) Upgrade(ctx context.Context, moduleName string) error {
 		// Run pre-upgrade hooks
 		if err := i.hookManager.RunPreUpgrade(ctx, module, installedVersion); err != nil {
 			return fmt.Errorf("pre-upgrade hook failed: %w", err)
+		}
+
+		// Register the models this version defines (BootstrapModuleModels is
+		// idempotent and only adds what ir_model lacks) before applying the new
+		// migrations, so a migration that joins ir_model for a model added in
+		// this upgrade finds the row rather than matching nothing.
+		if err := i.BootstrapModuleModels(ctx, moduleName); err != nil {
+			return fmt.Errorf("failed to bootstrap module models: %w", err)
 		}
 
 		// Apply any new migrations (schema.CreateSchema only applies unapplied migrations)
@@ -720,12 +732,28 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 			continue
 		}
 
-		// Insert model into ir_model table if it doesn't exist
-		// Use ON CONFLICT to avoid duplicate key errors and get the ID
+		// Register the model in ir_model. This must be idempotent and safe to
+		// run before migrations on install and on every upgrade. An existing
+		// row keeps its name (ON CONFLICT (model) only bumps write_date):
+		// ir_model.name is unique, so renaming an existing row to the registry
+		// description could collide, and a previous install may already have
+		// recorded a display name for this model.
+		//
+		// For a new row whose registry description is already used by another
+		// model, keep that existing row's name and register this model under
+		// its technical name instead of failing on ir_model's unique name
+		// index. godo's mail.activity and crm.activity both describe themselves
+		// as "Activities"; the reference distinguishes them as "Activity" and
+		// "Activities", which godo's registry does not record.
 		var modelID int
 		err := i.q().QueryRow(ctx, `
 			INSERT INTO ir_model (model, name, state, create_date, write_date)
-			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
+			SELECT $1::VARCHAR,
+			       CASE WHEN EXISTS (SELECT 1 FROM ir_model WHERE name = $2::VARCHAR)
+			            THEN $1::VARCHAR
+			            ELSE $2::VARCHAR
+			       END,
+			       'manual', NOW(), NOW()
 			ON CONFLICT (model) DO UPDATE SET write_date = NOW()
 			RETURNING id
 		`, modelName, model.Description()).Scan(&modelID)
