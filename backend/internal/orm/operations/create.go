@@ -250,6 +250,17 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		return 0, fmt.Errorf("failed to create record: %w", err)
 	}
 
+	// The reference checks a newly created record against the caller's record
+	// rules and raises AccessError when it falls outside them -- a salesman may
+	// not create a lead or order assigned to another salesman. This runs after
+	// the INSERT on the same (caller-bound) transaction, so a refused create
+	// rolls back with it instead of leaving the row behind (SEC-002d). The
+	// existence and rule-evaluation queries are skipped for a model with no
+	// applicable rule.
+	if err := RequireRecordRules(ctx, dbPool, model, table, []int64{id}); err != nil {
+		return 0, err
+	}
+
 	// Process one2many fields after parent record is created
 	if len(one2manyValues) > 0 {
 		// A one2many command that cannot be applied is an error, as in the
@@ -375,6 +386,12 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 	if allSameFields(records) {
 		ids, err := createBatchOptimized(ctx, dbPool, table, records)
 		if err != nil {
+			return nil, err
+		}
+		// A batch is subject to the same record-rule check as a single create:
+		// the reference refuses (and the caller rolls back) a batch whose new
+		// rows fall outside the caller's rules.
+		if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
 			return nil, err
 		}
 		if err := applyCreatePost(ctx, dbPool, reg, model, ids); err != nil {

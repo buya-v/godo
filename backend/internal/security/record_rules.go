@@ -82,6 +82,45 @@ func (rc *RuleChecker) GetRules(model string, userID int64, groups []string) []*
 	return applicableRules
 }
 
+// HasRules reports whether any record rule is loaded for the model at all. It
+// is an in-memory lookup that lets a caller skip the by-id rule check without
+// resolving the caller's groups or issuing a query.
+func (rc *RuleChecker) HasRules(model string) bool {
+	return len(rc.rules[model]) > 0
+}
+
+// HasApplicableRules reports whether any active rule with a non-empty domain
+// applies to the caller's groups. A global rule applies to everyone; a
+// group-bound rule applies only to a member of one of its groups. The check is
+// purely in-memory and mirrors GetRules/ApplyRules: a rule with an empty domain
+// contributes nothing, and a non-global rule with no groups applies to nobody.
+func (rc *RuleChecker) HasApplicableRules(model string, groups []string) bool {
+	allRules := rc.rules[model]
+	if len(allRules) == 0 {
+		return false
+	}
+
+	userGroups := make(map[string]struct{}, len(groups))
+	for _, g := range groups {
+		userGroups[g] = struct{}{}
+	}
+
+	for _, rule := range allRules {
+		if !rule.Active || len(rule.Domain) == 0 {
+			continue
+		}
+		if rule.Global {
+			return true
+		}
+		for _, ruleGroup := range rule.Groups {
+			if _, ok := userGroups[ruleGroup]; ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ApplyRules applies record rules to a domain.
 //
 // Record rules follow Odoo semantics: rules bound to a user's groups are ORed

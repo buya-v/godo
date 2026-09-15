@@ -409,6 +409,59 @@ func TestSecurityACLDifferential(t *testing.T) {
 		o = exerciseProjectAccess(t, "reference", odooReaderCall, "sale.order", "write",
 			[]interface{}{int64IDs([]int64{oUnassigned}), map[string]interface{}{"origin": securityACLPrefix + " Unassigned W"}}, nil)
 		compareProjectAccess(t, "salesman/sale.order/unassigned/write", g, o, true)
+
+		// SEC-002d: the reference also checks a newly created record against the
+		// caller's rules. As the reader, create a lead/order assigned to the
+		// other salesman (hidden by the rule) and one unassigned (allowed). The
+		// reference outcome decides; an allowed create is registered for teardown.
+		createOutcome := func(side string, records map[string][]int64, model string, result interface{}, class *rpcErrorClass) accessOutcome {
+			outcome := accessOutcome{allowed: class == nil, class: class}
+			if outcome.allowed {
+				addRecord(records, model, firstID(result))
+			}
+			t.Logf("%s: %s.create -> allowed=%v (class %s)", side, model, outcome.allowed, accessClassString(class))
+			return outcome
+		}
+
+		gRes, gClass := godoReaderCall(t, "crm.lead", "create", []interface{}{map[string]interface{}{
+			"name": securityACLPrefix + " Reader Foreign Lead " + suffix, "user_id": gOwner,
+		}}, nil)
+		oRes, oClass := odooReaderCall(t, "crm.lead", "create", []interface{}{map[string]interface{}{
+			"name": securityACLPrefix + " Reader Foreign Lead " + suffix, "user_id": oOwner,
+		}}, nil)
+		compareProjectAccess(t, "salesman/crm.lead/foreign/create",
+			createOutcome("godo", gRecords, "crm.lead", gRes, gClass),
+			createOutcome("reference", oRecords, "crm.lead", oRes, oClass), false)
+
+		gRes, gClass = godoReaderCall(t, "crm.lead", "create", []interface{}{map[string]interface{}{
+			"name": securityACLPrefix + " Reader Unassigned Lead " + suffix, "user_id": false,
+		}}, nil)
+		oRes, oClass = odooReaderCall(t, "crm.lead", "create", []interface{}{map[string]interface{}{
+			"name": securityACLPrefix + " Reader Unassigned Lead " + suffix, "user_id": false,
+		}}, nil)
+		compareProjectAccess(t, "salesman/crm.lead/unassigned/create",
+			createOutcome("godo", gRecords, "crm.lead", gRes, gClass),
+			createOutcome("reference", oRecords, "crm.lead", oRes, oClass), true)
+
+		gRes, gClass = godoReaderCall(t, "sale.order", "create", []interface{}{map[string]interface{}{
+			"partner_id": gPartner, "user_id": gOwner, "origin": securityACLPrefix + " Reader Foreign Order " + suffix,
+		}}, nil)
+		oRes, oClass = odooReaderCall(t, "sale.order", "create", []interface{}{map[string]interface{}{
+			"partner_id": oPartner, "user_id": oOwner, "origin": securityACLPrefix + " Reader Foreign Order " + suffix,
+		}}, nil)
+		compareProjectAccess(t, "salesman/sale.order/foreign/create",
+			createOutcome("godo", gRecords, "sale.order", gRes, gClass),
+			createOutcome("reference", oRecords, "sale.order", oRes, oClass), false)
+
+		gRes, gClass = godoReaderCall(t, "sale.order", "create", []interface{}{map[string]interface{}{
+			"partner_id": gPartner, "user_id": false, "origin": securityACLPrefix + " Reader Unassigned Order " + suffix,
+		}}, nil)
+		oRes, oClass = odooReaderCall(t, "sale.order", "create", []interface{}{map[string]interface{}{
+			"partner_id": oPartner, "user_id": false, "origin": securityACLPrefix + " Reader Unassigned Order " + suffix,
+		}}, nil)
+		compareProjectAccess(t, "salesman/sale.order/unassigned/create",
+			createOutcome("godo", gRecords, "sale.order", gRes, gClass),
+			createOutcome("reference", oRecords, "sale.order", oRes, oClass), true)
 	})
 }
 

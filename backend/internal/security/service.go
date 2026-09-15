@@ -501,6 +501,27 @@ func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain
 	return s.ruleChecker.ApplyRules(ctx, model, baseDomain, userID, groups)
 }
 
+// HasApplicableRecordRules reports whether the caller's groups grant any record
+// rule for the model, so a caller can skip the by-id rule check without a
+// query. It tests the rules LoadRecordRules stored in memory: a model with no
+// ir.rule at all returns false before the caller's groups are resolved, and an
+// unknown or superuser caller returns false like ApplyRecordRules. A failed
+// group lookup errs on the side of checking (returns true), so it can never
+// silently skip a rule.
+func (s *Service) HasApplicableRecordRules(ctx context.Context, model string, userID int64) bool {
+	if s == nil || IsSuperuser(ctx) || userID <= 0 {
+		return false
+	}
+	if !s.ruleChecker.HasRules(model) {
+		return false
+	}
+	groups, err := s.GetUserGroups(ctx, userID)
+	if err != nil {
+		return true
+	}
+	return s.ruleChecker.HasApplicableRules(model, groups)
+}
+
 // CheckFieldAccess checks if a user has permission on a specific field
 func (s *Service) CheckFieldAccess(ctx context.Context, model string, fieldName string, permission Permission, userID int64) (bool, error) {
 	// Superuser bypass (from context)

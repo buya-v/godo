@@ -65,6 +65,15 @@ func RequireRecordRules(ctx context.Context, dbPool *db.Pool, model, table strin
 		return nil
 	}
 
+	// A model with no applicable rule for this caller cannot hide any record, so
+	// skip the existence check and the rule evaluation entirely. The rules live
+	// in memory (LoadRecordRules), so this costs no query; without it every
+	// non-superuser Read/Write/Unlink paid two queries even on models that carry
+	// no ir.rule at all.
+	if !service.HasApplicableRecordRules(ctx, model, userID) {
+		return nil
+	}
+
 	// Only existing records can violate a rule; a missing id is reported by the
 	// caller's own not-found handling.
 	existing, err := ExistingIDs(ctx, dbPool, table, ids)
