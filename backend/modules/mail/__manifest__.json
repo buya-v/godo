@@ -1,0 +1,12 @@
+{
+  "name": "Mail",
+  "version": "1.0.0",
+  "author": "Godo Team",
+  "description": "Mail threads, messages and followers",
+  "category": "Hidden",
+  "depends": ["base"],
+  "data": [],
+  "auto_install": true,
+  "installable": true,
+  "application": false
+}

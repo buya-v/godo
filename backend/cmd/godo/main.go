@@ -23,6 +23,7 @@ import (
 	_ "github.com/buya-v/godo/modules/cooperative"
 	_ "github.com/buya-v/godo/modules/crm"
 	_ "github.com/buya-v/godo/modules/inventory"
+	_ "github.com/buya-v/godo/modules/mail"
 	_ "github.com/buya-v/godo/modules/product"
 	_ "github.com/buya-v/godo/modules/project"
 	_ "github.com/buya-v/godo/modules/sales"
