@@ -514,10 +514,13 @@ class LocaleManager {
     }
 
     const diffMs = dateObj.getTime() - now.getTime();
-    const diffSeconds = Math.floor(diffMs / 1000);
-    const diffMinutes = Math.floor(diffSeconds / 60);
-    const diffHours = Math.floor(diffMinutes / 60);
-    const diffDays = Math.floor(diffHours / 24);
+    // Round each unit from the raw difference. Flooring step by step
+    // truncated a date exactly two days ahead, read a few milliseconds
+    // later, to 47 hours and then 1 day ("tomorrow").
+    const diffSeconds = Math.round(diffMs / 1000);
+    const diffMinutes = Math.round(diffMs / 60000);
+    const diffHours = Math.round(diffMs / 3600000);
+    const diffDays = Math.round(diffMs / 86400000);
 
     // Use Intl.RelativeTimeFormat if available
     if (typeof Intl.RelativeTimeFormat !== 'undefined') {
