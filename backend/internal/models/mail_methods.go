@@ -48,7 +48,34 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 			continue
 		}
 		registerMailThreadModel(dbPool, reg, model)
+		registerMailCreateAutoFollow(reg, model)
 	}
+}
+
+// registerMailCreateAutoFollow installs the after-create hook the reference's
+// mail.thread.create runs: creating a record subscribes the creating user's
+// partner as a follower, so the creator sees the record's thread. godo's
+// mail_followers has no subtype column yet, so the Discussions subtype
+// (mail.mt_comment) the reference stamps cannot be stored; the follower row
+// itself matches. A creator with no res_users.partner_id (the common case in
+// godo, where res.users carries no partner field) subscribes nobody, which the
+// MAIL-001 ledger records as a gap.
+func registerMailCreateAutoFollow(reg *registry.Registry, model string) {
+	operations.RegisterCreatePost(model, func(ctx context.Context, pool *db.Pool, _ *registry.Registry, hookModel string, ids []int64) error {
+		partnerID, err := mailAuthorPartnerID(ctx, pool)
+		if err != nil {
+			return err
+		}
+		if partnerID <= 0 {
+			return nil
+		}
+		for _, id := range ids {
+			if err := mailEnsureFollower(ctx, pool, hookModel, id, partnerID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model string) {

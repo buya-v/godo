@@ -313,6 +313,14 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
+	// Run the model's after-create hook last, in the same transaction as the
+	// INSERT, so state that depends on the new record (for example a
+	// mail.thread creator's follower row) is committed with it or rolls back
+	// together.
+	if err := applyCreatePost(ctx, dbPool, reg, model, []int64{id}); err != nil {
+		return 0, err
+	}
+
 	invalidateCache(ctx, model, []int64{id})
 
 	return id, nil
@@ -367,6 +375,9 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 	if allSameFields(records) {
 		ids, err := createBatchOptimized(ctx, dbPool, table, records)
 		if err != nil {
+			return nil, err
+		}
+		if err := applyCreatePost(ctx, dbPool, reg, model, ids); err != nil {
 			return nil, err
 		}
 		invalidateCache(ctx, model, ids)
