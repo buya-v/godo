@@ -133,6 +133,10 @@ test.describe('WEB-002 relational widgets/onchange', () => {
       return;
     }
     psql(`
+      -- Raw SQL skips the ORM unlink that deletes a record's mail thread (MAIL-001f),
+      -- so remove the followers and messages of these records first.
+      DELETE FROM mail_followers WHERE (res_model = 'res.partner' AND res_id IN (SELECT id FROM res_partner WHERE name LIKE '${prefix}%')) OR (res_model = 'sale.order' AND res_id IN (SELECT id FROM sale_order WHERE name LIKE '${prefix}%'));
+      DELETE FROM mail_message WHERE (model = 'res.partner' AND res_id IN (SELECT id FROM res_partner WHERE name LIKE '${prefix}%')) OR (model = 'sale.order' AND res_id IN (SELECT id FROM sale_order WHERE name LIKE '${prefix}%'));
       DELETE FROM sale_order_line WHERE name LIKE '${prefix}%';
       DELETE FROM sale_order WHERE name LIKE '${prefix}%';
       DELETE FROM res_partner WHERE name LIKE '${prefix}%';

@@ -142,6 +142,10 @@ END $do$;
   test.afterAll(() => {
     try {
       psqlRun(`
+        -- Raw SQL skips the ORM unlink that deletes a record's mail thread (MAIL-001f),
+        -- so remove the followers and messages of these records first.
+        DELETE FROM mail_followers WHERE (res_model = 'res.partner' AND res_id IN (SELECT id FROM res_partner WHERE name IN ('${partnerA}', '${partnerB}', '${partnerC}')));
+        DELETE FROM mail_message WHERE (model = 'res.partner' AND res_id IN (SELECT id FROM res_partner WHERE name IN ('${partnerA}', '${partnerB}', '${partnerC}')));
         DELETE FROM res_partner WHERE name IN ('${partnerA}', '${partnerB}', '${partnerC}');
         DELETE FROM res_users WHERE login IN ('${restrictedLogin}', '${superLogin}');
         DELETE FROM res_company WHERE name IN ('${coA}', '${coB}', '${coC}');
