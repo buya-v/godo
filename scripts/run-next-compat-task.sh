@@ -88,7 +88,9 @@ Known facts about this environment (learned from earlier runs):
   seems to hang, do not spend the session on it -- note it and move on.
 - Update the MATRIX.md row for the capability with evidence before you finish; a
   run that changes code without updating the ledger is incomplete. Append to
-  the evidence column only. Never edit the last column (the required
+  the evidence column only: keep every existing character of it, including
+  its final sentence (often "This slice does not claim full Odoo parity."),
+  and add your note after it, separated by " ; ". Never edit the last column (the required
   acceptance evidence) and never set a status above Implementing: the
   reviewer decides promotion against the unchanged criterion.
 - Do not git commit or push. Leave every change in the working tree; it is
