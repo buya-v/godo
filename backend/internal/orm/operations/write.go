@@ -396,6 +396,13 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
+	// Run the model's after-write hook in the same transaction as the UPDATE, so
+	// state derived from the written values -- for example a company's commercial
+	// fields propagated to its contacts -- commits or rolls back with it.
+	if err := applyWritePost(ctx, dbPool, reg, model, ids, filteredValues); err != nil {
+		return err
+	}
+
 	// Trigger recomputation for computed fields that depend on changed fields
 	if reg != nil && recomputeMgr != nil {
 		if modelDef, ok := reg.Get(model); ok {
