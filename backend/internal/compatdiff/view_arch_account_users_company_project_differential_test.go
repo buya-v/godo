@@ -1,6 +1,10 @@
 package compatdiff
 
-import "testing"
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
 
 // VIEW-001 extension: the same differential arch comparison the res.partner and
 // sale.order/product.product fixtures apply is extended to account.move,
@@ -99,6 +103,79 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"payment_reference", "team_id",
 		},
 		godoOnly: []string{},
+	},
+
+	{
+		model:    view001AccountMoveModel,
+		viewType: "form",
+		reference: []string{
+			"abnormal_amount_warning", "abnormal_date_warning", "amount_residual",
+			"authorized_transaction_ids", "auto_post", "auto_post_until",
+			"bank_partner_id", "checked", "commercial_partner_id",
+			"company_currency_id", "company_id", "company_price_include",
+			"country_code", "currency_id", "date",
+			"delivery_date", "display_inactive_currency_warning", "display_qr_code",
+			"duplicated_ref_ids", "expected_currency_rate", "fiscal_position_id",
+			"has_reconciled_entries", "hide_post_button", "highest_name",
+			"id", "inalterable_hash", "incoterm_location",
+			"invoice_currency_rate", "invoice_date", "invoice_date_due",
+			"invoice_filter_type_domain", "invoice_has_outstanding", "invoice_incoterm_id",
+			"invoice_line_ids", "invoice_origin", "invoice_outstanding_credits_debits_widget",
+			"invoice_payment_term_id", "invoice_payments_widget", "invoice_pdf_report_id",
+			"invoice_source_email", "invoice_user_id", "invoice_vendor_bill_id",
+			"is_being_sent", "is_move_sent", "journal_id",
+			"move_type", "name", "name_placeholder",
+			"narration", "need_cancel_request", "origin_payment_id",
+			"partner_bank_id", "partner_credit_warning", "partner_id",
+			"payment_count", "payment_reference", "payment_state",
+			"posted_before", "preferred_payment_method_line_id", "qr_code_method",
+			"quick_edit_mode", "quick_edit_total_amount", "quick_encoding_vals",
+			"ref", "restrict_mode_hash_table", "reversed_entry_id",
+			"sale_order_count", "show_delivery_date", "show_name_warning",
+			"show_reset_to_draft_button", "show_update_fpos", "state",
+			"statement_id", "statement_line_id", "suitable_journal_ids",
+			"tax_calculation_rounding_method", "tax_cash_basis_created_move_ids", "tax_cash_basis_origin_move_id",
+			"tax_country_id", "tax_lock_date_message", "tax_totals",
+			"team_id", "transaction_count", "user_id",
+		},
+		registeredHidden: []string{
+			"company_id", "invoice_origin", "journal_id",
+			"move_type", "payment_state", "state",
+		},
+		godo: []string{
+			"amount_residual", "amount_total", "company_id",
+			"date", "invoice_date", "journal_id",
+			"line_ids", "name", "partner_id",
+			"ref", "state",
+		},
+		referenceOnly: []string{
+			"abnormal_amount_warning", "abnormal_date_warning", "authorized_transaction_ids",
+			"auto_post", "auto_post_until", "bank_partner_id",
+			"checked", "commercial_partner_id", "company_currency_id",
+			"company_price_include", "country_code", "currency_id",
+			"delivery_date", "display_inactive_currency_warning", "display_qr_code",
+			"duplicated_ref_ids", "expected_currency_rate", "fiscal_position_id",
+			"has_reconciled_entries", "hide_post_button", "highest_name",
+			"id", "inalterable_hash", "incoterm_location",
+			"invoice_currency_rate", "invoice_date_due", "invoice_filter_type_domain",
+			"invoice_has_outstanding", "invoice_incoterm_id", "invoice_line_ids",
+			"invoice_origin", "invoice_outstanding_credits_debits_widget", "invoice_payment_term_id",
+			"invoice_payments_widget", "invoice_pdf_report_id", "invoice_source_email",
+			"invoice_user_id", "invoice_vendor_bill_id", "is_being_sent",
+			"is_move_sent", "move_type", "name_placeholder",
+			"narration", "need_cancel_request", "origin_payment_id",
+			"partner_bank_id", "partner_credit_warning", "payment_count",
+			"payment_reference", "payment_state", "posted_before",
+			"preferred_payment_method_line_id", "qr_code_method", "quick_edit_mode",
+			"quick_edit_total_amount", "quick_encoding_vals", "restrict_mode_hash_table",
+			"reversed_entry_id", "sale_order_count", "show_delivery_date",
+			"show_name_warning", "show_reset_to_draft_button", "show_update_fpos",
+			"statement_id", "statement_line_id", "suitable_journal_ids",
+			"tax_calculation_rounding_method", "tax_cash_basis_created_move_ids", "tax_cash_basis_origin_move_id",
+			"tax_country_id", "tax_lock_date_message", "tax_totals",
+			"team_id", "transaction_count", "user_id",
+		},
+		godoOnly: []string{"amount_total", "line_ids"},
 	},
 
 	{
@@ -293,4 +370,72 @@ func TestDifferentialViewArchAccountUsersCompanyProject(t *testing.T) {
 	view001RunArchPins(t, h,
 		[]string{view001AccountMoveModel, view001ResUsersModel, view001ResCompanyModel, view001ProjectProjectModel},
 		view001AccountUsersCompanyProjectArches)
+
+	view001AccountMoveFormConditionPin(t, h)
+}
+
+// The account.move form pin above records which fields godo and the reference
+// declare, but not the modifier that gates each one. Part 2 re-added
+// invoice_date and amount_residual with the reference's own conditions, so this
+// fixture pins the served invisible expression for both against the expression
+// the reference arch carries.
+var view001AccountMoveFormConditions = map[string]string{
+	"invoice_date":    "move_type not in ('out_invoice', 'out_refund', 'out_receipt')",
+	"amount_residual": "state == 'draft'",
+}
+
+func view001AccountMoveFormConditionPin(t *testing.T, h *diffHarness) {
+	t.Helper()
+
+	arch := view001ReferenceArch(t, h, view001AccountMoveModel, "form")
+	for name, want := range view001AccountMoveFormConditions {
+		if got := view001ArchInvisible(arch, name); got != want {
+			t.Fatalf("reference account.move form %s invisible = %q, want %q", name, got, want)
+		}
+	}
+
+	var response struct {
+		Fields []struct {
+			Name      string `json:"name"`
+			Invisible string `json:"invisible"`
+		} `json:"fields"`
+	}
+	if err := h.godo.ModelRequest(h.ctx, http.MethodGet, "/api/v1/views/account.move/form", nil, &response); err != nil {
+		t.Fatalf("godo account.move/form view endpoint failed: %v", err)
+	}
+	got := map[string]string{}
+	for _, field := range response.Fields {
+		got[field.Name] = field.Invisible
+	}
+	for name, want := range view001AccountMoveFormConditions {
+		if got[name] != want {
+			t.Errorf("godo account.move form %s invisible = %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+// view001ArchInvisible returns the invisible attribute of the first field named
+// name in an arch, or "" when the field declares no invisible modifier.
+func view001ArchInvisible(arch, name string) string {
+	marker := `name="` + name + `"`
+	for _, chunk := range strings.Split(arch, "<field ") {
+		if !strings.Contains(chunk, marker) {
+			continue
+		}
+		end := strings.Index(chunk, ">")
+		if end < 0 {
+			continue
+		}
+		tag := chunk[:end]
+		i := strings.Index(tag, `invisible="`)
+		if i < 0 {
+			return ""
+		}
+		rest := tag[i+len(`invisible="`):]
+		if j := strings.Index(rest, `"`); j >= 0 {
+			return rest[:j]
+		}
+		return ""
+	}
+	return ""
 }

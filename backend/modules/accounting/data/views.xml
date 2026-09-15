@@ -175,6 +175,7 @@
                             <group>
                                 <field name="name"/>
                                 <field name="date"/>
+                                <field name="invoice_date" invisible="move_type not in ('out_invoice', 'out_refund', 'out_receipt')"/>
                                 <field name="journal_id"/>
                             </group>
                             <group>
@@ -199,6 +200,7 @@
                         </notebook>
                         <group class="oe_subtotal_footer">
                             <field name="amount_total"/>
+                            <field name="amount_residual" invisible="state == 'draft'"/>
                         </group>
                     </sheet>
                 </form>

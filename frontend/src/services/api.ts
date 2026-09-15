@@ -264,6 +264,28 @@ class ApiClient {
     return this.request(`/${model}/${id}`);
   }
 
+  // The server's defaults for a new record (Odoo default_get over JSON-RPC):
+  // column and model defaults, e.g. account.move state 'draft'. A new form
+  // starts from these, as the reference's form does.
+  async defaultGet(model: string, fields: string[]): Promise<Record<string, unknown>> {
+    const response = await this.request<{
+      result?: Record<string, unknown>;
+      error?: { message?: string };
+    }>('/jsonrpc', {
+      method: 'POST',
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'call',
+        id: 1,
+        params: { model, method: 'default_get', args: [fields], kwargs: {} },
+      }),
+    });
+    if (response?.error) {
+      throw new Error(response.error.message || 'default_get failed');
+    }
+    return response?.result ?? {};
+  }
+
   // Odoo-style transient onchange over JSON-RPC. The form sends the in-flight
   // values, the field the user just edited, and a fields_spec for every field
   // it renders; the server recomputes dependant fields and answers with the

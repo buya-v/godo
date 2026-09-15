@@ -59,6 +59,8 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
     try {
       setLoading(true);
       setError(null);
+      // Server defaults for the new record, applied once the fields are known.
+      let loadedDefaults: Record<string, unknown> = {};
 
       // Fetch view definition from backend
       const viewDef = await apiClient.getViewDefinition(model, 'form');
@@ -74,6 +76,15 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
           relation: getRelationFromType(field.type, field.name),
         }));
         setFields(formFields);
+        // Start the new record from the server's defaults, as the reference's
+        // form does (e.g. account.move opens with state 'draft'); a value the
+        // page already set is kept. A failed lookup leaves the form empty.
+        try {
+          const defaults = await apiClient.defaultGet(model, formFields.map((f) => f.name));
+          loadedDefaults = defaults;
+        } catch (defaultsError) {
+          console.warn('default_get failed for', model, defaultsError);
+        }
 
         // Extract layout for structured form rendering
         if (viewDef.layout) {
@@ -84,7 +95,7 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
         setFields([]);
         setFormLayout(undefined);
       }
-      setInitialValues({});
+      setInitialValues(loadedDefaults);
     } catch (err: any) {
       console.error('Failed to load model fields:', err);
       // Even if view loading fails, try to show empty form
