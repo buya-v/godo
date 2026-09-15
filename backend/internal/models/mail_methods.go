@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,6 +36,14 @@ const (
 	// message_post defaults when the caller does not pass them.
 	mailDefaultMessageType  = "comment"
 	mailDefaultSubtypeXMLID = "mail.mt_comment"
+
+	// MAIL-002a: mail.activity tables and the reference's subtype and default
+	// type. Completing an activity posts on the record with the internal
+	// Activities subtype; activity_schedule with no type falls back to To-Do.
+	mailActivityTable            = "mail_activity"
+	mailActivityTypeTable        = "mail_activity_type"
+	mailActivitiesSubtypeXMLID   = "mail.mt_activities"
+	mailDefaultActivityTypeXMLID = "mail.mail_activity_data_todo"
 )
 
 // mailThreadModels are the models that carry the reference's mail.thread mixin
@@ -60,6 +69,9 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 		registerMailThreadModel(dbPool, reg, model)
 		registerMailCreateAutoFollow(reg, model)
 		registerMailUnlinkCleanup(reg, model)
+	}
+	if reg.Exists("mail.activity") {
+		registerMailActivityMethods(dbPool, reg)
 	}
 }
 
@@ -220,6 +232,30 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 			}
 		}
 		return firstMessageID, nil
+	})
+
+	// MAIL-002a: the reference's mail.thread.activity_schedule creates a
+	// mail.activity attached to this record through res_model/res_id. Only the
+	// stored fields godo models are set: the type (defaulting to To-Do), the
+	// summary and note (defaulting to the type's), the assigned user
+	// (defaulting to the type's default_user_id, then the caller) and the
+	// deadline (defaulting to today plus the type's delay). The reference's
+	// chaining/trigger, calendar-event and reminder behaviour is not built.
+	methodRegistry.Register(model, "activity_schedule", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		var firstActivityID int64
+		// Schedule inside the call's transaction, as message_post does, so a
+		// failing call leaves no activity behind.
+		pool := poolFor(ctx, dbPool)
+		for i, id := range ids {
+			activityID, err := mailActivitySchedule(ctx, pool, model, id, args, kwargs)
+			if err != nil {
+				return nil, err
+			}
+			if i == 0 {
+				firstActivityID = activityID
+			}
+		}
+		return firstActivityID, nil
 	})
 
 	methodRegistry.Register(model, "message_subscribe", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
@@ -501,4 +537,295 @@ func mailNullableID(id int64) interface{} {
 		return nil
 	}
 	return id
+}
+
+func mailNullableString(value string) interface{} {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+// mailActivityTypeDefaults is the stored slice of a mail.activity.type row that
+// activity_schedule needs to fill an activity's defaults.
+type mailActivityTypeDefaults struct {
+	ID            int64
+	Name          string
+	Summary       string
+	DefaultNote   string
+	DefaultUserID int64
+	DelayCount    int64
+	DelayUnit     string
+	KeepDone      bool
+}
+
+// mailActivityTypeIDByXMLID resolves an ir_model_data xmlid such as
+// "mail.mail_activity_data_todo" to the mail.activity.type id it points at. An
+// unknown xmlid yields 0.
+func mailActivityTypeIDByXMLID(ctx context.Context, pool *db.Pool, xmlid string) (int64, error) {
+	module, name, ok := strings.Cut(xmlid, ".")
+	if !ok || module == "" || name == "" {
+		return 0, nil
+	}
+	var id sql.NullInt64
+	if err := pool.QueryRow(ctx,
+		`SELECT res_id FROM `+mailIRModelDataTable+` WHERE module = $1 AND name = $2 AND model = 'mail.activity.type'`,
+		module, name).Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("failed to resolve activity type xmlid %q: %w", xmlid, err)
+	}
+	return id.Int64, nil
+}
+
+// mailActivityTypeFacts reads the stored defaults of an activity type.
+func mailActivityTypeFacts(ctx context.Context, pool *db.Pool, typeID int64) (mailActivityTypeDefaults, error) {
+	var facts mailActivityTypeDefaults
+	var summary, note sql.NullString
+	var defaultUserID sql.NullInt64
+	var delayUnit sql.NullString
+	if err := pool.QueryRow(ctx, `
+		SELECT id, name, summary, default_note, default_user_id, COALESCE(delay_count, 0), delay_unit, COALESCE(keep_done, false)
+		FROM `+mailActivityTypeTable+` WHERE id = $1`, typeID).Scan(
+		&facts.ID, &facts.Name, &summary, &note, &defaultUserID, &facts.DelayCount, &delayUnit, &facts.KeepDone,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return facts, nil
+		}
+		return facts, fmt.Errorf("failed to read activity type %d: %w", typeID, err)
+	}
+	facts.Summary = summary.String
+	facts.DefaultNote = note.String
+	facts.DefaultUserID = defaultUserID.Int64
+	facts.DelayUnit = delayUnit.String
+	return facts, nil
+}
+
+// mailIDArgument reads a many2one id from a positional argument or the kwarg.
+func mailIDArgument(args []interface{}, kwargs map[string]interface{}, index int, key string) int64 {
+	if len(args) > index {
+		if id := mailToInt64(args[index]); id > 0 {
+			return id
+		}
+	}
+	if kwargs != nil {
+		if id := mailToInt64(kwargs[key]); id > 0 {
+			return id
+		}
+	}
+	return 0
+}
+
+// mailActivitySchedule implements the stored slice of the reference's
+// mail.thread.activity_schedule. The reference takes act_type_xmlid,
+// date_deadline, summary, note, res_id and user_id; the same values are read
+// from the kwargs or the matching positional slots.
+func mailActivitySchedule(ctx context.Context, pool *db.Pool, model string, resID int64, args []interface{}, kwargs map[string]interface{}) (int64, error) {
+	typeXMLID := mailStringArgument(args, kwargs, 0, "act_type_xmlid")
+	var typeID int64
+	var err error
+	if typeXMLID != "" {
+		// The reference resolves the xmlid and silently falls back to the
+		// default type when it does not exist (ir.model.data._xmlid_to_res_id
+		// with raise_if_not_found=False).
+		typeID, err = mailActivityTypeIDByXMLID(ctx, pool, typeXMLID)
+		if err != nil {
+			return 0, err
+		}
+	} else if kwargs != nil {
+		typeID = mailToInt64(kwargs["activity_type_id"])
+	}
+	if typeID == 0 {
+		typeID, err = mailActivityTypeIDByXMLID(ctx, pool, mailDefaultActivityTypeXMLID)
+		if err != nil {
+			return 0, err
+		}
+	}
+	if typeID == 0 {
+		return 0, &operations.ClassifiedError{Class: operations.OdooUserError,
+			Message: "no mail.activity.type available"}
+	}
+	facts, err := mailActivityTypeFacts(ctx, pool, typeID)
+	if err != nil {
+		return 0, err
+	}
+
+	summary := mailStringArgument(args, kwargs, 2, "summary")
+	if summary == "" {
+		summary = facts.Summary
+	}
+	note := mailStringArgument(args, kwargs, 3, "note")
+	if note == "" {
+		note = facts.DefaultNote
+	}
+	userID := mailIDArgument(args, kwargs, 5, "user_id")
+	if userID <= 0 {
+		userID = facts.DefaultUserID
+	}
+	if userID <= 0 {
+		userID = mailEnvironmentUID(ctx)
+	}
+
+	deadline := mailStringArgument(args, kwargs, 1, "date_deadline")
+	// The reference defaults a missing date_deadline to today (fields.Date.context_today),
+	// not to today + the type's delay; delay drives the reminder cron, which godo
+	// does not build. godo uses UTC where the reference uses the user's timezone.
+	dueDate := time.Now().UTC()
+	if deadline != "" {
+		parsed, parseErr := time.Parse("2006-01-02", deadline)
+		if parseErr != nil {
+			parsed, parseErr = time.Parse(time.RFC3339, deadline)
+		}
+		if parseErr != nil {
+			return 0, &operations.ClassifiedError{Class: operations.OdooValidationError,
+				Message: fmt.Sprintf("invalid date_deadline %q", deadline)}
+		}
+		dueDate = parsed
+	}
+
+	uid := mailEnvironmentUID(ctx)
+	var activityID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO `+mailActivityTable+`
+			(res_model, res_id, activity_type_id, summary, note, date_deadline, user_id, active, create_uid, write_uid)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $8)
+		RETURNING id`,
+		model, resID, mailNullableID(typeID), mailNullableString(summary), mailNullableString(note),
+		dueDate, mailNullableID(userID), mailNullableID(uid),
+	).Scan(&activityID); err != nil {
+		return 0, fmt.Errorf("failed to create mail activity: %w", err)
+	}
+	return activityID, nil
+}
+
+// registerMailActivityMethods wires mail.activity's action_feedback, the
+// reference method that completes one or more activities: it posts the
+// activity's feedback on the attached record, follows the author, and either
+// deletes the activity or keeps it inactive with date_done set when the type's
+// keep_done is true. The reference's "next activity" chaining, the calendar
+// event and the reschedule flow are not built.
+func registerMailActivityMethods(dbPool *db.Pool, reg *registry.Registry) {
+	methodRegistry := registry.GetMethodRegistry()
+	if methodRegistry == nil {
+		return
+	}
+	methodRegistry.Register("mail.activity", "action_feedback", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		feedback := mailStringArgument(args, kwargs, 0, "feedback")
+		pool := poolFor(ctx, dbPool)
+		subtypeID, err := mailSubtypeIDByXMLID(ctx, pool, mailActivitiesSubtypeXMLID)
+		if err != nil {
+			return nil, err
+		}
+		authorID, err := mailAuthorPartnerID(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		uid := mailEnvironmentUID(ctx)
+
+		var firstMessageID int64
+		for i, id := range ids {
+			var resModel string
+			var resID, typeID int64
+			var summary, note sql.NullString
+			if err := pool.QueryRow(ctx, `
+				SELECT COALESCE(res_model, ''), COALESCE(res_id, 0), COALESCE(activity_type_id, 0), summary, note
+				FROM `+mailActivityTable+` WHERE id = $1`, id).Scan(&resModel, &resID, &typeID, &summary, &note); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, &operations.ClassifiedError{Class: operations.OdooUserError,
+						Message: fmt.Sprintf("mail.activity %d does not exist", id)}
+				}
+				return nil, fmt.Errorf("failed to read mail activity %d: %w", id, err)
+			}
+
+			typeName := ""
+			keepDone := false
+			if typeID > 0 {
+				facts, err := mailActivityTypeFacts(ctx, pool, typeID)
+				if err != nil {
+					return nil, err
+				}
+				typeName = facts.Name
+				keepDone = facts.KeepDone
+			}
+
+			recordName := ""
+			if resModel != "" && resID > 0 {
+				recordName, err = mailRecordDisplayName(ctx, pool, reg, resModel, resID)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			body := mailActivityFeedbackBody(typeName, summary.String, note.String, feedback)
+			var messageID int64
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO `+mailMessageTable+`
+					(model, res_id, body, message_type, subtype_id, author_id, date, record_name, create_uid, write_uid)
+				VALUES ($1, $2, $3, 'notification', $4, $5, CURRENT_TIMESTAMP, $6, $7, $7)
+				RETURNING id`,
+				resModel, resID, body, mailNullableID(subtypeID), mailNullableID(authorID), recordName, mailNullableID(uid),
+			).Scan(&messageID); err != nil {
+				return nil, fmt.Errorf("failed to post the activity feedback message: %w", err)
+			}
+			if authorID > 0 && resModel != "" && resID > 0 {
+				if err := mailEnsureFollower(ctx, pool, resModel, resID, authorID, nil); err != nil {
+					return nil, err
+				}
+			}
+
+			if keepDone {
+				if _, err := pool.Exec(ctx,
+					`UPDATE `+mailActivityTable+` SET active = false, date_done = CURRENT_DATE, write_date = CURRENT_TIMESTAMP WHERE id = $1`,
+					id); err != nil {
+					return nil, fmt.Errorf("failed to mark mail activity %d done: %w", id, err)
+				}
+			} else {
+				if _, err := pool.Exec(ctx, `DELETE FROM `+mailActivityTable+` WHERE id = $1`, id); err != nil {
+					return nil, fmt.Errorf("failed to complete mail activity %d: %w", id, err)
+				}
+			}
+			if i == 0 {
+				firstMessageID = messageID
+			}
+		}
+		if firstMessageID == 0 {
+			return false, nil
+		}
+		return firstMessageID, nil
+	})
+}
+
+// mailActivityFeedbackBody renders the body action_feedback posts. It mirrors
+// the visible structure of the reference's mail.message_activity_done template
+// ("<type> done[: summary]", then "Original note:" and "Feedback:" sections)
+// so the posted message reads the same. The reference's icon span and its
+// "originally assigned to <user>" suffix when the assignee is not the actor are
+// not built; godo stores the same text content, not byte-identical markup.
+func mailActivityFeedbackBody(typeName, summary, note, feedback string) string {
+	var builder strings.Builder
+	builder.WriteString("<div><p>")
+	builder.WriteString(html.EscapeString(typeName))
+	builder.WriteString(" done")
+	if summary != "" {
+		builder.WriteString(": ")
+		builder.WriteString(html.EscapeString(summary))
+	}
+	builder.WriteString("</p>")
+	trimmedNote := strings.TrimSpace(note)
+	if trimmedNote != "" && trimmedNote != "<p><br></p>" {
+		builder.WriteString("<div>Original note:</div><div>")
+		builder.WriteString(note)
+		builder.WriteString("</div>")
+	}
+	if trimmedFeedback := strings.TrimSpace(feedback); trimmedFeedback != "" {
+		builder.WriteString("<div>Feedback:</div><div>")
+		builder.WriteString(html.EscapeString(trimmedFeedback))
+		builder.WriteString("</div>")
+	}
+	builder.WriteString("</div>")
+	return builder.String()
 }
