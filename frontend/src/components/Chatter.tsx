@@ -14,6 +14,22 @@ import {
 import apiClient, { MailMessageRecord, MailFollowerRecord, Many2oneValue } from '../services/api';
 import { subscribe } from '../services/bus';
 
+// MAIL-002c: the record's open activities, read over JSON-RPC search_read. A
+// many2one (activity_type_id, user_id) comes back as [id, name].
+interface MailActivityRecord {
+  id: number;
+  activity_type_id?: Many2oneValue;
+  summary?: string | null;
+  note?: string | null;
+  date_deadline?: string | null;
+  user_id?: Many2oneValue;
+}
+
+interface MailActivityTypeRecord {
+  id: number;
+  name?: string | null;
+}
+
 interface ChatterProps {
   model: string;
   recordId: number;
@@ -44,6 +60,15 @@ const Chatter: React.FC<ChatterProps> = ({ model, recordId }) => {
   const [posting, setPosting] = useState(false);
   const [body, setBody] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [activities, setActivities] = useState<MailActivityRecord[]>([]);
+  const [activityTypes, setActivityTypes] = useState<MailActivityTypeRecord[]>([]);
+  const [activitiesError, setActivitiesError] = useState<string | null>(null);
+  const [activityTypeId, setActivityTypeId] = useState('');
+  const [activitySummary, setActivitySummary] = useState('');
+  const [activityDeadline, setActivityDeadline] = useState('');
+  const [activityFeedback, setActivityFeedback] = useState<Record<number, string>>({});
+  const [scheduling, setScheduling] = useState(false);
+  const [completingActivityId, setCompletingActivityId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -81,9 +106,51 @@ const Chatter: React.FC<ChatterProps> = ({ model, recordId }) => {
     }
   }, [model, recordId]);
 
+  // The record's open activities, read over JSON-RPC so a many2one keeps its
+  // [id, name] pair. A failed read leaves the section empty and shows its error.
+  const loadActivities = useCallback(async () => {
+    setActivitiesError(null);
+    try {
+      const records = await apiClient.callModelMethod<MailActivityRecord[]>(
+        'mail.activity',
+        'search_read',
+        [[['res_model', '=', model], ['res_id', '=', recordId]]],
+        {
+          fields: ['id', 'activity_type_id', 'summary', 'note', 'date_deadline', 'user_id'],
+          order: 'id asc',
+        },
+      );
+      setActivities(records || []);
+    } catch (err) {
+      setActivitiesError(err instanceof Error ? err.message : 'Failed to load activities');
+      setActivities([]);
+    }
+  }, [model, recordId]);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadActivities();
+  }, [load, loadActivities]);
+
+  // The schedule form's type choices. A failed read leaves the select empty,
+  // and activity_schedule then falls back to its default type.
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .callModelMethod<MailActivityTypeRecord[]>('mail.activity.type', 'search_read', [], {
+        fields: ['id', 'name'],
+        order: 'id asc',
+      })
+      .then((records) => {
+        if (active) setActivityTypes(records || []);
+      })
+      .catch(() => {
+        if (active) setActivityTypes([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Live updates: a notification for this exact record reloads the thread, so a
   // message posted in another tab appears here without a reload. Notifications
@@ -152,8 +219,164 @@ const Chatter: React.FC<ChatterProps> = ({ model, recordId }) => {
     }
   };
 
+  const handleScheduleActivity = async () => {
+    const summary = activitySummary.trim();
+    if (!summary) return;
+    setScheduling(true);
+    setActivitiesError(null);
+    try {
+      await apiClient.callModelMethod(model, 'activity_schedule', [[recordId]], {
+        activity_type_id: activityTypeId ? Number(activityTypeId) : undefined,
+        summary,
+        date_deadline: activityDeadline || undefined,
+      });
+      setActivitySummary('');
+      setActivityDeadline('');
+      await Promise.all([load(), loadActivities()]);
+    } catch (err) {
+      setActivitiesError(err instanceof Error ? err.message : 'Failed to schedule activity');
+    } finally {
+      setScheduling(false);
+    }
+  };
+
+  const handleActivityDone = async (activityId: number) => {
+    setCompletingActivityId(activityId);
+    setActivitiesError(null);
+    try {
+      await apiClient.callModelMethod('mail.activity', 'action_feedback', [[activityId]], {
+        feedback: (activityFeedback[activityId] || '').trim(),
+      });
+      setActivityFeedback((current) => {
+        const next = { ...current };
+        delete next[activityId];
+        return next;
+      });
+      // Completing an activity posts a message, so both lists are reloaded.
+      await Promise.all([load(), loadActivities()]);
+    } catch (err) {
+      setActivitiesError(err instanceof Error ? err.message : 'Failed to complete activity');
+    } finally {
+      setCompletingActivityId(null);
+    }
+  };
+
   return (
     <Box sx={{ mt: 3 }}>
+      <Typography variant="h6" sx={{ mb: 1 }}>
+        Activities
+      </Typography>
+
+      {activitiesError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActivitiesError(null)}>
+          {activitiesError}
+        </Alert>
+      )}
+
+      {activities.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">
+          No activities
+        </Typography>
+      ) : (
+        <List dense disablePadding>
+          {activities.map((activity) => (
+            <ListItem key={activity.id} divider alignItems="flex-start" data-testid="chatter-activity">
+              <ListItemText
+                primary={partnerName(activity.activity_type_id) || 'Activity'}
+                secondaryTypographyProps={{ component: 'div' }}
+                secondary={
+                  <>
+                    {activity.summary && (
+                      <Typography component="p" variant="body2">
+                        {activity.summary}
+                      </Typography>
+                    )}
+                    {activity.note && (
+                      <Typography component="p" variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
+                        {htmlToText(activity.note)}
+                      </Typography>
+                    )}
+                    <Typography component="span" variant="caption" color="text.secondary">
+                      {[activity.date_deadline, partnerName(activity.user_id)].filter(Boolean).join(' · ')}
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, mt: 1, alignItems: 'center' }}>
+                      <TextField
+                        size="small"
+                        placeholder="Feedback (optional)"
+                        value={activityFeedback[activity.id] || ''}
+                        onChange={(event) =>
+                          setActivityFeedback((current) => ({ ...current, [activity.id]: event.target.value }))
+                        }
+                        inputProps={{ 'data-testid': 'chatter-activity-feedback' }}
+                      />
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        data-testid="chatter-activity-done"
+                        onClick={() => handleActivityDone(activity.id)}
+                        disabled={completingActivityId === activity.id}
+                      >
+                        {completingActivityId === activity.id ? 'Marking done…' : 'Mark done'}
+                      </Button>
+                    </Box>
+                  </>
+                }
+              />
+            </ListItem>
+          ))}
+        </List>
+      )}
+
+      <Typography variant="subtitle1" sx={{ mt: 2, mb: 1 }}>
+        Schedule activity
+      </Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', mb: 2 }}>
+        <TextField
+          select
+          size="small"
+          label="Type"
+          value={activityTypeId}
+          onChange={(event) => setActivityTypeId(event.target.value)}
+          SelectProps={{ native: true }}
+          inputProps={{ 'data-testid': 'chatter-schedule-type' }}
+          sx={{ minWidth: 160 }}
+        >
+          <option value="">Type…</option>
+          {activityTypes.map((type) => (
+            <option key={type.id} value={type.id}>
+              {type.name}
+            </option>
+          ))}
+        </TextField>
+        <TextField
+          size="small"
+          label="Summary"
+          value={activitySummary}
+          onChange={(event) => setActivitySummary(event.target.value)}
+          inputProps={{ 'data-testid': 'chatter-schedule-summary' }}
+        />
+        <TextField
+          size="small"
+          type="date"
+          label="Deadline"
+          value={activityDeadline}
+          onChange={(event) => setActivityDeadline(event.target.value)}
+          InputLabelProps={{ shrink: true }}
+          inputProps={{ 'data-testid': 'chatter-schedule-deadline' }}
+        />
+        <Button
+          variant="contained"
+          size="small"
+          data-testid="chatter-schedule-button"
+          onClick={handleScheduleActivity}
+          disabled={scheduling || activitySummary.trim() === ''}
+        >
+          {scheduling ? 'Scheduling…' : 'Schedule'}
+        </Button>
+      </Box>
+
+      <Divider sx={{ my: 2 }} />
+
       <Typography variant="h6" sx={{ mb: 1 }}>
         Messages
       </Typography>
