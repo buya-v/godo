@@ -13,6 +13,7 @@ import (
 
 	"github.com/buya-v/godo/internal/api/middleware"
 	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/bus"
 	"github.com/buya-v/godo/internal/config"
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
@@ -121,6 +122,11 @@ func (r *Router) SetupRoutes() {
 		// Specific routes must come BEFORE parameterized routes to avoid conflicts
 		// Menus API
 		api.GET("/menus", r.GetMenus)
+
+		// Realtime notifications (BUS-001a). The authenticated SSE stream reads
+		// only the caller's own channels; registered before the /:model routes
+		// so it is not parsed as model "bus" record "stream".
+		api.GET("/bus/stream", bus.NewStreamer(r.dbPool).Handler())
 
 		// Multi-company membership administration. Kept on a dedicated static
 		// prefix so it cannot shadow generic /:model/:id routes.

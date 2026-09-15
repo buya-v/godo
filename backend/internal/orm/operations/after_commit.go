@@ -40,6 +40,15 @@ func (a *AfterCommit) Run(ctx context.Context) {
 	}
 }
 
+// AfterCommitEffect defers effect to the context's collector, or runs it now
+// when the caller is not inside a unit of work. It is the exported form of
+// afterCommit for code outside the ORM that has to wait for a caller-owned
+// transaction: the realtime bus publishes a mail notification only once the
+// mail post has committed.
+func AfterCommitEffect(ctx context.Context, effect func(context.Context)) {
+	afterCommit(ctx, effect)
+}
+
 // afterCommit defers effect to the context's collector, or runs it now when
 // the caller is not inside a unit of work.
 func afterCommit(ctx context.Context, effect func(context.Context)) {

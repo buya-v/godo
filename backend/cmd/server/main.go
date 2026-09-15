@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 	"github.com/rs/zerolog/log"
 
 	"github.com/buya-v/godo/internal/actions"
@@ -19,6 +20,7 @@ import (
 	"github.com/buya-v/godo/internal/api/rest"
 	"github.com/buya-v/godo/internal/attachment"
 	"github.com/buya-v/godo/internal/auth"
+	"github.com/buya-v/godo/internal/bus"
 	"github.com/buya-v/godo/internal/config"
 	"github.com/buya-v/godo/internal/cron"
 	"github.com/buya-v/godo/internal/db"
@@ -81,6 +83,24 @@ func main() {
 		log.Fatal().Err(err).Msg("Failed to initialize database")
 	}
 	defer dbPool.Close()
+
+	// Realtime bus wake-ups (BUS-001a). Redis carries only the wake-up; the
+	// notifications themselves live in bus_bus, so an unavailable Redis costs a
+	// poll interval, not a notification. A client that cannot be created or
+	// pinged leaves the bus without a waker rather than failing startup.
+	busRedis := redis.NewClient(&redis.Options{
+		Addr:     fmt.Sprintf("%s:%d", cfg.Redis.Host, cfg.Redis.Port),
+		Password: cfg.Redis.Password,
+		DB:       cfg.Redis.DB,
+	})
+	if pingErr := busRedis.Ping(ctx).Err(); pingErr != nil {
+		log.Warn().Err(pingErr).Str("addr", fmt.Sprintf("%s:%d", cfg.Redis.Host, cfg.Redis.Port)).
+			Msg("Redis unavailable; bus streams will fall back to polling bus_bus")
+	} else {
+		bus.InitRedis(busRedis)
+		log.Info().Str("addr", fmt.Sprintf("%s:%d", cfg.Redis.Host, cfg.Redis.Port)).Msg("Realtime bus wake-ups enabled")
+	}
+	defer busRedis.Close()
 
 	// Migrations must complete before module discovery/bootstrap and before
 	// readiness is exposed. Failing fast prevents a live server with an empty
@@ -282,8 +302,11 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	router.Use(gin.Recovery())
 	router.RedirectTrailingSlash = false // Disable automatic trailing slash redirect
 
-	// Add gzip compression middleware (should be early for response compression)
-	router.Use(middleware.Compression())
+	// gzip must not wrap the SSE bus stream: compression buffers, which would
+	// hold notifications until the stream finally ends.
+	compressionCfg := middleware.DefaultCompressionConfig()
+	compressionCfg.ExcludedPaths = append(compressionCfg.ExcludedPaths, bus.StreamPath)
+	router.Use(middleware.CompressionWithConfig(compressionCfg))
 
 	// Add request ID middleware for log correlation (should be early in the chain)
 	router.Use(middleware.RequestIDMiddleware())
@@ -312,8 +335,12 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 		MaxAge:           12 * time.Hour,
 	}))
 
-	// Add ETag middleware for HTTP caching (after CORS, before rate limiting)
-	router.Use(middleware.ETagMiddleware())
+	// Add ETag middleware for HTTP caching (after CORS, before rate limiting).
+	// ETag buffers the whole response to hash it, so the SSE bus stream is
+	// skipped: buffering would stall the stream until it ended.
+	etagCfg := middleware.DefaultETagConfig()
+	etagCfg.SkipPaths = append(etagCfg.SkipPaths, bus.StreamPath)
+	router.Use(middleware.ETagMiddlewareWithConfig(etagCfg))
 
 	// Add rate limiting middleware (before auth to limit brute force)
 	router.Use(middleware.APIRateLimitMiddleware())

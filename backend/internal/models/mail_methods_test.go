@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -297,6 +298,30 @@ func TestMailThreadMethods(t *testing.T) {
 	}
 	if secondType != "note" {
 		t.Errorf("explicit message_type = %q, want %q", secondType, "note")
+	}
+	// BUS-001a: every post queues one realtime notification per follower, on
+	// that follower partner's own channel. Both posts have one follower (the
+	// author), so its channel carries exactly two rows for this record.
+	busChannel := "res.partner," + strconv.FormatInt(authorPartnerID, 10)
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx,
+			`DELETE FROM bus_bus WHERE channel = $1 AND message->>'model' = $2 AND (message->>'res_id')::int = $3`,
+			busChannel, mailTestModel, recordID)
+	})
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM bus_bus WHERE channel = $1 AND message->>'model' = $2 AND (message->>'res_id')::int = $3`,
+		busChannel, mailTestModel, recordID); got != 2 {
+		t.Errorf("bus notifications for the author channel = %d, want 2 (one per post)", got)
+	}
+	var notifiedID int64
+	if err := pool.QueryRow(ctx, `
+		SELECT (message->>'message_id')::bigint FROM bus_bus
+		 WHERE channel = $1 AND (message->>'message_id')::bigint = $2`, busChannel, messageID).Scan(&notifiedID); err != nil {
+		t.Errorf("first post has no bus notification on the author channel: %v", err)
+	} else if notifiedID != messageID {
+		t.Errorf("bus message_id = %d, want %d", notifiedID, messageID)
 	}
 
 	// message_subscribe adds a row per partner not already following; a repeat

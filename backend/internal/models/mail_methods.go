@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/buya-v/godo/internal/bus"
 	"github.com/buya-v/godo/internal/db"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
@@ -230,6 +231,12 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 					return nil, err
 				}
 			}
+			// BUS-001a: queue one realtime notification per follower, each on
+			// the follower partner's own channel. The queue runs once the
+			// post has committed, so a rollback leaves no notification.
+			if err := publishMessageNotifications(ctx, dbPool, model, id, messageID, escapedBody, messageType); err != nil {
+				return nil, err
+			}
 		}
 		return firstMessageID, nil
 	})
@@ -297,6 +304,40 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		}
 		return nil, nil
 	})
+}
+
+// publishMessageNotifications queues one bus notification per follower of a
+// posted message, on each follower partner's own channel. It runs after the
+// caller's unit of work commits (or immediately when there is none), so a
+// notification can never announce a message a rollback removed.
+func publishMessageNotifications(ctx context.Context, dbPool *db.Pool, model string, resID, messageID int64, body, messageType string) error {
+	rows, err := poolFor(ctx, dbPool).Query(ctx,
+		`SELECT DISTINCT partner_id FROM `+mailFollowersTable+`
+		  WHERE res_model = $1 AND res_id = $2`, model, resID)
+	if err != nil {
+		return fmt.Errorf("failed to read message followers: %w", err)
+	}
+	defer rows.Close()
+
+	payload := map[string]interface{}{
+		"type":         "mail.message",
+		"model":        model,
+		"res_id":       resID,
+		"message_id":   messageID,
+		"message_type": messageType,
+		"body":         body,
+	}
+	for rows.Next() {
+		var partnerID int64
+		if err := rows.Scan(&partnerID); err != nil {
+			return fmt.Errorf("failed to scan message follower: %w", err)
+		}
+		bus.PublishAfterCommit(ctx, dbPool, bus.PartnerChannel(partnerID), payload)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("failed to iterate message followers: %w", err)
+	}
+	return nil
 }
 
 // mailEnsureFollower inserts a mail_followers row unless the partner already

@@ -897,6 +897,18 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_workflow ON ir_workflow_history(workflow_id);
 	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_user ON ir_workflow_history(user_id);
 	CREATE INDEX IF NOT EXISTS idx_ir_workflow_history_date ON ir_workflow_history(create_date DESC);
+
+	-- Realtime bus table (mirrors production migration 000061_bus_bus).
+	-- bus_bus is not a mail table but every committed message_post stores one
+	-- notification per follower, so without it the mail and workflow
+	-- integration tests fail on 'relation bus_bus does not exist'.
+	CREATE TABLE IF NOT EXISTS bus_bus (
+		id SERIAL PRIMARY KEY,
+		channel TEXT NOT NULL,
+		message JSONB NOT NULL,
+		create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS bus_bus_channel_id_idx ON bus_bus(channel, id);
 	`
 
 	_, err := pool.Exec(ctx, migrationSQL)
