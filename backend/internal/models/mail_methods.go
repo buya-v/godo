@@ -1,0 +1,322 @@
+package models
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"html"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/env"
+	"github.com/buya-v/godo/internal/orm/operations"
+	"github.com/buya-v/godo/internal/orm/registry"
+)
+
+const (
+	mailMessageTable     = "mail_message"
+	mailFollowersTable   = "mail_followers"
+	mailIRModelDataTable = "ir_model_data"
+
+	// mailDefaultMessageType and mailDefaultSubtypeXMLID are the reference's
+	// message_post defaults when the caller does not pass them.
+	mailDefaultMessageType  = "comment"
+	mailDefaultSubtypeXMLID = "mail.mt_comment"
+)
+
+// mailThreadModels are the models that carry the reference's mail.thread mixin
+// in the slice this task covers. res.partner always exists once base is
+// installed; the transactional models are registered only when their module
+// registered them.
+var mailThreadModels = []string{"res.partner", "crm.lead", "sale.order", "project.task"}
+
+// registerMailThreadMethods wires the mail.thread methods godo models so far:
+// message_post, message_subscribe and message_unsubscribe. A method is only
+// registered for models the registry knows about, so a build without crm or
+// sale simply gets the res.partner methods. The reference behaviour is
+// implemented for a single record call (the common RPC shape); a multi-record
+// call posts one message per record and returns the first message id.
+func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
+	if reg == nil {
+		return
+	}
+	for _, model := range mailThreadModels {
+		if !reg.Exists(model) {
+			continue
+		}
+		registerMailThreadModel(dbPool, reg, model)
+	}
+}
+
+func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model string) {
+	methodRegistry := registry.GetMethodRegistry()
+
+	methodRegistry.Register(model, "message_post", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		pool := poolFor(ctx, dbPool)
+
+		body := mailStringArgument(args, kwargs, 0, "body")
+		messageType := mailStringArgumentDefault(args, kwargs, 1, "message_type", mailDefaultMessageType)
+		subtypeXMLID := mailStringArgumentDefault(args, kwargs, 2, "subtype_xmlid", mailDefaultSubtypeXMLID)
+
+		subtypeID, err := mailSubtypeIDByXMLID(ctx, pool, subtypeXMLID)
+		if err != nil {
+			return nil, err
+		}
+		authorID, err := mailAuthorPartnerID(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		uid := mailEnvironmentUID(ctx)
+
+		escapedBody := "<p>" + html.EscapeString(body) + "</p>"
+		var firstMessageID int64
+		for i, id := range ids {
+			recordName, err := mailRecordDisplayName(ctx, pool, reg, model, id)
+			if err != nil {
+				return nil, err
+			}
+			var messageID int64
+			if err := pool.QueryRow(ctx, `
+				INSERT INTO `+mailMessageTable+`
+					(model, res_id, body, message_type, subtype_id, author_id, date, record_name, create_uid, write_uid)
+				VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP, $7, $8, $9)
+				RETURNING id`,
+				model, id, escapedBody, messageType, mailNullableID(subtypeID), mailNullableID(authorID), recordName,
+				mailNullableID(uid), mailNullableID(uid),
+			).Scan(&messageID); err != nil {
+				return nil, fmt.Errorf("failed to create mail message: %w", err)
+			}
+			if i == 0 {
+				firstMessageID = messageID
+			}
+			// The reference subscribes the author when the message is created,
+			// but only if they are not a follower already.
+			if authorID > 0 {
+				if err := mailEnsureFollower(ctx, pool, model, id, authorID); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return firstMessageID, nil
+	})
+
+	methodRegistry.Register(model, "message_subscribe", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		partnerIDs := mailPartnerIDsArgument(args, kwargs)
+		pool := poolFor(ctx, dbPool)
+		for _, id := range ids {
+			for _, partnerID := range partnerIDs {
+				if err := mailEnsureFollower(ctx, pool, model, id, partnerID); err != nil {
+					return nil, err
+				}
+			}
+		}
+		return nil, nil
+	})
+
+	methodRegistry.Register(model, "message_unsubscribe", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		if len(ids) == 0 {
+			return nil, nil
+		}
+		partnerIDs := mailPartnerIDsArgument(args, kwargs)
+		if len(partnerIDs) == 0 {
+			return nil, nil
+		}
+		pool := poolFor(ctx, dbPool)
+		for _, id := range ids {
+			if _, err := pool.Exec(ctx,
+				`DELETE FROM `+mailFollowersTable+`
+				 WHERE res_model = $1 AND res_id = $2 AND partner_id = ANY($3)`,
+				model, id, partnerIDs); err != nil {
+				return nil, fmt.Errorf("failed to remove mail followers: %w", err)
+			}
+		}
+		return nil, nil
+	})
+}
+
+// mailEnsureFollower inserts a mail_followers row unless the partner already
+// follows the record.
+func mailEnsureFollower(ctx context.Context, pool *db.Pool, model string, resID, partnerID int64) error {
+	var exists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM `+mailFollowersTable+`
+			 WHERE res_model = $1 AND res_id = $2 AND partner_id = $3)`,
+		model, resID, partnerID).Scan(&exists); err != nil {
+		return fmt.Errorf("failed to check mail follower: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO `+mailFollowersTable+` (res_model, res_id, partner_id) VALUES ($1, $2, $3)`,
+		model, resID, partnerID); err != nil {
+		return fmt.Errorf("failed to add mail follower: %w", err)
+	}
+	return nil
+}
+
+// mailSubtypeIDByXMLID resolves an ir_model_data xmlid such as
+// "mail.mt_comment" to the mail.message.subtype id it points at. An unknown
+// xmlid yields 0, which is stored as NULL, matching an unset subtype.
+func mailSubtypeIDByXMLID(ctx context.Context, pool *db.Pool, xmlid string) (int64, error) {
+	module, name, ok := strings.Cut(xmlid, ".")
+	if !ok || module == "" || name == "" {
+		return 0, nil
+	}
+	var subtypeID sql.NullInt64
+	if err := pool.QueryRow(ctx,
+		`SELECT res_id FROM `+mailIRModelDataTable+` WHERE module = $1 AND name = $2`,
+		module, name).Scan(&subtypeID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("failed to resolve subtype xmlid %q: %w", xmlid, err)
+	}
+	return subtypeID.Int64, nil
+}
+
+// mailAuthorPartnerID is the calling user's partner (res_users.partner_id).
+// A call without an environment or from a user with no partner yields 0, which
+// is stored as NULL.
+func mailAuthorPartnerID(ctx context.Context, pool *db.Pool) (int64, error) {
+	uid := mailEnvironmentUID(ctx)
+	if uid <= 0 {
+		return 0, nil
+	}
+	var partnerID sql.NullInt64
+	if err := pool.QueryRow(ctx, `SELECT partner_id FROM res_users WHERE id = $1`, uid).Scan(&partnerID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("failed to resolve author partner: %w", err)
+	}
+	return partnerID.Int64, nil
+}
+
+// mailRecordDisplayName returns the record's display name the way the
+// reference stamps record_name. display_name is a computed field for
+// res.partner and friends, so it goes through the ORM read; a plain name
+// column is the fallback when no compute is registered.
+func mailRecordDisplayName(ctx context.Context, pool *db.Pool, reg *registry.Registry, model string, id int64) (string, error) {
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return "", nil
+	}
+	records, err := operations.Read(ctx, pool, reg, model, modelDef.Table(), []int64{id}, []string{"display_name", "name"})
+	if err == nil && len(records) > 0 {
+		if name, _ := records[0]["display_name"].(string); name != "" {
+			return name, nil
+		}
+		if name, _ := records[0]["name"].(string); name != "" {
+			return name, nil
+		}
+	}
+	var name sql.NullString
+	if err := pool.QueryRow(ctx, fmt.Sprintf(`SELECT name FROM %s WHERE id = $1`, modelDef.Table()), id).Scan(&name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", nil
+		}
+		return "", fmt.Errorf("failed to resolve record name: %w", err)
+	}
+	return name.String, nil
+}
+
+// mailEnvironmentUID is the uid of the environment bound to the context.
+func mailEnvironmentUID(ctx context.Context) int64 {
+	envObj, ok := env.FromContext(ctx)
+	if !ok || envObj == nil {
+		return 0
+	}
+	return envObj.UID()
+}
+
+// mailStringArgument reads a positional argument, falling back to the kwarg.
+func mailStringArgument(args []interface{}, kwargs map[string]interface{}, index int, key string) string {
+	if len(args) > index {
+		if s, ok := args[index].(string); ok {
+			return s
+		}
+	}
+	if kwargs != nil {
+		if s, ok := kwargs[key].(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+// mailStringArgumentDefault reads a positional argument, then the kwarg, then
+// the reference default.
+func mailStringArgumentDefault(args []interface{}, kwargs map[string]interface{}, index int, key, fallback string) string {
+	if value := mailStringArgument(args, kwargs, index, key); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// mailPartnerIDsArgument reads message_subscribe/message_unsubscribe's
+// partner_ids from either the positional argument or the kwarg.
+func mailPartnerIDsArgument(args []interface{}, kwargs map[string]interface{}) []int64 {
+	if len(args) > 0 {
+		if id := mailToInt64(args[0]); id > 0 {
+			return []int64{id}
+		}
+		if ids := mailToInt64List(args[0]); len(ids) > 0 {
+			return ids
+		}
+	}
+	if kwargs != nil {
+		if ids := mailToInt64List(kwargs["partner_ids"]); len(ids) > 0 {
+			return ids
+		}
+	}
+	return nil
+}
+
+func mailToInt64List(value interface{}) []int64 {
+	items, ok := value.([]interface{})
+	if !ok {
+		if ids, ok := value.([]int64); ok {
+			return ids
+		}
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		if id := mailToInt64(item); id > 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func mailToInt64(value interface{}) int64 {
+	switch v := value.(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	case float32:
+		return int64(v)
+	}
+	return 0
+}
+
+func mailNullableID(id int64) interface{} {
+	if id <= 0 {
+		return nil
+	}
+	return id
+}
