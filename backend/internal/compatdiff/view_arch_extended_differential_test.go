@@ -89,7 +89,7 @@ var view001ExtendedArches = []view001ArchPin{
 			"state", "tag_ids", "team_id", "user_id", "validity_date",
 		},
 		registeredHidden: []string{
-			"company_id",
+			"company_id", "message_needaction",
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "date_order",

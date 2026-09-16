@@ -52,7 +52,8 @@ var view001CRMProjectStockArches = []view001ArchPin{
 			"state_id", "tag_ids", "team_id", "user_company_ids", "user_id",
 		},
 		registeredHidden: []string{
-			"active", "company_id", "date_deadline", "referred",
+			"active", "company_id", "date_deadline", "message_needaction",
+			"referred",
 		},
 		godo: []string{
 			"activity_ids", "campaign_id", "city", "contact_name",

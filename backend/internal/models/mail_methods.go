@@ -15,6 +15,7 @@ import (
 
 	"github.com/buya-v/godo/internal/bus"
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
@@ -38,6 +39,11 @@ const (
 	// MAIL-001c: mail.notification, the recipient rows a posted message
 	// creates (migration 000010).
 	mailNotificationTable = "mail_notification"
+
+	// MAIL-001d: the reference's non-stored needaction counters on the
+	// mail.thread models (mail.thread._compute_message_needaction).
+	mailNeedactionField        = "message_needaction"
+	mailNeedactionCounterField = "message_needaction_counter"
 
 	// MAIL-001b: the reference's mail.message.attachment_ids junction and its
 	// columns, measured on the pinned reference (migration 000009).
@@ -98,6 +104,7 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 			continue
 		}
 		registerMailThreadModel(dbPool, reg, model)
+		registerMailNeedactionFields(dbPool, reg, model)
 		registerMailCreateAutoFollow(reg, model)
 		registerMailUnlinkCleanup(reg, model)
 		registerMailMessagePartnerIDsSearch(model)
@@ -641,23 +648,168 @@ func publishMessageNotifications(ctx context.Context, dbPool *db.Pool, model str
 	return nil
 }
 
+// registerMailNeedactionFields exposes the reference's non-stored
+// message_needaction and message_needaction_counter on a mail-thread model.
+// The reference's mail.thread._compute_message_needaction counts, for the
+// current user's partner, the mail.messages of this record that carry an
+// unread (is_read false/null) mail.notification -- excluding
+// user_notification messages -- and sets the boolean to counter > 0. Both
+// fields are non-stored, so no column and no migration are involved.
+func registerMailNeedactionFields(dbPool *db.Pool, reg *registry.Registry, model string) {
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return
+	}
+	fields := map[string]*registry.Field{
+		mailNeedactionField:        registry.NewField(mailNeedactionField, "boolean", "Action Needed", false, true, false, "", "", "If checked, new messages require your attention.", "_compute_message_needaction", nil),
+		mailNeedactionCounterField: registry.NewField(mailNeedactionCounterField, "integer", "Number of Actions", false, true, false, "", "", "Number of messages requiring action", "_compute_message_needaction", nil),
+	}
+	if err := reg.Extend(model, fields); err != nil {
+		return
+	}
+
+	counterCompute := func(ctx context.Context, recordID int64, _ map[string]interface{}) (interface{}, error) {
+		count, err := mailNeedactionForRecord(ctx, dbPool, model, recordID)
+		if err != nil {
+			return 0, err
+		}
+		return count, nil
+	}
+	needactionCompute := func(ctx context.Context, recordID int64, _ map[string]interface{}) (interface{}, error) {
+		count, err := mailNeedactionForRecord(ctx, dbPool, model, recordID)
+		if err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	// One query resolves the whole read's counts; the context carries them to
+	// the per-record compute, which falls back to a single-record query when
+	// the context has none (onchange, direct compute).
+	prepare := func(ctx context.Context, records []map[string]interface{}) (context.Context, error) {
+		ids := make([]int64, 0, len(records))
+		for _, record := range records {
+			if id := mailToInt64(record["id"]); id > 0 {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			return ctx, nil
+		}
+		partnerID, err := mailAuthorPartnerID(ctx, poolFor(ctx, dbPool))
+		if err != nil {
+			return ctx, err
+		}
+		counts, err := mailNeedactionCounts(ctx, poolFor(ctx, dbPool), model, partnerID, ids)
+		if err != nil {
+			return ctx, err
+		}
+		return withMailNeedactionCounts(ctx, counts), nil
+	}
+
+	if err := computed.RegisterComputedField(modelDef, mailNeedactionCounterField, "_compute_message_needaction", nil, counterCompute); err != nil {
+		return
+	}
+	if err := computed.RegisterComputedField(modelDef, mailNeedactionField, "_compute_message_needaction", nil, needactionCompute); err != nil {
+		return
+	}
+	computed.RegisterPrepare(modelDef, mailNeedactionCounterField, prepare)
+	computed.RegisterPrepare(modelDef, mailNeedactionField, prepare)
+}
+
+// mailNeedactionCtxKey carries a read-wide res_id -> unread-notification count
+// map from a needaction prepare to its per-record compute.
+type mailNeedactionCtxKey struct{}
+
+func withMailNeedactionCounts(ctx context.Context, counts map[int64]int64) context.Context {
+	return context.WithValue(ctx, mailNeedactionCtxKey{}, counts)
+}
+
+func mailNeedactionCountsFromContext(ctx context.Context) (map[int64]int64, bool) {
+	counts, ok := ctx.Value(mailNeedactionCtxKey{}).(map[int64]int64)
+	return counts, ok
+}
+
+// mailNeedactionForRecord mirrors the reference's per-record lookup: the
+// prepared read-wide count when a Read prepared one, else a single query.
+func mailNeedactionForRecord(ctx context.Context, dbPool *db.Pool, model string, recordID int64) (int64, error) {
+	if counts, ok := mailNeedactionCountsFromContext(ctx); ok {
+		return counts[recordID], nil
+	}
+	partnerID, err := mailAuthorPartnerID(ctx, poolFor(ctx, dbPool))
+	if err != nil {
+		return 0, err
+	}
+	counts, err := mailNeedactionCounts(ctx, poolFor(ctx, dbPool), model, partnerID, []int64{recordID})
+	if err != nil {
+		return 0, err
+	}
+	return counts[recordID], nil
+}
+
+// mailNeedactionCounts counts, per record id, the messages of the model that
+// the given partner has an unread notification for, the reference's
+// _compute_message_needaction inputs: mail.notification rows for the partner
+// whose is_read is false or null, on messages that are not user_notifications.
+func mailNeedactionCounts(ctx context.Context, pool *db.Pool, model string, partnerID int64, ids []int64) (map[int64]int64, error) {
+	counts := make(map[int64]int64, len(ids))
+	if pool == nil || partnerID <= 0 || len(ids) == 0 {
+		return counts, nil
+	}
+	rows, err := pool.Query(ctx,
+		`SELECT msg.res_id, COUNT(*)
+		   FROM `+mailMessageTable+` msg
+		   JOIN `+mailNotificationTable+` n ON n.mail_message_id = msg.id
+		  WHERE n.res_partner_id = $1
+		    AND (n.is_read = false OR n.is_read IS NULL)
+		    AND msg.model = $2
+		    AND msg.res_id = ANY($3)
+		    AND msg.message_type <> 'user_notification'
+		  GROUP BY msg.res_id`,
+		partnerID, model, ids)
+	if err != nil {
+		return nil, fmt.Errorf("failed to count unread notifications: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var resID, count int64
+		if err := rows.Scan(&resID, &count); err != nil {
+			return nil, fmt.Errorf("failed to scan unread notification count: %w", err)
+		}
+		counts[resID] = count
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate unread notification counts: %w", err)
+	}
+	return counts, nil
+}
+
 // mailCreateNotifications creates one mail.notification row per recipient of a
 // posted message, reproducing the pinned reference's rule measured for
-// MAIL-001c: a recipient is a follower of the record subscribed to the
-// message's subtype (the reference's _notify_get_recipients), the author is
+// MAIL-001c/MAIL-001d: a recipient is a follower of the record subscribed to
+// the message's subtype (the reference's _notify_get_recipients), the author is
 // excluded (message_post notifies nobody by default), inactive partners are
-// skipped and a message with no subtype notifies nobody. A partner without a
-// user is notified by e-mail, so godo (which does not model the per-user
-// notification preference) creates an 'email' notification in the 'ready'
-// state, is_read true with read_date stamped, exactly as the reference's
-// _notify_thread_by_email does before any e-mail is sent. Inbox notifications,
-// outgoing e-mail and the unread/inbox counter are out of scope.
+// skipped and a message with no subtype notifies nobody.
+//
+// MAIL-001d: the reference partitions the recipients by their chosen
+// notification type. _notify_get_recipients classifies a partner with an active
+// user as 'inbox' and everyone else as 'email'; _notify_thread_by_inbox then
+// creates the inbox row in the 'sent' state with is_read/read_date unset
+// (unread), while _notify_thread_by_email creates an already-read 'email' row
+// ('ready', is_read true, read_date stamped) that never counts as needaction.
+// godo does not model the per-user notification preference, so a follower whose
+// partner has an active res.users row gets the inbox row the measured reference
+// creates for an inbox-preferring user, and a partner without a user keeps the
+// e-mail row. Outgoing e-mail is still out of scope.
 func mailCreateNotifications(ctx context.Context, pool *db.Pool, model string, resID, messageID, subtypeID, authorID int64) error {
 	if subtypeID <= 0 {
 		return nil
 	}
 	recipients, err := pool.Query(ctx,
-		`SELECT DISTINCT f.partner_id
+		`SELECT DISTINCT f.partner_id,
+		        EXISTS (
+		            SELECT 1 FROM res_users u
+		             WHERE u.partner_id = f.partner_id AND u.active IS NOT FALSE
+		        ) AS has_user
 		   FROM `+mailFollowersTable+` f
 		   JOIN `+mailFollowerSubtypeRelTable+` rel
 		     ON rel.`+mailFollowerSubtypeRelOwn+` = f.id
@@ -670,24 +822,41 @@ func mailCreateNotifications(ctx context.Context, pool *db.Pool, model string, r
 	}
 	defer recipients.Close()
 
-	partnerIDs := []int64{}
+	type mailRecipient struct {
+		partnerID int64
+		hasUser   bool
+	}
+	rows := []mailRecipient{}
 	for recipients.Next() {
-		var partnerID int64
-		if err := recipients.Scan(&partnerID); err != nil {
+		var recipient mailRecipient
+		if err := recipients.Scan(&recipient.partnerID, &recipient.hasUser); err != nil {
 			return fmt.Errorf("failed to scan message notification recipient: %w", err)
 		}
-		partnerIDs = append(partnerIDs, partnerID)
+		rows = append(rows, recipient)
 	}
 	if err := recipients.Err(); err != nil {
 		return fmt.Errorf("failed to iterate message notification recipients: %w", err)
 	}
-	for _, partnerID := range partnerIDs {
+	for _, recipient := range rows {
+		var (
+			status   string
+			kind     string
+			isRead   bool
+			readDate interface{}
+		)
+		if recipient.hasUser {
+			// The reference's _notify_thread_by_inbox row: sent, unread.
+			status, kind, isRead, readDate = "sent", "inbox", false, nil
+		} else {
+			// The reference's _notify_thread_by_email row: ready, already read.
+			status, kind, isRead, readDate = "ready", "email", true, time.Now()
+		}
 		if _, err := pool.Exec(ctx,
 			`INSERT INTO `+mailNotificationTable+`
 				(author_id, mail_message_id, notification_status, notification_type, res_partner_id, is_read, read_date)
-			 VALUES ($1, $2, 'ready', 'email', $3, true, CURRENT_TIMESTAMP)`,
-			mailNullableID(authorID), messageID, partnerID); err != nil {
-			return fmt.Errorf("failed to create mail notification for partner %d: %w", partnerID, err)
+			 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			mailNullableID(authorID), messageID, status, kind, recipient.partnerID, isRead, readDate); err != nil {
+			return fmt.Errorf("failed to create mail notification for partner %d: %w", recipient.partnerID, err)
 		}
 	}
 	return nil

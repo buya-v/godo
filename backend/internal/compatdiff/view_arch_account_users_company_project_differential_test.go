@@ -295,7 +295,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"name", "partner_id", "sale_line_id", "sequence", "tag_ids", "user_id",
 		},
 		registeredHidden: []string{
-			"active", "company_id", "name",
+			"active", "company_id", "message_needaction", "name",
 		},
 		godo: []string{
 			"active", "date_end", "date_start", "display_name", "name", "partner_id", "user_id",
