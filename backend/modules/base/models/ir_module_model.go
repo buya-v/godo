@@ -15,8 +15,8 @@ func init() {
 		"state":             registry.NewField("state", "char", "State", false, false, true, "", "", "", "", nil),
 		"installed_version": registry.NewField("installed_version", "char", "Installed Version", false, false, true, "", "", "", "", nil),
 		"latest_version":    registry.NewField("latest_version", "char", "Latest Version", false, false, true, "", "", "", "", nil),
-		"create_date":       registry.NewField("create_date", "datetime", "Created At", false, false, true, "", "", "", "", nil),
-		"write_date":        registry.NewField("write_date", "datetime", "Updated At", false, false, true, "", "", "", "", nil),
+		"create_date":       registry.NewField("create_date", "datetime", "Created on", false, false, true, "", "", "", "", nil),
+		"write_date":        registry.NewField("write_date", "datetime", "Last Updated on", false, false, true, "", "", "", "", nil),
 		"create_uid":        registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":         registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

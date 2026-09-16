@@ -14,8 +14,8 @@ func init() {
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", nil),
 		"alias_email":     registry.NewField("alias_email", "char", "Email Alias", false, false, true, "", "", "", "", nil),
 		"invoiced_target": registry.NewField("invoiced_target", "float", "Invoicing Target", false, false, true, "", "", "", "", nil),
-		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":     registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":      registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":      registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":       registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

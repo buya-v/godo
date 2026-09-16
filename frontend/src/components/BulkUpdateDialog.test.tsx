@@ -60,16 +60,16 @@ describe('BulkUpdateDialog', () => {
   it('should filter out system fields from selection', () => {
     const fieldsWithSystem = [
       ...mockFields,
-      { name: 'create_date', label: 'Created At', type: 'datetime' },
-      { name: 'write_date', label: 'Updated At', type: 'datetime' },
+      { name: 'create_date', label: 'Created on', type: 'datetime' },
+      { name: 'write_date', label: 'Last Updated on', type: 'datetime' },
       { name: 'id', label: 'ID', type: 'integer' },
     ];
     
     render(<BulkUpdateDialog {...defaultProps} fields={fieldsWithSystem} />);
     
     // System fields should not appear
-    expect(screen.queryByText('Created At')).not.toBeInTheDocument();
-    expect(screen.queryByText('Updated At')).not.toBeInTheDocument();
+    expect(screen.queryByText('Created on')).not.toBeInTheDocument();
+    expect(screen.queryByText('Last Updated on')).not.toBeInTheDocument();
     expect(screen.queryByText('ID')).not.toBeInTheDocument();
   });
 

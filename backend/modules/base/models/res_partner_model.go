@@ -41,8 +41,8 @@ func init() {
 		// parent_id.name keeps a contact's stored prefix current when its company
 		// is renamed, as the reference's complete_name depends on it.
 		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, true, "", "", "", "_compute_complete_name", []string{"name", "parent_id", "parent_id.name", "is_company", "type", "company_name"}),
-		"create_date":   registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":    registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":   registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":    registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

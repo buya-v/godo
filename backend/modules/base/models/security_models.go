@@ -12,8 +12,8 @@ func init() {
 		// the value was dropped from every response and the column showed empty.
 		// Text, matching the reference.
 		"comment":     registry.NewField("comment", "text", "Comment", false, false, true, "", "", "", "", nil),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
@@ -33,8 +33,8 @@ func init() {
 		"perm_write":  registry.NewField("perm_write", "boolean", "Write Permission", false, false, true, "", "", "", "", nil),
 		"perm_create": registry.NewField("perm_create", "boolean", "Create Permission", false, false, true, "", "", "", "", nil),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
@@ -55,8 +55,8 @@ func init() {
 		"perm_create": registry.NewField("perm_create", "boolean", "Create Permission", false, false, true, "", "", "", "", nil),
 		"perm_unlink": registry.NewField("perm_unlink", "boolean", "Delete Permission", false, false, true, "", "", "", "", nil),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
@@ -75,8 +75,8 @@ func init() {
 		"groups":       registry.NewField("groups", "text", "Groups", false, false, true, "", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		"global":       registry.NewField("global", "boolean", "Global", false, false, true, "", "", "", "", nil),
-		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

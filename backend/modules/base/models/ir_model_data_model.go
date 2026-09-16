@@ -15,7 +15,7 @@ func init() {
 		"name":        registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
 		"model":       registry.NewField("model", "char", "Model", true, false, true, "", "", "", "", nil),
 		"res_id":      registry.NewField("res_id", "integer", "Record ID", true, false, true, "", "", "", "", nil),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

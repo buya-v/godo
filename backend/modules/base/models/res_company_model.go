@@ -18,8 +18,8 @@ func init() {
 		// did not exist, so it resolved to nothing. Left optional where the
 		// reference makes it required: existing rows predate the currency table.
 		"currency_id": registry.NewField("currency_id", "many2one", "Currency", false, false, true, "res.currency", "", "", "", nil),
-		"create_date": registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

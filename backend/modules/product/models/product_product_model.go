@@ -22,8 +22,8 @@ func init() {
 		"display_name":     registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "default_code"}),
 		"margin":           registry.NewField("margin", "float", "Margin", false, true, false, "", "", "", "_compute_margin", []string{"list_price", "standard_price"}),
 		"margin_percent":   registry.NewField("margin_percent", "float", "Margin (%)", false, true, false, "", "", "", "_compute_margin_percent", []string{"list_price", "standard_price"}),
-		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":      registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":       registry.NewField("write_date", "datetime", "Write Date", false, true, true, "", "", "", "", nil),
 		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

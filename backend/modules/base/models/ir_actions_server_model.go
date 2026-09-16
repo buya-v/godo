@@ -16,8 +16,8 @@ func init() {
 		"crud_model_id": registry.NewField("crud_model_id", "integer", "CRUD Model ID", false, false, true, "", "", "", "", nil),
 		"value":         registry.NewField("value", "text", "Value", false, false, true, "", "", "", "", nil),
 		"child_ids":     registry.NewField("child_ids", "text", "Child Action IDs", false, false, true, "", "", "", "", nil),
-		"create_date":   registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":    registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":   registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":    registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

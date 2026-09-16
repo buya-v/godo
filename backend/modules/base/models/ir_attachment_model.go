@@ -21,8 +21,8 @@ func init() {
 		"public":       registry.NewField("public", "boolean", "Is Public", false, false, true, "", "", "", "", nil),
 		"access_token": registry.NewField("access_token", "char", "Access Token", false, false, true, "", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"create_date":  registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":   registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":  registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":   registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

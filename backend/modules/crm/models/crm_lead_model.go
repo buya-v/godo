@@ -44,8 +44,8 @@ func init() {
 		// ModelForm already maps lost_reason_id to crm.lost.reason.
 		"lost_reason_id": registry.NewField("lost_reason_id", "many2one", "Lost Reason", false, false, true, "crm.lost.reason", "", "", "", nil),
 		"activity_ids":   registry.NewField("activity_ids", "one2many", "Activities", false, false, false, "crm.activity,lead_id", "", "", "", nil),
-		"create_date":    registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":     registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":    registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":     registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":     registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":      registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

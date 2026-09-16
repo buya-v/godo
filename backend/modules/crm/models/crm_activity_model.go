@@ -15,8 +15,8 @@ func init() {
 		"icon":            registry.NewField("icon", "char", "Icon", false, false, true, "", "", "", "", nil),
 		"decoration_type": registry.NewField("decoration_type", "selection", "Decoration Type", false, false, true, "", "", "", "", nil),
 		"category":        registry.NewField("category", "selection", "Action Type", false, false, true, "", "", "", "", nil),
-		"create_date":     registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":      registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":     registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":      registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":      registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":       registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
@@ -39,8 +39,8 @@ func init() {
 		"done":             registry.NewField("done", "boolean", "Done", false, false, true, "", "", "", "", nil),
 		"date_done":        registry.NewField("date_done", "datetime", "Completed Date", false, true, true, "", "", "", "", nil),
 		"feedback":         registry.NewField("feedback", "text", "Feedback", false, false, true, "", "", "", "", nil),
-		"create_date":      registry.NewField("create_date", "datetime", "Created At", false, true, true, "", "", "", "", nil),
-		"write_date":       registry.NewField("write_date", "datetime", "Updated At", false, true, true, "", "", "", "", nil),
+		"create_date":      registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":       registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
 		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
 		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}

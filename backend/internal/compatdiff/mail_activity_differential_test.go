@@ -52,13 +52,6 @@ var mailActivityDefaultTypeXMLIDs = []string{
 // reference's.
 var mailActivityFieldDivergences = map[string]string{
 	"mail.activity.type.create_uid": "readonly/label: godo true/'Created by', reference false/'Create Uid'",
-	// godo's base audit fields use its own labels on every model; the pinned
-	// reference says "Created on" / "Last Updated on". This is the MODEL/RPC-001
-	// base-field label gap, not a mail.activity divergence, so it is recorded.
-	"mail.activity.create_date":      "label: godo 'Created At', reference 'Created on' (godo base audit field label)",
-	"mail.activity.write_date":       "label: godo 'Updated At', reference 'Last Updated on' (godo base audit field label)",
-	"mail.activity.type.create_date": "label: godo 'Created At', reference 'Created on' (godo base audit field label)",
-	"mail.activity.type.write_date":  "label: godo 'Updated At', reference 'Last Updated on' (godo base audit field label)",
 }
 
 func TestDifferentialMailActivity(t *testing.T) {
