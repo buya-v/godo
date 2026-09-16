@@ -281,6 +281,44 @@ func init() {
 		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewTransientModel("account.payment.register", "account_payment_register", "Pay", registerFields))
+
+	// Bank statement model (APP-ACC-001c, first slice). The reference's
+	// account.bank.statement is the header a reconciliation is performed
+	// against: a reference (name), a date, the starting and ending book
+	// balances and the journal whose lines it groups. godo had neither this
+	// model nor account.bank.statement.line, which is why the capability row
+	// could not be verified. This slice registers the model surface only;
+	// reconciliation, matching and any effect on account.move.payment_state
+	// remain unimplemented and are recorded as still open.
+	//
+	// The reference types balance_start / balance_end_real as monetary; godo
+	// stores every money field (account.move.amount_total, account.payment.
+	// amount, ...) as float, so these are float too. That mapping is a recorded
+	// divergence, not a claim of parity. The reference also carries company_id,
+	// currency_id and, on the line, the account.move fields it inherits
+	// (move_id, journal_id, date, company_id); none of those are modelled here.
+	statementFields := map[string]*registry.Field{
+		"name":             registry.NewField("name", "char", "Reference", false, false, true, "", "", "", "", []string{}),
+		"date":             registry.NewField("date", "date", "Date", false, false, true, "", "", "", "", []string{}),
+		"balance_start":    registry.NewField("balance_start", "float", "Starting Balance", false, false, true, "", "", "", "", []string{}),
+		"balance_end_real": registry.NewField("balance_end_real", "float", "Ending Balance", false, false, true, "", "", "", "", []string{}),
+		"journal_id":       registry.NewField("journal_id", "many2one", "Journal", false, false, true, "account.journal", "", "", "", []string{}),
+		"line_ids":         registry.NewField("line_ids", "one2many", "Statement lines", false, false, false, "account.bank.statement.line", "", "", "", []string{}).SetRelationField("statement_id"),
+	}
+	reg.Register(registry.NewModel("account.bank.statement", "account_bank_statement", "Bank Statement", "accounting", statementFields))
+
+	// The statement's lines. The reference's line is an account.move delegate
+	// with the four statement-specific stored fields modelled here: the amount,
+	// the partner, the bank statement label (payment_ref) and the statement it
+	// belongs to. The rest of the reference's line fields are inherited from
+	// account.move and are not part of this slice.
+	statementLineFields := map[string]*registry.Field{
+		"statement_id": registry.NewField("statement_id", "many2one", "Statement", false, false, true, "account.bank.statement", "", "", "", []string{}),
+		"amount":       registry.NewField("amount", "float", "Amount", false, false, true, "", "", "", "", []string{}),
+		"partner_id":   registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
+		"payment_ref":  registry.NewField("payment_ref", "char", "Label", false, false, true, "", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("account.bank.statement.line", "account_bank_statement_line", "Bank Statement Line", "accounting", statementLineFields))
 }
 
 // accountRecordFloat reads a numeric field from a compute's record map. A
