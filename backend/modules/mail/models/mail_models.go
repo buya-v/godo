@@ -76,7 +76,14 @@ func init() {
 		"decoration_type": registry.NewField("decoration_type", "selection", "Decoration Type", false, false, true, "", "", "", "", nil).SetSelection("warning", "Alert", "danger", "Error"),
 		"sequence":        registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", nil),
 		"category":        registry.NewField("category", "selection", "Action", false, false, true, "", "", "", "", nil).SetSelection("default", "None", "upload_file", "Upload Document", "phonecall", "Phonecall", "meeting", "Meeting"),
-		"res_model":       registry.NewField("res_model", "char", "Model", false, false, true, "", "", "", "", nil),
+		// MAIL-002f: the reference declares res_model as a selection over every
+		// ir.model whose is_mail_thread flag is set (the mail module adds that
+		// flag in the reference). godo's mail.thread models are the ones
+		// internal/models wires the mail.thread methods onto, so the selection
+		// offers exactly those values, labelled as the reference labels them.
+		// The column stays varchar, matching the reference's storage.
+		"res_model": registry.NewField("res_model", "selection", "Model", false, false, true, "", "", "", "", nil).
+			SetSelection("res.partner", "Contact", "crm.lead", "Lead/Opportunity", "sale.order", "Sales Order", "project.project", "Project", "project.task", "Task"),
 		"default_note":    registry.NewField("default_note", "html", "Default Note", false, false, true, "", "", "", "", nil),
 		"default_user_id": registry.NewField("default_user_id", "many2one", "Default User", false, false, true, "res.users", "", "", "", nil),
 		"delay_count":     registry.NewField("delay_count", "integer", "Schedule", false, false, true, "", "", "", "", nil),
@@ -96,9 +103,14 @@ func init() {
 	}
 
 	mailActivityFields := map[string]*registry.Field{
-		"id":               registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
-		"res_model":        registry.NewField("res_model", "char", "Related Document Model", false, true, true, "", "", "", "", nil),
-		"res_id":           registry.NewField("res_id", "integer", "Related Document ID", false, false, true, "", "", "", "", nil),
+		"id":        registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"res_model": registry.NewField("res_model", "char", "Related Document Model", false, true, true, "", "", "", "", nil),
+		// MAIL-002f: the reference declares res_id as many2one_reference, the
+		// field that pairs with res_model to point at any mail.thread record.
+		// It stores the value in an integer column, so only the declared type
+		// changes here; the storage and the stored ids already match and are
+		// deliberately left alone.
+		"res_id":           registry.NewField("res_id", "many2one_reference", "Related Document ID", false, false, true, "", "", "", "", nil),
 		"activity_type_id": registry.NewField("activity_type_id", "many2one", "Activity Type", false, false, true, "mail.activity.type", "", "", "", nil),
 		"summary":          registry.NewField("summary", "char", "Summary", false, false, true, "", "", "", "", nil),
 		"note":             registry.NewField("note", "html", "Note", false, false, true, "", "", "", "", nil),

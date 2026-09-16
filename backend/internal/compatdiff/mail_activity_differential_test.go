@@ -51,8 +51,6 @@ var mailActivityDefaultTypeXMLIDs = []string{
 // value-for-value. Every other field/attribute godo declares must equal the
 // reference's.
 var mailActivityFieldDivergences = map[string]string{
-	"mail.activity.res_id":          "type: godo integer, reference many2one_reference",
-	"mail.activity.type.res_model":  "type: godo char, reference selection over every mail.thread model",
 	"mail.activity.type.create_uid": "readonly/label: godo true/'Created by', reference false/'Create Uid'",
 	// godo's base audit fields use its own labels on every model; the pinned
 	// reference says "Created on" / "Last Updated on". This is the MODEL/RPC-001
@@ -103,6 +101,14 @@ func TestDifferentialMailActivity(t *testing.T) {
 	godoTypeFields := mailActivityFieldsGet(t, "godo", h.godoExecuteKW, mailActivityTypeModel)
 	odooTypeFields := mailActivityFieldsGet(t, "odoo", h.odooExecuteKW, mailActivityTypeModel)
 	compareMailActivityFields(t, mailActivityTypeModel, godoTypeFields, odooTypeFields)
+
+	// MAIL-002f: mail.activity.type.res_model is a selection. godo must offer
+	// exactly its mail.thread models, labelled as the reference labels them, and
+	// must not offer a value the reference does not declare. The generic field
+	// comparison above cannot see the selection list, so it is compared here.
+	godoResModelSelection := mailActivityTypeResModelSelection(t, "godo", h.godoExecuteKW)
+	odooResModelSelection := mailActivityTypeResModelSelection(t, "odoo", h.odooExecuteKW)
+	compareMailActivityTypeResModelSelection(t, godoResModelSelection, odooResModelSelection)
 
 	// 2. The default activity types seeded under the reference's xmlids.
 	godoTypes := mailActivityTypeSeedFacts(t, "godo", h.godoExecuteKW, mailActivityDefaultTypeXMLIDs)
@@ -189,6 +195,100 @@ func compareMailActivityFields(t *testing.T, model string, godo, odoo map[string
 		t.Errorf("%s: godo declares fields the reference does not have: %v", model, godoOnly)
 	}
 	t.Logf("%s: reference-only fields godo does not build (recorded): %v", model, refOnly)
+}
+
+// mailActivityThreadModels pins the models godo actually makes mail.thread
+// (internal/models.mailThreadModels, the models internal/models wires the
+// mail.thread methods onto). The reference's mail.activity.type.res_model
+// selection is every ir_model with is_mail_thread=True -- a far larger set --
+// so godo's selection is asserted to be exactly these values, each labelled as
+// the reference labels it. The reference models godo does not have are logged
+// as the recorded gap, not failures.
+var mailActivityThreadModels = []string{
+	"res.partner", "crm.lead", "sale.order", "project.project", "project.task",
+}
+
+// mailActivityTypeResModelSelection reads mail.activity.type.res_model's
+// fields_get metadata on one side and returns its declared value -> label
+// pairs. It asserts the declared type is selection on both sides.
+func mailActivityTypeResModelSelection(t *testing.T, side string, exec mailExecutor) map[string]string {
+	t.Helper()
+	result, class, err := exec(t, mailActivityTypeModel, "fields_get", []interface{}{}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: %s fields_get failed: err=%v class=%+v", side, mailActivityTypeModel, err, class)
+	}
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: %s fields_get returned %#v, want an object", side, mailActivityTypeModel, result)
+	}
+	meta, ok := fields["res_model"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: %s fields_get has no res_model metadata", side, mailActivityTypeModel)
+	}
+	if got := fmt.Sprint(meta["type"]); got != "selection" {
+		t.Errorf("%s: mail.activity.type.res_model type = %q, want selection", side, got)
+	}
+	raw, ok := meta["selection"].([]interface{})
+	if !ok {
+		t.Fatalf("%s: mail.activity.type.res_model has no selection list: %#v", side, meta["selection"])
+	}
+	out := make(map[string]string, len(raw))
+	for _, item := range raw {
+		pair, ok := item.([]interface{})
+		if !ok || len(pair) != 2 {
+			t.Fatalf("%s: mail.activity.type.res_model selection entry %#v is not a [value, label] pair", side, item)
+		}
+		out[fmt.Sprint(pair[0])] = fmt.Sprint(pair[1])
+	}
+	return out
+}
+
+// compareMailActivityTypeResModelSelection checks godo offers exactly its
+// mail.thread models, with the reference's labels, and never invents a value
+// the reference does not declare.
+func compareMailActivityTypeResModelSelection(t *testing.T, godo, odoo map[string]string) {
+	t.Helper()
+	if len(godo) != len(mailActivityThreadModels) {
+		t.Errorf("godo mail.activity.type.res_model offers %d values, want its %d mail.thread models: %v",
+			len(godo), len(mailActivityThreadModels), mailActivitySelectionValues(godo))
+	}
+	for _, model := range mailActivityThreadModels {
+		label, present := godo[model]
+		if !present {
+			t.Errorf("godo mail.activity.type.res_model does not offer mail.thread model %s", model)
+			continue
+		}
+		referenceLabel, present := odoo[model]
+		if !present {
+			t.Errorf("godo offers %s but the reference's res_model selection does not declare it", model)
+			continue
+		}
+		if label != referenceLabel {
+			t.Errorf("mail.activity.type.res_model[%s] label: godo %q, reference %q", model, label, referenceLabel)
+		}
+	}
+	for value := range godo {
+		if _, present := odoo[value]; !present {
+			t.Errorf("godo offers res_model %s, which the reference does not declare", value)
+		}
+	}
+	refOnly := make([]string, 0, len(odoo))
+	for value := range odoo {
+		if _, present := godo[value]; !present {
+			refOnly = append(refOnly, value)
+		}
+	}
+	sort.Strings(refOnly)
+	t.Logf("reference res_model values godo does not offer (recorded, %d): %v", len(refOnly), refOnly)
+}
+
+func mailActivitySelectionValues(selection map[string]string) []string {
+	values := make([]string, 0, len(selection))
+	for value := range selection {
+		values = append(values, value)
+	}
+	sort.Strings(values)
+	return values
 }
 
 // mailActivityTypeSeedFacts resolves the pinned xmlids to the stored type rows
