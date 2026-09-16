@@ -164,4 +164,25 @@ func init() {
 	); err != nil {
 		panic(err)
 	}
+
+	// MAIL-001c: mail.notification, the recipient rows message_post creates.
+	// The pinned reference stores no create/write audit columns on this model
+	// (no _log_access), so none are declared. Its mail_mail_id (outgoing
+	// e-mail), sms_*, letter and failure fields are not built: outgoing e-mail
+	// is out of scope. The reference's field labels are used.
+	mailNotificationFields := map[string]*registry.Field{
+		"id":                  registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"res_partner_id":      registry.NewField("res_partner_id", "many2one", "Recipient", false, false, true, "res.partner", "", "", "", nil),
+		"notification_type":   registry.NewField("notification_type", "selection", "Notification Type", true, false, true, "", "", "", "", nil).SetSelection("inbox", "Inbox", "email", "Email", "sms", "SMS", "snail", "Snailmail"),
+		"notification_status": registry.NewField("notification_status", "selection", "Status", false, false, true, "", "", "", "", nil).SetSelection("ready", "Ready to Send", "process", "Processing", "pending", "Sent", "sent", "Delivered", "bounce", "Bounced", "exception", "Exception", "canceled", "Cancelled"),
+		"is_read":             registry.NewField("is_read", "boolean", "Is Read", false, false, true, "", "", "", "", nil),
+		"read_date":           registry.NewField("read_date", "datetime", "Read Date", false, false, true, "", "", "", "", nil),
+		"mail_message_id":     registry.NewField("mail_message_id", "many2one", "Message", true, false, true, "mail.message", "", "", "", nil),
+		"author_id":           registry.NewField("author_id", "many2one", "Author", false, false, true, "res.partner", "", "", "", nil),
+	}
+	if err := registry.GetRegistry().Register(
+		registry.NewModel("mail.notification", "mail_notification", "Message Notifications", "", mailNotificationFields),
+	); err != nil {
+		panic(err)
+	}
 }

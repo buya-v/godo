@@ -35,6 +35,10 @@ const (
 	mailFollowerSubtypeRelOwn   = "mail_followers_id"
 	mailFollowerSubtypeRelOther = "mail_message_subtype_id"
 
+	// MAIL-001c: mail.notification, the recipient rows a posted message
+	// creates (migration 000010).
+	mailNotificationTable = "mail_notification"
+
 	// MAIL-001b: the reference's mail.message.attachment_ids junction and its
 	// columns, measured on the pinned reference (migration 000009).
 	mailMessageAttachmentRelTable = "message_attachment_rel"
@@ -633,6 +637,58 @@ func publishMessageNotifications(ctx context.Context, dbPool *db.Pool, model str
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("failed to iterate message followers: %w", err)
+	}
+	return nil
+}
+
+// mailCreateNotifications creates one mail.notification row per recipient of a
+// posted message, reproducing the pinned reference's rule measured for
+// MAIL-001c: a recipient is a follower of the record subscribed to the
+// message's subtype (the reference's _notify_get_recipients), the author is
+// excluded (message_post notifies nobody by default), inactive partners are
+// skipped and a message with no subtype notifies nobody. A partner without a
+// user is notified by e-mail, so godo (which does not model the per-user
+// notification preference) creates an 'email' notification in the 'ready'
+// state, is_read true with read_date stamped, exactly as the reference's
+// _notify_thread_by_email does before any e-mail is sent. Inbox notifications,
+// outgoing e-mail and the unread/inbox counter are out of scope.
+func mailCreateNotifications(ctx context.Context, pool *db.Pool, model string, resID, messageID, subtypeID, authorID int64) error {
+	if subtypeID <= 0 {
+		return nil
+	}
+	recipients, err := pool.Query(ctx,
+		`SELECT DISTINCT f.partner_id
+		   FROM `+mailFollowersTable+` f
+		   JOIN `+mailFollowerSubtypeRelTable+` rel
+		     ON rel.`+mailFollowerSubtypeRelOwn+` = f.id
+		    AND rel.`+mailFollowerSubtypeRelOther+` = $3
+		   JOIN res_partner p ON p.id = f.partner_id AND p.active IS NOT FALSE
+		  WHERE f.res_model = $1 AND f.res_id = $2 AND f.partner_id <> $4`,
+		model, resID, subtypeID, authorID)
+	if err != nil {
+		return fmt.Errorf("failed to read message notification recipients: %w", err)
+	}
+	defer recipients.Close()
+
+	partnerIDs := []int64{}
+	for recipients.Next() {
+		var partnerID int64
+		if err := recipients.Scan(&partnerID); err != nil {
+			return fmt.Errorf("failed to scan message notification recipient: %w", err)
+		}
+		partnerIDs = append(partnerIDs, partnerID)
+	}
+	if err := recipients.Err(); err != nil {
+		return fmt.Errorf("failed to iterate message notification recipients: %w", err)
+	}
+	for _, partnerID := range partnerIDs {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO `+mailNotificationTable+`
+				(author_id, mail_message_id, notification_status, notification_type, res_partner_id, is_read, read_date)
+			 VALUES ($1, $2, 'ready', 'email', $3, true, CURRENT_TIMESTAMP)`,
+			mailNullableID(authorID), messageID, partnerID); err != nil {
+			return fmt.Errorf("failed to create mail notification for partner %d: %w", partnerID, err)
+		}
 	}
 	return nil
 }
@@ -1242,6 +1298,11 @@ func mailPostRecordMessage(ctx context.Context, pool, dbPool *db.Pool, reg *regi
 		if err := mailEnsureFollower(ctx, pool, model, id, authorID, nil); err != nil {
 			return 0, err
 		}
+	}
+	// MAIL-001c: notify the record's followers subscribed to the message's
+	// subtype, excluding the author, as the reference's _notify_thread does.
+	if err := mailCreateNotifications(ctx, pool, model, id, messageID, subtypeID, authorID); err != nil {
+		return 0, err
 	}
 	// BUS-001a: queue one realtime notification per follower, each on the
 	// follower partner's own channel. The queue runs once the post has

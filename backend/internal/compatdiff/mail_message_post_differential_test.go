@@ -22,11 +22,18 @@ import (
 // installed modules are never touched.
 
 const (
-	mailMessageModel   = "mail.message"
-	mailFollowersModel = "mail.followers"
-	mailIRModelData    = "ir.model.data"
-	mailCommentXMLID   = "mail.mt_comment"
-	zq7MailPrefix      = "ZQ7"
+	mailMessageModel      = "mail.message"
+	mailFollowersModel    = "mail.followers"
+	mailNotificationModel = "mail.notification"
+	mailIRModelData       = "ir.model.data"
+	mailCommentXMLID      = "mail.mt_comment"
+	zq7MailPrefix         = "ZQ7"
+
+	// MAIL-001c: the notification values the measured reference uses for a
+	// follower with no user inbox preference -- notified by e-mail, and left in
+	// the reference's initial "ready" status because godo sends no e-mail.
+	mailNotificationTypeEmail   = "email"
+	mailNotificationStatusReady = "ready"
 )
 
 // mailExecutor is the raw execute_kw shape both adapters share. It returns the
@@ -61,10 +68,27 @@ type mailPostView struct {
 	messageCountAfterUnlink  int64
 	followerCountAfterUnlink int64
 
+	// MAIL-001c: the mail.notification rows message_post created. The recipients
+	// are compared as names (ids are per-system), sorted by partner name; the
+	// type, status, author, is_read and read_date are compared per row. The
+	// author is proven absent from the recipient set against the posted
+	// message's author name. notificationCount is the row count.
+	notificationPartners    []string
+	notificationTypes       []string
+	notificationStatuses    []string
+	notificationAuthorNames []string
+	notificationIsRead      []bool
+	notificationHasReadDate []bool
+	notificationCount       int64
+
 	// Internals kept for cleanup.
 	messageID       int64
 	partnerID       int64
 	partnerUnlinked bool
+
+	// MAIL-001c: the two ZQ7 follower partners subscribed before the post, so
+	// the message has recipients other than its author.
+	followerPartnerIDs []int64
 
 	// MAIL-001b: the one ZQ7 ir.attachment record posted with the message.
 	// messageAttachmentCount is the message's attachment_ids count read back
@@ -123,6 +147,7 @@ func TestDifferentialMailMessagePost(t *testing.T) {
 
 	compareMailPostStructure(t, "MAIL-001 message_post", godoView, odooView)
 	compareMailAutoFollow(t, godoView, odooView)
+	compareMailNotifications(t, godoView, odooView)
 	compareMailUnlinkCleanup(t, godoView, odooView)
 	compareMailAttachmentLink(t, godoView, odooView)
 }
@@ -160,6 +185,12 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 				t.Logf("%s cleanup: unlink attachment %d failed (err=%v class=%+v)", side, view.attachmentID, err, class)
 			}
 		}
+		// MAIL-001c: remove the two ZQ7 follower partners this scenario created.
+		for _, followerID := range view.followerPartnerIDs {
+			if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{followerID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink ZQ7 follower %d failed (err=%v class=%+v)", side, followerID, err, class)
+			}
+		}
 		if view.partnerUnlinked {
 			return
 		}
@@ -173,6 +204,24 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 
 	view.followersBefore = mailFollowerNames(t, side, exec, partnerID)
 	view.followerSubtypesBefore = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
+
+	// MAIL-001c: subscribe two ZQ7 follower partners before the post, so the
+	// message has recipients other than its author. The reference notifies
+	// followers through mail.notification; godo must create the same rows.
+	view.followerPartnerIDs = []int64{}
+	for i := 1; i <= 2; i++ {
+		createdFollower, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{
+			"name": fmt.Sprintf("%s Follower %d", unique, i),
+		}}, nil)
+		if err != nil || class != nil {
+			t.Fatalf("%s: create ZQ7 follower %d failed: err=%v class=%+v", side, i, err, class)
+		}
+		view.followerPartnerIDs = append(view.followerPartnerIDs, mailInt(t, side, "res.partner.create follower", createdFollower))
+	}
+	if _, class, err := exec(t, "res.partner", "message_subscribe", []interface{}{[]interface{}{partnerID}},
+		map[string]interface{}{"partner_ids": view.followerPartnerIDs}); err != nil || class != nil {
+		t.Fatalf("%s: message_subscribe ZQ7 followers failed: err=%v class=%+v", side, err, class)
+	}
 
 	// MAIL-001b: create one ZQ7 ir.attachment already bound to the partner and
 	// pass it to message_post's attachment_ids, then read the link back. The
@@ -208,6 +257,9 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 		mailAttachmentFacts(t, side, exec, view.attachmentID, partnerID)
 	view.followersAfter = mailFollowerNames(t, side, exec, partnerID)
 	view.followerSubtypesAfter = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
+	view.notificationPartners, view.notificationTypes, view.notificationStatuses, view.notificationAuthorNames,
+		view.notificationIsRead, view.notificationHasReadDate = mailNotificationFacts(t, side, exec, view.messageID)
+	view.notificationCount = int64(len(view.notificationPartners))
 
 	// A missing message id makes every later comparison meaningless.
 	if view.messageResID != partnerID {
@@ -295,6 +347,37 @@ func mailAttachmentFacts(t *testing.T, side string, exec mailExecutor, attachmen
 	}
 	row := rows[0]
 	return fmt.Sprint(row["name"]), fmt.Sprint(row["res_model"]), asInt64(row["res_id"]) == partnerID
+}
+
+// mailNotificationFacts reads the mail.notification rows message_post created
+// for one message and returns, sorted by recipient partner name: the recipient
+// names, the notification_type, notification_status and author name per row,
+// and whether is_read is true and read_date is set. A failed read is fatal.
+func mailNotificationFacts(t *testing.T, side string, exec mailExecutor, messageID int64) (partners, types, statuses, authors []string, isRead, hasReadDate []bool) {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"mail_message_id", "=", messageID}}
+	result, class, err := exec(t, mailNotificationModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"res_partner_id", "notification_type", "notification_status", "author_id", "is_read", "read_date"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.notification for message %d failed: err=%v class=%+v", side, messageID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.notification search_read", result)
+	sort.Slice(rows, func(i, j int) bool {
+		return mailMany2oneName(rows[i]["res_partner_id"]) < mailMany2oneName(rows[j]["res_partner_id"])
+	})
+	partners, types, statuses, authors = []string{}, []string{}, []string{}, []string{}
+	isRead, hasReadDate = []bool{}, []bool{}
+	for _, row := range rows {
+		partners = append(partners, mailMany2oneName(row["res_partner_id"]))
+		types = append(types, fmt.Sprint(row["notification_type"]))
+		statuses = append(statuses, fmt.Sprint(row["notification_status"]))
+		authors = append(authors, mailMany2oneName(row["author_id"]))
+		read, _ := row["is_read"].(bool)
+		isRead = append(isRead, read)
+		hasReadDate = append(hasReadDate, row["read_date"] != false && row["read_date"] != nil)
+	}
+	return partners, types, statuses, authors, isRead, hasReadDate
 }
 
 // compareMailAttachmentLink asserts the MAIL-001b contract: posting a message
@@ -553,4 +636,91 @@ func compareMailUnlinkCleanup(t *testing.T, godo, odoo mailPostView) {
 	}
 	t.Logf("equivalent: unlink removed the record's thread on both sides (mail.message=%d/%d mail.followers=%d/%d)",
 		godo.messageCountAfterUnlink, odoo.messageCountAfterUnlink, godo.followerCountAfterUnlink, odoo.followerCountAfterUnlink)
+}
+
+// compareMailNotifications asserts the MAIL-001c contract: message_post creates
+// one mail.notification row per follower subscribed to the message's subtype,
+// with the author excluded. The row count, the recipient partner set and the
+// notification_type are compared for equality; the author name and the is_read
+// / read_date pair are compared per row, and each side's recipients are checked
+// not to contain the message author.
+//
+// notification_status is the one recorded divergence: the reference then tries
+// to deliver an e-mail to each recipient and stamps the outcome, and the pinned
+// reference has no reachable outgoing mail server, so its rows read "exception"
+// (failure_type "mail_smtp", failure_reason "Connection refused"). godo does not
+// send e-mail -- an explicit exclusion -- so it leaves the reference's initial
+// status "ready" on every row. That difference is logged, not hidden.
+func compareMailNotifications(t *testing.T, godo, odoo mailPostView) {
+	t.Helper()
+	same := func(a, b []string) bool {
+		if len(a) != len(b) {
+			return false
+		}
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
+	}
+	if godo.notificationCount != odoo.notificationCount {
+		t.Errorf("MAIL-001c mail.notification count: godo=%d reference=%d", godo.notificationCount, odoo.notificationCount)
+	}
+	if godo.notificationCount != 2 || odoo.notificationCount != 2 {
+		t.Errorf("MAIL-001c mail.notification count: godo=%d reference=%d, want 2 on both (one per subscribed follower, the two ZQ7 followers; the author is not notified)",
+			godo.notificationCount, odoo.notificationCount)
+	}
+	if !same(godo.notificationPartners, odoo.notificationPartners) {
+		t.Errorf("MAIL-001c mail.notification recipients: godo=%v reference=%v", godo.notificationPartners, odoo.notificationPartners)
+	}
+	if !same(godo.notificationTypes, odoo.notificationTypes) {
+		t.Errorf("MAIL-001c mail.notification notification_type: godo=%v reference=%v", godo.notificationTypes, odoo.notificationTypes)
+	}
+	for _, ty := range godo.notificationTypes {
+		if ty != mailNotificationTypeEmail {
+			t.Errorf("MAIL-001c godo notification_type = %q, want %q (followers with no user inbox preference are notified by e-mail)", ty, mailNotificationTypeEmail)
+		}
+	}
+	for _, name := range godo.notificationPartners {
+		if name == godo.authorName {
+			t.Errorf("MAIL-001c godo mail.notification includes the message author %q", name)
+		}
+	}
+	for _, name := range odoo.notificationPartners {
+		if name == odoo.authorName {
+			t.Errorf("MAIL-001c reference mail.notification includes the message author %q", name)
+		}
+	}
+	if godo.authorName != odoo.authorName {
+		t.Errorf("MAIL-001c message author: godo=%q reference=%q", godo.authorName, odoo.authorName)
+	}
+	if !same(godo.notificationAuthorNames, odoo.notificationAuthorNames) {
+		t.Errorf("MAIL-001c mail.notification author_id: godo=%v reference=%v", godo.notificationAuthorNames, odoo.notificationAuthorNames)
+	}
+	for i, read := range godo.notificationIsRead {
+		if !read {
+			t.Errorf("MAIL-001c godo mail.notification row %d is_read = false, want true (the reference marks a delivered e-mail notification read)", i)
+		}
+		if !godo.notificationHasReadDate[i] {
+			t.Errorf("MAIL-001c godo mail.notification row %d has no read_date, want one when is_read is true", i)
+		}
+	}
+	// godo does not send e-mail, so every row keeps the reference's initial
+	// status; the reference has always stamped a delivery outcome by the time
+	// message_post returns.
+	for _, s := range godo.notificationStatuses {
+		if s != mailNotificationStatusReady {
+			t.Errorf("MAIL-001c godo notification_status = %q, want %q", s, mailNotificationStatusReady)
+		}
+	}
+	for _, s := range odoo.notificationStatuses {
+		if s == mailNotificationStatusReady {
+			t.Errorf("MAIL-001c reference notification_status = %q, want the e-mail delivery outcome the reference stamps", s)
+		}
+	}
+	t.Logf("equivalent: mail.notification matches the pinned reference (count=%d recipients=%v type=%v author=%v is_read=%v read_date=%v)",
+		godo.notificationCount, godo.notificationPartners, godo.notificationTypes, godo.notificationAuthorNames, godo.notificationIsRead, godo.notificationHasReadDate)
+	t.Logf("recorded divergence: mail.notification notification_status godo=%v reference=%v (godo sends no e-mail; the reference stamps the delivery outcome and has no reachable outgoing mail server)",
+		godo.notificationStatuses, odoo.notificationStatuses)
 }
