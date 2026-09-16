@@ -243,6 +243,35 @@ cmd_harvest() {
   git -C "$main_root" status --porcelain | sed 's/^/  /'
 }
 
+cmd_park() {
+  # Preserve a finished run's work on a branch without harvesting it, so the
+  # next item can be launched immediately. `launch` resets the worktree to
+  # main HEAD, which would throw the work away; parking commits it to
+  # oh-run-N first. Harvest a parked run later by hand:
+  #   git -C <worktree> diff <sha>~1 <sha> -- . ':(exclude)docs/compatibility/MATRIX.md' \
+  #     | git apply --3way --index      # then splice the MATRIX rows by hand
+  # Added 2026-09-16: the 09-15 and 09-16 reviews each lost a whole night to a
+  # session that could not harvest, and an unharvested run blocks every later
+  # launch. Parking caps that loss at one run.
+  local n pid sha
+  n="$(latest_run)"
+  (( n > 0 )) || die "no runs to park"
+  if pid="$(active_pid)"; then die "run $n is still active (pid $pid); stop it first"; fi
+  clear_stale_lock
+  if [[ -z "$(git -C "$wt" status --porcelain)" ]]; then
+    echo "run $n left no changes; nothing to park"
+    touch "$runs/harvested-$n"
+    return 0
+  fi
+  git -C "$wt" add -A
+  git -C "$wt" commit -q --no-verify -m "openhands run $n (parked, unverified)"
+  sha="$(git -C "$wt" rev-parse HEAD)"
+  git -C "$wt" branch -f "oh-run-$n" >/dev/null
+  echo "$sha" >"$runs/parked-$n"
+  git -C "$wt" reset -q --hard main
+  echo "run $n parked on branch oh-run-$n ($sha); harvest it by hand before closing its queue item"
+}
+
 cmd_stop() {
   local pid
   if pid="$(active_pid)"; then
@@ -262,6 +291,8 @@ case "${1:-status}" in
   balance) deepseek_balance ;;
   launch)  cmd_launch "${2:-}" ;;
   harvest) cmd_harvest ;;
+  park)    cmd_park ;;
+  park-launch) cmd_park && cmd_launch "${2:-}" ;;
   stop)    cmd_stop ;;
-  *) die "usage: $0 status|next [ID]|launch [ID]|harvest|stop" ;;
+  *) die "usage: $0 status|next [ID]|launch [ID]|harvest|park|park-launch [ID]|stop" ;;
 esac
