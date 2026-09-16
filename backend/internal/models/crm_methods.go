@@ -62,6 +62,7 @@ type crmLeadConversion struct {
 	partnerID   int64
 	stageID     int64
 	teamID      int64
+	userID      int64
 	contactName string
 	emailFrom   string
 	phone       string
@@ -75,11 +76,12 @@ func readCRMLeadConversion(ctx context.Context, pool *db.Pool, id int64) (crmLea
 		SELECT COALESCE(name, ''), COALESCE(active, true),
 		       COALESCE(probability, 0)::float8,
 		       COALESCE(partner_id, 0), COALESCE(stage_id, 0), COALESCE(team_id, 0),
+		       COALESCE(user_id, 0),
 		       COALESCE(contact_name, ''), COALESCE(email_from, ''), COALESCE(phone, ''),
 		       COALESCE(company_id, 0)
 		FROM `+crmLeadTable+` WHERE id = $1`, id).Scan(
 		&lead.name, &lead.active, &lead.probability,
-		&lead.partnerID, &lead.stageID, &lead.teamID,
+		&lead.partnerID, &lead.stageID, &lead.teamID, &lead.userID,
 		&lead.contactName, &lead.emailFrom, &lead.phone, &lead.companyID,
 	)
 	if err != nil {
@@ -253,10 +255,11 @@ func convertOpportunities(ctx context.Context, pool *db.Pool, reg *registry.Regi
 
 // newQuotationAction mirrors sale_crm's crm.lead.action_new_quotation: it
 // returns the window action that opens a new quotation pre-filled from the
-// opportunity. godo's sale.order shares partner_id, company_id, opportunity_id
-// and origin with the reference's context, so those defaults are returned;
-// campaign_id, medium_id, source_id and tag_ids still have no sale.order
-// column.
+// opportunity. godo's sale.order shares partner_id, company_id, user_id,
+// opportunity_id and origin with the reference's context, so those defaults are
+// returned; team_id, campaign_id, medium_id, source_id and tag_ids still have
+// no sale.order column (and the reference's search_default_opportunity_id names
+// a search filter godo does not model).
 func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64) (interface{}, error) {
 	if len(ids) != 1 {
 		return nil, fmt.Errorf("action_new_quotation expects exactly one opportunity")
@@ -286,12 +289,21 @@ func newQuotationAction(ctx context.Context, pool *db.Pool, reg *registry.Regist
 // applies. It records where the quotation came from: opportunity_id links back
 // to the lead and origin carries the opportunity's name.
 func newQuotationContext(lead crmLeadConversion, companyID int64) map[string]interface{} {
-	return map[string]interface{}{
+	context := map[string]interface{}{
 		"default_partner_id":     lead.partnerID,
 		"default_company_id":     companyID,
 		"default_opportunity_id": lead.id,
 		"default_origin":         lead.name,
 	}
+	// The reference's action carries self.user_id as default_user_id because its
+	// crm.lead defaults the salesperson to the current user on create. godo's
+	// lead user_id has no such default, so an unset one is left out rather than
+	// sent as 0, which is not a res.users id and would violate sale.order's
+	// user_id foreign key.
+	if lead.userID != 0 {
+		context["default_user_id"] = lead.userID
+	}
+	return context
 }
 
 // defaultCompanyID returns godo's single active company, standing in for the
