@@ -248,6 +248,27 @@ func init() {
 	paymentModel := registry.NewModel("account.payment", "account_payment", "Payment", "accounting", paymentFields)
 	reg.Register(paymentModel)
 
+	// Payment method dictionary (APP-ACC-001e). The reference's
+	// account.payment.method is the small set of methods the payment flow
+	// selects from; it ships exactly two manual methods, one per direction,
+	// held under the xmlids account.account_payment_method_manual_in and
+	// account.account_payment_method_manual_out. Migration 000017 creates the
+	// table and seeds those two rows with the reference's own name, code and
+	// payment_type. The reference's account.payment.method.line model and the
+	// account.payment.payment_method_line_id field that points at it are NOT
+	// modelled here, and the payment registration flow is unchanged, so
+	// resolving a method from a payment is still open.
+	methodFields := map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", []string{}),
+		"code": registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"payment_type": registry.NewField("payment_type", "selection", "Payment Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"inbound", "Inbound",
+				"outbound", "Outbound",
+			),
+	}
+	reg.Register(registry.NewModel("account.payment.method", "account_payment_method", "Payment Method", "accounting", methodFields))
+
 	// Partial reconcile model (APP-ACC-001 slice 2). The reference links one
 	// debit and one credit line on the same reconcileable account; the invoice's
 	// amount_residual and payment_state are computed from these rows. Only the
