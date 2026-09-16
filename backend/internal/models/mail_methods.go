@@ -35,6 +35,12 @@ const (
 	mailFollowerSubtypeRelOwn   = "mail_followers_id"
 	mailFollowerSubtypeRelOther = "mail_message_subtype_id"
 
+	// MAIL-001b: the reference's mail.message.attachment_ids junction and its
+	// columns, measured on the pinned reference (migration 000009).
+	mailMessageAttachmentRelTable = "message_attachment_rel"
+	mailMessageAttachmentRelOwn   = "message_id"
+	mailMessageAttachmentRelOther = "attachment_id"
+
 	// mailDefaultMessageType and mailDefaultSubtypeXMLID are the reference's
 	// message_post defaults when the caller does not pass them.
 	mailDefaultMessageType  = "comment"
@@ -352,6 +358,75 @@ func mailRequireDocumentAccess(ctx context.Context, dbPool *db.Pool, reg *regist
 	}
 }
 
+// mailRequireReadableAttachments enforces the reference's contract for
+// message_post's attachment_ids: the caller must hold the ir.attachment read
+// ACL, and an attachment whose record rules or company scope hide it is refused
+// with the reference's AccessError instead of being linked to the message. An
+// id that does not exist at all is left alone, mirroring operations
+// .RequireReadable's treatment of missing records.
+func mailRequireReadableAttachments(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, attachmentIDs []int64) error {
+	if len(attachmentIDs) == 0 {
+		return nil
+	}
+	if err := operations.RequireModelAccess(ctx, "ir.attachment", security.PermRead); err != nil {
+		return err
+	}
+	if _, hasSecurity := security.FromContext(ctx); !hasSecurity || security.IsSuperuser(ctx) || reg == nil {
+		return nil
+	}
+	modelDef, ok := reg.Get("ir.attachment")
+	if !ok {
+		return nil
+	}
+	inValues := make([]interface{}, 0, len(attachmentIDs))
+	for _, id := range attachmentIDs {
+		inValues = append(inValues, id)
+	}
+	visible, err := operations.Search(ctx, dbPool, "ir.attachment", modelDef.Table(),
+		dom.Domain{[]interface{}{"id", "in", inValues}}, 0, 0, "")
+	if err != nil {
+		return err
+	}
+	allowed := make(map[int64]bool, len(visible))
+	for _, id := range visible {
+		allowed[id] = true
+	}
+	var hidden []int64
+	for _, id := range attachmentIDs {
+		if !allowed[id] {
+			hidden = append(hidden, id)
+		}
+	}
+	if len(hidden) == 0 {
+		return nil
+	}
+	existing, err := operations.ExistingIDs(ctx, dbPool, modelDef.Table(), hidden)
+	if err != nil {
+		return err
+	}
+	if len(existing) > 0 {
+		return &operations.ClassifiedError{
+			Class:   operations.OdooAccessError,
+			Message: fmt.Sprintf("access denied: you are not allowed to read ir.attachment records %v", existing),
+		}
+	}
+	return nil
+}
+
+// mailLinkMessageAttachments links the attachments to a message through the
+// reference's message_attachment_rel junction. It runs inside the caller's
+// transaction, so a later failure rolls the links back with the message.
+func mailLinkMessageAttachments(ctx context.Context, pool *db.Pool, messageID int64, attachmentIDs []int64) error {
+	for _, attachmentID := range attachmentIDs {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO `+mailMessageAttachmentRelTable+` (`+mailMessageAttachmentRelOwn+`, `+mailMessageAttachmentRelOther+`)
+			 VALUES ($1, $2) ON CONFLICT DO NOTHING`, messageID, attachmentID); err != nil {
+			return fmt.Errorf("failed to link attachment %d to mail message %d: %w", attachmentID, messageID, err)
+		}
+	}
+	return nil
+}
+
 func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model string) {
 	methodRegistry := registry.GetMethodRegistry()
 
@@ -376,10 +451,20 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 		uid := mailEnvironmentUID(ctx)
 
 		escapedBody := "<p>" + html.EscapeString(body) + "</p>"
+		// MAIL-001b: the reference links the existing ir.attachment records the
+		// caller passes in attachment_ids to the posted message, refusing an
+		// attachment the caller may not read.
+		attachmentIDs := mailAttachmentIDsArgument(kwargs)
+		if err := mailRequireReadableAttachments(ctx, pool, reg, attachmentIDs); err != nil {
+			return nil, err
+		}
 		var firstMessageID int64
 		for i, id := range ids {
 			messageID, err := mailPostRecordMessage(ctx, pool, dbPool, reg, model, id, escapedBody, messageType, subtypeID, authorID, uid, "")
 			if err != nil {
+				return nil, err
+			}
+			if err := mailLinkMessageAttachments(ctx, pool, messageID, attachmentIDs); err != nil {
 				return nil, err
 			}
 			if i == 0 {
@@ -752,6 +837,21 @@ func mailSubtypeIDsArgument(args []interface{}, kwargs map[string]interface{}) [
 		}
 	}
 	return nil
+}
+
+// mailAttachmentIDsArgument reads message_post's attachment_ids, the reference's
+// argument for attaching existing ir.attachment records, from the kwarg. The
+// reference's legacy `attachments` (a list of [name, datas] pairs) is also
+// accepted when it carries numeric ids; the non-numeric pair form is ignored,
+// because godo stores attachments through ir.attachment, not inline.
+func mailAttachmentIDsArgument(kwargs map[string]interface{}) []int64 {
+	if kwargs == nil {
+		return nil
+	}
+	if ids := mailToInt64List(kwargs["attachment_ids"]); len(ids) > 0 {
+		return ids
+	}
+	return mailToInt64List(kwargs["attachments"])
 }
 
 func mailToInt64List(value interface{}) []int64 {

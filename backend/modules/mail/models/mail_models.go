@@ -29,13 +29,18 @@ func init() {
 		"body":         registry.NewField("body", "text", "Body", false, false, true, "", "", "", "", nil),
 		"message_type": registry.NewField("message_type", "selection", "Type", true, false, true, "", "", "", "", nil).SetSelection("email", "Email", "comment", "Comment", "email_outgoing", "Outgoing Email", "notification", "Notification", "auto_comment", "Automated Comment", "user_notification", "User Notification", "sms", "SMS", "snailmail", "Snailmail"),
 		"subtype_id":   registry.NewField("subtype_id", "many2one", "Subtype", false, false, true, "mail.message.subtype", "", "", "", nil),
-		"author_id":    registry.NewField("author_id", "many2one", "Author", false, false, true, "res.partner", "", "", "", nil),
-		"date":         registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", nil),
-		"record_name":  registry.NewField("record_name", "char", "Record Name", false, false, true, "", "", "", "", nil),
-		"create_date":  registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
-		"write_date":   registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
-		"create_uid":   registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
-		"write_uid":    registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
+		// MAIL-001b: the reference's mail.message.attachment_ids is a stored
+		// many2many to ir.attachment whose junction table is
+		// message_attachment_rel(message_id, attachment_id), measured on the
+		// pinned reference (migration 000009 creates it).
+		"attachment_ids": registry.NewField("attachment_ids", "many2many", "Attachments", false, false, true, "ir.attachment", "", "", "", nil).SetRelationTable("message_attachment_rel", "message_id", "attachment_id"),
+		"author_id":      registry.NewField("author_id", "many2one", "Author", false, false, true, "res.partner", "", "", "", nil),
+		"date":           registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", nil),
+		"record_name":    registry.NewField("record_name", "char", "Record Name", false, false, true, "", "", "", "", nil),
+		"create_date":    registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":     registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
+		"create_uid":     registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":      registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("mail.message", "mail_message", "Messages", "", mailMessageFields),

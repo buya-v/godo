@@ -65,6 +65,17 @@ type mailPostView struct {
 	messageID       int64
 	partnerID       int64
 	partnerUnlinked bool
+
+	// MAIL-001b: the one ZQ7 ir.attachment record posted with the message.
+	// messageAttachmentCount is the message's attachment_ids count read back
+	// through the API; the attachment's name, res_model and res_id are read
+	// through the API too. The attachment res_id is a per-system id, so it is
+	// compared as "points at the ZQ7 partner this side created".
+	attachmentID           int64
+	messageAttachmentCount int64
+	attachmentName         string
+	attachmentResModel     string
+	attachmentResIDMatches bool
 }
 
 func TestDifferentialMailMessagePost(t *testing.T) {
@@ -113,6 +124,7 @@ func TestDifferentialMailMessagePost(t *testing.T) {
 	compareMailPostStructure(t, "MAIL-001 message_post", godoView, odooView)
 	compareMailAutoFollow(t, godoView, odooView)
 	compareMailUnlinkCleanup(t, godoView, odooView)
+	compareMailAttachmentLink(t, godoView, odooView)
 }
 
 // runMailPostScenario creates a ZQ7 partner, reads its followers, posts one
@@ -140,6 +152,14 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	// references it) is archived instead, as the task requires. This never
 	// deletes the creating user's partner, only the ZQ7 record.
 	t.Cleanup(func() {
+		// MAIL-001b: remove the ZQ7 attachment first, before its partner. It is
+		// best effort: unlinking the partner deletes a bound attachment on both
+		// sides, so this only has work to do when the scenario failed early.
+		if view.attachmentID > 0 {
+			if _, class, err := cleanupExec(t, "ir.attachment", "unlink", []interface{}{[]interface{}{view.attachmentID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink attachment %d failed (err=%v class=%+v)", side, view.attachmentID, err, class)
+			}
+		}
 		if view.partnerUnlinked {
 			return
 		}
@@ -154,10 +174,26 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	view.followersBefore = mailFollowerNames(t, side, exec, partnerID)
 	view.followerSubtypesBefore = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
 
+	// MAIL-001b: create one ZQ7 ir.attachment already bound to the partner and
+	// pass it to message_post's attachment_ids, then read the link back. The
+	// attachment is bound before the post on both sides, so the comparison
+	// covers the linking message_post does rather than a rebinding side effect.
+	attachmentName := unique + " Attachment"
+	createdAttachment, class, err := exec(t, "ir.attachment", "create", []interface{}{map[string]interface{}{
+		"name":      attachmentName,
+		"res_model": "res.partner",
+		"res_id":    partnerID,
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 attachment failed: err=%v class=%+v", side, err, class)
+	}
+	view.attachmentID = mailInt(t, side, "ir.attachment.create", createdAttachment)
+
 	posted, class, err := exec(t, "res.partner", "message_post", []interface{}{[]interface{}{partnerID}}, map[string]interface{}{
-		"body":          "<p>ZQ7 hello</p>",
-		"message_type":  "comment",
-		"subtype_xmlid": mailCommentXMLID,
+		"body":           "<p>ZQ7 hello</p>",
+		"message_type":   "comment",
+		"subtype_xmlid":  mailCommentXMLID,
+		"attachment_ids": []interface{}{view.attachmentID},
 	})
 	if err != nil || class != nil {
 		t.Fatalf("%s: message_post failed: err=%v class=%+v", side, err, class)
@@ -167,6 +203,9 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 
 	view.messageModel, view.messageResID, view.messageType, view.body, view.subtypeXMLID, view.authorName, view.recordName =
 		mailMessageFacts(t, side, exec, view.messageID)
+	view.messageAttachmentCount = int64(len(mailMessageAttachmentIDs(t, side, exec, view.messageID)))
+	view.attachmentName, view.attachmentResModel, view.attachmentResIDMatches =
+		mailAttachmentFacts(t, side, exec, view.attachmentID, partnerID)
 	view.followersAfter = mailFollowerNames(t, side, exec, partnerID)
 	view.followerSubtypesAfter = mailFollowerSubtypeXMLIDs(t, side, exec, partnerID)
 
@@ -217,6 +256,75 @@ func mailMessageFacts(t *testing.T, side string, exec mailExecutor, messageID in
 		mailSubtypeXMLID(t, side, exec, mailMany2oneID(row["subtype_id"])),
 		mailMany2oneName(row["author_id"]),
 		fmt.Sprint(row["record_name"])
+}
+
+// mailMessageAttachmentIDs reads a message's attachment_ids through the API:
+// the ids the reference links to the message when attachment_ids are passed to
+// message_post. A failed read is fatal.
+func mailMessageAttachmentIDs(t *testing.T, side string, exec mailExecutor, messageID int64) []int64 {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"id", "=", messageID}}
+	result, class, err := exec(t, mailMessageModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"attachment_ids"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.message %d attachment_ids failed: err=%v class=%+v", side, messageID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.message search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.message %d read returned %d rows, want 1", side, messageID, len(rows))
+	}
+	return mailMany2manyIDs(rows[0]["attachment_ids"])
+}
+
+// mailAttachmentFacts reads the created ir.attachment's name, res_model and
+// whether its res_id points at the ZQ7 partner this side created. A failed read
+// is fatal.
+func mailAttachmentFacts(t *testing.T, side string, exec mailExecutor, attachmentID, partnerID int64) (name, resModel string, resIDMatches bool) {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"id", "=", attachmentID}}
+	result, class, err := exec(t, "ir.attachment", "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"name", "res_model", "res_id"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read ir.attachment %d failed: err=%v class=%+v", side, attachmentID, err, class)
+	}
+	rows := asRecordList(t, side+" ir.attachment search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: ir.attachment %d read returned %d rows, want 1", side, attachmentID, len(rows))
+	}
+	row := rows[0]
+	return fmt.Sprint(row["name"]), fmt.Sprint(row["res_model"]), asInt64(row["res_id"]) == partnerID
+}
+
+// compareMailAttachmentLink asserts the MAIL-001b contract: posting a message
+// with attachment_ids links exactly the given attachments to the message, and
+// the attachment keeps its name and its res_model/res_id pointer, on both
+// sides. The message's attachment_ids count and the attachment's name and
+// res_model are compared cross-side; res_id is a per-system id, so it is
+// compared as "points at the ZQ7 partner this side created".
+func compareMailAttachmentLink(t *testing.T, godo, odoo mailPostView) {
+	t.Helper()
+	if godo.messageAttachmentCount != odoo.messageAttachmentCount {
+		t.Errorf("MAIL-001b message attachment_ids count: godo=%d reference=%d", godo.messageAttachmentCount, odoo.messageAttachmentCount)
+	}
+	if godo.messageAttachmentCount != 1 || odoo.messageAttachmentCount != 1 {
+		t.Errorf("MAIL-001b message attachment_ids count: godo=%d reference=%d, want 1 on both",
+			godo.messageAttachmentCount, odoo.messageAttachmentCount)
+	}
+	if godo.attachmentName != odoo.attachmentName {
+		t.Errorf("MAIL-001b attachment name: godo=%q reference=%q", godo.attachmentName, odoo.attachmentName)
+	}
+	if godo.attachmentResModel != odoo.attachmentResModel {
+		t.Errorf("MAIL-001b attachment res_model: godo=%q reference=%q", godo.attachmentResModel, odoo.attachmentResModel)
+	}
+	if !godo.attachmentResIDMatches || !odoo.attachmentResIDMatches {
+		t.Errorf("MAIL-001b attachment res_id points at the ZQ7 partner: godo=%v reference=%v, want true on both",
+			godo.attachmentResIDMatches, odoo.attachmentResIDMatches)
+	}
+	t.Logf("equivalent: message attachment link matches the pinned reference (count=%d/%d name=%q/%q res_model=%q/%q res_id->partner=%v/%v)",
+		godo.messageAttachmentCount, odoo.messageAttachmentCount, godo.attachmentName, odoo.attachmentName,
+		godo.attachmentResModel, odoo.attachmentResModel, godo.attachmentResIDMatches, odoo.attachmentResIDMatches)
 }
 
 // mailSubtypeXMLID resolves a mail.message.subtype id to its module.name

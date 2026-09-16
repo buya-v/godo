@@ -15,6 +15,7 @@ import (
 	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/security"
 	"github.com/buya-v/godo/internal/testutil"
 )
 
@@ -85,6 +86,15 @@ CREATE TABLE IF NOT EXISTS mail_activity (
 	date_done DATE,
 	user_id INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
 	active BOOLEAN NOT NULL DEFAULT true
+);
+
+-- mail.message.attachment_ids (migration 000009_mail_message_attachments).
+-- ir_attachment is a base table this package does not create; the test creates
+-- an attachment row directly and the junction references it.
+CREATE TABLE IF NOT EXISTS message_attachment_rel (
+	message_id INTEGER NOT NULL REFERENCES mail_message(id) ON DELETE CASCADE,
+	attachment_id INTEGER NOT NULL REFERENCES ir_attachment(id) ON DELETE CASCADE,
+	PRIMARY KEY (message_id, attachment_id)
 );
 `
 
@@ -621,5 +631,99 @@ func TestMailUnlinkDeletesThread(t *testing.T) {
 		  LEFT JOIN mail_followers f ON f.id = r.mail_followers_id
 		 WHERE f.id IS NULL`); got != 0 {
 		t.Errorf("orphan follower subtype links after unlink = %d, want 0", got)
+	}
+}
+
+// TestMailMessagePostAttachments pins MAIL-001b: message_post links the existing
+// ir.attachment records passed in attachment_ids through the reference's
+// message_attachment_rel junction, and refuses an attachment the caller may not
+// read with the reference's AccessError instead of linking it.
+func TestMailMessagePostAttachments(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ensureMailTestSchema(t, pool)
+	ensureMailTestPartnerModel(t)
+
+	ctx := context.Background()
+	ensureMailTestSubtype(t, pool, "mail", "mt_comment", "Discussions", false, true, 10)
+	if err := RegisterMethods(pool, registry.GetRegistry()); err != nil {
+		t.Fatalf("RegisterMethods() error = %v", err)
+	}
+	messagePost := mailTestMethod(t, mailTestModel, "message_post")
+
+	recordID := testutil.GetTestPartnerID(ctx, pool, t)
+	authorPartnerID := testutil.GetTestPartnerID(ctx, pool, t)
+	uid := testutil.GetTestUserID(ctx, pool, t)
+	if _, err := pool.Exec(ctx, `UPDATE res_users SET partner_id = $1 WHERE id = $2`, authorPartnerID, uid); err != nil {
+		t.Fatalf("failed to link user partner: %v", err)
+	}
+
+	attachmentName := "ZQ7 attachment " + strconv.FormatInt(time.Now().UnixNano(), 10)
+	var attachmentID int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO ir_attachment (name, res_model, res_id, type) VALUES ($1, $2, $3, 'binary') RETURNING id`,
+		attachmentName, mailTestModel, recordID).Scan(&attachmentID); err != nil {
+		t.Fatalf("failed to seed ir.attachment: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM mail_followers WHERE res_model = $1 AND res_id = $2`, mailTestModel, recordID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM ir_attachment WHERE id = $1`, attachmentID)
+	})
+
+	callCtx := env.WithEnv(ctx, env.New(ctx, pool, uid))
+
+	result, err := messagePost(callCtx, []int64{recordID}, nil, map[string]interface{}{
+		"body":           "ZQ7 attachment body",
+		"attachment_ids": []interface{}{float64(attachmentID)},
+	})
+	if err != nil {
+		t.Fatalf("message_post() error = %v", err)
+	}
+	messageID, ok := result.(int64)
+	if !ok || messageID <= 0 {
+		t.Fatalf("message_post() returned %#v, want a positive integer id", result)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM message_attachment_rel WHERE message_id = $1 AND attachment_id = $2`, messageID, attachmentID); got != 1 {
+		t.Errorf("message_attachment_rel rows for message %d attachment %d = %d, want 1", messageID, attachmentID, got)
+	}
+	// The junction is what the declared mail.message.attachment_ids many2many
+	// resolves through: the attachment must be linked to exactly this message.
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM message_attachment_rel WHERE attachment_id = $1`, attachmentID); got != 1 {
+		t.Errorf("attachment %d linked to %d messages, want 1", attachmentID, got)
+	}
+
+	// A caller whose groups grant no ir.attachment read ACL is refused with the
+	// reference's AccessError before any message is posted, and nothing is
+	// linked. NewService without LoadAccessRights models a caller the
+	// AccessChecker denies by default.
+	denyCtx := security.WithSecurityService(callCtx, security.NewService(pool))
+	denyCtx = security.WithUserID(denyCtx, uid)
+	denyCtx = security.WithSuperuser(denyCtx, false)
+
+	messagesBefore := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID)
+	_, err = messagePost(denyCtx, []int64{recordID}, nil, map[string]interface{}{
+		"body":           "ZQ7 refused attachment body",
+		"attachment_ids": []interface{}{float64(attachmentID)},
+	})
+	if err == nil {
+		t.Fatalf("message_post() with an unreadable attachment succeeded, want an AccessError")
+	}
+	var classified *operations.ClassifiedError
+	if !errors.As(err, &classified) || classified.Class != operations.OdooAccessError {
+		t.Fatalf("message_post() error = %v, want the reference's AccessError class", err)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM mail_message WHERE model = $1 AND res_id = $2`, mailTestModel, recordID); got != messagesBefore {
+		t.Errorf("messages after refused message_post = %d, want %d (nothing posted)", got, messagesBefore)
+	}
+	if got := mailTestCount(t, pool,
+		`SELECT COUNT(*) FROM message_attachment_rel WHERE attachment_id = $1`, attachmentID); got != 1 {
+		t.Errorf("attachment links after refused message_post = %d, want 1 (only the successful post)", got)
 	}
 }
