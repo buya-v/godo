@@ -165,20 +165,27 @@ func TestStockReceiptDifferential(t *testing.T) {
 		"location_id": gSrc, "location_dest_id": gDst, "picking_id": gPicking,
 	})
 
-	// Step 3: state after create is draft and one move exists.
+	// Step 3: state after create is draft and one move exists. picked starts
+	// false: the reference writes it only in button_validate.
 	h.compareReceiptState(t, "create", gPicking, oPicking, "draft")
 	h.compareMoveStates(t, "create", gPicking, oPicking, []string{"draft"})
+	h.compareMovePicked(t, "create", gPicking, oPicking, false)
 
 	// Step 4: confirm, which reserves the 5 units: draft -> assigned/ready.
+	// action_confirm still leaves picked false.
 	h.runPickingMethod(t, "stock.picking", "action_confirm", gPicking, oPicking)
 	h.compareReceiptState(t, "action_confirm", gPicking, oPicking, "assigned")
 	h.compareMoveStates(t, "action_confirm", gPicking, oPicking, []string{"assigned"})
+	h.compareMovePicked(t, "action_confirm", gPicking, oPicking, false)
 
-	// Step 5: validate, which moves the goods: assigned -> done.
+	// Step 5: validate, which moves the goods: assigned -> done. button_validate
+	// auto-picks the move (the reference's _pre_action_done_hook) before it
+	// completes, so a done receipt's move reads picked true.
 	h.runPickingMethod(t, "stock.picking", "button_validate", gPicking, oPicking)
 	validated = true
 	h.compareReceiptState(t, "button_validate", gPicking, oPicking, "done")
 	h.compareMoveStates(t, "button_validate", gPicking, oPicking, []string{"done"})
+	h.compareMovePicked(t, "button_validate", gPicking, oPicking, true)
 
 	// Step 6: on-hand quantity is 5 units on both systems.
 	gOnHand := h.godoOnHand(t, gProduct)
@@ -655,6 +662,7 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	// the demand at confirm and validates in full with no wizard.
 	gR3, oR3, gM3, oM3 := makeReceipt("FULL")
 	h.compareReceiptMoveFields(t, "confirm full receipt", gM3, oM3, 5.0, 5.0)
+	h.compareMovePickedByID(t, "confirm full receipt", gM3, oM3, false)
 	gResult, gClass, err := h.godoExecuteKW(t, "stock.picking", "button_validate", []interface{}{[]interface{}{gR3}}, nil)
 	if err != nil || gClass != nil {
 		t.Fatalf("godo button_validate full receipt failed: %v %+v", err, gClass)
@@ -668,15 +676,19 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	h.compareReceiptState(t, "full receipt button_validate", gR3, oR3, "done")
 	h.compareMoveStates(t, "full receipt button_validate", gR3, oR3, []string{"done"})
 	h.compareMoveDemandAndQuantity(t, "full receipt button_validate", gR3, oR3, 5.0, 5.0)
+	h.compareMovePickedByID(t, "full receipt button_validate", gM3, oM3, true)
 
 	// Step 2: a receipt lowered to 2 asks for a backorder, and process completes
 	// it at 2 and leaves an assigned backorder carrying the remaining 3.
 	gR1, oR1, gM1, oM1 := makeReceipt("PART")
 	h.compareReceiptMoveFields(t, "confirm partial receipt", gM1, oM1, 5.0, 5.0)
+	h.compareMovePickedByID(t, "confirm partial receipt", gM1, oM1, false)
 	h.writeModelRPC(t, "godo", "stock.move", gM1, map[string]interface{}{"quantity": 2.0})
 	h.writeModelRPC(t, "reference", "stock.move", oM1, map[string]interface{}{"quantity": 2.0})
+	h.compareMovePickedByID(t, "partly received receipt write quantity", gM1, oM1, false)
 	h.compareButtonValidateBackorderAction(t, "partly received receipt button_validate", gR1, oR1)
 	h.compareReceiptState(t, "partly received receipt button_validate", gR1, oR1, "assigned")
+	h.compareMovePickedByID(t, "partly received receipt button_validate", gM1, oM1, true)
 
 	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR1})
 	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR1}}})
@@ -686,19 +698,25 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	h.compareReceiptState(t, "partly received receipt process", gR1, oR1, "done")
 	h.compareMoveStates(t, "partly received receipt process", gR1, oR1, []string{"done"})
 	h.compareMoveDemandAndQuantity(t, "partly received receipt process", gR1, oR1, 2.0, 2.0)
+	h.compareMovePickedByID(t, "partly received receipt process", gM1, oM1, true)
 	h.compareOnHand(t, "partly received receipt process", gProduct, oProduct, 7.0)
 	gBackorder := h.godoBackorderOf(t, gR1)
 	oBackorder := h.odooBackorderOf(t, oR1)
 	h.compareReceiptBackorder(t, "partly received receipt process", gBackorder, oBackorder, gR1, oR1, 3.0)
+	h.compareMovePickedByID(t, "partly received receipt process backorder",
+		h.firstMoveID(t, "godo", gBackorder), h.firstMoveID(t, "reference", oBackorder), false)
 	gPending = append(gPending, gBackorder)
 	oPending = append(oPending, oBackorder)
 
 	// Step 3: the wizard's No Backorder choice completes a receipt at 2, keeps
 	// the original demand at 5 and creates no backorder.
 	gR2, oR2, gM2, oM2 := makeReceipt("CANCEL")
+	h.compareMovePickedByID(t, "confirm cancel receipt", gM2, oM2, false)
 	h.writeModelRPC(t, "godo", "stock.move", gM2, map[string]interface{}{"quantity": 2.0})
 	h.writeModelRPC(t, "reference", "stock.move", oM2, map[string]interface{}{"quantity": 2.0})
+	h.compareMovePickedByID(t, "partly received receipt cancel write quantity", gM2, oM2, false)
 	h.compareButtonValidateBackorderAction(t, "partly received receipt cancel button_validate", gR2, oR2)
+	h.compareMovePickedByID(t, "partly received receipt cancel button_validate", gM2, oM2, true)
 	gWizard2 := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR2})
 	oWizard2 := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR2}}})
 	h.runBackorderChoice(t, "process_cancel_backorder", gWizard2, oWizard2, gR2, oR2)
@@ -706,6 +724,7 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	h.compareReceiptState(t, "partly received receipt process_cancel_backorder", gR2, oR2, "done")
 	h.compareMoveStates(t, "partly received receipt process_cancel_backorder", gR2, oR2, []string{"done"})
 	h.compareMoveDemandAndQuantity(t, "partly received receipt process_cancel_backorder", gR2, oR2, 5.0, 2.0)
+	h.compareMovePickedByID(t, "partly received receipt process_cancel_backorder", gM2, oM2, true)
 	h.compareOnHand(t, "partly received receipt process_cancel_backorder", gProduct, oProduct, 9.0)
 	h.compareNoBackorder(t, "partly received receipt process_cancel_backorder", gR2, oR2)
 }
@@ -777,4 +796,32 @@ func (h *diffHarness) runBackorderChoice(t *testing.T, method string, gWizard, o
 	} else if oClass != nil {
 		t.Fatalf("reference backorder confirmation %s failed: %s: %s", method, oClass.Name, oClass.Message)
 	}
+}
+
+// compareMovePicked asserts the single move of a transfer reads the same picked
+// value on both systems and that the reference equals want. picked is the
+// reference's stock.move boolean: button_validate's _pre_action_done_hook sets
+// it on a transfer's moves before the backorder decision when the transfer
+// holds a quantity and none of its moves is picked, so a freshly created or
+// confirmed transfer reads false and one whose button_validate has run (whether
+// it completed or asked for a backorder) reads true.
+func (h *diffHarness) compareMovePicked(t *testing.T, step string, gPicking, oPicking int64, want bool) {
+	t.Helper()
+	h.compareMovePickedByID(t, step, h.firstMoveID(t, "godo", gPicking), h.firstMoveID(t, "reference", oPicking), want)
+}
+
+// compareMovePickedByID is compareMovePicked for a move already identified by
+// id, used to read the picked value on the original move after the wizard split
+// it and on the backorder move the split created.
+func (h *diffHarness) compareMovePickedByID(t *testing.T, step string, gMove, oMove int64, want bool) {
+	t.Helper()
+	gPicked, _ := h.godoReadFields(t, "stock.move", gMove, []interface{}{"picked"})["picked"].(bool)
+	oPicked, _ := h.odooReadFields(t, "stock.move", oMove, []interface{}{"picked"})["picked"].(bool)
+	if oPicked != want {
+		t.Fatalf("reference %s picked = %v, want %v", step, oPicked, want)
+	}
+	if gPicked != oPicked {
+		t.Fatalf("%s picked diverges: godo %v != reference %v", step, gPicked, oPicked)
+	}
+	t.Logf("equivalent: %s picked=%v on both systems", step, want)
 }

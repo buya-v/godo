@@ -516,6 +516,10 @@ type pickingMove struct {
 	id, productID, srcID, destID, saleLineID int64
 	quantity, demand                         float64
 	state                                    string
+	// picked is the reference's stock.move.picked. button_validate sets it on a
+	// transfer's moves before the backorder decision and checks it there; see
+	// applyPreActionDonePick and validatePicking.
+	picked bool
 }
 
 // withoutReservedQuantitiesError is the reference's _sanity_check refusal in
@@ -545,6 +549,41 @@ func withoutReservedQuantitiesError(state string, moves []pickingMove) *operatio
 		Class:   operations.OdooUserError,
 		Message: "You cannot validate a transfer if no quantities are reserved, or if only non-reserved moves are picked.To force the transfer, encode quantities.",
 	}
+}
+
+// applyPreActionDonePick is the reference's _pre_action_done_hook. Before the
+// backorder decision button_validate walks a transfer's moves: if any of them
+// holds a quantity while none of them is picked, every move is written picked.
+// The reference sets picking.move_ids.picked = True, so a move that already
+// reached its quantity is marked too and never asks for a backorder by itself.
+// A transfer with a picked move already keeps its other moves as they are, and
+// a transfer with no quantity at all is left unpicked.
+func applyPreActionDonePick(ctx context.Context, pool *db.Pool, moves []pickingMove) ([]pickingMove, error) {
+	hasQuantity, hasPick := false, false
+	for _, m := range moves {
+		if m.quantity != 0 {
+			hasQuantity = true
+		}
+		if m.picked {
+			hasPick = true
+		}
+	}
+	if !hasQuantity || hasPick {
+		return moves, nil
+	}
+	now := time.Now().UTC()
+	for i := range moves {
+		if moves[i].picked {
+			continue
+		}
+		if _, err := pool.Exec(ctx,
+			`UPDATE stock_move SET picked = TRUE, write_date = $2 WHERE id = $1`,
+			moves[i].id, now); err != nil {
+			return nil, fmt.Errorf("mark move %d picked: %w", moves[i].id, err)
+		}
+		moves[i].picked = true
+	}
+	return moves, nil
 }
 
 // validatePicking is the reference's button_validate for a transfer with no
@@ -622,15 +661,29 @@ func validatePicking(ctx context.Context, pool *db.Pool, id int64) (interface{},
 	if err := withoutReservedQuantitiesError(state, moves); err != nil {
 		return nil, err
 	}
+	// The reference's _pre_action_done_hook runs after the sanity check and
+	// before the backorder decision: it marks the transfer's moves picked when
+	// the transfer holds a quantity but none of its moves is picked yet. This is
+	// the write the measurement captures -- a receipt of 5 lowered to a quantity
+	// of 3 leaves the wizard answer unchanged but flips picked false -> true.
+	if moves, err = applyPreActionDonePick(ctx, pool, moves); err != nil {
+		return nil, err
+	}
 	reserves := code == "outgoing" || code == "internal"
-	// Any transfer with an open move that did not reach its demand asks for a
-	// backorder, receipts included: a receipt's confirm defaulted its quantity
-	// to the demand, so a client that lowers it below the demand gets the same
-	// wizard a partly reserved delivery does. A confirmed receipt with nothing
-	// written therefore still completes, and only the reserve check above is
-	// outgoing/internal-specific.
+	// The reference's _check_backorder asks for a backorder when any open move
+	// either carries a demand while not being picked, or has a picked quantity
+	// below its demand. A move that reached its demand but was never picked is
+	// therefore still carried to the wizard, which is why picked drives the
+	// decision rather than quantity alone. godo has no stock.move.line, so a
+	// picked move's picked quantity is its quantity. The auto-pick above marks
+	// every move of an ordinary transfer, so this reduces to the quantity
+	// comparison the previous slices used; it only differs when a client leaves
+	// a move unpicked (a mixed transfer) and that move still carries a demand.
 	for _, m := range moves {
-		if m.state != "done" && m.state != "cancel" && m.quantity < m.demand {
+		if m.state == "done" || m.state == "cancel" {
+			continue
+		}
+		if (m.demand != 0 && !m.picked) || m.quantity < m.demand {
 			return backorderWizardAction(id), nil
 		}
 	}
@@ -645,7 +698,7 @@ func loadPickingMoves(ctx context.Context, pool *db.Pool, id int64) ([]pickingMo
 	rows, err := pool.Query(ctx,
 		`SELECT id, COALESCE(quantity, 0)::float8, COALESCE(product_uom_qty, 0)::float8,
 		        product_id, location_id, location_dest_id, COALESCE(state, ''),
-		        COALESCE(sale_line_id, 0)
+		        COALESCE(sale_line_id, 0), COALESCE(picked, FALSE)
 		 FROM stock_move WHERE picking_id = $1 ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("load moves for picking %d: %w", id, err)
@@ -654,7 +707,7 @@ func loadPickingMoves(ctx context.Context, pool *db.Pool, id int64) ([]pickingMo
 	var moves []pickingMove
 	for rows.Next() {
 		var m pickingMove
-		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID, &m.state, &m.saleLineID); err != nil {
+		if err := rows.Scan(&m.id, &m.quantity, &m.demand, &m.productID, &m.srcID, &m.destID, &m.state, &m.saleLineID, &m.picked); err != nil {
 			return nil, fmt.Errorf("scan move for picking %d: %w", id, err)
 		}
 		moves = append(moves, m)

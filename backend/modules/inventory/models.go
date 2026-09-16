@@ -60,6 +60,13 @@ func init() {
 		// merely corrects stock does not. It is copy=True and defaults false,
 		// so an ordinary move never lowers the delivered quantity.
 		"to_refund": registry.NewField("to_refund", "boolean", "Update quantities on SO/PO", false, false, true, "", "", "", "", []string{}),
+		// picked is the reference's "Picked" boolean. button_validate's
+		// _pre_action_done_hook sets it on a transfer's moves when the transfer
+		// has a nonzero quantity and none of its moves is picked, and
+		// _check_backorder reads it: an open move that carries a demand and is
+		// not picked asks for a backorder even when its quantity meets the
+		// demand. Its column is added by migration 000012.
+		"picked": registry.NewField("picked", "boolean", "Picked", false, false, true, "", "", "", "", []string{}),
 	}
 	moveModel := registry.NewModel("stock.move", "stock_move", "Stock Move", "inventory", moveFields)
 	reg.Register(moveModel)

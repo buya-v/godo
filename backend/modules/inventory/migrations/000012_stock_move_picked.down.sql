@@ -1,0 +1,1 @@
+ALTER TABLE stock_move DROP COLUMN IF EXISTS picked;
