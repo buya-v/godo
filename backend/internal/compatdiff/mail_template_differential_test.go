@@ -799,3 +799,575 @@ func compareMailTemplateRecipients(t *testing.T, godo, odoo mailTemplateRecipien
 		godo.messageAttachmentCount, odoo.messageAttachmentCount, godoNames, odooNames,
 		godo.messageAttachmentModel, odoo.messageAttachmentModel)
 }
+
+// MAIL-002j: mail.compose.message in comment mode.
+//
+// The reference's composer is a transient wizard. Created with the context
+// defaults its own client sends (default_model/default_res_ids and
+// default_composition_mode 'comment') it stores the caller's values, fills the
+// fields the caller left empty from the selected mail.template -- the subject
+// rendered with the inline engine, the body with the template's engine, and the
+// template's attachments -- and its action_send_mail posts the composed note on
+// every target record through mail.thread.message_post, answering
+// ir.actions.act_window_close. Measured on the pinned reference with a ZQ7
+// probe: the wizard stores composition_mode 'comment', model 'res.partner',
+// res_ids as the Python repr of the id list ("[24730]"), record_name as the
+// target's display name, message_type 'comment', subtype mail.mt_comment and the
+// caller's partner as author, with the template's attachment on attachment_ids;
+// posting produces a mail.message with the wizard's subject and body,
+// message_type 'comment', subtype mail.mt_comment, the same author and the
+// attachment; and an explicit subject/body wins over the template's while the
+// template's attachments still travel.
+//
+// The scenario compares the wizard's field metadata (fields_get)
+// value-for-value, the stored wizard row, action_send_mail's return value and
+// the posted message. The send / mass-mail mode is GATED -- it depends on the
+// outgoing-mail decision that is still open -- so the scenario also pins godo's
+// refusal of a non-comment mode while the reference's field contract still
+// lists the mode.
+//
+// Every record carries the ZQ7 prefix. The reference grants no group the unlink
+// right on mail.compose.message (measured: "You are not allowed to delete 'Email
+// composition wizard' (mail.compose.message) records") and its create_date is
+// write-protected, so a transient wizard row cannot be removed through the RPC
+// at all; the cleanup verifies the unlink and logs the id of any row that
+// survives, for direct deletion. No reference setting, group, company or
+// installed module is touched.
+
+const mailComposeMessageModel = "mail.compose.message"
+
+const (
+	// The template the scenario selects. The subject uses the inline engine on
+	// both sides; the body uses the engine each side renders (QWeb t-out on the
+	// reference, an inline placeholder on godo), so the comparison is of the
+	// rendered result, which is the compatibility contract.
+	mailComposeMessageSubjectSource   = "ZQ7 composer subject {{ object.name }}"
+	mailComposeMessageSubjectRendered = "ZQ7 composer subject "
+	mailComposeMessageBodyRendered    = "<p>ZQ7 composer body "
+	mailComposeMessageExplicitSubject = "ZQ7 composer explicit subject"
+	mailComposeMessageExplicitBody    = "<p>ZQ7 composer explicit body</p>"
+	mailComposeMessageCloseAction     = "ir.actions.act_window_close"
+)
+
+// mailComposeMessageMetaFields are the wizard fields the scenario pins against
+// the reference's fields_get: the six the capability names (composition_mode,
+// template_id, body, subject, partner_ids, attachment_ids) plus the other stored
+// columns a comment-mode composer writes.
+var mailComposeMessageMetaFields = []string{
+	"composition_mode", "template_id", "body", "subject", "partner_ids", "attachment_ids",
+	"model", "res_ids", "record_name", "message_type", "subtype_id", "author_id",
+}
+
+type mailComposeMessageView struct {
+	// type/string/relation/store/required/selection per field, as fields_get
+	// answers them.
+	fieldMeta map[string]map[string]string
+
+	targetName     string
+	attachmentName string
+
+	// The wizard row after create.
+	compositionMode         string
+	model                   string
+	resIDs                  string
+	recordName              string
+	messageType             string
+	subtypeXMLID            string
+	authorName              string
+	composerSubject         string
+	composerBody            string
+	composerAttachmentCount int64
+	composerPartnerCount    int64
+
+	// action_send_mail's return value.
+	closeActionType string
+
+	// The mail.message action_send_mail posted on the target.
+	postedSubject         string
+	postedBody            string
+	postedMessageType     string
+	postedSubtypeXMLID    string
+	postedAuthorName      string
+	postedRecordName      string
+	postedAttachmentCount int64
+	postedAttachmentNames []string
+
+	// The same wizard created with the caller's own subject and body: the
+	// caller's values win over the template's while the template's attachments
+	// still travel.
+	explicitSubject         string
+	explicitBody            string
+	explicitMessageBody     string
+	explicitAttachmentCount int64
+
+	// Godo-only: what a non-comment composition mode answers.
+	massMailError string
+
+	partnerID          int64
+	templateID         int64
+	attachmentID       int64
+	composerID         int64
+	explicitComposerID int64
+}
+
+func TestDifferentialMailComposeMessageCommentMode(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	// Mail lives in the apps reference database (godo_ref_apps).
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	version, err := pinnedReferenceVersion(refURL)
+	if err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping mail compose message differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	t.Logf("pinned Odoo reference reachable at %s (server_version=%q)", refURL, version)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+
+	unique := fmt.Sprintf("%s-%d", zq7MailPrefix, time.Now().UnixNano())
+
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancelCleanup)
+	cleanupHarness := *h
+	cleanupHarness.ctx = cleanupCtx
+
+	godoView := runMailComposeMessageScenario(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique, false)
+	odooView := runMailComposeMessageScenario(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique, true)
+
+	compareMailComposeMessage(t, godoView, odooView)
+	compareMailComposeMessageModeGate(t, godoView)
+}
+
+// runMailComposeMessageScenario creates a ZQ7 target partner, a ZQ7 attachment
+// and a ZQ7 mail.template that renders a placeholder subject, an
+// engine-specific body and carries the attachment, then opens two comment-mode
+// composers on the partner -- the first with only template_id, the second with
+// an explicit subject and body as well -- posts each through action_send_mail
+// and reads the mail.message each one produced.
+func runMailComposeMessageScenario(t *testing.T, side string, exec, cleanupExec mailExecutor, unique string, reference bool) mailComposeMessageView {
+	t.Helper()
+
+	view := mailComposeMessageView{
+		fieldMeta:      mailComposeMessageFieldMeta(t, side, exec, mailComposeMessageMetaFields),
+		targetName:     unique + " Composer Target",
+		attachmentName: unique + " Composer Attachment",
+	}
+
+	created, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{
+		"name":  view.targetName,
+		"email": unique + "-composer@example.com",
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 partner failed: err=%v class=%+v", side, err, class)
+	}
+	view.partnerID = mailInt(t, side, "res.partner.create", created)
+
+	t.Cleanup(func() {
+		// Messages first, then the wizard rows, then the template, the
+		// attachment and the partner, so no ZQ7 row is left behind where the
+		// RPC allows the delete.
+		mailDeleteThreadMessages(t, side, cleanupExec, view.partnerID)
+		for _, composerID := range []int64{view.explicitComposerID, view.composerID} {
+			mailCleanupTransientComposer(t, side, cleanupExec, composerID)
+		}
+		if view.templateID != 0 {
+			if _, class, err := cleanupExec(t, mailTemplateModel, "unlink", []interface{}{[]interface{}{view.templateID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink mail.template %d failed: err=%v class=%+v", side, view.templateID, err, class)
+			}
+		}
+		if view.attachmentID != 0 {
+			mailUnlinkAttachmentIfPresent(t, side, cleanupExec, view.attachmentID)
+		}
+		if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{view.partnerID}}, nil); err != nil || class != nil {
+			t.Logf("%s cleanup: reference refused to unlink partner %d (err=%v class=%+v); archiving", side, view.partnerID, err, class)
+			if _, class, err := cleanupExec(t, "res.partner", "write", []interface{}{[]interface{}{view.partnerID}, map[string]interface{}{"active": false}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: archive partner %d failed: err=%v class=%+v", side, view.partnerID, err, class)
+			}
+		}
+	})
+
+	created, class, err = exec(t, "ir.attachment", "create", []interface{}{map[string]interface{}{
+		"name": view.attachmentName,
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 ir.attachment failed: err=%v class=%+v", side, err, class)
+	}
+	view.attachmentID = mailInt(t, side, "ir.attachment.create", created)
+
+	// The template: an inline-rendered subject, a body in the engine this side
+	// renders, and the attachment the composer must carry onto the message.
+	bodySource := mailComposeMessageBodyRendered + "{{ object.name }}</p>"
+	if reference {
+		bodySource = mailComposeMessageBodyRendered + `<t t-out="object.name"/></p>`
+	}
+	templateValues := map[string]interface{}{
+		"name":           unique + " Composer Template",
+		"model_id":       mailResPartnerModelID(t, side, exec),
+		"subject":        mailComposeMessageSubjectSource,
+		"body_html":      bodySource,
+		"attachment_ids": []interface{}{[]interface{}{6, 0, []interface{}{float64(view.attachmentID)}}},
+	}
+	if !reference {
+		templateValues["model"] = "res.partner"
+		templateValues["render_engine"] = "inline_template"
+	}
+	created, class, err = exec(t, mailTemplateModel, "create", []interface{}{templateValues}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 mail.template failed: err=%v class=%+v", side, err, class)
+	}
+	view.templateID = mailInt(t, side, "mail.template.create", created)
+
+	// The wizard's own client opens the composer with these context defaults;
+	// template_id travels as a value.
+	composerContext := map[string]interface{}{
+		"default_model":            "res.partner",
+		"default_res_ids":          []interface{}{float64(view.partnerID)},
+		"default_composition_mode": "comment",
+	}
+	createComposer := func(values map[string]interface{}, composerCtx map[string]interface{}) int64 {
+		t.Helper()
+		created, class, err := exec(t, mailComposeMessageModel, "create", []interface{}{values}, map[string]interface{}{"context": composerCtx})
+		if err != nil || class != nil {
+			t.Fatalf("%s: create ZQ7 mail.compose.message failed: err=%v class=%+v", side, err, class)
+		}
+		return mailInt(t, side, "mail.compose.message.create", created)
+	}
+	sendComposer := func(composerID int64) interface{} {
+		t.Helper()
+		result, class, err := exec(t, mailComposeMessageModel, "action_send_mail", []interface{}{[]interface{}{float64(composerID)}}, nil)
+		if err != nil || class != nil {
+			t.Fatalf("%s: mail.compose.message.action_send_mail failed: err=%v class=%+v", side, err, class)
+		}
+		return result
+	}
+
+	view.composerID = createComposer(map[string]interface{}{"template_id": float64(view.templateID)}, composerContext)
+
+	composerFields := []interface{}{
+		"composition_mode", "model", "res_ids", "record_name", "message_type", "subtype_id",
+		"author_id", "subject", "body", "partner_ids", "attachment_ids",
+	}
+	row := mailComposeMessageRow(t, side, exec, view.composerID, composerFields)
+	view.compositionMode = fmt.Sprint(row["composition_mode"])
+	view.model = fmt.Sprint(row["model"])
+	view.resIDs = fmt.Sprint(row["res_ids"])
+	view.recordName = fmt.Sprint(row["record_name"])
+	view.messageType = fmt.Sprint(row["message_type"])
+	view.subtypeXMLID = mailSubtypeXMLID(t, side, exec, mailMany2oneID(row["subtype_id"]))
+	view.authorName = mailMany2oneName(row["author_id"])
+	view.composerSubject = fmt.Sprint(row["subject"])
+	view.composerBody = fmt.Sprint(row["body"])
+	view.composerAttachmentCount = int64(len(mailMany2manyIDs(row["attachment_ids"])))
+	view.composerPartnerCount = int64(len(mailMany2manyIDs(row["partner_ids"])))
+
+	result := sendComposer(view.composerID)
+	action, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: action_send_mail returned %#v, want an action object", side, result)
+	}
+	view.closeActionType = fmt.Sprint(action["type"])
+
+	postedID := mailMessageIDBySubject(t, side, exec, "res.partner", view.partnerID,
+		mailComposeMessageSubjectRendered+view.targetName)
+	view.postedSubject, view.postedBody, view.postedMessageType, view.postedSubtypeXMLID,
+		view.postedAuthorName, view.postedRecordName = mailComposeMessageMessageFacts(t, side, exec, postedID)
+	names := mailComposeMessageAttachmentNames(t, side, exec, postedID, view.partnerID)
+	view.postedAttachmentCount = int64(len(names))
+	view.postedAttachmentNames = names
+
+	// The second composer: the caller's own subject and body, with the same
+	// template selected. The caller's values must win; the template's
+	// attachment must still travel.
+	view.explicitComposerID = createComposer(map[string]interface{}{
+		"template_id": float64(view.templateID),
+		"subject":     mailComposeMessageExplicitSubject,
+		"body":        mailComposeMessageExplicitBody,
+	}, composerContext)
+	row = mailComposeMessageRow(t, side, exec, view.explicitComposerID, []interface{}{"subject", "body"})
+	view.explicitSubject = fmt.Sprint(row["subject"])
+	view.explicitBody = fmt.Sprint(row["body"])
+
+	sendComposer(view.explicitComposerID)
+	explicitID := mailMessageIDBySubject(t, side, exec, "res.partner", view.partnerID, mailComposeMessageExplicitSubject)
+	_, view.explicitMessageBody, _, _, _, _ = mailComposeMessageMessageFacts(t, side, exec, explicitID)
+	view.explicitAttachmentCount = int64(len(mailComposeMessageAttachmentNames(t, side, exec, explicitID, view.partnerID)))
+
+	if !reference {
+		view.massMailError = mailComposeMessageModeGate(t, side, exec, view.partnerID)
+	}
+	return view
+}
+
+// mailComposeMessageFieldMeta asks a side for the fields_get metadata of the
+// named mail.compose.message fields, normalized like the mail.template helper:
+// a key the reference omits reads as the empty string on both sides.
+func mailComposeMessageFieldMeta(t *testing.T, side string, exec mailExecutor, fields []string) map[string]map[string]string {
+	t.Helper()
+	fieldNames := make([]interface{}, 0, len(fields))
+	for _, field := range fields {
+		fieldNames = append(fieldNames, field)
+	}
+	result, class, err := exec(t, mailComposeMessageModel, "fields_get", []interface{}{fieldNames}, map[string]interface{}{
+		"attributes": []interface{}{"type", "string", "relation", "store", "required", "selection"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: mail.compose.message fields_get failed: err=%v class=%+v", side, err, class)
+	}
+	rows, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: mail.compose.message fields_get returned %#v, want an object", side, result)
+	}
+	meta := make(map[string]map[string]string, len(fields))
+	for _, field := range fields {
+		entry, _ := rows[field].(map[string]interface{})
+		attributes := make(map[string]string, 6)
+		for _, attribute := range []string{"type", "string", "relation", "store", "required", "selection"} {
+			attributes[attribute] = mailMetaString(entry[attribute])
+		}
+		meta[field] = attributes
+	}
+	return meta
+}
+
+// mailCleanupTransientComposer removes one ZQ7 mail.compose.message wizard row
+// and verifies it is gone. The reference grants no group the unlink right on the
+// model (measured: "You are not allowed to delete 'Email composition wizard'
+// (mail.compose.message) records"), so a refused unlink leaves the transient row
+// behind. It cannot be forced: create_date is write-protected on the pinned
+// reference (measured -- a write of create_date moves write_date only), so the
+// row will not look older to the reference's own auto-vacuum job ("Base:
+// Auto-vacuum internal data", 1 day, active, deletes transient rows older than
+// _transient_max_hours) any sooner either. The surviving id is therefore logged
+// loudly, and the run's cleanup deletes it directly on both databases; the row
+// is inert either way.
+func mailCleanupTransientComposer(t *testing.T, side string, cleanupExec mailExecutor, composerID int64) {
+	t.Helper()
+	if composerID == 0 {
+		return
+	}
+	_, class, err := cleanupExec(t, mailComposeMessageModel, "unlink", []interface{}{[]interface{}{composerID}}, nil)
+	gone := err == nil && class == nil &&
+		mailSearchCount(t, side, cleanupExec, mailComposeMessageModel, []interface{}{[]interface{}{"id", "=", float64(composerID)}}) == 0
+	if gone {
+		return
+	}
+	t.Logf("%s cleanup: mail.compose.message %d survives its unlink (err=%v class=%+v); no group may unlink this transient model, so it is deleted directly on %s and otherwise waits for the reference's auto-vacuum job",
+		side, composerID, err, class, side)
+}
+
+// mailComposeMessageRow reads the named fields of one mail.compose.message row.
+func mailComposeMessageRow(t *testing.T, side string, exec mailExecutor, composerID int64, fields []interface{}) map[string]interface{} {
+	t.Helper()
+	result, class, err := exec(t, mailComposeMessageModel, "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", composerID}},
+	}, map[string]interface{}{"fields": fields})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.compose.message %d failed: err=%v class=%+v", side, composerID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.compose.message search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.compose.message %d read returned %d rows, want 1", side, composerID, len(rows))
+	}
+	return rows[0]
+}
+
+// mailComposeMessageMessageFacts reads the message a composer posted: its
+// subject, body, type, subtype xmlid, author name and record name.
+func mailComposeMessageMessageFacts(t *testing.T, side string, exec mailExecutor, messageID int64) (subject, body, messageType, subtypeXMLID, authorName, recordName string) {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"id", "=", messageID}}
+	result, class, err := exec(t, mailMessageModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"subject", "body", "message_type", "subtype_id", "author_id", "record_name"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.message %d failed: err=%v class=%+v", side, messageID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.message search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.message %d read returned %d rows, want 1", side, messageID, len(rows))
+	}
+	row := rows[0]
+	return fmt.Sprint(row["subject"]), fmt.Sprint(row["body"]), fmt.Sprint(row["message_type"]),
+		mailSubtypeXMLID(t, side, exec, mailMany2oneID(row["subtype_id"])),
+		mailMany2oneName(row["author_id"]), fmt.Sprint(row["record_name"])
+}
+
+// mailComposeMessageAttachmentNames reads the names of the attachments linked
+// to a posted message, sorted so the comparison does not depend on link order.
+func mailComposeMessageAttachmentNames(t *testing.T, side string, exec mailExecutor, messageID, partnerID int64) []string {
+	t.Helper()
+	attachmentIDs := mailMessageAttachmentIDs(t, side, exec, messageID)
+	names := make([]string, 0, len(attachmentIDs))
+	for _, attachmentID := range attachmentIDs {
+		name, _, _ := mailAttachmentFacts(t, side, exec, attachmentID, partnerID)
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// mailComposeMessageModeGate opens a composer in mass-mail mode and returns the
+// error godo answers with, or "" when it accepted the mode.
+func mailComposeMessageModeGate(t *testing.T, side string, exec mailExecutor, partnerID int64) string {
+	t.Helper()
+	_, class, err := exec(t, mailComposeMessageModel, "create", []interface{}{map[string]interface{}{}}, map[string]interface{}{
+		"context": map[string]interface{}{
+			"default_model":            "res.partner",
+			"default_res_ids":          []interface{}{float64(partnerID)},
+			"default_composition_mode": "mass_mail",
+		},
+	})
+	if err != nil {
+		return err.Error()
+	}
+	if class == nil {
+		return ""
+	}
+	return strings.TrimSpace(class.Message)
+}
+
+func compareMailComposeMessage(t *testing.T, godo, odoo mailComposeMessageView) {
+	t.Helper()
+
+	for _, field := range mailComposeMessageMetaFields {
+		godoMeta := godo.fieldMeta[field]
+		odooMeta := odoo.fieldMeta[field]
+		for _, attribute := range []string{"type", "string", "relation", "store", "required", "selection"} {
+			if godoMeta[attribute] != odooMeta[attribute] {
+				t.Errorf("MAIL-002j mail.compose.message.%s fields_get %s: godo=%q reference=%q",
+					field, attribute, godoMeta[attribute], odooMeta[attribute])
+			}
+		}
+	}
+
+	if godo.targetName != odoo.targetName {
+		t.Fatalf("MAIL-002j target partner name: godo=%q reference=%q", godo.targetName, odoo.targetName)
+	}
+	// The same unique token names the target on both sides, so the rendered
+	// subject and body are literal, not just equal.
+	expectedSubject := mailComposeMessageSubjectRendered + godo.targetName
+	expectedBody := mailComposeMessageBodyRendered + godo.targetName + "</p>"
+
+	assert := func(side string, view mailComposeMessageView) {
+		t.Helper()
+		check := func(label string, got, want interface{}) {
+			t.Helper()
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("MAIL-002j %s %s = %v, want %v", side, label, got, want)
+			}
+		}
+		check("composition_mode", view.compositionMode, "comment")
+		check("model", view.model, "res.partner")
+		check("res_ids", view.resIDs, fmt.Sprintf("[%d]", view.partnerID))
+		check("record_name", view.recordName, view.targetName)
+		check("message_type", view.messageType, "comment")
+		check("subtype", view.subtypeXMLID, "mail.mt_comment")
+		check("composer subject", view.composerSubject, expectedSubject)
+		check("composer body", view.composerBody, expectedBody)
+		check("composer attachments", view.composerAttachmentCount, 1)
+		check("composer additional contacts", view.composerPartnerCount, 0)
+		check("action_send_mail return type", view.closeActionType, mailComposeMessageCloseAction)
+		check("posted subject", view.postedSubject, expectedSubject)
+		check("posted body", view.postedBody, expectedBody)
+		check("posted message_type", view.postedMessageType, "comment")
+		check("posted subtype", view.postedSubtypeXMLID, "mail.mt_comment")
+		check("posted author", view.postedAuthorName, view.authorName)
+		check("posted record_name", view.postedRecordName, view.targetName)
+		check("posted attachments", view.postedAttachmentCount, 1)
+		check("posted attachment names", strings.Join(view.postedAttachmentNames, "|"), view.attachmentName)
+		check("explicit composer subject", view.explicitSubject, mailComposeMessageExplicitSubject)
+		check("explicit composer body", view.explicitBody, mailComposeMessageExplicitBody)
+		check("explicit posted body", view.explicitMessageBody, mailComposeMessageExplicitBody)
+		check("explicit posted attachments", view.explicitAttachmentCount, 1)
+		if view.authorName == "" {
+			t.Errorf("MAIL-002j %s composer author is empty, want the posting partner", side)
+		}
+	}
+	assert("godo", godo)
+	assert("odoo", odoo)
+
+	structure := func(view mailComposeMessageView) map[string]interface{} {
+		// res_ids and the wizard's own ids are per-system record ids, so they
+		// are compared as shapes rather than across systems.
+		return map[string]interface{}{
+			"composition_mode":          view.compositionMode,
+			"model":                     view.model,
+			"res_ids_shape":             strings.ReplaceAll(view.resIDs, fmt.Sprint(view.partnerID), "<target>"),
+			"record_name":               view.recordName,
+			"message_type":              view.messageType,
+			"subtype":                   view.subtypeXMLID,
+			"author":                    view.authorName,
+			"composer_subject":          view.composerSubject,
+			"composer_body":             view.composerBody,
+			"composer_attachments":      view.composerAttachmentCount,
+			"composer_additional":       view.composerPartnerCount,
+			"close_action":              view.closeActionType,
+			"posted_subject":            view.postedSubject,
+			"posted_body":               view.postedBody,
+			"posted_message_type":       view.postedMessageType,
+			"posted_subtype":            view.postedSubtypeXMLID,
+			"posted_author":             view.postedAuthorName,
+			"posted_record_name":        view.postedRecordName,
+			"posted_attachments":        view.postedAttachmentCount,
+			"posted_attachment_names":   strings.Join(view.postedAttachmentNames, "|"),
+			"explicit_subject":          view.explicitSubject,
+			"explicit_body":             view.explicitBody,
+			"explicit_posted_body":      view.explicitMessageBody,
+			"explicit_attachment_count": view.explicitAttachmentCount,
+		}
+	}
+	godoStructure := structure(godo)
+	odooStructure := structure(odoo)
+	keys := make([]string, 0, len(godoStructure))
+	for key := range godoStructure {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	diverged := false
+	for _, key := range keys {
+		if fmt.Sprint(godoStructure[key]) != fmt.Sprint(odooStructure[key]) {
+			diverged = true
+			t.Errorf("MAIL-002j %s: godo=%v reference=%v", key, godoStructure[key], odooStructure[key])
+		}
+	}
+	if diverged || t.Failed() {
+		return
+	}
+	t.Logf("equivalent: comment-mode mail.compose.message matches the pinned reference "+
+		"(composition_mode=%q model=%q res_ids=%q record_name=%q composer subject=%q body=%q attachments=%d "+
+		"action=%q posted subject=%q body=%q message_type=%q subtype=%q author=%q attachments=%d/%v "+
+		"explicit overriding subject=%q body=%q posted body=%q attachments=%d)",
+		odoo.compositionMode, odoo.model, odoo.resIDs, odoo.recordName, odoo.composerSubject, odoo.composerBody,
+		odoo.composerAttachmentCount, odoo.closeActionType, odoo.postedSubject, odoo.postedBody, odoo.postedMessageType,
+		odoo.postedSubtypeXMLID, odoo.postedAuthorName, odoo.postedAttachmentCount, odoo.postedAttachmentNames,
+		odoo.explicitSubject, odoo.explicitBody, odoo.explicitMessageBody, odoo.explicitAttachmentCount)
+}
+
+// compareMailComposeMessageModeGate pins the gate: godo exposes the reference's
+// composition_mode selection but refuses the mode it does not build, naming the
+// outgoing-mail decision it waits on, instead of silently composing without the
+// delivery fields that mode needs.
+func compareMailComposeMessageModeGate(t *testing.T, godo mailComposeMessageView) {
+	t.Helper()
+	if godo.massMailError == "" {
+		t.Fatalf("MAIL-002j godo accepted composition_mode \"mass_mail\"; the send and mass-mail modes are gated on the " +
+			"outgoing-mail decision and must be refused, not silently accepted without the delivery fields they need")
+	}
+	if !strings.Contains(godo.massMailError, "mass_mail") || !strings.Contains(godo.massMailError, "gated") {
+		t.Errorf("MAIL-002j godo mass_mail refusal = %q, want it to name the mode and the gate", godo.massMailError)
+	}
+	t.Logf("gated (not built): mail.compose.message composition_mode \"mass_mail\" -> %q; the reference's field contract "+
+		"still lists the mode, so this is a recorded gate, not a missing field", godo.massMailError)
+}

@@ -119,6 +119,10 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg.Exists("mail.activity") {
 		registerMailActivityMethods(dbPool, reg)
 	}
+	// MAIL-002j: the composition wizard's comment mode.
+	if reg.Exists(mailComposeMessageModel) {
+		registerMailComposeMessageMethods(dbPool, reg)
+	}
 }
 
 // registerMailMessagePartnerIDsSearch exposes the reference's non-stored
