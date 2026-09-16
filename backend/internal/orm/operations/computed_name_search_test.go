@@ -253,14 +253,140 @@ func TestRewriteDisplayNameSearchFieldsDropsUnknownColumns(t *testing.T) {
 	}
 }
 
-func TestRewriteDisplayNameSearchFieldsLeavesAnchoredOperatorsAlone(t *testing.T) {
-	// "=" cannot be reduced to a substring match over components: an exact
-	// "Company, Contact" display_name has no single stored column.
+func TestRewriteDisplayNameSearchFieldsTranslatesExactAndListOperators(t *testing.T) {
+	// The reference applies the leaf's operator to every _rec_names_search
+	// column: a positive operator is a disjunction, a negation a conjunction.
 	model := newNameSearchProbeModel("name", "parent_id.name")
-	domain := dom.Domain{[]interface{}{"display_name", "=", "Acme, John"}}
+	cases := []struct {
+		leaf []interface{}
+		want []interface{}
+	}{
+		{
+			[]interface{}{"display_name", "=", "Acme, John"},
+			[]interface{}{[]interface{}{
+				"|", []interface{}{"name", "=", "Acme, John"}, []interface{}{"parent_id.name", "=", "Acme, John"},
+			}},
+		},
+		{
+			// A negated exact leaf keeps the reference's NULL branch per
+			// column: `(col != v OR col IS NULL)`. Without it godo's bare
+			// `!=` would drop a row whose mapped column is NULL.
+			[]interface{}{"display_name", "!=", "Acme, John"},
+			[]interface{}{[]interface{}{
+				"&",
+				[]interface{}{"|", []interface{}{"name", "!=", "Acme, John"}, []interface{}{"name", "=", nil}},
+				[]interface{}{"|", []interface{}{"parent_id.name", "!=", "Acme, John"}, []interface{}{"parent_id.name", "=", nil}},
+			}},
+		},
+		{
+			[]interface{}{"display_name", "in", []interface{}{"Acme, John"}},
+			[]interface{}{[]interface{}{
+				"|", []interface{}{"name", "in", []interface{}{"Acme, John"}}, []interface{}{"parent_id.name", "in", []interface{}{"Acme, John"}},
+			}},
+		},
+		{
+			// `not in` is a negation too, so each column keeps its NULL branch
+			// (`(col NOT IN (v) OR col IS NULL)`).
+			[]interface{}{"display_name", "not in", []interface{}{"Other"}},
+			[]interface{}{[]interface{}{
+				"&",
+				[]interface{}{"|", []interface{}{"name", "not in", []interface{}{"Other"}}, []interface{}{"name", "=", nil}},
+				[]interface{}{"|", []interface{}{"parent_id.name", "not in", []interface{}{"Other"}}, []interface{}{"parent_id.name", "=", nil}},
+			}},
+		},
+	}
+	for _, test := range cases {
+		got := rewriteDisplayNameSearchFields(model, dom.Domain{test.leaf})
+		if !domainsEqual([]interface{}(got), test.want) {
+			t.Errorf("rewrite of %v = %#v, want %#v", test.leaf, got, test.want)
+		}
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsTranslatesBareNegatedSubstrings(t *testing.T) {
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	domain := dom.Domain{[]interface{}{"display_name", "not ilike", "acme"}}
+	got := rewriteDisplayNameSearchFields(model, domain)
+	want := []interface{}{[]interface{}{"&", []interface{}{"name", "not ilike", "acme"}, []interface{}{"parent_id.name", "not ilike", "acme"}}}
+	if !domainsEqual([]interface{}(got), want) {
+		t.Fatalf("rewrite of 'not ilike' = %#v, want %#v", got, want)
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsLeavesWildcardPatternsAlone(t *testing.T) {
+	// A wrapped substring value holding a separator or wildcard can span the
+	// columns display_name is assembled from, so it stays on the exact
+	// fallback. Anchored '=like'/'=ilike' values are the pattern itself and do
+	// not fall back (see the translated-anchored test).
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	for _, leaf := range [][]interface{}{
+		{"display_name", "not like", "Ac%me"},
+		{"display_name", "not ilike", "Ac_me"},
+		{"display_name", "ilike", "Acme, Jo"},
+		{"display_name", "like", "[CODE] Na"},
+	} {
+		domain := dom.Domain{leaf}
+		got := rewriteDisplayNameSearchFields(model, domain)
+		if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+			t.Errorf("rewrite of %v = %#v, want untouched %#v", leaf, got, domain)
+		}
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsTranslatesAnchoredOperators(t *testing.T) {
+	// '=like'/'=ilike' carry the pattern verbatim and the reference applies it
+	// to every _rec_names_search column, so the rewrite expresses them in SQL
+	// even when the pattern holds a wildcard or a component separator.
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	cases := []struct {
+		leaf []interface{}
+		want []interface{}
+	}{
+		{
+			[]interface{}{"display_name", "=like", "Acme%"},
+			[]interface{}{[]interface{}{
+				"|", []interface{}{"name", "=like", "Acme%"}, []interface{}{"parent_id.name", "=like", "Acme%"},
+			}},
+		},
+		{
+			[]interface{}{"display_name", "=ilike", "acme, jo%"},
+			[]interface{}{[]interface{}{
+				"|", []interface{}{"name", "=ilike", "acme, jo%"}, []interface{}{"parent_id.name", "=ilike", "acme, jo%"},
+			}},
+		},
+	}
+	for _, test := range cases {
+		got := rewriteDisplayNameSearchFields(model, dom.Domain{test.leaf})
+		if !domainsEqual([]interface{}(got), test.want) {
+			t.Errorf("rewrite of %v = %#v, want %#v", test.leaf, got, test.want)
+		}
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsLeavesMixedListsAlone(t *testing.T) {
+	// The reference's list handling changes the NULL branch when the list
+	// carries '' or False, so this rewrite leaves such a list to the fallback
+	// rather than emitting SQL whose NULL handling would not match.
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	for _, leaf := range [][]interface{}{
+		{"display_name", "in", []interface{}{"Acme", ""}},
+		{"display_name", "not in", []interface{}{"Acme", nil}},
+		{"display_name", "in", []interface{}{false}},
+	} {
+		domain := dom.Domain{leaf}
+		got := rewriteDisplayNameSearchFields(model, domain)
+		if !domainsEqual([]interface{}(got), []interface{}(domain)) {
+			t.Errorf("rewrite of %v = %#v, want untouched %#v", leaf, got, domain)
+		}
+	}
+}
+
+func TestRewriteDisplayNameSearchFieldsLeavesUnsupportedOperatorAlone(t *testing.T) {
+	model := newNameSearchProbeModel("name", "parent_id.name")
+	domain := dom.Domain{[]interface{}{"display_name", ">", "Acme"}}
 	got := rewriteDisplayNameSearchFields(model, domain)
 	if !domainsEqual([]interface{}(got), []interface{}(domain)) {
-		t.Fatalf("rewrite of '=' = %#v, want untouched %#v", got, domain)
+		t.Fatalf("rewrite of '>' = %#v, want untouched %#v", got, domain)
 	}
 }
 

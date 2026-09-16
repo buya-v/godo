@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 )
@@ -321,6 +322,56 @@ func TestComputedFieldsDifferential(t *testing.T) {
 		cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", registryFragment}}, []string{"id"}),
 		cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"display_name", "ilike", registryFragment}}, []string{"id"}),
 		gVat, oVat)
+
+	// The operator matrix. The reference applies a display_name leaf to every
+	// _rec_names_search column and combines the results: a disjunction for a
+	// positive operator, a conjunction for a negated one, with each negated
+	// column keeping its NULL branch (`col != v OR col IS NULL`). godo
+	// translates the same leaves to SQL over its declared columns (or, for a
+	// pattern this rewrite deliberately leaves alone, evaluates the computed
+	// display_name), so every operator must return the same fixture set. The
+	// shared database holds unrelated partners and a negated search would
+	// return most of them, so each domain is scoped to the fixture ids.
+	gScopeIDs := []interface{}{gCompany, gContact, gAddr, gPerson, gVat, gCompany2}
+	oScopeIDs := []interface{}{oCompany, oContact, oAddr, oPerson, oVat, oCompany2}
+	gWithoutContact := []int64{gCompany, gAddr, gPerson, gVat, gCompany2}
+	oWithoutContact := []int64{oCompany, oAddr, oPerson, oVat, oCompany2}
+	gCompanyContactAddr, oCompanyContactAddr := []int64{gCompany, gContact, gAddr}, []int64{oCompany, oContact, oAddr}
+	gPersonVatCompany2, oPersonVatCompany2 := []int64{gPerson, gVat, gCompany2}, []int64{oPerson, oVat, oCompany2}
+	gAll, oAll := []int64{gCompany, gContact, gAddr, gPerson, gVat, gCompany2}, []int64{oCompany, oContact, oAddr, oPerson, oVat, oCompany2}
+	checkLeaf := func(scenario string, leaf []interface{}, gIDs, oIDs []int64) {
+		t.Helper()
+		cfCheckIDSets(t, scenario,
+			cfSearchRead(t, h, "godo", "res.partner", []interface{}{[]interface{}{"id", "in", gScopeIDs}, leaf}, []string{"id"}),
+			cfSearchRead(t, h, "odoo", "res.partner", []interface{}{[]interface{}{"id", "in", oScopeIDs}, leaf}, []string{"id"}),
+			gIDs, oIDs)
+	}
+	for _, test := range []struct {
+		name string
+		leaf []interface{}
+		gIDs []int64
+		oIDs []int64
+	}{
+		{"display_name = full label", []interface{}{"display_name", "=", wantDisplay}, []int64{gContact}, []int64{oContact}},
+		{"display_name != full label", []interface{}{"display_name", "!=", wantDisplay}, gWithoutContact, oWithoutContact},
+		{"display_name in full label", []interface{}{"display_name", "in", []interface{}{wantDisplay}}, []int64{gContact}, []int64{oContact}},
+		{"display_name not in full label", []interface{}{"display_name", "not in", []interface{}{wantDisplay}}, gWithoutContact, oWithoutContact},
+		{"display_name like contact name", []interface{}{"display_name", "like", contactName}, []int64{gContact}, []int64{oContact}},
+		{"display_name ilike contact name", []interface{}{"display_name", "ilike", contactName}, []int64{gContact}, []int64{oContact}},
+		{"display_name not like contact name", []interface{}{"display_name", "not like", contactName}, gWithoutContact, oWithoutContact},
+		{"display_name not ilike contact name", []interface{}{"display_name", "not ilike", contactName}, gWithoutContact, oWithoutContact},
+		{"display_name =like company prefix", []interface{}{"display_name", "=like", companyName + "%"}, gCompanyContactAddr, oCompanyContactAddr},
+		{"display_name =ilike company prefix", []interface{}{"display_name", "=ilike", strings.ToLower(companyName) + "%"}, gCompanyContactAddr, oCompanyContactAddr},
+		{"display_name =like full contact label", []interface{}{"display_name", "=like", wantDisplay + "%"}, []int64{gContact}, []int64{oContact}},
+		// The reference compares each _rec_names_search column, so a `not in`
+		// on the short contact name keeps every row whose complete_name is the
+		// longer "Company, Contact" label -- it is not the complement of an
+		// `in` on the display_name (the contact itself is returned).
+		{"display_name not in contact name", []interface{}{"display_name", "not in", []interface{}{contactName}}, gAll, oAll},
+		{"display_name not like company prefix", []interface{}{"display_name", "not like", companyName + "%"}, gPersonVatCompany2, oPersonVatCompany2},
+	} {
+		checkLeaf(test.name, test.leaf, test.gIDs, test.oIDs)
+	}
 
 	// Leg 4: a related field both systems expose. fields_get is consulted first:
 	// the reference declares product.product.name as related to

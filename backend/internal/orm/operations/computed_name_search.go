@@ -73,25 +73,35 @@ func resolveComputedNameDomain(ctx context.Context, dbPool *db.Pool, model, tabl
 	return dom.Domain(rewritten), nil
 }
 
-// rewriteDisplayNameSearchFields translates a display_name substring search
-// into a disjunction over the model's declared stored name-search columns.
+// rewriteDisplayNameSearchFields translates a display_name search into SQL over
+// the model's declared stored name-search columns.
 //
 // godo's display_name is computed and not stored, so a domain leaf on it has
 // no column and resolveComputedNameDomain answers it by computing display_name
 // for every row -- O(table) per search. The reference instead searches stored
-// fields: res.partner searches its `_rec_names_search` (complete_name, email,
-// ref, vat, company_registry) and product.product searches its name and
-// default_code. For a model that declares its stored name components through
-// SetNameSearchFields the bare substring operators like/ilike are translated
-// to SQL over those columns; the fallback still answers everything else.
+// columns: res.partner's _rec_names_search is complete_name, email, ref, vat
+// and company_registry, product.product searches its name and default_code,
+// and for every operator it applies the leaf to each column and combines the
+// results -- a disjunction for a positive operator, a conjunction for a
+// negated one. For a model that declares those columns through
+// SetNameSearchFields this rewrite mirrors that in SQL; the fallback still
+// answers an unmapped model or a leaf this rewrite cannot express.
 //
-// Only a bare substring pattern is translated. An exact ('=') or anchored
-// ('=like'/'=ilike', 'in') pattern cannot be reduced to a column match without
-// a stored complete_name -- a contact display_name is "Company, Contact" and
-// no single column holds it -- so those leaves are left for
-// resolveComputedNameDomain. Negations ('not like'/'not ilike') are left alone
-// too: a row whose stored components are NULL makes the disjunction unknown,
-// so the SQL result and the parse-time negation would diverge.
+// Exact ('=', '!='), list ('in'/'not in') and substring ('like'/'ilike',
+// '=like'/'=ilike', 'not like'/'not ilike') leaves are translated. The
+// wrapped substring operators ('like'/'ilike'/'not like'/'not ilike') take a
+// value that the reference wraps as %value% and matches against every column;
+// a value holding a component separator or wildcard (",[]%_") can span the
+// columns display_name is assembled from -- "Company, Contact", "[CODE] Name"
+// -- where a single-column match and the computed display_name can diverge, so
+// such a value is left for resolveComputedNameDomain. The anchored operators
+// ('=like'/'=ilike') instead use the value as the pattern verbatim, exactly as
+// the reference applies it per column, so they are translated even when it
+// holds a wildcard or separator. A list holding an empty or false element is
+// left to the fallback. A negated leaf keeps the reference's NULL handling:
+// `not like`/`not ilike` compile to `col NOT ILIKE v OR col IS NULL`, and the
+// `!=`/`not in` leaves get that branch added explicitly, because godo's bare
+// comparison would otherwise drop a row whose mapped column is NULL.
 func rewriteDisplayNameSearchFields(modelDef *registry.Model, domain dom.Domain) dom.Domain {
 	if len(domain) == 0 || modelDef == nil {
 		return domain
@@ -145,8 +155,12 @@ func rewriteDisplayNameItems(items []interface{}, columns []string) []interface{
 	return out
 }
 
-// displayNameColumnSearch returns the SQL disjunction for one bare substring
-// display_name leaf, or ok=false when the leaf is not one this rewrite covers.
+// displayNameColumnSearch returns the SQL match for one display_name leaf, or
+// ok=false when the leaf is not one this rewrite covers.
+//
+// The leaf's operator is applied to every mapped column and the results are
+// combined the way the reference combines its _rec_names_search leaves: a
+// positive operator is a disjunction ("|"), a negated one a conjunction ("&").
 func displayNameColumnSearch(leaf []interface{}, columns []string) (interface{}, bool) {
 	if len(leaf) != 3 {
 		return nil, false
@@ -155,38 +169,125 @@ func displayNameColumnSearch(leaf []interface{}, columns []string) (interface{},
 		return nil, false
 	}
 	operator, ok := leaf[1].(string)
-	if !ok || (operator != "like" && operator != "ilike") {
-		return nil, false
-	}
-	value, ok := leaf[2].(string)
 	if !ok {
 		return nil, false
 	}
-	// A pattern holding a component separator or a LIKE wildcard can span the
-	// stored columns display_name is assembled from ("Company, Contact",
-	// "[CODE] Name"), which no single-column match finds; leave it for the
-	// exact fallback so both paths return the same records.
-	if strings.ContainsAny(value, ",[]%_") {
+	negative, positive := displayNameOperatorPolarity(operator)
+	if !negative && !positive {
 		return nil, false
 	}
-	return foldOr(columns, operator, value), true
+	switch operator {
+	case "in", "not in":
+		values, ok := leaf[2].([]interface{})
+		if !ok || !displayNameStringList(values) {
+			return nil, false
+		}
+	default:
+		value, ok := leaf[2].(string)
+		if !ok {
+			return nil, false
+		}
+		// A wrapped substring value holding a component separator or a LIKE
+		// wildcard can span the stored columns display_name is assembled from
+		// ("Company, Contact", "[CODE] Name"), where a single-column match and
+		// the computed display_name diverge; leave it for the exact fallback so
+		// both paths return the same records. An anchored '=like'/'=ilike'
+		// value is the pattern itself, which the reference applies per column
+		// verbatim, so it is translated as-is.
+		if isDisplayNameWildcardOperator(operator) && strings.ContainsAny(value, ",[]%_") {
+			return nil, false
+		}
+	}
+	if negative {
+		return foldAnd(columns, operator, leaf[2]), true
+	}
+	return foldOr(columns, operator, leaf[2]), true
+}
+
+// displayNameOperatorPolarity reports whether the operator is one of the string
+// operators this rewrite understands and whether the reference combines its
+// per-column results with a conjunction (a negation) or a disjunction.
+func displayNameOperatorPolarity(operator string) (negative, positive bool) {
+	switch operator {
+	case "=", "==", "like", "ilike", "=like", "=ilike", "in":
+		return false, true
+	case "!=", "<>", "not like", "not ilike", "not in":
+		return true, true
+	}
+	return false, false
+}
+
+// isDisplayNameWildcardOperator reports whether the operator wraps its value
+// as %value% and matches it against every column. The anchored '=like'/'=ilike'
+// operators use the value as the pattern verbatim and are not wildcard
+// matches in this sense, so the separator guard does not apply to them.
+func isDisplayNameWildcardOperator(operator string) bool {
+	switch operator {
+	case "like", "ilike", "not like", "not ilike":
+		return true
+	}
+	return false
 }
 
 // foldOr nests Odoo's binary "|" over one leaf per stored column, producing
-// OR(column1 like v, OR(column2 like v, ...)).
+// OR(column1 op v, OR(column2 op v, ...)).
 func foldOr(columns []string, operator string, value interface{}) interface{} {
-	leaves := make([]interface{}, len(columns))
-	for i, column := range columns {
-		leaves[i] = []interface{}{column, operator, value}
-	}
-	return foldOrLeaves(leaves)
+	return foldColumns("|", columns, operator, value)
 }
 
-func foldOrLeaves(leaves []interface{}) interface{} {
+// foldAnd nests Odoo's binary "&" the same way, producing
+// AND(column1 op v, AND(column2 op v, ...)) for a negated leaf.
+func foldAnd(columns []string, operator string, value interface{}) interface{} {
+	return foldColumns("&", columns, operator, value)
+}
+
+func foldColumns(connector string, columns []string, operator string, value interface{}) interface{} {
+	leaves := make([]interface{}, len(columns))
+	for i, column := range columns {
+		leaves[i] = displayNameColumnLeaf(column, operator, value)
+	}
+	return foldLeaves(connector, leaves)
+}
+
+// displayNameColumnLeaf builds one mapped column's match for a translated
+// display_name leaf.
+//
+// The reference applies the leaf to every _rec_names_search column and, for a
+// negated exact or list comparison, also keeps the rows whose column is NULL:
+// `(col != v OR col IS NULL)`. godo's `!=`/`<>`/`not in` compile to a bare
+// comparison with no NULL branch, so a NULL email or ref would drop a row from
+// a negated display_name search where the reference keeps it. The branch is
+// added explicitly for those operators; `not like`/`not ilike` already carry it
+// in the compiler. The fallback evaluates the computed display_name, which is
+// also what the added branch expresses, so the two agree for the mapped models.
+func displayNameColumnLeaf(column, operator string, value interface{}) interface{} {
+	leaf := []interface{}{column, operator, value}
+	switch operator {
+	case "!=", "<>", "not in":
+		return []interface{}{"|", leaf, []interface{}{column, "=", nil}}
+	}
+	return leaf
+}
+
+// displayNameStringList reports whether a list operand is a set of non-empty
+// strings. A list carrying "" or False matches a column with no plain string
+// comparison in SQL, so it is left to the fallback rather than translated into
+// SQL that might not return the reference's records.
+func displayNameStringList(values []interface{}) bool {
+	for _, item := range values {
+		text, ok := item.(string)
+		if !ok || text == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func foldLeaves(connector string, leaves []interface{}) interface{} {
 	if len(leaves) == 1 {
 		return leaves[0]
 	}
-	return []interface{}{"|", leaves[0], foldOrLeaves(leaves[1:])}
+	return []interface{}{connector, leaves[0], foldLeaves(connector, leaves[1:])}
 }
 
 // domainReferencesField reports whether any leaf of the domain is a comparison
