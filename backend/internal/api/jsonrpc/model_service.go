@@ -517,6 +517,28 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 				"required": field.Required(), "readonly": field.Readonly(),
 				"store": field.Store(), "relation": field.Relation(), "help": field.Help(),
 			}
+			// A field the registry records as delegated (_inherits) is stored
+			// on the parent record, and the reference reports the parent path
+			// as `related` (res.users.name -> partner_id.name). Only fields the
+			// registry actually delegates get the key, so a field godo stores
+			// itself is left alone rather than faking a related path.
+			if parent, delegated := model.DelegatedParent(fieldName); delegated {
+				if delegateField := model.Inherits()[parent]; delegateField != "" {
+					entry["related"] = delegateField + "." + fieldName
+				}
+			}
+			// A one2many's inverse many2one is known when the field declares it
+			// (sale.order.order_line -> order_id). The reference names this key
+			// `relation_field`, so godo emits that for parity and mirrors the
+			// same value under `inverse`, the name this capability's criterion
+			// uses. A one2many without a declared inverse is left alone rather
+			// than guessed from the field name.
+			if field.Type() == "one2many" {
+				if inverse := field.RelationField(); inverse != "" {
+					entry["relation_field"] = inverse
+					entry["inverse"] = inverse
+				}
+			}
 			// Odoo returns a selection field's legal values as [value, label]
 			// pairs so a client can render a dropdown and validate input.
 			if options := field.Selection(); len(options) > 0 {

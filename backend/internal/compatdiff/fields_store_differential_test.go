@@ -410,3 +410,173 @@ func godoFieldStore(ctx context.Context, h *diffHarness, t *testing.T, model str
 	}
 	return out, nil
 }
+
+// Differential coverage for ORM-006's related/inverse metadata gap: the
+// reference's fields_get reports `related` for a delegated or related field
+// (product.product.name reads through product_tmpl_id, res.users.name through
+// partner_id because res.users _inherits res.partner) and `relation_field` for
+// a one2many's inverse (sale.order.order_line -> order_id), where godo exposed
+// neither key. godo now derives `related` from the registry's delegation map
+// and `relation_field` from a one2many's declared relation field (mirrored as
+// `inverse`). This compares those keys on the models both systems share: a
+// reference-only key is a recorded gap because godo stores the field itself
+// and must not fake a related path, while a godo value the reference does not
+// declare, or contradicts, fails. It also counts the reference-only `depends`
+// and the `readonly` mismatches without asserting them, since this slice only
+// closes the related/inverse metadata.
+//
+// Read-only on both systems: it creates no records, so there is no ZQ7 cleanup.
+func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping fields_get related/inverse differential. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
+	}
+
+	models := []string{
+		"res.partner", "product.product", "account.move.line", // the three named for this slice
+		"res.users", "res.company", // reference delegated fields (res.users _inherits res.partner)
+		"sale.order", "account.move", "product.category", // one2many inverse fields godo declares
+	}
+	attributes := []interface{}{"related", "inverse", "relation_field", "depends", "readonly"}
+
+	var relatedGaps, relationGaps, dependsGaps, readonlyMismatches, inverseEmitted int
+	for _, model := range models {
+		ref, err := referenceFieldAttrs(ctx, h.odoo, model, attributes)
+		if err != nil {
+			t.Fatalf("reference fields_get(%s) failed: %v", model, err)
+		}
+		godo, err := godoFieldAttrs(ctx, h, t, model, attributes)
+		if err != nil {
+			t.Fatalf("godo fields_get(%s) failed: %v", model, err)
+		}
+
+		var modelRelated, modelRelation int
+		for name, gAttrs := range godo {
+			rAttrs, shared := ref[name]
+			if !shared {
+				continue // godo-only field; the field-set/store differential covers that
+			}
+
+			rRelated, gRelated := stringAttr(rAttrs["related"]), stringAttr(gAttrs["related"])
+			switch {
+			case gRelated != "" && rRelated == "":
+				t.Errorf("fields_get(%s).%s.related = %q, but the reference declares no related path for a shared field", model, name, gRelated)
+			case gRelated != "" && gRelated != rRelated:
+				t.Errorf("fields_get(%s).%s.related = %q, reference reports %q", model, name, gRelated, rRelated)
+			case gRelated == "" && rRelated != "":
+				relatedGaps++
+				modelRelated++
+				if modelRelated <= 3 {
+					t.Logf("recorded gap: reference reports fields_get(%s).%s.related = %q, godo stores the field locally", model, name, rRelated)
+				}
+			}
+
+			// The reference names a one2many's inverse `relation_field`; godo
+			// emits that key for parity and mirrors the same value as `inverse`.
+			rInverse, gInverse := stringAttr(rAttrs["relation_field"]), stringAttr(gAttrs["relation_field"])
+			if alias := stringAttr(gAttrs["inverse"]); alias != gInverse {
+				t.Errorf("fields_get(%s).%s.inverse = %q but relation_field = %q; the inverse alias must mirror the reference key", model, name, alias, gInverse)
+			}
+			switch {
+			case gInverse != "" && rInverse == "":
+				t.Errorf("fields_get(%s).%s.relation_field = %q, but the reference declares no such inverse", model, name, gInverse)
+			case gInverse != "" && gInverse != rInverse:
+				t.Errorf("fields_get(%s).%s.relation_field = %q, reference reports %q", model, name, gInverse, rInverse)
+			case gInverse != "":
+				inverseEmitted++
+			case rInverse != "":
+				relationGaps++
+				modelRelation++
+				if modelRelation <= 3 {
+					t.Logf("recorded gap: reference reports fields_get(%s).%s.relation_field = %q, godo declares no inverse for that one2many", model, name, rInverse)
+				}
+			}
+
+			if len(stringSliceAttr(rAttrs["depends"])) > 0 && len(stringSliceAttr(gAttrs["depends"])) == 0 {
+				dependsGaps++
+			}
+			if rReadonly, ok := rAttrs["readonly"].(bool); ok {
+				if gReadonly, ok := gAttrs["readonly"].(bool); ok && gReadonly != rReadonly {
+					readonlyMismatches++
+				}
+			}
+		}
+		t.Logf("fields_get(%s): related gaps %d, relation_field gaps %d", model, modelRelated, modelRelation)
+	}
+	t.Logf("reference-only metadata gaps recorded: related=%d relation_field=%d depends=%d; readonly mismatches=%d (counted, not asserted)",
+		relatedGaps, relationGaps, dependsGaps, readonlyMismatches)
+	if inverseEmitted == 0 {
+		t.Errorf("godo emitted no relation_field for any shared one2many field; the reference declares inverses for these models, so the registry's declared relation field is not reaching fields_get")
+	} else {
+		t.Logf("godo emitted a matching relation_field for %d shared one2many fields", inverseEmitted)
+	}
+}
+
+// referenceFieldAttrs reads fields_get(attributes=...) from the reference and
+// returns each field's attribute map.
+func referenceFieldAttrs(ctx context.Context, odoo *OdooAdapter, model string, attributes []interface{}) (map[string]map[string]interface{}, error) {
+	var fields map[string]interface{}
+	if err := odoo.ExecuteKW(ctx, model, "fields_get",
+		[]interface{}{[]interface{}{}}, map[string]interface{}{"attributes": attributes}, &fields); err != nil {
+		return nil, err
+	}
+	return normalizeFieldAttrs(fields), nil
+}
+
+// godoFieldAttrs reads the same attributes over godo's JSON-RPC surface.
+func godoFieldAttrs(ctx context.Context, h *diffHarness, t *testing.T, model string, attributes []interface{}) (map[string]map[string]interface{}, error) {
+	t.Helper()
+	result, class, err := h.godoExecuteKW(t, model, "fields_get",
+		[]interface{}{[]interface{}{}}, map[string]interface{}{"attributes": attributes})
+	if err != nil {
+		return nil, fmt.Errorf("class=%v err=%w", class, err)
+	}
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("unexpected fields_get result type %T", result)
+	}
+	return normalizeFieldAttrs(fields), nil
+}
+
+func normalizeFieldAttrs(fields map[string]interface{}) map[string]map[string]interface{} {
+	out := make(map[string]map[string]interface{}, len(fields))
+	for name, raw := range fields {
+		if meta, ok := raw.(map[string]interface{}); ok {
+			out[name] = meta
+		}
+	}
+	return out
+}
+
+func stringAttr(value interface{}) string {
+	text, _ := value.(string)
+	return text
+}
+
+func stringSliceAttr(value interface{}) []string {
+	items, _ := value.([]interface{})
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if text, ok := item.(string); ok {
+			out = append(out, text)
+		}
+	}
+	return out
+}
