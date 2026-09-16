@@ -35,12 +35,14 @@ const (
 // The reference builds that invoice through sale.order._create_invoices:
 // one account.move (move_type out_invoice, state draft, name "/",
 // invoice_date False) with the order's name as invoice_origin, the order
-// partner, the untaxed total, and one account.move.line per invoiceable order
-// line carrying product_id, quantity and price_unit. godo has no tax model, so
-// amount_tax is 0 and amount_total equals amount_untaxed. Each product line is
-// credited with its own subtotal, and the invoice is balanced by the
-// reference's payment-term line -- a receivable-account line debiting
-// amount_total -- so the move's debits equal its credits.
+// partner, the totals, and one account.move.line per invoiceable order line
+// carrying product_id, quantity and price_unit. Each invoice line also carries
+// the order line's taxes (ACC-TAX-003), so the invoice recomputes its
+// amount_tax from them; godo posts no separate tax or receivable-total line,
+// which stays a recorded divergence. Each product line is credited with its
+// own subtotal, and the invoice is balanced by the reference's payment-term
+// line -- a receivable-account line debiting the product credits -- so the
+// move's debits equal its credits.
 //
 // qty_invoiced is the stored counterpart on sale.order.line that
 // invoice_status reads. It is not bumped in place: each invoice line is linked
@@ -159,11 +161,25 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		return fmt.Errorf("no receivable account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
 	}
 
-	var untaxed float64
+	// The invoice header mirrors the reference: the untaxed total is the sum of
+	// the lines' rounded subtotals, amount_tax the sum of their percent taxes,
+	// and amount_total the two added. The reference also posts a tax line and a
+	// receivable line that debits amount_total; godo has no tax display line,
+	// so the payment-term line below still debits the product credits (recorded
+	// divergence) while the header amounts carry the tax.
+	var untaxed, taxTotal float64
 	for _, line := range lines {
-		untaxed += line.quantity * line.priceUnit
+		subtotal := roundCurrency(line.quantity * line.priceUnit)
+		// The reference derives the tax from the rounded line total, so a 15%
+		// tax on 31.50 reads 4.73 (36.23 - 31.50) rather than the 4.72 that
+		// rounding the float 4.725 directly yields.
+		lineTotal := roundCurrency(subtotal + subtotal*line.taxPercent/100)
+		untaxed += subtotal
+		taxTotal += roundCurrency(lineTotal - subtotal)
 	}
 	untaxed = roundCurrency(untaxed)
+	taxTotal = roundCurrency(taxTotal)
+	total := roundCurrency(untaxed + taxTotal)
 
 	today := time.Now().UTC().Format("2006-01-02")
 	moveValues := map[string]interface{}{
@@ -174,8 +190,8 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		"journal_id":     journalID,
 		"invoice_origin": order.name,
 		"amount_untaxed": untaxed,
-		"amount_tax":     0.0,
-		"amount_total":   untaxed,
+		"amount_tax":     taxTotal,
+		"amount_total":   total,
 	}
 	if order.partnerID != 0 {
 		moveValues["partner_id"] = order.partnerID
@@ -193,7 +209,9 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	// debit matches them to the cent.
 	var credited float64
 	for _, line := range lines {
-		credit := roundCurrency(line.quantity * line.priceUnit)
+		subtotal := roundCurrency(line.quantity * line.priceUnit)
+		lineTotal := roundCurrency(subtotal + subtotal*line.taxPercent/100)
+		credit := subtotal
 		credited += credit
 		lineValues := map[string]interface{}{
 			"move_id":    moveID,
@@ -205,15 +223,33 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 			// The income account is credited with the line's own subtotal;
 			// the payment-term line below debits the total and balances the
 			// move.
-			"credit":       credit,
-			"display_type": "product",
-			"date":         today,
+			"credit": credit,
+			// The reference's account.move.line recomputes these from the
+			// copied taxes; this create path passes no recompute manager, so
+			// the invoice line carries the same rounded values explicitly,
+			// exactly as the move header does.
+			"price_subtotal": subtotal,
+			"price_total":    lineTotal,
+			"display_type":   "product",
+			"date":           today,
 		}
 		if order.partnerID != 0 {
 			lineValues["partner_id"] = order.partnerID
 		}
 		if order.companyID != 0 {
 			lineValues["company_id"] = order.companyID
+		}
+		// The reference copies the order line's taxes onto the invoice line, so
+		// the invoice line recomputes its own price_subtotal/price_total from
+		// them (account.move.line._compute_amount). Only the percent component
+		// moves the amount in godo (ACC-TAX-001); fixed and group taxes are
+		// carried but contribute 0.
+		if len(line.taxIDs) > 0 {
+			taxIDs := make([]interface{}, len(line.taxIDs))
+			for i, taxID := range line.taxIDs {
+				taxIDs[i] = taxID
+			}
+			lineValues["tax_ids"] = []interface{}{[]interface{}{6, 0, taxIDs}}
 		}
 		invoiceLineID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, lineValues)
 		if err != nil {
@@ -288,13 +324,28 @@ type saleOrderLineForInvoice struct {
 	quantity    float64
 	priceUnit   float64
 	description string
+	// taxPercent is the sum of the line's percent taxes; it sizes the invoice
+	// header's amount_tax. taxIDs is every tax linked to the line
+	// (sale_order_line_account_tax_rel) and is carried onto the invoice line,
+	// which recomputes its own price_total from it.
+	taxPercent float64
+	taxIDs     []int64
 }
 
 func loadInvoiceableOrderLines(ctx context.Context, pool *db.Pool, orderID int64) ([]saleOrderLineForInvoice, error) {
 	rows, err := pool.Query(ctx,
 		`SELECT id, COALESCE(product_id, 0),
 		        (COALESCE(product_uom_qty, 0) - COALESCE(qty_invoiced, 0))::float8,
-		        COALESCE(price_unit, 0)::float8, COALESCE(name, '')
+		        COALESCE(price_unit, 0)::float8, COALESCE(name, ''),
+		        COALESCE((SELECT SUM(t.amount)
+		                  FROM sale_order_line_account_tax_rel rel
+		                  JOIN account_tax t ON t.id = rel.account_tax_id
+		                  WHERE rel.sale_order_line_id = sale_order_line.id
+		                    AND t.amount_type = 'percent'
+		                    AND t.active IS NOT FALSE), 0)::float8,
+		        COALESCE((SELECT array_agg(rel.account_tax_id ORDER BY rel.account_tax_id)
+		                  FROM sale_order_line_account_tax_rel rel
+		                  WHERE rel.sale_order_line_id = sale_order_line.id), '{}')::int8[]
 		 FROM `+saleOrderLineTable+`
 		 WHERE order_id = $1 AND product_id IS NOT NULL
 		   AND COALESCE(product_uom_qty, 0) - COALESCE(qty_invoiced, 0) > 0.00001
@@ -307,7 +358,7 @@ func loadInvoiceableOrderLines(ctx context.Context, pool *db.Pool, orderID int64
 	var lines []saleOrderLineForInvoice
 	for rows.Next() {
 		var line saleOrderLineForInvoice
-		if err := rows.Scan(&line.orderLineID, &line.productID, &line.quantity, &line.priceUnit, &line.description); err != nil {
+		if err := rows.Scan(&line.orderLineID, &line.productID, &line.quantity, &line.priceUnit, &line.description, &line.taxPercent, &line.taxIDs); err != nil {
 			return nil, fmt.Errorf("failed to scan sale order line of order %d: %w", orderID, err)
 		}
 		lines = append(lines, line)

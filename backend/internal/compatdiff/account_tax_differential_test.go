@@ -2,6 +2,7 @@ package compatdiff
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"testing"
 	"time"
@@ -305,4 +306,289 @@ func (h *diffHarness) cleanupAccountTaxFixture(t *testing.T) {
 func taxFloat(value interface{}) float64 {
 	number, _ := asFloat64(value)
 	return number
+}
+
+// taxRound2 rounds a money value to the currency's two decimals. The reference
+// returns unrounded float residues -- a 15% tax on 31.5 reads
+// 4.729999999999997 -- so the differential compares rounded values rather than
+// exact float equality.
+func taxRound2(value float64) float64 {
+	return math.Round(value*100) / 100
+}
+
+// TestDifferentialSaleOrderLineTax pins ACC-TAX-003 against the pinned Odoo 18
+// reference: a ZQ7 15% percent sale tax is created on both systems and carried
+// on a confirmed sale order's line (quantity 3, price unit 10.5). The order
+// line's price_subtotal/price_tax/price_total and the order's
+// amount_untaxed/amount_tax/amount_total are compared, then the draft invoice
+// the order's wizard creates is compared on its product line's tax_ids and its
+// amounts. The sale invoice lifecycle differential clears the reference line's
+// taxes to keep its tax-free scenario comparable; this is its taxed
+// counterpart, and it leaves that scenario untouched.
+func TestDifferentialSaleOrderLineTax(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+	if !h.godoHasModel(t, "account.tax") || !h.godoHasModel(t, "sale.order.line") ||
+		!h.godoHasModel(t, "sale.advance.payment.inv") {
+		t.Skip("godo does not expose account.tax, sale.order.line and sale.advance.payment.inv; skipping taxed sale order differential")
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	taxName := fmt.Sprintf("%s Order 15%% %s", accountTaxPrefix, suffix)
+	customer := fmt.Sprintf("%s-OrderCustomer-%s", accountTaxPrefix, suffix)
+	productName := fmt.Sprintf("%s-OrderService-%s", accountTaxPrefix, suffix)
+
+	var (
+		gPartner, oPartner   int64
+		gProduct, oProduct   int64
+		gTax, oTax           int64
+		gOrder, oOrder       int64
+		gLine, oLine         int64
+		gInvoices, oInvoices []int64
+		gSeededAccount       int64
+		gSeededJournal       int64
+		gSeededReceivable    int64
+	)
+
+	h.cleanupAccountTaxFixture(t)
+
+	t.Cleanup(func() {
+		for _, id := range gInvoices {
+			h.taxResetAndDeleteMove(t, "godo", id)
+		}
+		for _, id := range oInvoices {
+			h.taxResetAndDeleteMove(t, "reference", id)
+		}
+		if gOrder != 0 {
+			h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+		}
+		if oOrder != 0 {
+			h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}},
+				map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}})
+		}
+		if gLine != 0 {
+			h.deleteModelRPC(t, "godo", "sale.order.line", gLine)
+		}
+		if gOrder != 0 {
+			h.deleteModelRPC(t, "godo", "sale.order", gOrder)
+		}
+		if oLine != 0 {
+			h.deleteModelRPC(t, "reference", "sale.order.line", oLine)
+		}
+		if oOrder != 0 {
+			h.deleteModelRPC(t, "reference", "sale.order", oOrder)
+		}
+		if gProduct != 0 {
+			h.godoArchiveModel(t, "product.product", gProduct)
+		}
+		if oProduct != 0 {
+			h.odooArchiveModel(t, "product.product", oProduct)
+		}
+		if gPartner != 0 {
+			h.deleteModelRPC(t, "godo", "res.partner", gPartner)
+		}
+		if oPartner != 0 {
+			h.deleteModelRPC(t, "reference", "res.partner", oPartner)
+		}
+		if gTax != 0 {
+			h.deleteModelRPC(t, "godo", "account.tax", gTax)
+		}
+		if oTax != 0 {
+			h.deleteModelRPC(t, "reference", "account.tax", oTax)
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{
+			{"account.journal", gSeededJournal},
+			{"account.account", gSeededAccount},
+			{"account.account", gSeededReceivable},
+		} {
+			if record.id != 0 {
+				h.deleteModelRPC(t, "godo", record.model, record.id)
+			}
+		}
+	})
+
+	// godo's dev database may carry no chart: seed an income account and a sale
+	// journal, exactly as the tax-free differential does, plus a receivable
+	// account the invoice's balancing payment_term line needs. The reference's
+	// chart is fixed and never modified.
+	account := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
+	h.godoSaleJournalOrCreate(t, suffix, account, &gSeededJournal)
+	if len(h.godoSearchRecords(t, "account.account",
+		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{"id"}, 1, "id asc")) == 0 {
+		gSeededReceivable = h.createModelRPC(t, "godo", "account.account", map[string]interface{}{
+			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": accountTaxPrefix + " Receivable " + suffix,
+			"internal_type": "receivable",
+		})
+	}
+
+	gPartner = h.createModelRPC(t, "godo", "res.partner", map[string]interface{}{"name": customer})
+	oPartner = h.createModelRPC(t, "reference", "res.partner", map[string]interface{}{"name": customer})
+	gProduct = h.createModelRPC(t, "godo", "product.product", map[string]interface{}{"name": productName, "type": "service"})
+	oProduct = h.createModelRPC(t, "reference", "product.product", map[string]interface{}{"name": productName, "type": "service"})
+
+	taxValues := map[string]interface{}{
+		"name": taxName, "amount": 15.0, "amount_type": "percent", "type_tax_use": "sale",
+	}
+	gTax = h.createModelRPC(t, "godo", "account.tax", taxValues)
+	oTax = h.createModelRPC(t, "reference", "account.tax", taxValues)
+
+	gOrder = h.createModelRPC(t, "godo", "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrder = h.createModelRPC(t, "reference", "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLine = h.createModelRPC(t, "godo", "sale.order.line", map[string]interface{}{
+		"order_id": gOrder, "product_id": gProduct, "product_uom_qty": 3.0, "price_unit": 10.5,
+		"tax_ids": []interface{}{[]interface{}{6, 0, []interface{}{gTax}}},
+	})
+	// The reference names the order-line taxes tax_id; godo names them tax_ids
+	// as account.move.line does.
+	oLine = h.createModelRPC(t, "reference", "sale.order.line", map[string]interface{}{
+		"order_id": oOrder, "product_id": oProduct, "product_uom_qty": 3.0, "price_unit": 10.5,
+		"tax_id": []interface{}{[]interface{}{6, 0, []interface{}{oTax}}},
+	})
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder, oOrder)
+
+	// 3 x 10.5 = 31.5 untaxed; 15% of it is 4.725, which rounds to 4.73, so the
+	// line and the order both read 31.5 / 4.73 / 36.23.
+	wantLine := map[string]float64{"price_subtotal": 31.5, "price_tax": 4.73, "price_total": 36.23}
+	wantHeader := map[string]float64{"amount_untaxed": 31.5, "amount_tax": 4.73, "amount_total": 36.23}
+
+	orderLineFields := []interface{}{"price_subtotal", "price_tax", "price_total"}
+	orderHeaderFields := []interface{}{"amount_untaxed", "amount_tax", "amount_total"}
+	gLineRec := h.readModelRPC(t, "godo", "sale.order.line", gLine, orderLineFields)
+	oLineRec := h.readModelRPC(t, "reference", "sale.order.line", oLine, orderLineFields)
+	gOrderRec := h.readModelRPC(t, "godo", "sale.order", gOrder, orderHeaderFields)
+	oOrderRec := h.readModelRPC(t, "reference", "sale.order", oOrder, orderHeaderFields)
+	t.Logf("taxed order: godo line subtotal=%v tax=%v total=%v, order untaxed=%v tax=%v total=%v",
+		gLineRec["price_subtotal"], gLineRec["price_tax"], gLineRec["price_total"],
+		gOrderRec["amount_untaxed"], gOrderRec["amount_tax"], gOrderRec["amount_total"])
+	t.Logf("taxed order: reference line subtotal=%v tax=%v total=%v, order untaxed=%v tax=%v total=%v",
+		oLineRec["price_subtotal"], oLineRec["price_tax"], oLineRec["price_total"],
+		oOrderRec["amount_untaxed"], oOrderRec["amount_tax"], oOrderRec["amount_total"])
+	for _, field := range []string{"price_subtotal", "price_tax", "price_total"} {
+		gValue, oValue := taxRound2(taxFloat(gLineRec[field])), taxRound2(taxFloat(oLineRec[field]))
+		if gValue != wantLine[field] {
+			t.Errorf("godo order line %s = %v, want %v", field, gValue, wantLine[field])
+		}
+		if oValue != wantLine[field] {
+			t.Errorf("reference order line %s = %v, want %v", field, oValue, wantLine[field])
+		}
+	}
+	for _, field := range []string{"amount_untaxed", "amount_tax", "amount_total"} {
+		gValue, oValue := taxRound2(taxFloat(gOrderRec[field])), taxRound2(taxFloat(oOrderRec[field]))
+		if gValue != wantHeader[field] {
+			t.Errorf("godo order %s = %v, want %v", field, gValue, wantHeader[field])
+		}
+		if oValue != wantHeader[field] {
+			t.Errorf("reference order %s = %v, want %v", field, oValue, wantHeader[field])
+		}
+	}
+
+	// Invoice the taxed order. The product line inherits the order line's tax,
+	// so the invoice recomputes 31.5 / 36.23 and the header reads
+	// 31.5 / 4.73 / 36.23.
+	oOrderName := h.odooOrderName(t, oOrder)
+	gOrderName := h.godoOrderName(t, gOrder)
+
+	gWizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {
+		t.Fatalf("godo create_invoices: %v %+v", err, class)
+	}
+	odooContext := map[string]interface{}{"context": map[string]interface{}{"active_model": "sale.order", "active_ids": []interface{}{oOrder}, "active_id": oOrder}}
+	var oWizard int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, odooContext); err != nil || class != nil {
+		t.Fatalf("reference sale.advance.payment.inv create: %v %+v", err, class)
+	} else {
+		oWizard = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizard}}, odooContext); err != nil || class != nil {
+		t.Fatalf("reference create_invoices: %v %+v", err, class)
+	}
+
+	gMoves := h.godoSearchRecords(t, "account.move",
+		[]interface{}{[]interface{}{"invoice_origin", "=", gOrderName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMoves []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMoves); err != nil {
+		t.Fatalf("reference search_read account.move: %v", err)
+	}
+	if len(gMoves) != 1 || len(oMoves) != 1 {
+		t.Fatalf("invoices for the taxed order: godo %d, reference %d, want 1 each", len(gMoves), len(oMoves))
+	}
+	gInvoice, oInvoice := asInt64(gMoves[0]["id"]), asInt64(oMoves[0]["id"])
+	gInvoices = append(gInvoices, gInvoice)
+	oInvoices = append(oInvoices, oInvoice)
+
+	gInvRec := h.readModelRPC(t, "godo", "account.move", gInvoice, orderHeaderFields)
+	oInvRec := h.readModelRPC(t, "reference", "account.move", oInvoice, orderHeaderFields)
+	t.Logf("taxed invoice: godo untaxed=%v tax=%v total=%v, reference untaxed=%v tax=%v total=%v",
+		gInvRec["amount_untaxed"], gInvRec["amount_tax"], gInvRec["amount_total"],
+		oInvRec["amount_untaxed"], oInvRec["amount_tax"], oInvRec["amount_total"])
+	for _, field := range []string{"amount_untaxed", "amount_tax", "amount_total"} {
+		gValue, oValue := taxRound2(taxFloat(gInvRec[field])), taxRound2(taxFloat(oInvRec[field]))
+		if gValue != wantHeader[field] {
+			t.Errorf("godo invoice %s = %v, want %v", field, gValue, wantHeader[field])
+		}
+		if oValue != wantHeader[field] {
+			t.Errorf("reference invoice %s = %v, want %v", field, oValue, wantHeader[field])
+		}
+	}
+
+	// The product line carries the tax through to the invoice: the reference's
+	// account.move.line.tax_ids and godo's account.move.line.tax_ids both hold
+	// the one tax, and both recompute the same subtotal and total from it.
+	gProdLine := h.saleInvoiceProductLine(t, "godo", gInvoice)
+	oProdLine := h.saleInvoiceProductLine(t, "reference", oInvoice)
+	t.Logf("taxed invoice line: godo subtotal=%v total=%v taxes=%d, reference subtotal=%v total=%v taxes=%d",
+		gProdLine["price_subtotal"], gProdLine["price_total"], linkedCount(gProdLine["tax_ids"]),
+		oProdLine["price_subtotal"], oProdLine["price_total"], linkedCount(oProdLine["tax_ids"]))
+	if got, want := taxRound2(taxFloat(gProdLine["price_subtotal"])), wantLine["price_subtotal"]; got != want {
+		t.Errorf("godo invoice line price_subtotal = %v, want %v", got, want)
+	}
+	if got, want := taxRound2(taxFloat(oProdLine["price_subtotal"])), wantLine["price_subtotal"]; got != want {
+		t.Errorf("reference invoice line price_subtotal = %v, want %v", got, want)
+	}
+	if got, want := taxRound2(taxFloat(gProdLine["price_total"])), wantLine["price_total"]; got != want {
+		t.Errorf("godo invoice line price_total = %v, want %v", got, want)
+	}
+	if got, want := taxRound2(taxFloat(oProdLine["price_total"])), wantLine["price_total"]; got != want {
+		t.Errorf("reference invoice line price_total = %v, want %v", got, want)
+	}
+	if n := linkedCount(gProdLine["tax_ids"]); n != 1 {
+		t.Errorf("godo invoice line tax_ids holds %d taxes, want the order line's one tax", n)
+	}
+	if n := linkedCount(oProdLine["tax_ids"]); n != 1 {
+		t.Errorf("reference invoice line tax_ids holds %d taxes, want the order line's one tax", n)
+	}
+}
+
+// saleInvoiceProductLine reads an invoice's single product line (quantity != 0,
+// which excludes the reference's tax and payment-term lines) with its tax_ids
+// and recomputed amounts.
+func (h *diffHarness) saleInvoiceProductLine(t *testing.T, side string, move int64) map[string]interface{} {
+	t.Helper()
+	domain := []interface{}{[]interface{}{"move_id", "=", move}}
+	fields := []interface{}{"id", "quantity", "price_unit", "price_subtotal", "price_total", "tax_ids"}
+	records := asRecordList(t, side+" account.move.line search_read",
+		h.callModelRPC(t, side, "account.move.line", "search_read", []interface{}{domain, fields}))
+	var line map[string]interface{}
+	for _, record := range records {
+		if taxFloat(record["quantity"]) == 0 {
+			continue
+		}
+		if line != nil {
+			t.Fatalf("%s invoice %d has more than one product line", side, move)
+		}
+		line = record
+	}
+	if line == nil {
+		t.Fatalf("%s invoice %d has no product line", side, move)
+	}
+	return line
 }

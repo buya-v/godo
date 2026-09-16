@@ -556,13 +556,16 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	//
 	// The reference _compute_amount yields:
 	//   price_subtotal = qty * price_unit * (1 - discount/100)
-	//   price_tax      = sum of line taxes (0 in godo: no tax model)
+	//   price_tax      = sum of the line's percent taxes
 	//   price_total    = price_subtotal + price_tax
-	// godo has no account.tax model, so price_tax is a constant 0 and
-	// price_total equals price_subtotal. That absent tax model is a recorded
-	// gap; no tax is invented. Rounding to the column's NUMERIC(15,2) happens
-	// on store, matching the reference's currency-precision result for these
-	// values.
+	// ACC-TAX-003 links taxes to the line (tax_ids) and computes price_tax and
+	// price_total from them, exactly as ACC-TAX-001 computes an
+	// account.move.line's tax and total. A line with no taxes still reads
+	// price_tax 0 and price_total = price_subtotal.
+	//
+	// This registration is the live one: it runs after the module init() that
+	// modules/sales/logic.go uses, and computed.RegisterComputedField overwrites
+	// the method registry entry, so the two implementations are kept identical.
 	saleLineModel, ok := reg.Get("sale.order.line")
 	if ok {
 		if field, fieldOk := saleLineModel.Fields()["price_subtotal"]; fieldOk && field.Compute() != "" {
@@ -584,13 +587,27 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 		if field, fieldOk := saleLineModel.Fields()["price_tax"]; fieldOk && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				// No tax model in godo: the reference's price_tax is always 0
-				// for a line without taxes. Follow-up gap, not invented tax.
-				return 0.0, nil
+				// price_tax is the line's percent taxes applied to its
+				// discounted subtotal, computed the way ACC-TAX-001 computes
+				// an invoice line's tax. A line with no linked taxes reads 0.
+				percent, err := saleOrderLineTaxPercent(ctx, dbPool, recordID)
+				if err != nil {
+					return 0.0, err
+				}
+				if percent == 0 {
+					return 0.0, nil
+				}
+				// Derive the tax from the rounded total, exactly as
+				// account.move.line does: rounding 31.5 * 15% directly gives
+				// 4.72 from the float 4.725, while the reference's 4.73 is
+				// round2(36.23) - 31.5.
+				base := saleOrderLineBase(record)
+				total := saleRound2(base + base*percent/100)
+				return saleRound2(total - base), nil
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {
-				depends = []string{}
+				depends = []string{"tax_ids"}
 			}
 			err := computed.RegisterComputedField(saleLineModel, "price_tax", "_compute_amount", depends, computeFunc)
 			if err != nil {
@@ -600,9 +617,12 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 
 		if field, fieldOk := saleLineModel.Fields()["price_total"]; fieldOk && field.Compute() != "" {
 			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-				subtotal, _ := getFloat64(record["price_subtotal"])
-				tax, _ := getFloat64(record["price_tax"])
-				return subtotal + tax, nil
+				base := saleOrderLineBase(record)
+				percent, err := saleOrderLineTaxPercent(ctx, dbPool, recordID)
+				if err != nil {
+					return 0.0, err
+				}
+				return saleRound2(base + base*percent/100), nil
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {
@@ -1053,4 +1073,57 @@ func getFloat64(v interface{}) (float64, bool) {
 	default:
 		return 0.0, false
 	}
+}
+
+// saleRound2 rounds to two decimals, the currency precision ACC-TAX-001 uses
+// for the invoice line's amounts.
+func saleRound2(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+// saleOrderLineBase is the line's discounted untaxed amount before rounding:
+// quantity * price_unit * (1 - discount/100).
+func saleOrderLineBase(record map[string]interface{}) float64 {
+	quantity, _ := getFloat64(record["product_uom_qty"])
+	priceUnit, _ := getFloat64(record["price_unit"])
+	discount, _ := getFloat64(record["discount"])
+	return saleRound2(quantity * priceUnit * (1 - discount/100))
+}
+
+// saleOrderLineTaxPercent sums the rates of the percent taxes linked to the
+// line through sale_order_line_account_tax_rel, the junction ACC-TAX-003 adds.
+// It returns 0 for an unsaved line, when no pool is available (a unit-test
+// context), when the junction table is absent, or when the line carries no
+// percent tax -- a tax-free line keeps the reference's price_tax 0.
+func saleOrderLineTaxPercent(ctx context.Context, dbPool *db.Pool, lineID int64) (float64, error) {
+	if lineID <= 0 {
+		return 0, nil
+	}
+	pool := poolFor(ctx, dbPool)
+	if pool == nil {
+		return 0, nil
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.account_tax') IS NOT NULL
+		AND to_regclass('public.sale_order_line_account_tax_rel') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("failed to check sale order line tax tables: %w", err)
+	}
+	if !exists {
+		return 0, nil
+	}
+	var percent pgtype.Numeric
+	err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(t.amount), 0)
+		FROM sale_order_line_account_tax_rel rel
+		JOIN account_tax t ON t.id = rel.account_tax_id
+		WHERE rel.sale_order_line_id = $1
+		  AND t.amount_type = 'percent'
+		  AND t.active IS NOT FALSE`, lineID).Scan(&percent)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read sale order line taxes: %w", err)
+	}
+	value, err := percent.Float64Value()
+	if err != nil || !value.Valid {
+		return 0, nil
+	}
+	return value.Float64, nil
 }
