@@ -380,7 +380,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 
 		// Batch load one2many fields
 		if len(one2manyFields) > 0 {
-			one2manyData, _ := batchLoadOne2manyFields(ctx, dbPool, reg, model, recordIDs, one2manyFields)
+			one2manyData, err := batchLoadOne2manyFields(ctx, dbPool, reg, model, recordIDs, one2manyFields)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load one2many fields: %w", err)
+			}
 			// Assign to records
 			for i, record := range results {
 				recordID := extractRecordID(record["id"])
@@ -400,7 +403,10 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 
 		// Batch load many2many fields (including res.users.groups_id)
 		if len(actualM2MFields) > 0 {
-			many2manyData, _ := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, actualM2MFields)
+			many2manyData, err := batchLoadMany2manyFields(ctx, dbPool, reg, model, recordIDs, actualM2MFields)
+			if err != nil {
+				return nil, fmt.Errorf("failed to load many2many fields: %w", err)
+			}
 			// Assign to records
 			for i, record := range results {
 				recordID := extractRecordID(record["id"])
@@ -845,8 +851,10 @@ func batchLoadOne2manyFields(
 
 		rows, err := dbPool.Query(ctx, query, args...)
 		if err != nil {
-			// Log and continue - don't fail the whole read
-			continue
+			// A read that cannot load a requested relation must not answer as
+			// though the relation were empty: surface the failure the way the
+			// surrounding read path reports its other SQL errors.
+			return nil, fmt.Errorf("failed to load one2many field %s: %w", fieldName, err)
 		}
 
 		// Get column names
@@ -869,7 +877,7 @@ func batchLoadOne2manyFields(
 
 			if err := rows.Scan(valuePtrs...); err != nil {
 				rows.Close()
-				continue
+				return nil, fmt.Errorf("failed to scan one2many field %s: %w", fieldName, err)
 			}
 
 			// Convert to map
@@ -905,6 +913,10 @@ func batchLoadOne2manyFields(
 			if parentID > 0 {
 				fieldResults[parentID] = append(fieldResults[parentID], record)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("failed to iterate one2many field %s: %w", fieldName, err)
 		}
 		rows.Close()
 
