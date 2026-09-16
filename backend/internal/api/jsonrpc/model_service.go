@@ -769,16 +769,28 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		result := map[string]interface{}{"fields_views": map[string]interface{}{}, "models": map[string]interface{}{}}
 		fieldsViews := result["fields_views"].(map[string]interface{})
+		// An entry of the form [id, type] names the view to compile; the
+		// reference serves that view and its inheriting children, so godo must
+		// not fall back to the model's default view when an id is given. An
+		// entry with no id keeps the priority-ordered default it always had.
 		for _, item := range views {
 			viewType := "form"
+			var requestedID int64
 			if pair, ok := item.([]interface{}); ok && len(pair) > 1 {
 				if value, ok := pair[1].(string); ok && value != "" {
 					viewType = value
 				}
+				requestedID = numericID(pair[0])
 			} else if value, ok := item.(string); ok && value != "" {
 				viewType = value
 			}
-			view, err := executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: call.Model, Method: "fields_view_get", Args: []interface{}{viewType}})
+			var view interface{}
+			var err error
+			if requestedID > 0 {
+				view, err = fieldsViewByID(ctx, dbPool, reg, recompute, constraints, call.Model, requestedID)
+			} else {
+				view, err = executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: call.Model, Method: "fields_view_get", Args: []interface{}{viewType}})
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -798,6 +810,42 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		return operations.Call(ctx, dbPool, reg, call.Model, call.Method, ids, methodArgs, call.Kwargs)
 	}
+}
+
+// numericID reduces a JSON-RPC view id to an int64. Wire numbers arrive as
+// float64; an id-less entry (false, or a missing lead element) is 0.
+func numericID(value interface{}) int64 {
+	switch typed := value.(type) {
+	case float64:
+		return int64(typed)
+	case int64:
+		return typed
+	case int:
+		return int64(typed)
+	case json.Number:
+		if id, err := typed.Int64(); err == nil {
+			return id
+		}
+	}
+	return 0
+}
+
+// fieldsViewByID compiles the view with the given id and returns the payload
+// godo's fields_view_get serves for it. get_views uses it when the caller names
+// an explicit view id, so the requested view and its inheriting children are
+// served instead of the model's default view (which fields_view_get picks by
+// priority, as it must for a request with no id).
+func fieldsViewByID(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompute *computed.RecomputeManager, constraints *constraint.Validator, model string, viewID int64) (interface{}, error) {
+	var name, viewType string
+	if err := dbPool.QueryRow(ctx, `SELECT name, type FROM ir_ui_view WHERE id=$1 AND active=true`, viewID).Scan(&name, &viewType); err != nil {
+		return nil, err
+	}
+	arch, err := modules.CombinedArch(ctx, dbPool, int(viewID))
+	if err != nil {
+		return nil, err
+	}
+	metadata, _ := executeModelCall(ctx, dbPool, reg, recompute, constraints, modelCall{Model: model, Method: "fields_get", Args: []interface{}{}})
+	return map[string]interface{}{"view_id": viewID, "name": name, "model": model, "type": viewType, "arch": arch, "fields": metadata}, nil
 }
 
 func containsString(values []string, target string) bool {
