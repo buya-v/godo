@@ -3,6 +3,7 @@ package compatdiff
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -354,4 +355,447 @@ func compareMailTemplateQWebExclusion(t *testing.T, godo mailTemplateView) {
 		t.Errorf("MAIL-002d: qweb template error = %q, want it to name the QWeb exclusion and TECH-004", godo.qwebError)
 	}
 	t.Logf("equivalent: godo refuses a render_engine=qweb template with the recorded exclusion error %q", godo.qwebError)
+}
+
+// MAIL-002i: mail.template recipients and attachments.
+//
+// MATRIX MAIL-002 records the reference-only template fields as not built. Only
+// the fields that mean something without outgoing e-mail are built here:
+// partner_to, email_to, use_default_to and attachment_ids. reply_to,
+// scheduled_date, auto_delete, mail_server_id and report_template_ids depend on
+// sending mail or on QWeb reports, both open user decisions, and stay out.
+//
+// Measured on the reference (fields_get plus a ZQ7 create/read-back probe):
+//   partner_to     char      "To (Partners)"      stored verbatim as a raw char
+//   email_to       char      "To (Emails)"        a comma-separated address list
+//   use_default_to boolean   "Default recipients"
+//   attachment_ids many2many "Attachments"        relation ir.attachment,
+//                                                 junction email_template_attachment_rel
+// partner_to is not rendered on write: writing one partner id stores "23477",
+// writing two stores "23477,23489". The reference renders and resolves it to
+// mail.mail recipients only when an e-mail is sent. message_post_with_source
+// carries the template's attachments onto the posted mail.message through
+// mail.message.attachment_ids and does not deliver the template; godo records
+// what partner_to would do once outgoing mail exists instead of implementing
+// delivery.
+//
+// Every record carries the ZQ7 prefix and is deleted before the run ends. The
+// reference's settings, groups, companies, currencies, pricelists and installed
+// modules are never touched.
+
+type mailTemplateRecipientView struct {
+	// type/string/relation/store per field, as fields_get answers them.
+	fieldMeta map[string]map[string]string
+
+	// partner_to across two writes: one id, then a comma-separated pair.
+	partnerToSingle string
+	partnerToPair   string
+	emailTo         string
+	useDefaultTo    bool
+
+	templateAttachmentCount int64
+	messageAttachmentCount  int64
+	messageAttachmentNames  []string
+	messageAttachmentModel  string
+
+	partnerID    int64
+	partnerTwoID int64
+	templateID   int64
+	attachmentID int64
+	xmlidID      int64
+}
+
+const mailTemplateRecipientSubject = "ZQ7 tpl recipients subject"
+
+func TestDifferentialMailTemplateRecipientsAndAttachments(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	// Mail lives in the apps reference database (godo_ref_apps).
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	version, err := pinnedReferenceVersion(refURL)
+	if err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping mail template recipients differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+	t.Logf("pinned Odoo reference reachable at %s (server_version=%q)", refURL, version)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Fatalf("failed to authenticate to pinned Odoo reference: %v", err)
+	}
+
+	unique := fmt.Sprintf("%s-%d", zq7MailPrefix, time.Now().UnixNano())
+
+	cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancelCleanup)
+	cleanupHarness := *h
+	cleanupHarness.ctx = cleanupCtx
+
+	godoView := runMailTemplateRecipientScenario(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique, false)
+	odooView := runMailTemplateRecipientScenario(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique, true)
+
+	compareMailTemplateRecipients(t, godoView, odooView)
+}
+
+// runMailTemplateRecipientScenario creates two ZQ7 partners and a ZQ7
+// ir.attachment, creates a mail.template that declares partner_to, email_to,
+// use_default_to and attachment_ids, reads those fields back, writes a two-id
+// partner_to and reads it back, then posts the template onto the first partner
+// through message_post_with_source and reads the posted message's attachments.
+func runMailTemplateRecipientScenario(t *testing.T, side string, exec, cleanupExec mailExecutor, unique string, reference bool) mailTemplateRecipientView {
+	t.Helper()
+
+	view := mailTemplateRecipientView{
+		fieldMeta: mailTemplateFieldMeta(t, side, exec, []string{"partner_to", "email_to", "use_default_to", "attachment_ids"}),
+	}
+
+	createPartner := func(label string) int64 {
+		created, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{
+			"name":  unique + " " + label,
+			"email": unique + "-" + label + "@example.com",
+		}}, nil)
+		if err != nil || class != nil {
+			t.Fatalf("%s: create ZQ7 partner %s failed: err=%v class=%+v", side, label, err, class)
+		}
+		return mailInt(t, side, "res.partner.create", created)
+	}
+	view.partnerID = createPartner("Recipient")
+	view.partnerTwoID = createPartner("RecipientTwo")
+
+	created, class, err := exec(t, "ir.attachment", "create", []interface{}{map[string]interface{}{
+		"name":      unique + " Template Attachment",
+		"res_model": "res.partner",
+		"res_id":    view.partnerID,
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 ir.attachment failed: err=%v class=%+v", side, err, class)
+	}
+	view.attachmentID = mailInt(t, side, "ir.attachment.create", created)
+
+	// Register cleanup as soon as the first rows exist so a failure below still
+	// removes every ZQ7 row. Messages first, then the template and its xmlid,
+	// then the attachment, then the two partners.
+	t.Cleanup(func() {
+		mailDeleteThreadMessages(t, side, cleanupExec, view.partnerID)
+		mailDeleteThreadMessages(t, side, cleanupExec, view.partnerTwoID)
+		if view.templateID != 0 {
+			if _, class, err := cleanupExec(t, mailTemplateModel, "unlink", []interface{}{[]interface{}{view.templateID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink mail.template %d failed: err=%v class=%+v", side, view.templateID, err, class)
+			}
+		}
+		if view.xmlidID != 0 {
+			if _, class, err := cleanupExec(t, mailIRModelData, "unlink", []interface{}{[]interface{}{view.xmlidID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink ir.model.data %d failed: err=%v class=%+v", side, view.xmlidID, err, class)
+			}
+		}
+		if view.attachmentID != 0 {
+			mailUnlinkAttachmentIfPresent(t, side, cleanupExec, view.attachmentID)
+		}
+		for _, partnerID := range []int64{view.partnerTwoID, view.partnerID} {
+			if partnerID == 0 {
+				continue
+			}
+			if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: reference refused to unlink partner %d (err=%v class=%+v); archiving", side, partnerID, err, class)
+				if _, class, err := cleanupExec(t, "res.partner", "write", []interface{}{[]interface{}{partnerID}, map[string]interface{}{"active": false}}, nil); err != nil || class != nil {
+					t.Logf("%s cleanup: archive partner %d failed: err=%v class=%+v", side, partnerID, err, class)
+				}
+			}
+		}
+	})
+
+	modelID := mailResPartnerModelID(t, side, exec)
+	values := map[string]interface{}{
+		"name":           unique + " Recipients Template",
+		"model_id":       modelID,
+		"subject":        mailTemplateRecipientSubject,
+		"body_html":      "<p>ZQ7 tpl recipients body</p>",
+		"partner_to":     fmt.Sprint(view.partnerID),
+		"email_to":       unique + "-to@example.com",
+		"use_default_to": true,
+		"attachment_ids": []interface{}{[]interface{}{6, 0, []interface{}{float64(view.attachmentID)}}},
+	}
+	if !reference {
+		values["model"] = "res.partner"
+		values["render_engine"] = "inline_template"
+	}
+	created, class, err = exec(t, mailTemplateModel, "create", []interface{}{values}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 mail.template failed: err=%v class=%+v", side, err, class)
+	}
+	view.templateID = mailInt(t, side, "mail.template.create", created)
+
+	// The reference resolves a source_ref to a mail.template through
+	// ir.model.data; godo accepts the template id directly.
+	var sourceRef interface{} = view.templateID
+	if reference {
+		xmlidName := fmt.Sprintf("zq7_tpl_rcpt_%d", time.Now().UnixNano())
+		created, class, err = exec(t, mailIRModelData, "create", []interface{}{map[string]interface{}{
+			"module": "zq7",
+			"name":   xmlidName,
+			"model":  mailTemplateModel,
+			"res_id": view.templateID,
+		}}, nil)
+		if err != nil || class != nil {
+			t.Fatalf("%s: create ZQ7 ir.model.data failed: err=%v class=%+v", side, err, class)
+		}
+		view.xmlidID = mailInt(t, side, "ir.model.data.create", created)
+		sourceRef = "zq7." + xmlidName
+	}
+
+	recipientFields := []interface{}{"partner_to", "email_to", "use_default_to", "attachment_ids"}
+	row := mailTemplateRow(t, side, exec, view.templateID, recipientFields)
+	view.partnerToSingle = fmt.Sprint(row["partner_to"])
+	view.emailTo = fmt.Sprint(row["email_to"])
+	view.useDefaultTo = mailBoolValue(row["use_default_to"])
+	view.templateAttachmentCount = int64(len(mailMany2manyIDs(row["attachment_ids"])))
+
+	if _, class, err := exec(t, mailTemplateModel, "write", []interface{}{
+		[]interface{}{view.templateID},
+		map[string]interface{}{"partner_to": fmt.Sprintf("%d,%d", view.partnerID, view.partnerTwoID)},
+	}, nil); err != nil || class != nil {
+		t.Fatalf("%s: write mail.template.partner_to failed: err=%v class=%+v", side, err, class)
+	}
+	row = mailTemplateRow(t, side, exec, view.templateID, recipientFields)
+	view.partnerToPair = fmt.Sprint(row["partner_to"])
+
+	if _, class, err := exec(t, "res.partner", "message_post_with_source", []interface{}{[]interface{}{view.partnerID}, sourceRef}, nil); err != nil || class != nil {
+		t.Fatalf("%s: message_post_with_source failed: err=%v class=%+v", side, err, class)
+	}
+
+	messageID := mailMessageIDBySubject(t, side, exec, "res.partner", view.partnerID, mailTemplateRecipientSubject)
+	attachmentIDs := mailMessageAttachmentIDs(t, side, exec, messageID)
+	view.messageAttachmentCount = int64(len(attachmentIDs))
+	names := make([]string, 0, len(attachmentIDs))
+	for _, attachmentID := range attachmentIDs {
+		name, resModel, _ := mailAttachmentFacts(t, side, exec, attachmentID, view.partnerID)
+		names = append(names, name)
+		view.messageAttachmentModel = resModel
+	}
+	sort.Strings(names)
+	view.messageAttachmentNames = names
+	return view
+}
+
+// mailTemplateFieldMeta asks a side for the fields_get metadata of the named
+// mail.template fields and normalizes type/string/relation/store to strings so
+// both sides compare value-for-value. The reference omits keys that do not
+// apply (a char has no relation); the normalization records the absence as the
+// empty string on both sides.
+func mailTemplateFieldMeta(t *testing.T, side string, exec mailExecutor, fields []string) map[string]map[string]string {
+	t.Helper()
+	fieldNames := make([]interface{}, 0, len(fields))
+	for _, field := range fields {
+		fieldNames = append(fieldNames, field)
+	}
+	result, class, err := exec(t, mailTemplateModel, "fields_get", []interface{}{fieldNames}, map[string]interface{}{
+		"attributes": []interface{}{"type", "string", "relation", "store"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: mail.template.fields_get failed: err=%v class=%+v", side, err, class)
+	}
+	raw, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: mail.template.fields_get returned %#v, want an object", side, result)
+	}
+	meta := make(map[string]map[string]string, len(fields))
+	for _, field := range fields {
+		entry, ok := raw[field].(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s: fields_get returned no metadata for mail.template.%s (%#v)", side, field, raw[field])
+		}
+		meta[field] = map[string]string{
+			"type":     mailMetaString(entry["type"]),
+			"string":   mailMetaString(entry["string"]),
+			"relation": mailMetaString(entry["relation"]),
+			"store":    mailMetaString(entry["store"]),
+		}
+	}
+	return meta
+}
+
+func mailMetaString(value interface{}) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case bool:
+		return fmt.Sprintf("%t", typed)
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(value))
+	}
+}
+
+// mailTemplateRow reads the named fields of one mail.template record.
+func mailTemplateRow(t *testing.T, side string, exec mailExecutor, templateID int64, fields []interface{}) map[string]interface{} {
+	t.Helper()
+	result, class, err := exec(t, mailTemplateModel, "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", templateID}},
+	}, map[string]interface{}{"fields": fields})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.template %d failed: err=%v class=%+v", side, templateID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.template search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.template %d read returned %d rows, want 1", side, templateID, len(rows))
+	}
+	return rows[0]
+}
+
+func mailBoolValue(value interface{}) bool {
+	typed, ok := value.(bool)
+	return ok && typed
+}
+
+// mailUnlinkAttachmentIfPresent removes one ZQ7 ir.attachment. The reference can
+// delete a template's attachment together with the posted message it was linked
+// to, so a blind unlink answers "Record does not exist"; checking first keeps
+// cleanup deterministic on both sides and still leaves no ZQ7 row behind.
+func mailUnlinkAttachmentIfPresent(t *testing.T, side string, exec mailExecutor, attachmentID int64) {
+	t.Helper()
+	result, class, err := exec(t, "ir.attachment", "search", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", attachmentID}},
+	}, nil)
+	if err != nil || class != nil {
+		t.Logf("%s cleanup: search ir.attachment %d failed: err=%v class=%+v", side, attachmentID, err, class)
+		return
+	}
+	if len(mailIDList(result)) == 0 {
+		return
+	}
+	if _, class, err := exec(t, "ir.attachment", "unlink", []interface{}{[]interface{}{attachmentID}}, nil); err != nil || class != nil {
+		t.Logf("%s cleanup: unlink ir.attachment %d failed: err=%v class=%+v", side, attachmentID, err, class)
+	}
+}
+
+// mailMessageIDBySubject returns the id of the one message on model/resID whose
+// subject matches exactly.
+func mailMessageIDBySubject(t *testing.T, side string, exec mailExecutor, model string, resID int64, subject string) int64 {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"model", "=", model},
+		[]interface{}{"res_id", "=", resID},
+		[]interface{}{"subject", "=", subject},
+	}
+	result, class, err := exec(t, mailMessageModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"id"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.message %q failed: err=%v class=%+v", side, subject, err, class)
+	}
+	rows := asRecordList(t, side+" mail.message search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.message with subject %q on %s %d returned %d rows, want 1", side, subject, model, resID, len(rows))
+	}
+	return mailInt(t, side, "mail.message.id", rows[0]["id"])
+}
+
+// mailTemplateRecipientShape replaces the two ZQ7 partner ids in a stored
+// partner_to char with placeholders so the two systems' ids can be compared.
+// Any other token is reported as "<other>", so a rendered expression or an
+// unexpected id fails the comparison instead of passing by accident.
+func mailTemplateRecipientShape(raw string, partnerID, partnerTwoID int64) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	tokens := strings.Split(trimmed, ",")
+	parts := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		switch strings.TrimSpace(token) {
+		case fmt.Sprint(partnerID):
+			parts = append(parts, "<partner1>")
+		case fmt.Sprint(partnerTwoID):
+			parts = append(parts, "<partner2>")
+		default:
+			parts = append(parts, "<other>")
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+func compareMailTemplateRecipients(t *testing.T, godo, odoo mailTemplateRecipientView) {
+	t.Helper()
+
+	for _, field := range []string{"partner_to", "email_to", "use_default_to", "attachment_ids"} {
+		godoMeta := godo.fieldMeta[field]
+		odooMeta := odoo.fieldMeta[field]
+		for _, attribute := range []string{"type", "string", "relation", "store"} {
+			if godoMeta[attribute] != odooMeta[attribute] {
+				t.Errorf("MAIL-002i mail.template.%s fields_get %s: godo=%q reference=%q",
+					field, attribute, godoMeta[attribute], odooMeta[attribute])
+			}
+		}
+	}
+
+	// partner_to is a raw char on both sides. One id is stored verbatim, and a
+	// comma-separated list is stored verbatim rather than rendered.
+	godoSingle := mailTemplateRecipientShape(godo.partnerToSingle, godo.partnerID, godo.partnerTwoID)
+	odooSingle := mailTemplateRecipientShape(odoo.partnerToSingle, odoo.partnerID, odoo.partnerTwoID)
+	if godoSingle != "<partner1>" {
+		t.Errorf("MAIL-002i godo partner_to after one id = %q (shape %q), want the raw id", godo.partnerToSingle, godoSingle)
+	}
+	if odooSingle != "<partner1>" {
+		t.Errorf("MAIL-002i reference partner_to after one id = %q (shape %q), want the raw id", odoo.partnerToSingle, odooSingle)
+	}
+	godoPair := mailTemplateRecipientShape(godo.partnerToPair, godo.partnerID, godo.partnerTwoID)
+	odooPair := mailTemplateRecipientShape(odoo.partnerToPair, odoo.partnerID, odoo.partnerTwoID)
+	if godoPair != odooPair {
+		t.Errorf("MAIL-002i partner_to after two ids: godo=%q (shape %q) reference=%q (shape %q)",
+			godo.partnerToPair, godoPair, odoo.partnerToPair, odooPair)
+	}
+	if !strings.Contains(godo.partnerToPair, ",") || !strings.Contains(odoo.partnerToPair, ",") {
+		t.Errorf("MAIL-002i partner_to with two ids is a comma-separated char: godo=%q reference=%q",
+			godo.partnerToPair, odoo.partnerToPair)
+	}
+
+	if godo.emailTo != odoo.emailTo {
+		t.Errorf("MAIL-002i stored email_to: godo=%q reference=%q", godo.emailTo, odoo.emailTo)
+	}
+	if !godo.useDefaultTo || !odoo.useDefaultTo {
+		t.Errorf("MAIL-002i stored use_default_to: godo=%v reference=%v, want true on both", godo.useDefaultTo, odoo.useDefaultTo)
+	}
+
+	if godo.templateAttachmentCount != 1 || odoo.templateAttachmentCount != 1 {
+		t.Errorf("MAIL-002i mail.template.attachment_ids count: godo=%d reference=%d, want 1 on both",
+			godo.templateAttachmentCount, odoo.templateAttachmentCount)
+	}
+
+	// message_post_with_source must carry the template's attachment onto the
+	// posted message through mail.message.attachment_ids, without sending mail.
+	if godo.messageAttachmentCount != odoo.messageAttachmentCount {
+		t.Errorf("MAIL-002i posted message attachment count: godo=%d reference=%d",
+			godo.messageAttachmentCount, odoo.messageAttachmentCount)
+	}
+	if godo.messageAttachmentCount != 1 || odoo.messageAttachmentCount != 1 {
+		t.Errorf("MAIL-002i posted message attachment count: godo=%d reference=%d, want 1 on both",
+			godo.messageAttachmentCount, odoo.messageAttachmentCount)
+	}
+	godoNames := strings.Join(godo.messageAttachmentNames, "|")
+	odooNames := strings.Join(odoo.messageAttachmentNames, "|")
+	if godoNames != odooNames {
+		t.Errorf("MAIL-002i posted message attachment names: godo=%q reference=%q", godoNames, odooNames)
+	}
+	if godo.messageAttachmentModel != odoo.messageAttachmentModel {
+		t.Errorf("MAIL-002i posted message attachment res_model: godo=%q reference=%q",
+			godo.messageAttachmentModel, odoo.messageAttachmentModel)
+	}
+
+	t.Logf("equivalent: mail.template recipients and attachments match the pinned reference "+
+		"(partner_to one=%q/%q pair-shape=%q/%q email_to=%q/%q use_default_to=%v/%v "+
+		"template attachments=%d/%d message attachments=%d/%d names=%q/%q res_model=%q/%q)",
+		godo.partnerToSingle, odoo.partnerToSingle, godoPair, odooPair, godo.emailTo, odoo.emailTo,
+		godo.useDefaultTo, odoo.useDefaultTo, godo.templateAttachmentCount, odoo.templateAttachmentCount,
+		godo.messageAttachmentCount, odoo.messageAttachmentCount, godoNames, odooNames,
+		godo.messageAttachmentModel, odoo.messageAttachmentModel)
 }

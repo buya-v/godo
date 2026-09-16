@@ -65,6 +65,13 @@ const (
 	mailQWebRenderEngine         = "qweb"
 	mailQWebViewRenderEngine     = "qweb_view"
 
+	// MAIL-002i: the reference's mail.template.attachment_ids junction and its
+	// columns, measured on the pinned reference (migration 000012), plus the
+	// recipient columns message_post_with_source reads from the template.
+	mailTemplateAttachmentRelTable = "email_template_attachment_rel"
+	mailTemplateAttachmentRelOwn   = "email_template_id"
+	mailTemplateAttachmentRelOther = "attachment_id"
+
 	// MAIL-002a: mail.activity tables and the reference's subtype and default
 	// type. Completing an activity posts on the record with the internal
 	// Activities subtype; activity_schedule with no type falls back to To-Do.
@@ -492,7 +499,16 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 	// accepted exclusion (user decision 2026-09-14, TECH-004), so this slice
 	// implements only the placeholder engine and refuses a template whose
 	// render_engine is qweb/qweb_view with a clear error. The reference's
-	// render_values, email sending, attachments and mass-mailing are not built.
+	// render_values, email sending and mass-mailing are not built.
+	//
+	// MAIL-002i: the template's attachment_ids are carried onto the posted
+	// message through the mail.message.attachment_ids junction MAIL-001b added,
+	// as the reference does. The template's partner_to/email_to/use_default_to
+	// are read but not resolved: the reference turns them into mail.mail
+	// recipients only at send time (partner_to rendered and resolved to
+	// partner_ids, email_to split into addresses, use_default_to filling the
+	// record's defaults), and godo has no outgoing mail. Delivery is therefore
+	// recorded, not implemented.
 	methodRegistry.Register(model, "message_post_with_source", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
 		if len(ids) == 0 {
 			return nil, nil
@@ -533,6 +549,13 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 			}
 			messageID, err := mailPostRecordMessage(ctx, pool, dbPool, reg, model, id, renderedBody, messageType, subtypeID, authorID, uid, renderedSubject)
 			if err != nil {
+				return nil, err
+			}
+			// MAIL-002i: the reference copies the template's attachments onto
+			// the posted message (mail.message.attachment_ids), so the message
+			// links every ir.attachment the template carries. The links run in
+			// this transaction and roll back with the message.
+			if err := mailLinkMessageAttachments(ctx, pool, messageID, template.AttachmentIDs); err != nil {
 				return nil, err
 			}
 			if i == 0 {
@@ -1421,7 +1444,8 @@ func mailActivityFeedbackBody(typeName, summary, note, feedback string) string {
 // MAIL-002d: mail.template rendering for message_post_with_source.
 
 // mailTemplateData is the subset of mail.template message_post_with_source
-// needs: the subject and body templates and the engine they ask for.
+// needs: the subject and body templates, the engine they ask for, the stored
+// recipients and the attachments to carry onto the posted message.
 type mailTemplateData struct {
 	ID           int64
 	Name         string
@@ -1429,6 +1453,21 @@ type mailTemplateData struct {
 	Subject      string
 	BodyHTML     string
 	RenderEngine string
+
+	// MAIL-002i: the reference's recipient fields, stored and reported but not
+	// delivered. partner_to is the raw char the reference keeps -- a
+	// comma-separated list of partner ids, rendered with the inline engine and
+	// resolved to partner_ids at send time; email_to is the raw comma-separated
+	// address char; use_default_to asks the send path to fall back to the
+	// record's default recipients. Once outgoing mail exists these drive the
+	// mail.mail recipients (rendered partner_to -> partner_ids, email_to ->
+	// email addresses with use_default_to filling what partner_to/email_to did
+	// not supply); with no send path they are read only so a later slice does
+	// not have to re-measure them.
+	EmailTo       string
+	PartnerTo     string
+	UseDefaultTo  bool
+	AttachmentIDs []int64
 }
 
 // mailPostRecordMessage writes one mail.message on (model, id) inside the
@@ -1546,27 +1585,64 @@ func mailResolvePostSourceTemplate(ctx context.Context, pool *db.Pool, ref inter
 		return nil, err
 	}
 	var (
-		name, subject, body, engine, tplModel sql.NullString
-		modelID                               sql.NullInt64
+		name, subject, body, engine, tplModel, emailTo, partnerTo sql.NullString
+		modelID                                                   sql.NullInt64
+		useDefaultTo                                              sql.NullBool
 	)
 	err = pool.QueryRow(ctx, `
-		SELECT name, subject, body_html, render_engine, model, model_id
+		SELECT name, subject, body_html, render_engine, model, model_id,
+		       email_to, partner_to, use_default_to
 		  FROM `+mailTemplateTable+`
-		 WHERE id = $1`, id).Scan(&name, &subject, &body, &engine, &tplModel, &modelID)
+		 WHERE id = $1`, id).Scan(&name, &subject, &body, &engine, &tplModel, &modelID, &emailTo, &partnerTo, &useDefaultTo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("mail template with id %d does not exist", id)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to read mail template %d: %w", id, err)
 	}
+	attachmentIDs, err := mailTemplateAttachmentIDs(ctx, pool, id)
+	if err != nil {
+		return nil, err
+	}
 	return &mailTemplateData{
-		ID:           id,
-		Name:         name.String,
-		Model:        tplModel.String,
-		Subject:      subject.String,
-		BodyHTML:     body.String,
-		RenderEngine: engine.String,
+		ID:            id,
+		Name:          name.String,
+		Model:         tplModel.String,
+		Subject:       subject.String,
+		BodyHTML:      body.String,
+		RenderEngine:  engine.String,
+		EmailTo:       emailTo.String,
+		PartnerTo:     partnerTo.String,
+		UseDefaultTo:  useDefaultTo.Bool,
+		AttachmentIDs: attachmentIDs,
 	}, nil
+}
+
+// mailTemplateAttachmentIDs reads the ir.attachment ids a template carries
+// through the reference's email_template_attachment_rel junction. A template
+// with no attachments returns nil.
+func mailTemplateAttachmentIDs(ctx context.Context, pool *db.Pool, templateID int64) ([]int64, error) {
+	rows, err := pool.Query(ctx,
+		`SELECT `+mailTemplateAttachmentRelOther+`
+		   FROM `+mailTemplateAttachmentRelTable+`
+		  WHERE `+mailTemplateAttachmentRelOwn+` = $1
+		  ORDER BY `+mailTemplateAttachmentRelOther, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read the attachments of mail template %d: %w", templateID, err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var attachmentID int64
+		if err := rows.Scan(&attachmentID); err != nil {
+			return nil, fmt.Errorf("failed to scan the attachments of mail template %d: %w", templateID, err)
+		}
+		ids = append(ids, attachmentID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read the attachments of mail template %d: %w", templateID, err)
+	}
+	return ids, nil
 }
 
 // mailRequireInlineTemplateEngine refuses the QWeb engines. The reference
