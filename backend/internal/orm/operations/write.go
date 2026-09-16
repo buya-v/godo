@@ -105,6 +105,13 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return err
 	}
 
+	// A model's own write override may refuse the values on records in their
+	// current state before super().write() runs (sale.order.line refuses
+	// protected fields when its order is locked).
+	if err := applyWriteGuard(ctx, dbPool, reg, model, ids, values); err != nil {
+		return err
+	}
+
 	// A caller who already knows a record id must not mutate a company-scoped
 	// record that currently belongs to a company outside their membership set,
 	// even when company_id itself is left untouched. Shared records (NULL/0

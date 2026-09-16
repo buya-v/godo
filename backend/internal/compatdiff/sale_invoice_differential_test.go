@@ -798,6 +798,229 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	t.Logf("equivalent: unlinking a draft invoice drops its quantity and returns the order line to 0 / 'to invoice' on both systems")
 }
 
+// TestSaleLockedOrderWriteDifferential covers the two APP-SALE-001b divergences
+// the ledger records for the locked flag: the reference's locked-order write
+// guard on sale.order.line and _action_cancel cancelling the order's draft
+// invoices.
+//
+// Scenario 1: action_lock flips sale.order.locked to true, and a
+// sale.order.line.write that changes a protected field on a locked order is
+// refused with UserError naming the modified fields' labels (here
+// "Quantity"). godo accepted that write before this slice. The reference still
+// allows a write of a field it does not protect (discount) and writes on the
+// order itself, so godo must keep allowing those.
+//
+// Scenario 2: cancelling a confirmed order that has a draft invoice cancels
+// the invoice too. Each side's invoice state is read before and after the
+// cancel.
+func TestSaleLockedOrderWriteDifferential(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+	if !h.godoHasModel(t, "sale.order") || !h.godoHasModel(t, "account.move") {
+		t.Skip("godo does not expose sale.order and account.move; skipping locked-order differential")
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	customer := fmt.Sprintf("%s-LockedWrite-Customer-%s", seedPrefix, suffix)
+	productName := fmt.Sprintf("%s-LockedWrite-Service-%s", seedPrefix, suffix)
+
+	var (
+		gPartner, gProduct, gOrder, gLine, gAccount, gJournal, gReceivable int64
+		oPartner, oProduct, oOrder, oLine                                  int64
+		gInvoice, oInvoice                                                 int64
+	)
+	t.Cleanup(func() {
+		if gInvoice != 0 {
+			h.godoExecuteKW(t, "account.move.line", "unlink", []interface{}{h.godoInvoiceLineIDs(t, gInvoice, false)}, nil)
+			h.godoDeleteModel(t, "account.move", gInvoice)
+		}
+		if oInvoice != 0 {
+			h.odooUnlinkModel(t, "account.move", oInvoice)
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", gLine}, {"sale.order", gOrder}, {"account.journal", gJournal}, {"account.account", gAccount}, {"account.account", gReceivable}} {
+			if record.id != 0 {
+				h.godoDeleteModel(t, record.model, record.id)
+			}
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{{"sale.order.line", oLine}, {"sale.order", oOrder}} {
+			if record.id != 0 {
+				h.odooUnlinkModel(t, record.model, record.id)
+			}
+		}
+		if gProduct != 0 {
+			h.godoArchiveModel(t, "product.product", gProduct)
+		}
+		if oProduct != 0 {
+			h.odooArchiveModel(t, "product.product", oProduct)
+		}
+		if gPartner != 0 {
+			h.godoDeleteModel(t, "res.partner", gPartner)
+		}
+		if oPartner != 0 {
+			h.odooUnlinkModel(t, "res.partner", oPartner)
+		}
+	})
+
+	// Seed a sale journal and receivable account when godo's database has no
+	// chart, as TestSaleInvoiceDifferential does.
+	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
+		gAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
+			"code": "ZQ7" + suffix[len(suffix)-6:], "name": seedPrefix + " Locked Sales " + suffix,
+			"internal_type": "income",
+		})
+		gJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
+			"name": seedPrefix + " Locked Invoices " + suffix, "code": "Z" + suffix[len(suffix)-4:],
+			"type": "sale", "default_account_id": gAccount,
+		})
+	}
+	if len(h.godoSearchRecords(t, "account.account",
+		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{"id"}, 1, "id asc")) == 0 {
+		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
+			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Locked Receivable " + suffix,
+			"internal_type": "receivable",
+		})
+	}
+
+	gPartner = h.godoCreate(t, map[string]interface{}{"name": customer})
+	oPartner = h.odooCreate(t, map[string]interface{}{"name": customer})
+	gProduct = h.godoCreateModel(t, "product.product", map[string]interface{}{"name": productName, "type": "service"})
+	oProduct = h.odooCreateModel(t, "product.product", map[string]interface{}{"name": productName, "type": "service"})
+	gOrder = h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
+	oOrder = h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
+	gLine = h.godoCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": gOrder, "product_id": gProduct, "product_uom_qty": 2.0, "price_unit": 10.0,
+	})
+	oLine = h.odooCreateModel(t, "sale.order.line", map[string]interface{}{
+		"order_id": oOrder, "product_id": oProduct, "product_uom_qty": 2.0, "price_unit": 10.0,
+		"tax_id": []interface{}{[]interface{}{6, 0, []interface{}{}}},
+	})
+	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder, oOrder)
+
+	// --- Scenario 1: a locked order refuses its protected line writes -------
+	h.runPickingMethod(t, "sale.order", "action_lock", gOrder, oOrder)
+	gLocked := h.rpcReadFields(t, true, "sale.order", gOrder, "locked")["locked"]
+	oLocked := h.rpcReadFields(t, false, "sale.order", oOrder, "locked")["locked"]
+	if gLocked != true || oLocked != true {
+		t.Fatalf("action_lock result: godo locked=%v, reference locked=%v, want true on both", gLocked, oLocked)
+	}
+
+	const lockedWriteMessage = "It is forbidden to modify the following fields in a locked order:\nQuantity"
+	_, gClass, err := h.godoExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{gLine}, map[string]interface{}{"product_uom_qty": 3.0}}, nil)
+	if err != nil {
+		t.Fatalf("godo sale.order.line write on a locked order transport failure: %v", err)
+	}
+	_, oClass, err := h.odooExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{oLine}, map[string]interface{}{"product_uom_qty": 3.0}}, nil)
+	if err != nil {
+		t.Fatalf("reference sale.order.line write on a locked order transport failure: %v", err)
+	}
+	if oClass == nil || oClass.Name != userErrorClass {
+		t.Fatalf("reference locked-order line write: class %+v, want %s", oClass, userErrorClass)
+	}
+	if oClass.Message != lockedWriteMessage {
+		t.Errorf("reference locked-order line write message = %q, want %q", oClass.Message, lockedWriteMessage)
+	}
+	if gClass == nil || gClass.Name != oClass.Name {
+		t.Errorf("locked-order line write: godo class %+v, want %s like the reference", gClass, oClass.Name)
+	} else if gClass.Message != oClass.Message {
+		t.Errorf("locked-order line write message: godo %q, reference %q", gClass.Message, oClass.Message)
+	}
+	gQty, _ := numericFrom(h.godoRecordField(t, "sale.order.line", gLine, "product_uom_qty"))
+	oQty, _ := numericFrom(h.odooRecordField(t, "sale.order.line", oLine, "product_uom_qty"))
+	if gQty != 2 || oQty != 2 {
+		t.Errorf("the refused write changed the quantity: godo %v, reference %v, want 2 on both", gQty, oQty)
+	}
+
+	// A field the reference does not protect stays writable on a locked order.
+	if _, class, err := h.godoExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{gLine}, map[string]interface{}{"discount": 5.0}}, nil); err != nil || class != nil {
+		t.Errorf("godo unprotected line write on a locked order: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{oLine}, map[string]interface{}{"discount": 5.0}}, nil); err != nil || class != nil {
+		t.Errorf("reference unprotected line write on a locked order: %v %+v", err, class)
+	}
+	t.Logf("equivalent: a locked order refuses the protected line write and allows the unprotected one on both systems")
+
+	// Unlocking restores the write.
+	h.runPickingMethod(t, "sale.order", "action_unlock", gOrder, oOrder)
+	if _, class, err := h.godoExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{gLine}, map[string]interface{}{"product_uom_qty": 3.0}}, nil); err != nil || class != nil {
+		t.Errorf("godo protected line write after unlock: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.order.line", "write",
+		[]interface{}{[]interface{}{oLine}, map[string]interface{}{"product_uom_qty": 3.0}}, nil); err != nil || class != nil {
+		t.Errorf("reference protected line write after unlock: %v %+v", err, class)
+	}
+	gQty, _ = numericFrom(h.godoRecordField(t, "sale.order.line", gLine, "product_uom_qty"))
+	oQty, _ = numericFrom(h.odooRecordField(t, "sale.order.line", oLine, "product_uom_qty"))
+	if gQty != 3 || oQty != 3 {
+		t.Errorf("quantity after unlock: godo %v, reference %v, want 3 on both", gQty, oQty)
+	}
+
+	// --- Scenario 2: cancelling an order cancels its draft invoice ---------
+	gWizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	})
+	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {
+		t.Fatalf("godo create_invoices for the cancel step: %v %+v", err, class)
+	}
+	oContext := map[string]interface{}{"context": map[string]interface{}{"active_model": "sale.order", "active_ids": []interface{}{oOrder}, "active_id": oOrder}}
+	var oWizard int64
+	if raw, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{"advance_payment_method": "delivered"}}, oContext); err != nil || class != nil {
+		t.Fatalf("reference sale.advance.payment.inv create for the cancel step: %v %+v", err, class)
+	} else {
+		oWizard = firstID(raw)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizard}}, oContext); err != nil || class != nil {
+		t.Fatalf("reference create_invoices for the cancel step: %v %+v", err, class)
+	}
+	gOrderName, oOrderName := h.godoOrderName(t, gOrder), h.odooOrderName(t, oOrder)
+	gMoves := h.godoSearchRecords(t, "account.move", []interface{}{[]interface{}{"invoice_origin", "=", gOrderName}}, []interface{}{"id", "state"}, 10, "id asc")
+	var oMoves []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "account.move", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"invoice_origin", "=", oOrderName}}},
+		map[string]interface{}{"fields": []interface{}{"id", "state"}}, &oMoves); err != nil {
+		t.Fatalf("reference search_read account.move for the cancel step: %v", err)
+	}
+	if len(gMoves) != 1 || len(oMoves) != 1 {
+		t.Fatalf("draft invoices for the cancel step: godo %d, reference %d, want 1 each", len(gMoves), len(oMoves))
+	}
+	gInvoice, oInvoice = asInt64(gMoves[0]["id"]), asInt64(oMoves[0]["id"])
+	if gMoves[0]["state"] != "draft" || oMoves[0]["state"] != "draft" {
+		t.Fatalf("invoice before cancelling its order: godo %v, reference %v, want draft on both", gMoves[0]["state"], oMoves[0]["state"])
+	}
+	directCancel := map[string]interface{}{"context": map[string]interface{}{"disable_cancel_warning": true}}
+	if _, class, err := h.godoExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{gOrder}}, directCancel); err != nil || class != nil {
+		t.Fatalf("godo action_cancel with a draft invoice: %v %+v", err, class)
+	}
+	if _, class, err := h.odooExecuteKW(t, "sale.order", "action_cancel", []interface{}{[]interface{}{oOrder}}, directCancel); err != nil || class != nil {
+		t.Fatalf("reference action_cancel with a draft invoice: %v %+v", err, class)
+	}
+	gInvoiceState := h.godoRecordField(t, "account.move", gInvoice, "state")
+	oInvoiceState := h.odooRecordField(t, "account.move", oInvoice, "state")
+	if oInvoiceState != "cancel" {
+		t.Fatalf("reference draft invoice after cancelling its order is %v, want cancel", oInvoiceState)
+	}
+	if gInvoiceState != oInvoiceState {
+		t.Errorf("draft invoice state after cancelling its order: godo %v, reference %v", gInvoiceState, oInvoiceState)
+	}
+	gOrderState := h.godoRecordField(t, "sale.order", gOrder, "state")
+	oOrderState := h.odooRecordField(t, "sale.order", oOrder, "state")
+	if gOrderState != "cancel" || oOrderState != "cancel" {
+		t.Errorf("order state after cancel: godo %v, reference %v, want cancel on both", gOrderState, oOrderState)
+	}
+	t.Logf("equivalent: cancelling an order cancels its draft invoice on both systems")
+}
+
 // compareInvoiceLineState asserts an order line's qty_invoiced and
 // invoice_status on both systems.
 func (h *diffHarness) compareInvoiceLineState(t *testing.T, step string, gLine, oLine int64, wantQty float64, wantStatus string) {
