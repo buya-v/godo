@@ -716,3 +716,394 @@ func uniqueIDs(ids []int64) []int64 {
 	}
 	return out
 }
+
+// mailTemplateEditorGroupXMLID is the reference's external id for the group
+// godo now mirrors. Measured read-only in the pinned reference
+// (godo_ref_apps): ir.model.data mail.group_mail_template_editor -> res.groups
+// 14, name "Mail Template Editor", category Technical, implied_ids empty. The
+// separate mail.Quotation Templates group (res.groups 58) is not this one.
+const mailTemplateEditorGroupXMLID = "group_mail_template_editor"
+
+// mailTemplateEditorACLName is the ir.model.access row mail migration 000011
+// adds on godo, granting create/write/unlink to the template-editor group. godo
+// exposes no ir.model.data over RPC, so the differential resolves godo's group
+// from this row, exactly as resolveACLRoles resolves the sales groups from
+// their named res.partner ACL rows.
+const mailTemplateEditorACLName = "mail.template.editor"
+
+// resolveMailTemplateEditorGroup returns the group whose members may create and
+// edit every mail.template on each side: godo's "Mail Template Editor" group
+// looked up through the ACL row migration 000011 inserts, and the reference's
+// mail.group_mail_template_editor xmlid.
+func resolveMailTemplateEditorGroup(t *testing.T, godoAdminCall, odooAdminCall accessCall) (int64, int64, error) {
+	t.Helper()
+	result, class := godoAdminCall(t, "ir.model.access", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"name", "=", mailTemplateEditorACLName}}},
+		map[string]interface{}{"fields": []interface{}{"group_id"}})
+	if class != nil {
+		return 0, 0, fmt.Errorf("godo ir.model.access search_read %q: %s %s", mailTemplateEditorACLName, class.Name, class.Message)
+	}
+	rows := asMapList(result)
+	if len(rows) != 1 {
+		return 0, 0, fmt.Errorf("godo ACL %q rows = %d, want 1", mailTemplateEditorACLName, len(rows))
+	}
+	godoGroup, ok := relationID(rows[0]["group_id"])
+	if !ok || godoGroup == 0 {
+		return 0, 0, fmt.Errorf("godo ACL %q has no group_id: %v", mailTemplateEditorACLName, rows[0]["group_id"])
+	}
+
+	result, class = odooAdminCall(t, "ir.model.data", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"module", "=", "mail"}, []interface{}{"name", "=", mailTemplateEditorGroupXMLID}}},
+		map[string]interface{}{"fields": []interface{}{"res_id"}})
+	if class != nil {
+		return 0, 0, fmt.Errorf("reference ir.model.data search_read mail.%s: %s %s", mailTemplateEditorGroupXMLID, class.Name, class.Message)
+	}
+	rows = asMapList(result)
+	if len(rows) != 1 {
+		return 0, 0, fmt.Errorf("reference xmlid mail.%s rows = %d, want 1", mailTemplateEditorGroupXMLID, len(rows))
+	}
+	odooGroup := asInt64(rows[0]["res_id"])
+	if odooGroup == 0 {
+		return 0, 0, fmt.Errorf("reference xmlid mail.%s res_id is zero", mailTemplateEditorGroupXMLID)
+	}
+	return godoGroup, odooGroup, nil
+}
+
+// cleanupMailTemplateProbes removes the ZQ7SecAcl mail.template probes first --
+// they name the probe users as create_uid/user_id -- and then runs the shared
+// security-ACL cleanup for the users and partners.
+func cleanupMailTemplateProbes(t *testing.T, call accessCall) {
+	t.Helper()
+	if ids := securityACLSearchIDs(t, call, "mail.template", [][]interface{}{
+		{"name", "ilike", securityACLPrefix},
+	}); len(ids) > 0 {
+		call(t, "mail.template", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	cleanupSecurityACLRecords(t, call)
+}
+
+// TestSecurityACLMailTemplateDifferential is the MAIL-002h comparison: what a
+// plain internal user may do to a mail.template on godo and on the pinned Odoo
+// 18 reference, and what the template-editor group may do.
+//
+// Measured read-only in godo_ref_apps: mail.template has three ir.model.access
+// rows -- base.group_user "mail.template", mail.group_mail_template_editor
+// "mail.template_editor" and base.group_system "mail.template_system" -- and
+// all three grant read/write/create/unlink. The restriction a plain internal
+// user actually sees is a record rule: "Employees can only modify templates
+// they have created or been assigned" (groups base.group_user, perm_write/
+// create/unlink, domain ['|',('create_uid','=',user.id),('user_id','=',user.id)])
+// refuses the write/unlink of a template the user neither created nor owns,
+// while "Mail Template Editors - Edit All Templates" (groups
+// mail.group_mail_template_editor + base.group_system, domain [(1,'=',1)]) lets
+// the editor group edit everyone's templates. godo has no per-operation record
+// rules, so migration 000011 expresses the same policy at the ACL layer:
+// base.group_user keeps read and create/write/unlink move to the editor group.
+// The differential therefore compares the effective outcome -- a plain internal
+// user reads but may not write or unlink an admin-owned template on either
+// side, and the editor group may edit it on both -- and records the
+// create-by-plain-user divergence the two mechanisms cannot reconcile.
+func TestSecurityACLMailTemplateDifferential(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping mail template editor differential. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	godoAdmin, err := h.godo.Login(ctx, "admin", "admin")
+	if err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	godoAdminUID := godoAdmin.UserID
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
+	}
+	var fieldInfo map[string]interface{}
+	if err := h.odoo.ExecuteKW(ctx, "mail.template", "fields_get",
+		[]interface{}{[]interface{}{"id"}}, nil, &fieldInfo); err != nil {
+		t.Skipf("Odoo reference database %q has no mail.template model (%v)", refDB, err)
+	}
+
+	godoAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+			[]interface{}{"godo", godoAdminUID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolve ACL groups: %v", err)
+	}
+	var godoUserGroup, odooUserGroup int64
+	for _, role := range roles {
+		if role.key == "user" {
+			godoUserGroup, odooUserGroup = role.godoGroups[0], role.odooGroups[0]
+		}
+	}
+	if godoUserGroup == 0 || odooUserGroup == 0 {
+		t.Fatalf("could not resolve base.group_user: godo=%d reference=%d", godoUserGroup, odooUserGroup)
+	}
+	godoEditorGroup, odooEditorGroup, err := resolveMailTemplateEditorGroup(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolve mail template editor group: %v", err)
+	}
+	if godoEditorGroup == godoUserGroup {
+		t.Fatalf("godo mail.template.editor group_id %d is base.group_user; migration 000011 did not create a distinct group", godoEditorGroup)
+	}
+
+	// The reference group the slice mirrors: same name, and no implied groups,
+	// so membership is exactly what the ACL rows above grant. godo seeds the
+	// group with no implied groups either.
+	assertTemplateEditorGroup := func(t *testing.T, side string, call accessCall, groupID int64) {
+		t.Helper()
+		result, class := call(t, "res.groups", "read",
+			[]interface{}{[]interface{}{groupID}, []interface{}{"name", "implied_ids"}}, nil)
+		if class != nil {
+			t.Fatalf("%s: res.groups.read %d: %s %s", side, groupID, class.Name, class.Message)
+		}
+		rows := asMapList(result)
+		if len(rows) != 1 {
+			t.Fatalf("%s: res.groups.read %d rows = %d, want 1", side, groupID, len(rows))
+		}
+		if name := fmt.Sprint(rows[0]["name"]); name != "Mail Template Editor" {
+			t.Errorf("%s: template-editor group %d name = %q, want %q", side, groupID, name, "Mail Template Editor")
+		}
+		if implied := toInt64Slice(rows[0]["implied_ids"]); len(implied) != 0 {
+			t.Errorf("%s: template-editor group %d implied_ids = %v, want none (the reference's group implies nothing)", side, groupID, implied)
+		}
+	}
+	assertTemplateEditorGroup(t, "godo", godoAdminCall, godoEditorGroup)
+	assertTemplateEditorGroup(t, "reference", odooAdminCall, odooEditorGroup)
+
+	cleanupMailTemplateProbes(t, godoAdminCall)
+	cleanupMailTemplateProbes(t, odooAdminCall)
+
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancelCleanup()
+		h.ctx = cleanupCtx
+		cleanupMailTemplateProbes(t, godoAdminCall)
+		cleanupMailTemplateProbes(t, odooAdminCall)
+	})
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	const password = "ZQ7-SecAcl-pass-1"
+	createAs := func(t *testing.T, call accessCall, model string, values map[string]interface{}) int64 {
+		t.Helper()
+		result, class := call(t, model, "create", []interface{}{values}, nil)
+		if class != nil {
+			t.Fatalf("%s.create %v refused by admin: %s %s", model, values, class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+	templateValues := func(body string) map[string]interface{} {
+		return map[string]interface{}{
+			"name":      securityACLPrefix + " Template " + suffix,
+			"subject":   securityACLPrefix + " subject",
+			"body_html": body,
+		}
+	}
+
+	// The admin-owned template both probe identities act on.
+	gTemplate := createAs(t, godoAdminCall, "mail.template", templateValues(securityACLPrefix+" admin body"))
+	oTemplate := createAs(t, odooAdminCall, "mail.template", templateValues(securityACLPrefix+" admin body"))
+
+	// The administrator keeps edit rights on mail.template on both sides: the
+	// migration narrows only base.group_user and must not disturb
+	// access_mail.template_admin (the reference's mail.template_system).
+	gAdminWrite := exerciseProjectAccess(t, "godo", godoAdminCall, "mail.template", "write",
+		[]interface{}{int64IDs([]int64{gTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " admin re-edit"}}, nil)
+	oAdminWrite := exerciseProjectAccess(t, "reference", odooAdminCall, "mail.template", "write",
+		[]interface{}{int64IDs([]int64{oTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " admin re-edit"}}, nil)
+	compareProjectAccess(t, "admin/mail.template/write", gAdminWrite, oAdminWrite, true)
+
+	// A plain internal user and a template editor, both in base.group_user.
+	userLogin := func(role string) string {
+		return fmt.Sprintf("%s.%s.%s@example.test", securityACLPrefix, role, suffix)
+	}
+	createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+		"name": securityACLPrefix + " User " + suffix, "login": userLogin("user"), "password": password,
+		"email": userLogin("user"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs([]int64{godoUserGroup})}},
+	})
+	createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+		"name": securityACLPrefix + " User " + suffix, "login": userLogin("user"), "password": password,
+		"email": userLogin("user"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs([]int64{odooUserGroup})}},
+	})
+	createAs(t, godoAdminCall, "res.users", map[string]interface{}{
+		"name": securityACLPrefix + " Editor " + suffix, "login": userLogin("editor"), "password": password,
+		"email": userLogin("editor"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs([]int64{godoUserGroup, godoEditorGroup})}},
+	})
+	createAs(t, odooAdminCall, "res.users", map[string]interface{}{
+		"name": securityACLPrefix + " Editor " + suffix, "login": userLogin("editor"), "password": password,
+		"email": userLogin("editor"), "active": true,
+		"groups_id": []interface{}{[]interface{}{6, 0, int64IDs([]int64{odooUserGroup, odooEditorGroup})}},
+	})
+
+	t.Run("acl-rows", func(t *testing.T) {
+		godoRows := mailAccessRows(t, "godo", godoAdminCall, "mail.template")
+		odooRows := mailAccessRows(t, "reference", odooAdminCall, "mail.template")
+		t.Logf("reference ir.model.access mail.template: %s", formatMailAccessRows(odooRows))
+		t.Logf("godo ir.model.access mail.template: %s", formatMailAccessRows(godoRows))
+
+		full := mailAccessPerms{read: true, write: true, create: true, unlink: true}
+		readOnly := mailAccessPerms{read: true}
+		expectRow := func(side string, rows []mailAccessRow, group string, want mailAccessPerms) {
+			t.Helper()
+			if len(rows) != 1 {
+				t.Errorf("%s: mail.template ir.model.access rows for %s = %d, want 1", side, group, len(rows))
+				return
+			}
+			if rows[0].perms != want {
+				t.Errorf("%s: mail.template %s perms = %s, want %s", side, group, rows[0].perms, want)
+				return
+			}
+			t.Logf("%s: mail.template %s (%s) = %s", side, group, rows[0].name, rows[0].perms)
+		}
+		expectRow("reference", mailAccessRowForGroup(odooRows, odooUserGroup), "base.group_user", full)
+		expectRow("reference", mailAccessRowForGroup(odooRows, odooEditorGroup), "mail.group_mail_template_editor", full)
+		expectRow("godo", mailAccessRowForGroup(godoRows, godoUserGroup), "base.group_user", readOnly)
+		expectRow("godo", mailAccessRowForGroup(godoRows, godoEditorGroup), "mail.group_mail_template_editor", full)
+
+		// The migration must not narrow the administration row: administrators
+		// keep full mail.template rights (godo's base.group_system equivalent,
+		// the same shape as the reference's mail.template_system(4)=rwcu).
+		var godoAdminRow []mailAccessRow
+		for _, row := range godoRows {
+			if row.name == "access_mail.template_admin" {
+				godoAdminRow = append(godoAdminRow, row)
+			}
+		}
+		expectRow("godo", godoAdminRow, "administration", full)
+
+		t.Logf("recorded divergence: the reference grants base.group_user the full mail.template ACL and narrows it with the record rule \"Employees can only modify templates they have created or been assigned\"; godo encodes the same effective policy in the ACL row itself (base.group_user read only, create/write/unlink on the template-editor group), because godo has no per-operation record rules")
+	})
+
+	t.Run("plain-internal-user", func(t *testing.T) {
+		godoSession := &GodoAdapter{BaseURL: godoURL}
+		godoUser, err := godoSession.Login(ctx, userLogin("user"), password)
+		if err != nil {
+			t.Fatalf("godo login as the ZQ7 internal user failed: %v", err)
+		}
+		odooSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+		if _, err := odooSession.Authenticate(ctx, userLogin("user"), password); err != nil {
+			t.Fatalf("reference login as the ZQ7 internal user failed: %v", err)
+		}
+		godoUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, godoURL+"/jsonrpc", godoSession.Token,
+				[]interface{}{"godo", godoUser.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+		})
+		odooUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, refURL+"/jsonrpc", "",
+				[]interface{}{refDB, odooSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+		})
+
+		// Reading the admin-owned template is allowed on both sides: the
+		// reference's employee rule has perm_read false.
+		gRead := exerciseProjectAccess(t, "godo", godoUserCall, "mail.template", "read",
+			[]interface{}{int64IDs([]int64{gTemplate}), []interface{}{"body_html"}}, nil)
+		oRead := exerciseProjectAccess(t, "reference", odooUserCall, "mail.template", "read",
+			[]interface{}{int64IDs([]int64{oTemplate}), []interface{}{"body_html"}}, nil)
+		compareProjectAccess(t, "plain-internal/mail.template/read", gRead, oRead, true)
+
+		// Writing a body on a template the user neither created nor owns is the
+		// criterion: refused by the reference's employee rule and by godo's ACL.
+		gWrite := exerciseProjectAccess(t, "godo", godoUserCall, "mail.template", "write",
+			[]interface{}{int64IDs([]int64{gTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " user body"}}, nil)
+		oWrite := exerciseProjectAccess(t, "reference", odooUserCall, "mail.template", "write",
+			[]interface{}{int64IDs([]int64{oTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " user body"}}, nil)
+		compareProjectAccess(t, "plain-internal/mail.template/write", gWrite, oWrite, false)
+
+		gUnlink := exerciseProjectAccess(t, "godo", godoUserCall, "mail.template", "unlink",
+			[]interface{}{int64IDs([]int64{gTemplate})}, nil)
+		oUnlink := exerciseProjectAccess(t, "reference", odooUserCall, "mail.template", "unlink",
+			[]interface{}{int64IDs([]int64{oTemplate})}, nil)
+		compareProjectAccess(t, "plain-internal/mail.template/unlink", gUnlink, oUnlink, false)
+
+		// Recorded divergence, not fixed: the reference's employee rule allows
+		// the create because the new record's create_uid is the user, while
+		// godo's ACL layer refuses it outright -- godo cannot express the
+		// ownership allowance without per-operation record rules.
+		gCreate := exerciseProjectAccess(t, "godo", godoUserCall, "mail.template", "create",
+			[]interface{}{templateValues(securityACLPrefix + " user created body")}, nil)
+		oCreate := exerciseProjectAccess(t, "reference", odooUserCall, "mail.template", "create",
+			[]interface{}{templateValues(securityACLPrefix + " user created body")}, nil)
+		if !oCreate.allowed {
+			t.Errorf("pinned reference refused a plain internal user's mail.template.create (class %s); the employee rule's create permission changed", accessClassString(oCreate.class))
+		}
+		if gCreate.allowed {
+			t.Errorf("godo allowed a plain internal user to create a mail.template; mail migration 000011 should gate create on the template-editor group")
+		}
+		t.Logf("recorded divergence: plain-internal/mail.template/create godo allowed=%v reference allowed=%v (reference employee rule permits creating a template the user will own)",
+			gCreate.allowed, oCreate.allowed)
+	})
+
+	t.Run("template-editor", func(t *testing.T) {
+		godoSession := &GodoAdapter{BaseURL: godoURL}
+		godoEditor, err := godoSession.Login(ctx, userLogin("editor"), password)
+		if err != nil {
+			t.Fatalf("godo login as the ZQ7 template editor failed: %v", err)
+		}
+		odooSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+		if _, err := odooSession.Authenticate(ctx, userLogin("editor"), password); err != nil {
+			t.Fatalf("reference login as the ZQ7 template editor failed: %v", err)
+		}
+		godoEditorCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, godoURL+"/jsonrpc", godoSession.Token,
+				[]interface{}{"godo", godoEditor.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+		})
+		odooEditorCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			t.Helper()
+			return h.rawModelCall(t, refURL+"/jsonrpc", "",
+				[]interface{}{refDB, odooSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+		})
+
+		// The editor group may edit a template it does not own ("Mail Template
+		// Editors - Edit All Templates" on the reference, the editor ACL row on
+		// godo), which is what separates it from a plain internal user.
+		gWrite := exerciseProjectAccess(t, "godo", godoEditorCall, "mail.template", "write",
+			[]interface{}{int64IDs([]int64{gTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " editor body"}}, nil)
+		oWrite := exerciseProjectAccess(t, "reference", odooEditorCall, "mail.template", "write",
+			[]interface{}{int64IDs([]int64{oTemplate}), map[string]interface{}{"body_html": securityACLPrefix + " editor body"}}, nil)
+		compareProjectAccess(t, "template-editor/mail.template/write-foreign", gWrite, oWrite, true)
+
+		gCreate := exerciseProjectAccess(t, "godo", godoEditorCall, "mail.template", "create",
+			[]interface{}{templateValues(securityACLPrefix + " editor created body")}, nil)
+		oCreate := exerciseProjectAccess(t, "reference", odooEditorCall, "mail.template", "create",
+			[]interface{}{templateValues(securityACLPrefix + " editor created body")}, nil)
+		if !gCreate.allowed || !oCreate.allowed {
+			t.Errorf("editor mail.template.create: godo allowed=%v reference allowed=%v, want true on both", gCreate.allowed, oCreate.allowed)
+		}
+		if oCreate.allowed {
+			if ids := securityACLSearchIDs(t, odooAdminCall, "mail.template", [][]interface{}{
+				{"name", "ilike", securityACLPrefix},
+			}); len(ids) == 0 {
+				t.Errorf("reference editor create reported success but no %s template is readable", securityACLPrefix)
+			}
+		}
+		if gCreate.allowed && len(securityACLSearchIDs(t, godoAdminCall, "mail.template", [][]interface{}{
+			{"name", "ilike", securityACLPrefix},
+		})) == 0 {
+			t.Errorf("godo editor create reported success but no %s template is readable", securityACLPrefix)
+		}
+	})
+}
