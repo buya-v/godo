@@ -252,7 +252,7 @@ func init() {
 	// account.payment.method is the small set of methods the payment flow
 	// selects from; it ships exactly two manual methods, one per direction,
 	// held under the xmlids account.account_payment_method_manual_in and
-	// account.account_payment_method_manual_out. Migration 000017 creates the
+	// account.account_payment_method_manual_out. Migration 000018 creates the
 	// table and seeds those two rows with the reference's own name, code and
 	// payment_type. The reference's account.payment.method.line model and the
 	// account.payment.payment_method_line_id field that points at it are NOT
@@ -389,6 +389,23 @@ func init() {
 		"days_next_month": registry.NewField("days_next_month", "char", "Days on the next month", false, false, true, "", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewModel("account.payment.term.line", "account_payment_term_line", "Payment Terms Line", "accounting", paymentTermLineFields))
+
+	// account.incoterms (APP-ACC-001f, first slice). The pinned reference's
+	// account.incoterms is the data-bearing Incoterms reference table (11
+	// rows) that godo did not register. The stored surface measured on
+	// godo_ref_apps and modelled here is the name ("Name", required and
+	// translated), the standard three-letter code ("Code", required) and
+	// active ("Active"). Migration 000018 seeds the reference's 11 rows under
+	// its own xmlids (account.incoterm_<CODE>). Wiring the model into
+	// invoicing or delivery -- the reference's account.move.invoice_incoterm_id
+	// / incoterm_location and sale.order.incoterm / incoterm_location -- is
+	// deliberately NOT done here and remains open.
+	incotermFields := map[string]*registry.Field{
+		"name":   registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", []string{}).SetTranslate(true),
+		"code":   registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"active": registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("account.incoterms", "account_incoterms", "Incoterms", "accounting", incotermFields))
 }
 
 // accountRecordFloat reads a numeric field from a compute's record map. A
