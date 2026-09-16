@@ -1,7 +1,15 @@
 package accounting
 
 import (
+	"context"
+	"fmt"
+	"math"
+
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
+	"github.com/buya-v/godo/internal/orm/env"
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func init() {
@@ -51,13 +59,13 @@ func init() {
 		"move_type":    registry.NewField("move_type", "selection", "Type", false, false, true, "", "", "", "", []string{}),
 		"journal_id":   registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
 		"partner_id":   registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
-		"amount_total": registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "", []string{}),
+		"amount_total": registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		// invoice_origin, amount_untaxed and amount_tax are the reference
 		// account.move fields sale.order's invoice step writes: the originating
 		// document's reference and the untaxed/tax split of the invoice total.
 		"invoice_origin": registry.NewField("invoice_origin", "char", "Origin", false, false, true, "", "", "", "", []string{}),
-		"amount_untaxed": registry.NewField("amount_untaxed", "float", "Untaxed Amount", false, true, true, "", "", "", "", []string{}),
-		"amount_tax":     registry.NewField("amount_tax", "float", "Tax", false, true, true, "", "", "", "", []string{}),
+		"amount_untaxed": registry.NewField("amount_untaxed", "float", "Untaxed Amount", false, true, true, "", "", "", "_compute_amounts", []string{}),
+		"amount_tax":     registry.NewField("amount_tax", "float", "Tax", false, true, true, "", "", "", "_compute_amounts", []string{}),
 		// invoice_date, payment_state and amount_residual are the reference
 		// account.move fields its action_post fills in or exposes: the invoice
 		// date (today when the draft left it empty), the payment state and the
@@ -100,6 +108,16 @@ func init() {
 		"product_id": registry.NewField("product_id", "many2one", "Product", false, false, true, "product.product", "", "", "", []string{}),
 		"quantity":   registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
 		"price_unit": registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
+		// discount, price_subtotal and price_total are the reference's
+		// account.move.line amount fields. discount is the line's percentage
+		// ("Discount (%)", writable); price_subtotal is the discounted,
+		// untaxed amount and price_total its taxed counterpart. godo has no
+		// account.tax model, so every line is tax-free and price_total equals
+		// price_subtotal. The reference stores monetary values; godo stores
+		// every money field as float.
+		"discount":       registry.NewField("discount", "float", "Discount (%)", false, false, true, "", "", "", "", []string{}),
+		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
+		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
 		"display_type": registry.NewField("display_type", "selection", "Display Type", false, false, true, "", "", "", "", []string{}).
 			SetSelection(
 				"product", "Product",
@@ -122,6 +140,18 @@ func init() {
 	}
 	lineModel := registry.NewModel("account.move.line", "account_move_line", "Journal Item", "accounting", lineFields)
 	reg.Register(lineModel)
+
+	// The move line's subtotal fields and the move's amount fields are stored
+	// computes, like their sale.order/sale.order.line counterparts: a line
+	// create or a write of quantity/price_unit/discount recomputes the line's
+	// price_subtotal/price_total, and the write path then recomputes the
+	// stored computed fields of the parent account.move through move_id.
+	computeRegistry := computed.GetMethodRegistry()
+	computeRegistry.Register("account.move.line", "price_subtotal", computeAccountMoveLineSubtotal)
+	computeRegistry.Register("account.move.line", "price_total", computeAccountMoveLineTotal)
+	computeRegistry.Register("account.move", "amount_untaxed", computeAccountMoveAmountUntaxed)
+	computeRegistry.Register("account.move", "amount_tax", computeAccountMoveAmountTax)
+	computeRegistry.Register("account.move", "amount_total", computeAccountMoveAmountTotal)
 
 	// Payment model (APP-ACC-001). The reference's account.payment records a
 	// payment on a bank/cash journal; action_post creates and posts the
@@ -196,4 +226,146 @@ func init() {
 		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewTransientModel("account.payment.register", "account_payment_register", "Pay", registerFields))
+}
+
+// accountRecordFloat reads a numeric field from a compute's record map. A
+// missing or null value reads as zero, the value the reference gives an unset
+// monetary field.
+func accountRecordFloat(record map[string]interface{}, name string) float64 {
+	value, ok := record[name]
+	if !ok || value == nil {
+		return 0
+	}
+	switch v := value.(type) {
+	case float64:
+		return v
+	case float32:
+		return float64(v)
+	case int64:
+		return float64(v)
+	case int:
+		return float64(v)
+	case pgtype.Numeric:
+		f, err := v.Float64Value()
+		if err != nil || !f.Valid {
+			return 0
+		}
+		return f.Float64
+	default:
+		return 0
+	}
+}
+
+func accountRound2(value float64) float64 {
+	return math.Round(value*100) / 100
+}
+
+// accountMoveLineAmount is the line's discounted, untaxed amount:
+// quantity * price_unit * (1 - discount/100), rounded to the reference's
+// currency precision of two decimals. godo has no account.tax model, so every
+// line is tax-free and price_total is the same figure.
+func accountMoveLineAmount(record map[string]interface{}) float64 {
+	quantity := accountRecordFloat(record, "quantity")
+	priceUnit := accountRecordFloat(record, "price_unit")
+	discount := accountRecordFloat(record, "discount")
+	return accountRound2(quantity * priceUnit * (1 - discount/100))
+}
+
+func computeAccountMoveLineSubtotal(_ context.Context, _ int64, record map[string]interface{}) (interface{}, error) {
+	return accountMoveLineAmount(record), nil
+}
+
+func computeAccountMoveLineTotal(_ context.Context, _ int64, record map[string]interface{}) (interface{}, error) {
+	return accountMoveLineAmount(record), nil
+}
+
+// accountIsInvoiceMoveType reports whether the move carries invoice amounts.
+// account.move's amount_untaxed/amount_tax/amount_total are the invoice's own
+// figures; the other move types keep whatever their callers set, because godo
+// models only the invoice leg of the reference's amount computation.
+func accountIsInvoiceMoveType(moveType string) bool {
+	switch moveType {
+	case "out_invoice", "in_invoice", "out_refund", "in_refund":
+		return true
+	}
+	return false
+}
+
+func accountMoveType(record map[string]interface{}) string {
+	if value, ok := record["move_type"].(string); ok {
+		return value
+	}
+	return ""
+}
+
+// accountPool resolves the database pool from the recompute context's
+// environment, as sale.order's line-total computes do.
+func accountPool(ctx context.Context) (*db.Pool, error) {
+	e, ok := env.FromContext(ctx)
+	if !ok {
+		return nil, fmt.Errorf("environment not found in context")
+	}
+	pool, ok := e.DB().(*db.Pool)
+	if !ok {
+		return nil, fmt.Errorf("invalid db pool in environment")
+	}
+	return pool, nil
+}
+
+// accountMoveLineSum sums a stored line column over the move's lines. The
+// reference derives the invoice amounts from its line_ids; reading the same
+// rows through SQL is the equivalent when the recompute runs.
+func accountMoveLineSum(ctx context.Context, moveID int64, column string) (float64, error) {
+	pool, err := accountPool(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total pgtype.Numeric
+	err = pool.QueryRow(ctx, fmt.Sprintf(
+		"SELECT COALESCE(SUM(%s), 0) FROM account_move_line WHERE move_id = $1", column), moveID).Scan(&total)
+	if err != nil {
+		return 0, err
+	}
+	value, err := total.Float64Value()
+	if err != nil || !value.Valid {
+		return 0, nil
+	}
+	return accountRound2(value.Float64), nil
+}
+
+func computeAccountMoveAmountUntaxed(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	if !accountIsInvoiceMoveType(accountMoveType(record)) {
+		return record["amount_untaxed"], nil
+	}
+	total, err := accountMoveLineSum(ctx, recordID, "price_subtotal")
+	if err != nil {
+		return nil, err
+	}
+	return total, nil
+}
+
+func computeAccountMoveAmountTax(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	if !accountIsInvoiceMoveType(accountMoveType(record)) {
+		return record["amount_tax"], nil
+	}
+	total, err := accountMoveLineSum(ctx, recordID, "price_total")
+	if err != nil {
+		return nil, err
+	}
+	untaxed, err := accountMoveLineSum(ctx, recordID, "price_subtotal")
+	if err != nil {
+		return nil, err
+	}
+	return accountRound2(total - untaxed), nil
+}
+
+func computeAccountMoveAmountTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	if !accountIsInvoiceMoveType(accountMoveType(record)) {
+		return record["amount_total"], nil
+	}
+	total, err := accountMoveLineSum(ctx, recordID, "price_total")
+	if err != nil {
+		return nil, err
+	}
+	return total, nil
 }
