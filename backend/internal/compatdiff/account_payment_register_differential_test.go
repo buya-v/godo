@@ -117,14 +117,16 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 		}
 		if oPartner != 0 {
 			h.deleteModelRPC(t, "reference", "res.partner", oPartner)
-			// The reference grants no group unlink on account.payment.register,
-			// so the wizard rows this test created keep a foreign key to the
-			// partner until Odoo's transient vacuum removes them (about an hour
-			// later) and the delete above fails. Archive the partner then, so no
-			// active ZQ7 partner is left behind.
+			// The shared helper detaches the wizard rows this test created: the
+			// reference grants no group unlink on account.payment.register, so
+			// the rows cannot be deleted through RPC until Odoo's transient
+			// vacuum ages them out. If the unlink still failed for another
+			// reason, archive the partner so no active ZQ7 partner is left
+			// behind.
 			var remaining int64
 			if err := h.odoo.ExecuteKW(h.ctx, "res.partner", "search_count",
 				[]interface{}{[]interface{}{[]interface{}{"id", "=", oPartner}}}, nil, &remaining); err == nil && remaining > 0 {
+				t.Errorf("reference ZQ7 partner %d still present after the shared delete helper", oPartner)
 				h.odooArchiveModel(t, "res.partner", oPartner)
 			}
 		}

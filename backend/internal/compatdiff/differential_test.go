@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -176,6 +177,11 @@ type diffHarness struct {
 	odoo    *OdooAdapter
 	godoIDs []int64
 	odooIDs []int64
+	// odooModels caches, per harness, whether the reference database has a
+	// model installed. The cleanup helper asks about the accounting models for
+	// every partner it deletes, and some reference databases (godo_ref) do not
+	// install the account module at all.
+	odooModels map[string]bool
 }
 
 // pinnedReferenceVersion answers common.version from the Odoo reference.
@@ -288,9 +294,222 @@ func (h *diffHarness) odooDelete(t *testing.T, id int64) {
 	if t != nil {
 		t.Helper()
 	}
-	if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "unlink", []interface{}{[]interface{}{id}}, nil, nil); err != nil {
-		h.logf("odoo unlink id %d failed: %v", id, err)
+	h.odooDeletePartner(t, id)
+}
+
+// transientVacuumOnce tracks which reference databases have already had their
+// transient vacuum triggered in this test binary. The trigger walks every
+// model that registers an autovacuum method, so running it once per database is
+// enough to keep the shared reference from accumulating residue.
+var (
+	transientVacuumMu   sync.Mutex
+	transientVacuumDone = map[string]bool{}
+)
+
+// odooVacuumTransient runs the reference's own transient-model vacuum ("Base:
+// Auto-vacuum internal data"). The job is scheduled once a day and its nextcall
+// was stale (2026-09-14) on 2026-09-16, so the shared reference's transient
+// tables (account.payment.register) were never shrinking on their own and every
+// run's wizard rows kept the ZQ7 customers they referenced undeletable.
+// account.payment.register grants no group perm_unlink, so the vacuum's sudo()
+// unlink is the only deletion path; the sweep triggers the reference's own job
+// instead of writing SQL against it. Rows younger than transient_age_limit (1
+// hour by default) survive, which is why odooClearPartnerReferences still
+// detaches the ones it needs gone.
+func (h *diffHarness) odooVacuumTransient(t *testing.T) {
+	if t != nil {
+		t.Helper()
 	}
+	if h.odoo == nil {
+		return
+	}
+	key := h.odoo.BaseURL + "\x00" + h.odoo.DB
+	transientVacuumMu.Lock()
+	if transientVacuumDone[key] {
+		transientVacuumMu.Unlock()
+		return
+	}
+	transientVacuumDone[key] = true
+	transientVacuumMu.Unlock()
+
+	domain := []interface{}{[]interface{}{"cron_name", "=", "Base: Auto-vacuum internal data"}}
+	var crons []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "ir.cron", "search_read",
+		[]interface{}{domain}, map[string]interface{}{"fields": []interface{}{"id"}, "limit": 1}, &crons); err != nil {
+		h.logf("reference autovacuum lookup failed: %v", err)
+		return
+	}
+	if len(crons) == 0 {
+		h.logf("reference has no Base: Auto-vacuum internal data cron; transient rows will not be vacuumed")
+		return
+	}
+	ids := []interface{}{asInt64(crons[0]["id"])}
+	if err := h.odoo.ExecuteKW(h.ctx, "ir.cron", "method_direct_trigger", []interface{}{ids}, nil, nil); err != nil {
+		h.logf("reference autovacuum trigger failed: %v", err)
+	}
+}
+
+// odooDeleteStaleZQ7 removes archived ZQ7 partners that earlier runs left
+// behind. Only rows that are already archived are swept: an active ZQ7 record
+// still belongs to the run that created it, while an archived one is residue by
+// construction (a run archives a partner only after its unlink was blocked).
+// The name is matched with the ZQ7 prefix, so nothing else on the shared
+// reference can be touched.
+func (h *diffHarness) odooDeleteStaleZQ7(t *testing.T) {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"active", "=", false},
+		[]interface{}{"name", "=ilike", "ZQ7%"},
+	}
+	ids := h.odooSearchIDs(t, domain)
+	if len(ids) == 0 {
+		return
+	}
+	t.Logf("odoo: removing %d archived ZQ7 record(s) left by earlier runs", len(ids))
+	for _, id := range ids {
+		h.odooDelete(t, id)
+	}
+}
+
+// odooDeletePartner unlinks one reference res.partner after removing the rows
+// whose foreign keys block it. Odoo refuses the unlink with
+// odoo.exceptions.ValidationError ("another model requires the record being
+// deleted") while account.move, account.move.line or account.payment.register
+// rows still point at the partner, because those references are ON DELETE
+// RESTRICT. (mail_followers.partner_id cascades and mail_message.author_id is
+// set null, so neither blocks.) A partner that still cannot be unlinked is
+// reported through t instead of being logged and ignored; the t.Cleanup path
+// passes nil and gets the log line.
+func (h *diffHarness) odooDeletePartner(t *testing.T, id int64) {
+	if t != nil {
+		t.Helper()
+	}
+	if h.odoo == nil {
+		return
+	}
+	h.odooClearPartnerReferences(t, id)
+	if err := h.odoo.ExecuteKW(h.ctx, partnerModel, "unlink", []interface{}{[]interface{}{id}}, nil, nil); err != nil {
+		if !h.odooRecordExists(partnerModel, id) {
+			return // already gone; a repeated sweep is not a failure
+		}
+		if t != nil {
+			t.Errorf("odoo unlink id %d failed after clearing its references: %v", id, err)
+		} else {
+			h.logf("odoo unlink id %d failed after clearing its references: %v", id, err)
+		}
+	}
+}
+
+// odooClearPartnerReferences removes the reference rows that block a
+// res.partner unlink. Journal entries go back to draft with button_draft
+// before their unlink. Transient wizard rows are detached rather than deleted
+// because account.payment.register grants no group perm_unlink; the vacuum
+// odooVacuumTransient triggers removes them once they age past
+// transient_age_limit.
+func (h *diffHarness) odooClearPartnerReferences(t *testing.T, partnerID int64) {
+	report := func(format string, args ...interface{}) {
+		if t != nil {
+			t.Errorf(format, args...)
+		} else {
+			h.logf(format, args...)
+		}
+	}
+
+	for _, wizard := range h.odooSearchPartnerRows(t, "account.payment.register", partnerID, []interface{}{"id"}) {
+		wizardID := asInt64(wizard["id"])
+		if err := h.odoo.ExecuteKW(h.ctx, "account.payment.register", "unlink",
+			[]interface{}{[]interface{}{wizardID}}, nil, nil); err == nil {
+			continue
+		}
+		if err := h.odoo.ExecuteKW(h.ctx, "account.payment.register", "write",
+			[]interface{}{[]interface{}{wizardID}, map[string]interface{}{"partner_id": false}}, nil, nil); err != nil {
+			report("odoo detach account.payment.register id %d failed: %v", wizardID, err)
+		}
+	}
+
+	for _, move := range h.odooSearchPartnerRows(t, "account.move", partnerID, []interface{}{"id", "state"}) {
+		moveID := asInt64(move["id"])
+		state, _ := move["state"].(string)
+		if state != "draft" && state != "cancel" {
+			if err := h.odoo.ExecuteKW(h.ctx, "account.move", "button_draft",
+				[]interface{}{[]interface{}{moveID}}, nil, nil); err != nil {
+				report("odoo button_draft account.move id %d failed: %v", moveID, err)
+			}
+		}
+		if err := h.odoo.ExecuteKW(h.ctx, "account.move", "unlink",
+			[]interface{}{[]interface{}{moveID}}, nil, nil); err != nil {
+			report("odoo unlink account.move id %d failed: %v", moveID, err)
+		}
+	}
+
+	for _, line := range h.odooSearchPartnerRows(t, "account.move.line", partnerID, []interface{}{"id"}) {
+		lineID := asInt64(line["id"])
+		if err := h.odoo.ExecuteKW(h.ctx, "account.move.line", "unlink",
+			[]interface{}{[]interface{}{lineID}}, nil, nil); err != nil {
+			report("odoo unlink account.move.line id %d failed: %v", lineID, err)
+		}
+	}
+}
+
+// odooModelInstalled reports whether the reference database has model
+// installed, caching the answer per harness. A model the reference does not
+// install cannot hold rows that block an unlink, so callers skip it instead of
+// reporting the "does not exist" error as a cleanup failure.
+func (h *diffHarness) odooModelInstalled(model string) bool {
+	if h.odoo == nil {
+		return false
+	}
+	if installed, ok := h.odooModels[model]; ok {
+		return installed
+	}
+	if h.odooModels == nil {
+		h.odooModels = map[string]bool{}
+	}
+	installed := false
+	var count int64
+	if err := h.odoo.ExecuteKW(h.ctx, "ir.model", "search_count",
+		[]interface{}{[]interface{}{[]interface{}{"model", "=", model}}}, nil, &count); err == nil {
+		installed = count > 0
+	}
+	h.odooModels[model] = installed
+	return installed
+}
+
+// odooSearchPartnerRows returns the search_read rows of model whose partner_id
+// points at partnerID. A model the reference does not install is skipped;
+// other failures are reported without aborting the sweep.
+func (h *diffHarness) odooSearchPartnerRows(t *testing.T, model string, partnerID int64, fields []interface{}) []map[string]interface{} {
+	if t != nil {
+		t.Helper()
+	}
+	if !h.odooModelInstalled(model) {
+		return nil
+	}
+	var rows []map[string]interface{}
+	domain := []interface{}{[]interface{}{"partner_id", "=", partnerID}}
+	if err := h.odoo.ExecuteKW(h.ctx, model, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": fields, "limit": 500,
+	}, &rows); err != nil {
+		if t != nil {
+			t.Errorf("odoo search_read %s for partner %d failed: %v", model, partnerID, err)
+		} else {
+			h.logf("odoo search_read %s for partner %d failed: %v", model, partnerID, err)
+		}
+		return nil
+	}
+	return rows
+}
+
+// odooRecordExists reports whether a reference record still exists, ignoring
+// Odoo's implicit active_test filter so archived residue is still seen.
+func (h *diffHarness) odooRecordExists(model string, id int64) bool {
+	var count int64
+	kwargs := map[string]interface{}{"context": map[string]interface{}{"active_test": false}}
+	if err := h.odoo.ExecuteKW(h.ctx, model, "search_count",
+		[]interface{}{[]interface{}{[]interface{}{"id", "=", id}}}, kwargs, &count); err != nil {
+		return false
+	}
+	return count > 0
 }
 
 // godoSearchIDs runs a search_read that only returns ids.
@@ -527,6 +746,12 @@ func (h *diffHarness) runInactiveDivergenceScenario(t *testing.T) {
 // the inactive probe record a previous interrupted run may have left behind.
 func (h *diffHarness) deleteSeeded(t *testing.T) {
 	t.Helper()
+	// The reference runs no cron worker, so its transient tables never shrink on
+	// their own. Trigger Odoo's own vacuum first, then sweep the archived ZQ7
+	// partners earlier runs left behind; both go through the shared helper so an
+	// unlink that still fails is reported instead of logged and ignored.
+	h.odooVacuumTransient(t)
+	h.odooDeleteStaleZQ7(t)
 	domain := []interface{}{
 		[]interface{}{"active", "in", []interface{}{true, false}},
 		[]interface{}{"name", "ilike", seedPrefix},

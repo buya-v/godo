@@ -256,6 +256,12 @@ func (h *diffHarness) deleteModelRPC(t *testing.T, side, model string, id int64)
 		}
 		return
 	}
+	if model == partnerModel {
+		// Delegate partners to the shared helper so the rows that block the
+		// unlink are cleared in order and a failure is reported.
+		h.odooDeletePartner(t, id)
+		return
+	}
 	if err := h.odoo.ExecuteKW(h.ctx, model, "unlink", []interface{}{[]interface{}{id}}, nil, nil); err != nil {
 		h.logf("reference unlink %s id %d failed: %v", model, id, err)
 	}
