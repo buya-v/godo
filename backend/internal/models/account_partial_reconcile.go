@@ -147,6 +147,13 @@ func deleteReconciliationsForMoves(ctx context.Context, pool *db.Pool, moveIDs [
 // those lines after the partials, and the state is 'paid' when it is zero,
 // 'partial' when some but not all of the total is reconciled, else 'not_paid'.
 // Non-invoice moves keep 'not_paid', matching the reference's neutral default.
+//
+// The reference only emits 'in_payment' where its overridable
+// _get_invoice_in_payment_state() hook returns it, which is the enterprise
+// account_accountant module; the pinned reference (community account) returns
+// 'paid' there, so a fully settled invoice goes straight to 'paid'. godo has no
+// bank statement reconciliation either, so 'in_payment' stays unemitted and is
+// recorded as an open divergence rather than fabricated.
 func recomputeMovePaymentStates(ctx context.Context, pool *db.Pool, moveIDs []int64) error {
 	for _, moveID := range moveIDs {
 		if moveID == 0 {

@@ -21,6 +21,18 @@ import (
 //   - partial 40: one partial of 40, invoice partial / residual 60, payment
 //     in_process
 //
+// APP-ACC-001b measures account.move.payment_state at each step on both
+// systems. The pinned reference took exactly two values through this flow:
+// not_paid after the invoice is posted and no payment exists yet, then paid
+// (full) / partial (partial) after account.payment.register's
+// action_create_payments creates, posts and reconciles the payment. The
+// register call posts the payment internally, so there is no separately
+// observable registered-but-unposted step. in_payment is NOT produced by the
+// pinned reference: community account.move._get_invoice_in_payment_state()
+// returns 'paid', and the 'in_payment' override lives in the enterprise
+// account_accountant module, which is not installed and must not be installed
+// for a probe. Modelled as a still-open divergence rather than copied.
+//
 // The reference's wizard is opened with context active_model=account.move and
 // active_ids=[invoice]; godo accepts the same call shape (godo's transient
 // model registers default_get from that context). The wizard is created with
@@ -233,6 +245,14 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 		if paymentID == 0 {
 			t.Fatalf("%s register action returned no res_id: %#v", side, fields)
 		}
+		// The wizard's action_create_payments creates, posts and reconciles the
+		// payment in one call (the reference's _post_payments then
+		// _reconcile_payments), so the payment is already posted here and there
+		// is no separately observable registered-but-not-posted state.
+		if moveState := cfString(h.accountPaymentField(t, side, "account.move",
+			h.accountPaymentMoveID(t, side, paymentID), "state")); moveState != "posted" {
+			t.Errorf("%s register: payment %d journal entry state = %q, want posted", side, paymentID, moveState)
+		}
 		return paymentID
 	}
 
@@ -294,6 +314,29 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 	oJournal := h.accountPaymentJournalID(t, "reference", "BNK1")
 	gJournal := h.accountPaymentJournalID(t, "godo", "BNK1")
 
+	// paymentStateStep reads the invoice's account.move.payment_state on both
+	// systems at one step and asserts the two agree and equal want. APP-ACC-001b
+	// measured the pinned reference live through this flow and recorded every
+	// value the field takes: not_paid after the invoice is posted, then paid
+	// (full) / partial (partial payment) once account.payment.register's
+	// action_create_payments has posted and reconciled the payment. in_payment
+	// is never produced by the pinned reference: account.move
+	// ._get_invoice_in_payment_state() returns 'paid' in the community account
+	// module, and the 'in_payment' override belongs to the enterprise
+	// account_accountant module, which is not installed on the reference and
+	// must not be installed for a probe.
+	paymentStateStep := func(label string, gInvoice, oInvoice int64, want string) {
+		t.Helper()
+		gState := cfString(h.accountPaymentField(t, "godo", "account.move", gInvoice, "payment_state"))
+		oState := cfString(h.accountPaymentField(t, "reference", "account.move", oInvoice, "payment_state"))
+		if gState != oState {
+			t.Errorf("%s: godo payment_state = %q, reference = %q", label, gState, oState)
+		}
+		if gState != want {
+			t.Errorf("%s: payment_state = %q, want %q", label, gState, want)
+		}
+	}
+
 	// Scenario 1: full payment of 100 on a fresh 100 invoice.
 	gOrder := h.godoCreateModel(t, "sale.order", map[string]interface{}{"partner_id": gPartner})
 	oOrder := h.odooCreateModel(t, "sale.order", map[string]interface{}{"partner_id": oPartner})
@@ -311,9 +354,13 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 	oInvoice := createInvoice("reference", oOrder)
 	gMoves, oMoves = append(gMoves, gInvoice), append(oMoves, oInvoice)
 
+	paymentStateStep("full payment: before the payment", gInvoice, oInvoice, "not_paid")
+
 	gPayment := register("godo", gInvoice, gJournal, 100.0)
 	oPayment := register("reference", oInvoice, oJournal, 100.0)
 	gPayments, oPayments = append(gPayments, gPayment), append(oPayments, oPayment)
+
+	paymentStateStep("full payment: after the payment is posted and reconciled", gInvoice, oInvoice, "paid")
 
 	verifyScenario("full payment", "godo", gInvoice, gPayment, 100.0, 0.0, "paid", "paid")
 	verifyScenario("full payment", "reference", oInvoice, oPayment, 100.0, 0.0, "paid", "paid")
@@ -335,9 +382,13 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 	oInvoiceB := createInvoice("reference", oOrderB)
 	gMoves, oMoves = append(gMoves, gInvoiceB), append(oMoves, oInvoiceB)
 
+	paymentStateStep("partial payment: before the payment", gInvoiceB, oInvoiceB, "not_paid")
+
 	gPaymentB := register("godo", gInvoiceB, gJournal, 40.0)
 	oPaymentB := register("reference", oInvoiceB, oJournal, 40.0)
 	gPayments, oPayments = append(gPayments, gPaymentB), append(oPayments, oPaymentB)
+
+	paymentStateStep("partial payment: after the payment is posted and reconciled", gInvoiceB, oInvoiceB, "partial")
 
 	verifyScenario("partial payment", "godo", gInvoiceB, gPaymentB, 40.0, 60.0, "partial", "in_process")
 	verifyScenario("partial payment", "reference", oInvoiceB, oPaymentB, 40.0, 60.0, "partial", "in_process")
