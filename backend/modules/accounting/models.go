@@ -319,6 +319,55 @@ func init() {
 		"payment_ref":  registry.NewField("payment_ref", "char", "Label", false, false, true, "", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewModel("account.bank.statement.line", "account_bank_statement_line", "Bank Statement Line", "accounting", statementLineFields))
+
+	// account.payment.term / account.payment.term.line (APP-ACC-001d, first
+	// slice). The pinned reference's account.payment.term is the schedule that
+	// turns an invoice into due dates: a named term holding one or more lines.
+	// The stored surface measured on godo_ref_apps and modelled here is the
+	// name ("Payment Terms"), the invoice description (note, html
+	// "Description on the Invoice"), the owning company and the one2many of
+	// its lines. On the line: the share of the total (value, selection
+	// percent/fixed, "Value"), the share amount (value_amount, float "Due"),
+	// how the due date is computed (delay_type, "Delay Type" plus the
+	// nb_days "Days" and days_next_month "Days on the next month" the
+	// reference combines) and the term it belongs to. godo stores the note as
+	// html like the reference; the reference's other term fields (active,
+	// sequence, the early-payment-discount group, the example preview) and the
+	// line's computed display_days_next_month are not modelled. Wiring a term
+	// into an invoice's due-date computation is deliberately NOT done here and
+	// remains open.
+	paymentTermFields := map[string]*registry.Field{
+		"name":       registry.NewField("name", "char", "Payment Terms", true, false, true, "", "", "", "", []string{}),
+		"note":       registry.NewField("note", "html", "Description on the Invoice", false, false, true, "", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"line_ids":   registry.NewField("line_ids", "one2many", "Terms", false, false, false, "account.payment.term.line", "", "", "", []string{}).SetRelationField("payment_id"),
+	}
+	reg.Register(registry.NewModel("account.payment.term", "account_payment_term", "Payment Terms", "accounting", paymentTermFields))
+
+	// The term's lines. value is the reference's percent/fixed selector and
+	// delay_type its due-date shape; the two integer/char day fields carry the
+	// number the selected delay type applies. The relation payment_id is the
+	// inverse account.payment.term.line_ids reads through and the reference's
+	// foreign key, cascade-deleted with its term.
+	paymentTermLineFields := map[string]*registry.Field{
+		"payment_id": registry.NewField("payment_id", "many2one", "Payment Terms", true, false, true, "account.payment.term", "", "", "", []string{}),
+		"value": registry.NewField("value", "selection", "Value", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"percent", "Percent",
+				"fixed", "Fixed",
+			),
+		"value_amount": registry.NewField("value_amount", "float", "Due", false, false, true, "", "", "", "", []string{}),
+		"delay_type": registry.NewField("delay_type", "selection", "Delay Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"days_after", "Days after invoice date",
+				"days_after_end_of_month", "Days after end of month",
+				"days_after_end_of_next_month", "Days after end of next month",
+				"days_end_of_month_on_the", "Days end of month on the",
+			),
+		"nb_days":         registry.NewField("nb_days", "integer", "Days", false, false, true, "", "", "", "", []string{}),
+		"days_next_month": registry.NewField("days_next_month", "char", "Days on the next month", false, false, true, "", "", "", "", []string{}),
+	}
+	reg.Register(registry.NewModel("account.payment.term.line", "account_payment_term_line", "Payment Terms Line", "accounting", paymentTermLineFields))
 }
 
 // accountRecordFloat reads a numeric field from a compute's record map. A

@@ -24,6 +24,8 @@ func TestAccountingModelsRegistration(t *testing.T) {
 		{"account.payment", "account_payment"},
 		{"account.bank.statement", "account_bank_statement"},
 		{"account.bank.statement.line", "account_bank_statement_line"},
+		{"account.payment.term", "account_payment_term"},
+		{"account.payment.term.line", "account_payment_term_line"},
 	}
 
 	for _, tc := range cases {
