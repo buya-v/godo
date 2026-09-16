@@ -159,13 +159,14 @@ func init() {
 		"price_unit": registry.NewField("price_unit", "float", "Unit Price", false, false, true, "", "", "", "", []string{}),
 		// discount, price_subtotal and price_total are the reference's
 		// account.move.line amount fields. discount is the line's percentage
-		// ("Discount (%)", writable); price_subtotal is the discounted,
-		// untaxed amount and price_total adds the line's percent taxes. The
-		// reference stores monetary values; godo stores every money field as
-		// float.
+		// ("Discount (%)", writable); price_subtotal is the untaxed base (the
+		// gross amount unless a price-included tax is backed out of it) and
+		// price_total adds the line's taxes. The tax split depends on tax_ids,
+		// so a change to the linked taxes recomputes both. The reference
+		// stores monetary values; godo stores every money field as float.
 		"discount":       registry.NewField("discount", "float", "Discount (%)", false, false, true, "", "", "", "", []string{}),
-		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
-		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
+		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount", "tax_ids"}),
+		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount", "tax_ids"}),
 		// tax_ids is the reference's many2many link from a journal item to the
 		// account.tax rows applied to it (relation account_move_line_tax_rel).
 		// The reference computes price_total from it; godo reads the same
@@ -310,14 +311,26 @@ func accountRecordFloat(record map[string]interface{}, name string) float64 {
 	}
 }
 
+// accountRound2 rounds a money value to the reference's two-decimal currency
+// precision using the reference's HALF-UP method. The reference's float_round
+// adds a magnitude-scaled epsilon before rounding so a decimal tie whose binary
+// representation falls just below the tie (4.725 is stored as
+// 4.7249999999999996) still rounds away from zero; godo does the same, which is
+// what makes 4.725 read 4.73 rather than 4.72.
 func accountRound2(value float64) float64 {
-	return math.Round(value*100) / 100
+	if value == 0 {
+		return 0
+	}
+	normalized := value * 100
+	epsilon := math.Pow(2, math.Log2(math.Abs(normalized))-50)
+	return math.Round(normalized+math.Copysign(epsilon, normalized)) / 100
 }
 
-// accountMoveLineAmount is the line's discounted, untaxed amount:
+// accountMoveLineAmount is the line's gross amount before the tax split:
 // quantity * price_unit * (1 - discount/100), rounded to the reference's
-// currency precision of two decimals. It is the line's price_subtotal; the
-// percent taxes linked through tax_ids are added by computeAccountMoveLineTotal
+// currency precision of two decimals. Without a price-included tax it is the
+// line's price_subtotal; accountLineBaseAndTax backs an included tax out of it
+// to produce price_subtotal, and computeAccountMoveLineTotal adds the tax back
 // to produce price_total.
 func accountMoveLineAmount(record map[string]interface{}) float64 {
 	quantity := accountRecordFloat(record, "quantity")
@@ -326,54 +339,120 @@ func accountMoveLineAmount(record map[string]interface{}) float64 {
 	return accountRound2(quantity * priceUnit * (1 - discount/100))
 }
 
-func computeAccountMoveLineSubtotal(_ context.Context, _ int64, record map[string]interface{}) (interface{}, error) {
-	return accountMoveLineAmount(record), nil
-}
-
-func computeAccountMoveLineTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
-	subtotal := accountMoveLineAmount(record)
+func computeAccountMoveLineSubtotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	gross := accountMoveLineAmount(record)
 	if recordID <= 0 {
-		return subtotal, nil
+		return gross, nil
 	}
-	percent, err := accountMoveLineTaxPercent(ctx, recordID)
+	taxes, err := accountMoveLineTaxes(ctx, recordID)
 	if err != nil {
 		return nil, err
 	}
-	if percent == 0 {
-		return subtotal, nil
-	}
-	return accountRound2(subtotal + subtotal*percent/100), nil
+	base, _ := accountLineBaseAndTax(record, gross, taxes)
+	return base, nil
 }
 
-// accountMoveLineTaxPercent sums the rates of the percent taxes linked to the
-// line through account_move_line_account_tax_rel. A line with no taxes, or only
-// fixed/group taxes, returns 0; only amount_type = "percent" changes
-// price_total, which is what this slice implements. The reference applies a
-// fixed tax as a flat amount per unit and a group tax as the sum of its
-// children; neither is modelled here (recorded on TECH-004 rather than
-// guessed).
-func accountMoveLineTaxPercent(ctx context.Context, lineID int64) (float64, error) {
+func computeAccountMoveLineTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	gross := accountMoveLineAmount(record)
+	if recordID <= 0 {
+		return gross, nil
+	}
+	taxes, err := accountMoveLineTaxes(ctx, recordID)
+	if err != nil {
+		return nil, err
+	}
+	base, tax := accountLineBaseAndTax(record, gross, taxes)
+	return accountRound2(base + tax), nil
+}
+
+// accountMoveLineTax is the subset of account.tax a line's total needs: the
+// computation kind, its rate or flat amount, and whether the linked price
+// already includes it.
+type accountMoveLineTax struct {
+	amount       float64
+	amountType   string
+	priceInclude bool
+}
+
+// accountMoveLineTaxes reads the taxes linked to the line through
+// account_move_line_account_tax_rel in the reference's sequence order, so
+// several taxes are summed in the order the reference lists them.
+func accountMoveLineTaxes(ctx context.Context, lineID int64) ([]accountMoveLineTax, error) {
 	pool, err := accountPool(ctx)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var percent pgtype.Numeric
-	err = pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(t.amount), 0)
+	rows, err := pool.Query(ctx, `
+		SELECT t.amount, COALESCE(t.amount_type, ''), COALESCE(t.price_include, FALSE)
 		FROM account_move_line_account_tax_rel rel
 		JOIN account_tax t ON t.id = rel.account_tax_id
 		WHERE rel.account_move_line_id = $1
-		  AND t.amount_type = 'percent'
 		  AND t.active IS NOT FALSE
-	`, lineID).Scan(&percent)
+		ORDER BY t.sequence, t.id
+	`, lineID)
 	if err != nil {
-		return 0, fmt.Errorf("failed to read line taxes: %w", err)
+		return nil, fmt.Errorf("failed to read line taxes: %w", err)
 	}
-	value, err := percent.Float64Value()
-	if err != nil || !value.Valid {
-		return 0, nil
+	defer rows.Close()
+	var taxes []accountMoveLineTax
+	for rows.Next() {
+		var amount pgtype.Numeric
+		var amountType string
+		var priceInclude bool
+		if err := rows.Scan(&amount, &amountType, &priceInclude); err != nil {
+			return nil, fmt.Errorf("failed to scan line tax: %w", err)
+		}
+		value, err := amount.Float64Value()
+		if err != nil || !value.Valid {
+			continue
+		}
+		taxes = append(taxes, accountMoveLineTax{
+			amount:       value.Float64,
+			amountType:   amountType,
+			priceInclude: priceInclude,
+		})
 	}
-	return value.Float64, nil
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read line taxes: %w", err)
+	}
+	return taxes, nil
+}
+
+// accountLineBaseAndTax splits the line's gross amount into the untaxed base
+// and the total tax, matching the reference for the shapes measured on
+// godo_ref_apps:
+//
+//   - a percent tax with price_include backs the tax out of the gross amount:
+//     the base is gross / (1 + rate/100), and the tax is the rate applied to
+//     that base;
+//   - a percent tax without it applies to the base;
+//   - a fixed tax is amount * quantity.
+//
+// Each tax is rounded to the currency's two decimals before the amounts are
+// summed, so two percent taxes read their individually rounded amounts added
+// together (4.73 + 1.58 = 6.31), not one rate applied once to the base.
+// group/division taxes and include_base_amount are not modelled here.
+func accountLineBaseAndTax(record map[string]interface{}, gross float64, taxes []accountMoveLineTax) (float64, float64) {
+	includedRate := 0.0
+	for _, tax := range taxes {
+		if tax.amountType == "percent" && tax.priceInclude {
+			includedRate += tax.amount
+		}
+	}
+	base := gross
+	if includedRate != 0 {
+		base = accountRound2(gross / (1 + includedRate/100))
+	}
+	total := 0.0
+	for _, tax := range taxes {
+		switch tax.amountType {
+		case "percent":
+			total += accountRound2(base * tax.amount / 100)
+		case "fixed":
+			total += accountRound2(tax.amount * accountRecordFloat(record, "quantity"))
+		}
+	}
+	return base, accountRound2(total)
 }
 
 // accountIsInvoiceMoveType reports whether the move carries invoice amounts.

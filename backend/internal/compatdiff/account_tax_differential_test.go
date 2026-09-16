@@ -163,6 +163,166 @@ func TestDifferentialAccountTax(t *testing.T) {
 	h.compareTaxMove(t, "after discount write (discount 15)", gMove, oMove)
 }
 
+// TestDifferentialAccountTaxShapes pins ACC-TAX-002 against the pinned Odoo 18
+// reference (godo_ref_apps): three invoice lines exercise the tax shapes the
+// ACC-TAX-001 slice left out. A ZQ7 fixed tax (2.50 per unit) applies to a
+// line of quantity 3, a line carries two percent taxes at once (15% and 5%),
+// and a price-included 15% tax backs the tax out of the unit price. For each
+// shape the line's price_subtotal/price_total and the move's
+// amount_untaxed/amount_tax/amount_total are compared. The taxes are created on
+// both sides from the same values; the reference derives price_include from
+// price_include_override, so both keys are passed. This is the taxed
+// counterpart of TestDifferentialAccountTax, which keeps its single percent
+// scenario unchanged.
+func TestDifferentialAccountTaxShapes(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+
+	if !h.godoHasModel(t, "account.tax") {
+		t.Skip("godo does not expose account.tax; skipping tax-shape differential")
+	}
+	if !h.godoHasModel(t, "account.move.line") {
+		t.Skip("godo does not expose account.move.line; skipping tax-shape differential")
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	customer := fmt.Sprintf("%s-ShapesCustomer-%s", accountTaxPrefix, suffix)
+	invoiceDate := time.Now().Format("2006-01-02")
+
+	var (
+		gPartner, oPartner             int64
+		gSeededJournal, gSeededAccount int64
+		gMoves, oMoves                 []int64
+		gTaxes, oTaxes                 []int64
+	)
+
+	// Remove any leftovers from an interrupted earlier run before creating the
+	// fixture; the records created below go through the same helper.
+	h.cleanupAccountTaxFixture(t)
+
+	t.Cleanup(func() {
+		for _, move := range gMoves {
+			h.taxResetAndDeleteMove(t, "godo", move)
+		}
+		for _, move := range oMoves {
+			h.taxResetAndDeleteMove(t, "reference", move)
+		}
+		if gPartner != 0 {
+			h.deleteModelRPC(t, "godo", "res.partner", gPartner)
+		}
+		if oPartner != 0 {
+			h.deleteModelRPC(t, "reference", "res.partner", oPartner)
+		}
+		for _, tax := range gTaxes {
+			h.deleteModelRPC(t, "godo", "account.tax", tax)
+		}
+		for _, tax := range oTaxes {
+			h.deleteModelRPC(t, "reference", "account.tax", tax)
+		}
+		for _, record := range []struct {
+			model string
+			id    int64
+		}{
+			{"account.journal", gSeededJournal},
+			{"account.account", gSeededAccount},
+		} {
+			if record.id != 0 {
+				h.deleteModelRPC(t, "godo", record.model, record.id)
+			}
+		}
+	})
+
+	// godo's dev database may carry no chart: seed an income account and a sale
+	// journal, exactly as the other tax differentials do. The reference's chart
+	// is fixed and never modified.
+	account := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
+	journal := h.godoSaleJournalOrCreate(t, suffix, account, &gSeededJournal)
+	oJournal, oAccount := h.odooSaleJournalAndIncomeAccount(t)
+
+	gPartner = h.createModelRPC(t, "godo", "res.partner", map[string]interface{}{"name": customer})
+	oPartner = h.createModelRPC(t, "reference", "res.partner", map[string]interface{}{"name": customer})
+
+	createTax := func(side string, values map[string]interface{}) int64 {
+		id := h.createModelRPC(t, side, "account.tax", values)
+		if side == "godo" {
+			gTaxes = append(gTaxes, id)
+		} else {
+			oTaxes = append(oTaxes, id)
+		}
+		return id
+	}
+	fixedValues := map[string]interface{}{
+		"name":   fmt.Sprintf("%s fixed 2.50 %s", accountTaxPrefix, suffix),
+		"amount": 2.5, "amount_type": "fixed", "type_tax_use": "sale",
+	}
+	pct15Values := map[string]interface{}{
+		"name":   fmt.Sprintf("%s 15%% %s", accountTaxPrefix, suffix),
+		"amount": 15.0, "amount_type": "percent", "type_tax_use": "sale",
+	}
+	pct5Values := map[string]interface{}{
+		"name":   fmt.Sprintf("%s 5%% %s", accountTaxPrefix, suffix),
+		"amount": 5.0, "amount_type": "percent", "type_tax_use": "sale",
+	}
+	// The reference ignores a directly written price_include and derives it from
+	// price_include_override; passing both keys sets the same state on each side.
+	pct15IncludedValues := map[string]interface{}{
+		"name":   fmt.Sprintf("%s 15%% included %s", accountTaxPrefix, suffix),
+		"amount": 15.0, "amount_type": "percent", "type_tax_use": "sale",
+		"price_include": true, "price_include_override": "tax_included",
+	}
+
+	gFixed, oFixed := createTax("godo", fixedValues), createTax("reference", fixedValues)
+	gPct15, oPct15 := createTax("godo", pct15Values), createTax("reference", pct15Values)
+	gPct5, oPct5 := createTax("godo", pct5Values), createTax("reference", pct5Values)
+	gPct15Included, oPct15Included := createTax("godo", pct15IncludedValues), createTax("reference", pct15IncludedValues)
+
+	moveValues := func(partner, journal, account int64, taxes ...int64) map[string]interface{} {
+		taxRefs := make([]interface{}, 0, len(taxes))
+		for _, tax := range taxes {
+			taxRefs = append(taxRefs, tax)
+		}
+		line := map[string]interface{}{
+			"name":       "ZQ7 tax shape line",
+			"quantity":   3.0,
+			"price_unit": 10.5,
+			"discount":   0.0,
+			"account_id": account,
+			"tax_ids":    []interface{}{[]interface{}{6, 0, taxRefs}},
+		}
+		return map[string]interface{}{
+			"name":         "/",
+			"move_type":    "out_invoice",
+			"partner_id":   partner,
+			"journal_id":   journal,
+			"invoice_date": invoiceDate,
+			"date":         invoiceDate,
+			"line_ids":     []interface{}{[]interface{}{0, 0, line}},
+		}
+	}
+
+	// compareShape creates the same move on both sides, remembers them for
+	// cleanup and compares the header amounts and the product line.
+	compareShape := func(stage string, gTaxRefs, oTaxRefs []int64) {
+		gMove := h.createModelRPC(t, "godo", "account.move", moveValues(gPartner, journal, account, gTaxRefs...))
+		oMove := h.createModelRPC(t, "reference", "account.move", moveValues(oPartner, oJournal, oAccount, oTaxRefs...))
+		gMoves = append(gMoves, gMove)
+		oMoves = append(oMoves, oMove)
+		h.compareTaxMove(t, stage, gMove, oMove)
+	}
+
+	// Fixed tax: 2.50 per unit on a quantity of 3 is 7.50 of tax, so the
+	// untaxed base stays 31.50 and the total is 39.00.
+	compareShape("fixed tax 2.50 x quantity 3", []int64{gFixed}, []int64{oFixed})
+
+	// Two percent taxes on one line: 15% of 31.50 is 4.725 -> 4.73 and 5% is
+	// 1.575 -> 1.58; summed per tax the line carries 6.31 of tax and totals
+	// 37.81.
+	compareShape("percent 15% + 5%", []int64{gPct15, gPct5}, []int64{oPct15, oPct5})
+
+	// A price-included 15% tax backs the tax out of the 31.50 gross: the base
+	// reads 27.39, the tax 4.11 and the total stays 31.50.
+	compareShape("percent 15% price included", []int64{gPct15Included}, []int64{oPct15Included})
+}
+
 // taxFieldSurface runs fields_get on account.tax and returns the field-name
 // set as a map for easy membership checks.
 func (h *diffHarness) taxFieldSurface(t *testing.T, side string) map[string]interface{} {
