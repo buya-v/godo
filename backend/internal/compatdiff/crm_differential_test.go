@@ -148,3 +148,119 @@ func m2oIDOrZero(value interface{}) int64 {
 	}
 	return 0
 }
+
+// TestDifferentialCRMLostReason pins APP-CRM-001c against the pinned reference:
+// crm.lead must declare lost_reason_id as a many2one to crm.lost.reason with the
+// reference's label and no plain lost_reason field, and a lead whose reason is
+// set must read that reason back as [id, name]. The reference marks a lead lost
+// through crm.lead.action_set_lost, which archives the lead and then writes the
+// reason; godo has no such method, so this fixture performs the underlying write
+// on both sides and records the missing wrapper as a gap rather than inventing
+// it.
+func TestDifferentialCRMLostReason(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s: %v", refURL, err)
+	}
+	// t.Cleanup, not defer: the fixtures are removed in t.Cleanup after this
+	// function returns, so a deferred cancel would beat them to the context.
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("reference database %q is not reachable: %v", refDB, err)
+	}
+
+	prefix := fmt.Sprintf("%s-CRMLOST-%d", seedPrefix, time.Now().UnixNano())
+	type side struct {
+		name string
+		call func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error)
+	}
+	sides := []side{{"godo", h.godoExecuteKW}, {"reference", h.odooExecuteKW}}
+	must := func(t *testing.T, s side, model, method string, args []interface{}, kwargs map[string]interface{}) interface{} {
+		t.Helper()
+		result, class, err := s.call(t, model, method, args, kwargs)
+		if err != nil || class != nil {
+			t.Fatalf("%s %s.%s: %v %+v", s.name, model, method, err, class)
+		}
+		return result
+	}
+	// declaration reads the field's label, type, relation and flags, and pins
+	// the stale plain name by absence: the reference answers a fields_get for a
+	// name it does not declare by omitting it, so asking for both is how the
+	// old name is proved gone on either side.
+	declaration := func(t *testing.T, s side) map[string]interface{} {
+		t.Helper()
+		fields, ok := must(t, s, "crm.lead", "fields_get",
+			[]interface{}{[]interface{}{"lost_reason_id", "lost_reason"}},
+			map[string]interface{}{"attributes": []interface{}{"string", "type", "relation", "required", "readonly"}}).(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s crm.lead.fields_get did not return an object", s.name)
+		}
+		if _, stale := fields["lost_reason"]; stale {
+			t.Fatalf("%s still declares the old plain field name lost_reason", s.name)
+		}
+		field, ok := fields["lost_reason_id"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s does not declare crm.lead.lost_reason_id: %#v", s.name, fields)
+		}
+		return map[string]interface{}{
+			"type": field["type"], "relation": field["relation"], "string": field["string"],
+			"required": field["required"], "readonly": field["readonly"],
+		}
+	}
+	reasonName := func(t *testing.T, side string, value interface{}) interface{} {
+		t.Helper()
+		pair, ok := value.([]interface{})
+		if !ok || len(pair) != 2 {
+			t.Fatalf("%s read lost_reason_id back as %#v, want a [id, name] pair", side, value)
+		}
+		return pair[1]
+	}
+
+	type outcome struct {
+		declaration map[string]interface{}
+		reason      interface{}
+		active      interface{}
+	}
+	outcomes := map[string]outcome{}
+	for _, s := range sides {
+		s := s
+		decl := declaration(t, s)
+		reason := firstID(must(t, s, "crm.lost.reason", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Reason"}}, nil))
+		lead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Lead", "type": "lead"}}, nil))
+		t.Cleanup(func() {
+			_, _, _ = s.call(t, "crm.lead", "unlink", []interface{}{[]interface{}{lead}}, nil)
+			_, _, _ = s.call(t, "crm.lost.reason", "unlink", []interface{}{[]interface{}{reason}}, nil)
+		})
+		must(t, s, "crm.lead", "write", []interface{}{[]interface{}{lead},
+			map[string]interface{}{"lost_reason_id": reason, "active": false}}, nil)
+		lost := firstRecord(t, s.name+" crm.lead", must(t, s, "crm.lead", "read",
+			[]interface{}{[]interface{}{lead}}, map[string]interface{}{"fields": []interface{}{"lost_reason_id", "active"}}))
+		outcomes[s.name] = outcome{
+			declaration: decl,
+			reason:      reasonName(t, s.name, lost["lost_reason_id"]),
+			active:      lost["active"],
+		}
+	}
+
+	for _, name := range []string{"godo", "reference"} {
+		if outcomes[name].reason != prefix+" Reason" {
+			t.Errorf("%s lost lead read back reason %#v, want %q", name, outcomes[name].reason, prefix+" Reason")
+		}
+	}
+	h.compareRecordResult(t, "crm-lost-reason-field-declaration", outcomes["godo"].declaration, outcomes["reference"].declaration)
+	h.compareRecordResult(t, "crm-lost-lead-read-back",
+		map[string]interface{}{"lost_reason": outcomes["godo"].reason, "active": outcomes["godo"].active},
+		map[string]interface{}{"lost_reason": outcomes["reference"].reason, "active": outcomes["reference"].active})
+	t.Logf("recorded gap: the reference marks a lead lost through crm.lead.action_set_lost (archive + write); godo has no such method, so the field declaration and its stored read-back are pinned through write")
+}
