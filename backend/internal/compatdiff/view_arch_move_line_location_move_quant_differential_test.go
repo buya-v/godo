@@ -85,7 +85,7 @@ var view001MoveLineLocationMoveQuantArches = []view001ArchPin{
 		},
 		godo: []string{
 			"date", "move_id", "account_id", "partner_id", "name", "debit",
-			"credit", "balance", "product_id",
+			"credit", "balance", "product_id", "tax_ids",
 		},
 		referenceOnly: []string{
 			"account_type", "amount_currency", "amount_residual",
@@ -94,7 +94,7 @@ var view001MoveLineLocationMoveQuantArches = []view001ArchPin{
 			"discount_date", "invoice_date", "is_account_reconcile",
 			"is_same_currency", "journal_id", "matching_number", "move_name",
 			"move_type", "parent_state", "ref", "sequence",
-			"statement_line_id", "tax_ids", "tax_line_id", "tax_tag_ids",
+			"statement_line_id", "tax_line_id", "tax_tag_ids",
 		},
 		godoOnly: []string{
 			"account_id",
@@ -119,12 +119,12 @@ var view001MoveLineLocationMoveQuantArches = []view001ArchPin{
 		godo: []string{
 			"move_id", "account_id", "partner_id", "name", "date",
 			"company_id", "debit", "credit", "balance", "product_id",
-			"quantity",
+			"quantity", "tax_ids",
 		},
 		referenceOnly: []string{
 			"amount_currency", "currency_id", "date_maturity", "display_type",
 			"full_reconcile_id", "matched_credit_ids", "matched_debit_ids",
-			"parent_state", "statement_line_id", "tax_ids", "tax_line_id",
+			"parent_state", "statement_line_id", "tax_line_id",
 		},
 		godoOnly: []string{
 			"date",

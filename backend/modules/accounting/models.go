@@ -37,6 +37,55 @@ func init() {
 	accountModel := registry.NewModel("account.account", "account_account", "Account", "accounting", accountFields)
 	reg.Register(accountModel)
 
+	// Tax model (ACC-TAX-001). The reference's account.tax is a named rate with
+	// a computation kind, the journal side it applies to and the flags that
+	// change how it is applied. godo stores the fields it can serve; the
+	// selection options are the reference's own values (read from
+	// godo_ref_apps fields_get). tax_group_id and the repartition-line checks
+	// are not modelled, and price_include is stored directly rather than
+	// computed from the repartition lines the reference derives it from.
+	taxFields := map[string]*registry.Field{
+		"name":     registry.NewField("name", "char", "Tax Name", true, false, true, "", "", "", "", []string{}),
+		"amount":   registry.NewField("amount", "float", "Amount", true, false, true, "", "", "", "", []string{}),
+		"sequence": registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),
+		"amount_type": registry.NewField("amount_type", "selection", "Tax Computation", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"group", "Group of Taxes",
+				"fixed", "Fixed",
+				"percent", "Percentage",
+				"division", "Percentage Tax Included",
+			),
+		"type_tax_use": registry.NewField("type_tax_use", "selection", "Tax Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"sale", "Sales",
+				"purchase", "Purchases",
+				"none", "None",
+			),
+		"tax_scope": registry.NewField("tax_scope", "selection", "Tax Scope", false, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"service", "Services",
+				"consu", "Goods",
+			),
+		"tax_exigibility": registry.NewField("tax_exigibility", "selection", "Tax Exigibility", false, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"on_invoice", "Based on Invoice",
+				"on_payment", "Based on Payment",
+			),
+		"price_include_override": registry.NewField("price_include_override", "selection", "Included in Price", false, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"tax_included", "Tax Included",
+				"tax_excluded", "Tax Excluded",
+			),
+		"price_include":       registry.NewField("price_include", "boolean", "Included in Price", false, false, true, "", "", "", "", []string{}),
+		"include_base_amount": registry.NewField("include_base_amount", "boolean", "Affect Base of Subsequent Taxes", false, false, true, "", "", "", "", []string{}),
+		"is_base_affected":    registry.NewField("is_base_affected", "boolean", "Base Affected by Previous Taxes", false, false, true, "", "", "", "", []string{}),
+		"active":              registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"company_id":          registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"country_id":          registry.NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", []string{}),
+	}
+	taxModel := registry.NewModel("account.tax", "account_tax", "Tax", "accounting", taxFields)
+	reg.Register(taxModel)
+
 	// Journal model
 	journalFields := map[string]*registry.Field{
 		"name":               registry.NewField("name", "char", "Journal Name", true, false, true, "", "", "", "", []string{}),
@@ -111,13 +160,18 @@ func init() {
 		// discount, price_subtotal and price_total are the reference's
 		// account.move.line amount fields. discount is the line's percentage
 		// ("Discount (%)", writable); price_subtotal is the discounted,
-		// untaxed amount and price_total its taxed counterpart. godo has no
-		// account.tax model, so every line is tax-free and price_total equals
-		// price_subtotal. The reference stores monetary values; godo stores
-		// every money field as float.
+		// untaxed amount and price_total adds the line's percent taxes. The
+		// reference stores monetary values; godo stores every money field as
+		// float.
 		"discount":       registry.NewField("discount", "float", "Discount (%)", false, false, true, "", "", "", "", []string{}),
 		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
 		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"quantity", "price_unit", "discount"}),
+		// tax_ids is the reference's many2many link from a journal item to the
+		// account.tax rows applied to it (relation account_move_line_tax_rel).
+		// The reference computes price_total from it; godo reads the same
+		// junction when recomputing the line.
+		"tax_ids": registry.NewField("tax_ids", "many2many", "Taxes", false, false, true, "account.tax", "", "", "", []string{}).
+			SetRelationTable("account_move_line_account_tax_rel", "account_move_line_id", "account_tax_id"),
 		"display_type": registry.NewField("display_type", "selection", "Display Type", false, false, true, "", "", "", "", []string{}).
 			SetSelection(
 				"product", "Product",
@@ -262,8 +316,9 @@ func accountRound2(value float64) float64 {
 
 // accountMoveLineAmount is the line's discounted, untaxed amount:
 // quantity * price_unit * (1 - discount/100), rounded to the reference's
-// currency precision of two decimals. godo has no account.tax model, so every
-// line is tax-free and price_total is the same figure.
+// currency precision of two decimals. It is the line's price_subtotal; the
+// percent taxes linked through tax_ids are added by computeAccountMoveLineTotal
+// to produce price_total.
 func accountMoveLineAmount(record map[string]interface{}) float64 {
 	quantity := accountRecordFloat(record, "quantity")
 	priceUnit := accountRecordFloat(record, "price_unit")
@@ -275,8 +330,50 @@ func computeAccountMoveLineSubtotal(_ context.Context, _ int64, record map[strin
 	return accountMoveLineAmount(record), nil
 }
 
-func computeAccountMoveLineTotal(_ context.Context, _ int64, record map[string]interface{}) (interface{}, error) {
-	return accountMoveLineAmount(record), nil
+func computeAccountMoveLineTotal(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+	subtotal := accountMoveLineAmount(record)
+	if recordID <= 0 {
+		return subtotal, nil
+	}
+	percent, err := accountMoveLineTaxPercent(ctx, recordID)
+	if err != nil {
+		return nil, err
+	}
+	if percent == 0 {
+		return subtotal, nil
+	}
+	return accountRound2(subtotal + subtotal*percent/100), nil
+}
+
+// accountMoveLineTaxPercent sums the rates of the percent taxes linked to the
+// line through account_move_line_account_tax_rel. A line with no taxes, or only
+// fixed/group taxes, returns 0; only amount_type = "percent" changes
+// price_total, which is what this slice implements. The reference applies a
+// fixed tax as a flat amount per unit and a group tax as the sum of its
+// children; neither is modelled here (recorded on TECH-004 rather than
+// guessed).
+func accountMoveLineTaxPercent(ctx context.Context, lineID int64) (float64, error) {
+	pool, err := accountPool(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var percent pgtype.Numeric
+	err = pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(t.amount), 0)
+		FROM account_move_line_account_tax_rel rel
+		JOIN account_tax t ON t.id = rel.account_tax_id
+		WHERE rel.account_move_line_id = $1
+		  AND t.amount_type = 'percent'
+		  AND t.active IS NOT FALSE
+	`, lineID).Scan(&percent)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read line taxes: %w", err)
+	}
+	value, err := percent.Float64Value()
+	if err != nil || !value.Valid {
+		return 0, nil
+	}
+	return value.Float64, nil
 }
 
 // accountIsInvoiceMoveType reports whether the move carries invoice amounts.

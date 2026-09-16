@@ -221,6 +221,7 @@
                     <field name="partner_id"/>
                     <field name="name"/>
                     <field name="product_id" optional="hide"/>
+                    <field name="tax_ids" optional="hide"/>
                     <field name="debit"/>
                     <field name="credit"/>
                     <field name="balance" optional="hide"/>
@@ -259,6 +260,9 @@
                                 <field name="balance"/>
                                 <field name="quantity"/>
                             </group>
+                        </group>
+                        <group string="Taxes">
+                            <field name="tax_ids"/>
                         </group>
                     </sheet>
                 </form>
