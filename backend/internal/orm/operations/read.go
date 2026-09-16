@@ -177,6 +177,28 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 	}
 
+	// A read with no field list selects the registered database columns. The
+	// registry never registers id (it is implicit), so the SELECT used to omit
+	// the primary key. The record then had no record["id"], the batch x2many
+	// loaders -- which group children by the parent id -- ran with an empty id
+	// list and returned no children, and the assignment step below could not
+	// match them to a record either. Every one2many/many2many therefore read
+	// as empty whenever the caller passed no field list, which is exactly the
+	// shape of the report engine's read. Select id explicitly, as Odoo's read
+	// always returns it.
+	if modelDefFound && len(fields) == 0 {
+		hasID := false
+		for _, f := range dbFields {
+			if f == "id" {
+				hasID = true
+				break
+			}
+		}
+		if !hasID {
+			dbFields = append([]string{"id"}, dbFields...)
+		}
+	}
+
 	// Configure SELECT columns
 	if len(fields) == 0 && len(dbFields) == 0 && !modelDefFound {
 		// Fallback to * if we can't determine fields from registry

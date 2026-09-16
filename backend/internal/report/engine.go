@@ -96,7 +96,7 @@ func (e *ReportEngine) Generate(ctx context.Context, reportID int64, recordIDs [
 	// Generate based on type
 	switch report.ReportType {
 	case ReportTypeHTML:
-		return e.generateHTML(report, records)
+		return e.generateHTMLContext(ctx, report, records)
 	case ReportTypeCSV:
 		return e.generateCSV(report, records)
 	case ReportTypeText:
@@ -147,15 +147,25 @@ func (e *ReportEngine) getReportAction(ctx context.Context, reportID int64) (*Re
 	return report, nil
 }
 
-// generateHTML generates an HTML report
+// generateHTML generates an HTML report without a request context. It exists
+// for callers that only render, such as the engine tests; the report helpers
+// that need the database fall back to a background context, which is enough
+// for templates that only read scalar fields.
 func (e *ReportEngine) generateHTML(report *ReportAction, records []map[string]interface{}) (*ReportResult, error) {
+	return e.generateHTMLContext(context.Background(), report, records)
+}
+
+// generateHTMLContext generates an HTML report with the request context, so a
+// template helper can resolve a many2one to its display name against the
+// database.
+func (e *ReportEngine) generateHTMLContext(ctx context.Context, report *ReportAction, records []map[string]interface{}) (*ReportResult, error) {
 	// Use custom template if provided, otherwise use default
 	tmplStr := report.Template
 	if tmplStr == "" {
 		tmplStr = e.defaultHTMLTemplate(report)
 	}
 
-	tmpl, err := template.New("report").Funcs(e.templateFuncs()).Parse(tmplStr)
+	tmpl, err := template.New("report").Funcs(e.templateFuncsFor(ctx)).Parse(tmplStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
@@ -185,6 +195,60 @@ func (e *ReportEngine) generateHTML(report *ReportAction, records []map[string]i
 		ContentType: "text/html; charset=utf-8",
 		Filename:    filename,
 	}, nil
+}
+
+// templateFuncsFor returns the HTML template helpers plus the ones that need
+// the database. The invoice report prints a customer's display name rather
+// than the raw partner id stored on the move; a field list cannot provide that
+// name, so the template resolves it through this helper.
+func (e *ReportEngine) templateFuncsFor(ctx context.Context) template.FuncMap {
+	funcs := e.templateFuncs()
+	funcs["displayName"] = func(model string, id interface{}) string {
+		return e.displayName(ctx, model, id)
+	}
+	return funcs
+}
+
+// displayName resolves a many2one id to the related record's display name. A
+// missing model, missing row or empty name falls back to the id as text, so a
+// dangling reference still renders instead of failing the whole report.
+func (e *ReportEngine) displayName(ctx context.Context, model string, id interface{}) string {
+	idNum := reportInt64(id)
+	if idNum <= 0 {
+		return ""
+	}
+	if e.dbPool == nil || e.registry == nil {
+		return fmt.Sprintf("%d", idNum)
+	}
+	related, ok := e.registry.Get(model)
+	if !ok || related == nil {
+		return fmt.Sprintf("%d", idNum)
+	}
+	var name string
+	err := e.dbPool.QueryRow(ctx,
+		fmt.Sprintf(`SELECT COALESCE(name, '') FROM %s WHERE id = $1`, related.Table()),
+		idNum,
+	).Scan(&name)
+	if err != nil || name == "" {
+		return fmt.Sprintf("%d", idNum)
+	}
+	return name
+}
+
+// reportInt64 reads an id from the integer types a database driver or a
+// decoded template value may produce.
+func reportInt64(value interface{}) int64 {
+	switch v := value.(type) {
+	case int64:
+		return v
+	case int32:
+		return int64(v)
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
 }
 
 // generateCSV generates a CSV report

@@ -11,16 +11,26 @@ import (
 	"github.com/buya-v/godo/internal/orm/registry"
 )
 
-// registerInvoiceReportModels registers the account.move / account.move.line
-// pair the invoice template reads. It is a fresh registry rather than the
-// process-wide one so the test does not depend on which modules a given test
-// binary happens to blank-import; the field names and the line_ids relation are
-// the ones modules/accounting registers.
+// registerInvoiceReportModels registers the res.partner / account.move /
+// account.move.line trio the invoice template reads. It is a fresh registry
+// rather than the process-wide one so the test does not depend on which
+// modules a given test binary happens to blank-import; the field names and the
+// line_ids relation are the ones modules/accounting registers, and account.move
+// deliberately does NOT register id because accounting does not either -- an
+// id field in the test registry would hide the read bug this test guards.
 func registerInvoiceReportModels(t *testing.T, reg *registry.Registry) {
 	t.Helper()
 
+	partnerFields := map[string]*registry.Field{
+		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+	}
+	if !reg.Exists("res.partner") {
+		if err := reg.Register(registry.NewModel("res.partner", "res_partner", "Partner", "", partnerFields)); err != nil {
+			t.Fatalf("register res.partner: %v", err)
+		}
+	}
+
 	moveFields := map[string]*registry.Field{
-		"id":             registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 		"name":           registry.NewField("name", "char", "Number", true, false, false, "", "", "", "", nil),
 		"partner_id":     registry.NewField("partner_id", "many2one", "Customer", false, false, false, "res.partner", "", "", "", nil),
 		"invoice_date":   registry.NewField("invoice_date", "date", "Invoice Date", false, false, false, "", "", "", "", nil),
@@ -80,10 +90,14 @@ func TestInvoiceHTMLReportRendersLinesAndTotals(t *testing.T) {
 	}
 
 	seed := `
+		CREATE TABLE res_partner (
+			id integer PRIMARY KEY,
+			name text
+		);
 		CREATE TABLE account_move (
 			id bigint PRIMARY KEY,
 			name text,
-			partner_id bigint,
+			partner_id integer,
 			invoice_date date,
 			amount_untaxed numeric(15,2),
 			amount_total numeric(15,2)
@@ -98,6 +112,7 @@ func TestInvoiceHTMLReportRendersLinesAndTotals(t *testing.T) {
 			price_subtotal numeric(15,2),
 			price_total numeric(15,2)
 		);
+		INSERT INTO res_partner (id, name) VALUES (424242, 'ZQ7 Invoice Customer');
 		INSERT INTO account_move (id, name, partner_id, invoice_date, amount_untaxed, amount_total)
 		VALUES (1, 'INV/2026/0001', 424242, DATE '2026-01-15', 53.00, 53.00);
 		INSERT INTO account_move_line
@@ -110,14 +125,20 @@ func TestInvoiceHTMLReportRendersLinesAndTotals(t *testing.T) {
 		t.Fatalf("seed invoice: %v", err)
 	}
 
-	// Ship the report row by running the migration itself, so the rendered
-	// template is the one accounting 000013 actually installs.
-	migration, err := os.ReadFile("../../modules/accounting/migrations/000013_account_report_invoice.up.sql")
-	if err != nil {
-		t.Fatalf("read invoice report migration: %v", err)
-	}
-	if _, err := tx.Exec(ctx, string(migration)); err != nil {
-		t.Fatalf("apply invoice report migration: %v", err)
+	// Ship the report row by running the migrations accounting actually
+	// installs, so the rendered template (including the customer-name rewrite)
+	// is the shipped one rather than a copy pasted into the test.
+	for _, name := range []string{
+		"000013_account_report_invoice.up.sql",
+		"000014_account_report_invoice_customer_name.up.sql",
+	} {
+		migration, err := os.ReadFile("../../modules/accounting/migrations/" + name)
+		if err != nil {
+			t.Fatalf("read invoice report migration %s: %v", name, err)
+		}
+		if _, err := tx.Exec(ctx, string(migration)); err != nil {
+			t.Fatalf("apply invoice report migration %s: %v", name, err)
+		}
 	}
 
 	var reportID int64
@@ -137,27 +158,36 @@ func TestInvoiceHTMLReportRendersLinesAndTotals(t *testing.T) {
 
 	out := string(result.Content)
 	want := []string{
-		"Invoice INV/2026/0001",   // invoice number
-		"Customer: 424242",        // customer (partner_id)
-		"2026-01-15",              // invoice_date
-		"ZQ7 Consulting Services", // line 1 description
-		"ZQ7 Server Hosting",      // line 2 description
-		">2</td>",                 // line 1 quantity
-		">10.5</td>",              // line 1 unit price
-		">21</td>",                // line 1 amount
-		">4</td>",                 // line 2 quantity
-		">8</td>",                 // line 2 unit price
-		">32</td>",                // line 2 amount
-		">0</td>",                 // discount
-		"Untaxed amount",          // untaxed amount label
-		">53</td>",                // untaxed amount and total
+		"Invoice INV/2026/0001",          // invoice number
+		"Customer: ZQ7 Invoice Customer", // customer display name (partner_id)
+		"2026-01-15",                     // invoice_date
+		"ZQ7 Consulting Services",        // line 1 description
+		"ZQ7 Server Hosting",             // line 2 description
+		"<td>ZQ7 Consulting Services</td>",
+		"<td>ZQ7 Server Hosting</td>",
+		">2</td>",        // line 1 quantity
+		">10.5</td>",     // line 1 unit price
+		">21</td>",       // line 1 amount
+		">4</td>",        // line 2 quantity
+		">8</td>",        // line 2 unit price
+		">32</td>",       // line 2 amount
+		">0</td>",        // discount
+		"Untaxed amount", // untaxed amount label
+		">53</td>",       // untaxed amount and total
 	}
 	for _, fragment := range want {
 		if !strings.Contains(out, fragment) {
 			t.Errorf("rendered invoice report missing %q\n--- output ---\n%s", fragment, out)
 		}
 	}
-	if n := strings.Count(out, "ZQ7 "); n != 2 {
-		t.Errorf("rendered %d product line descriptions, want 2\n--- output ---\n%s", n, out)
+	// The raw id must not leak once the display name resolves.
+	if strings.Contains(out, "Customer: 424242") {
+		t.Errorf("rendered invoice report still prints the raw partner id\n--- output ---\n%s", out)
+	}
+	// A line table with no rows renders the header and totals but no product
+	// row; count the actual product cells so the test fails when line_ids
+	// comes back empty rather than merely non-matching a substring.
+	if n := strings.Count(out, "<td>ZQ7 "); n != 2 {
+		t.Errorf("rendered %d product line rows, want 2\n--- output ---\n%s", n, out)
 	}
 }
