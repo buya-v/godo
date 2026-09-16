@@ -564,6 +564,14 @@ func (vim *ViewInheritanceManager) applyFieldModification(
 		}
 		return parentArch, nil
 
+	case "attributes":
+		// Set or remove attributes on the field element (position="attributes").
+		newField, err := vim.xpathParser.applyAttributesToElement(fieldElement, content)
+		if err != nil {
+			return parentArch, err
+		}
+		return parentArch[:fieldStart] + newField + parentArch[fieldEnd:], nil
+
 	default:
 		return parentArch, fmt.Errorf("unknown position: %s", position)
 	}

@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/buya-v/godo/internal/testutil"
@@ -89,12 +90,13 @@ func TestApplyFieldModification(t *testing.T) {
 	vim := NewViewInheritanceManager(pool)
 
 	tests := []struct {
-		name       string
-		parentArch string
-		fieldName  string
-		position   string
-		content    string
-		wantErr    bool
+		name         string
+		parentArch   string
+		fieldName    string
+		position     string
+		content      string
+		wantErr      bool
+		wantContains string
 	}{
 		{
 			name:       "after field",
@@ -137,12 +139,13 @@ func TestApplyFieldModification(t *testing.T) {
 			wantErr:    false,
 		},
 		{
-			name:       "attributes position",
-			parentArch: `<form><field name="name" invisible="0"/></form>`,
-			fieldName:  "name",
-			position:   "attributes",
-			content:    `<attribute name="invisible">1</attribute>`,
-			wantErr:    true, // attributes position may not be fully implemented
+			name:         "attributes position",
+			parentArch:   `<form><field name="name" invisible="0"/></form>`,
+			fieldName:    "name",
+			position:     "attributes",
+			content:      `<attribute name="invisible">1</attribute>`,
+			wantErr:      false,
+			wantContains: `invisible="1"`,
 		},
 	}
 
@@ -155,6 +158,9 @@ func TestApplyFieldModification(t *testing.T) {
 			}
 			if !tt.wantErr && result == "" {
 				t.Error("expected non-empty result")
+			}
+			if tt.wantContains != "" && !strings.Contains(result, tt.wantContains) {
+				t.Errorf("result = %s, want it to contain %s", result, tt.wantContains)
 			}
 			t.Logf("Result: %s", result)
 		})

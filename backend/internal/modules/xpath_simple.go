@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"encoding/xml"
 	"fmt"
 	"regexp"
 	"strings"
@@ -197,9 +198,193 @@ func (xp *SimpleXPathParser) ApplyModification(xmlContent string, xpathExpr stri
 		// Insert content before the element
 		return xmlContent[:startIdx] + strings.TrimSpace(newContent) + xmlContent[startIdx:], nil
 
+	case "attributes":
+		// Apply <attribute name="...">value</attribute> instructions to the
+		// matched element's opening tag, as the reference's position="attributes"
+		// does: a non-empty value sets (or overwrites) the attribute and an empty
+		// value removes it.
+		newElement, err := xp.applyAttributesToElement(element, newContent)
+		if err != nil {
+			return "", err
+		}
+		return xmlContent[:startIdx] + newElement + xmlContent[endIdx:], nil
+
 	default:
 		return "", fmt.Errorf("unsupported position: %s", position)
 	}
+}
+
+// attributeModification is one <attribute name="...">value</attribute>
+// instruction inside a position="attributes" modification.
+type attributeModification struct {
+	Name  string
+	Value string
+}
+
+// parseAttributeModifications extracts the attribute instructions from the
+// position="attributes" content. An empty value means "remove the attribute".
+func parseAttributeModifications(content string) []attributeModification {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return nil
+	}
+	decoder := xml.NewDecoder(strings.NewReader("<attributes>" + content + "</attributes>"))
+	decoder.Strict = false
+	var mods []attributeModification
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			break
+		}
+		se, ok := token.(xml.StartElement)
+		if !ok || se.Name.Local != "attribute" {
+			continue
+		}
+		var name string
+		for _, attr := range se.Attr {
+			if attr.Name.Local == "name" {
+				name = attr.Value
+			}
+		}
+		var body struct {
+			Value string `xml:",chardata"`
+		}
+		if err := decoder.DecodeElement(&body, &se); err != nil || name == "" {
+			continue
+		}
+		mods = append(mods, attributeModification{Name: name, Value: strings.TrimSpace(body.Value)})
+	}
+	return mods
+}
+
+// applyAttributesToElement rewrites the opening tag of a single XML element
+// according to the position="attributes" instructions, leaving the element's
+// children untouched.
+func (xp *SimpleXPathParser) applyAttributesToElement(element, content string) (string, error) {
+	mods := parseAttributeModifications(content)
+	if len(mods) == 0 {
+		return element, nil
+	}
+	openEnd := strings.Index(element, ">")
+	if openEnd == -1 {
+		return "", fmt.Errorf("invalid element structure")
+	}
+	opening := element[:openEnd+1]
+	for _, mod := range mods {
+		opening = setElementAttribute(opening, mod.Name, mod.Value)
+	}
+	return opening + element[openEnd+1:], nil
+}
+
+// openingAttr describes one attribute inside an opening tag, with the byte
+// offsets needed to rewrite its value or remove it in place.
+type openingAttr struct {
+	nameStart, nameEnd   int
+	valueStart, valueEnd int
+	attrEnd              int
+	quoted               bool
+}
+
+// scanOpeningAttributes lists the attributes of an opening tag without
+// decoding their values, so untouched attributes keep their exact bytes.
+func scanOpeningAttributes(opening string) []openingAttr {
+	limit := len(opening) - 1 // index of the final '>'
+	i := 1
+	for i < limit && !isSpaceByte(opening[i]) && opening[i] != '/' {
+		i++
+	}
+	var attrs []openingAttr
+	for i < limit {
+		for i < limit && isSpaceByte(opening[i]) {
+			i++
+		}
+		if i >= limit || opening[i] == '/' {
+			break
+		}
+		start := i
+		for i < limit && opening[i] != '=' && !isSpaceByte(opening[i]) {
+			i++
+		}
+		nameEnd := i
+		if nameEnd == start {
+			i++
+			continue
+		}
+		afterName := i
+		for i < limit && isSpaceByte(opening[i]) {
+			i++
+		}
+		if i < limit && opening[i] == '=' {
+			i++
+			for i < limit && isSpaceByte(opening[i]) {
+				i++
+			}
+			if i < limit && (opening[i] == '"' || opening[i] == '\'') {
+				quote := opening[i]
+				i++
+				valueStart := i
+				for i < limit && opening[i] != quote {
+					i++
+				}
+				valueEnd := i
+				if i < limit {
+					i++
+				}
+				attrs = append(attrs, openingAttr{
+					nameStart: start, nameEnd: nameEnd,
+					valueStart: valueStart, valueEnd: valueEnd,
+					attrEnd: i, quoted: true,
+				})
+				continue
+			}
+		}
+		i = afterName
+		attrs = append(attrs, openingAttr{nameStart: start, nameEnd: nameEnd, attrEnd: nameEnd})
+	}
+	return attrs
+}
+
+// setElementAttribute sets or removes one attribute on an opening tag,
+// appending it when it does not exist yet.
+func setElementAttribute(opening, name, value string) string {
+	for _, attr := range scanOpeningAttributes(opening) {
+		if opening[attr.nameStart:attr.nameEnd] != name {
+			continue
+		}
+		if value == "" {
+			start := attr.nameStart
+			if start > 0 && isSpaceByte(opening[start-1]) {
+				start--
+			}
+			return opening[:start] + opening[attr.attrEnd:]
+		}
+		if attr.quoted {
+			return opening[:attr.valueStart] + escapeAttributeValue(value) + opening[attr.valueEnd:]
+		}
+		return opening[:attr.nameStart] + name + `="` + escapeAttributeValue(value) + `"` + opening[attr.attrEnd:]
+	}
+	if value == "" {
+		return opening
+	}
+	insert := len(opening) - 1
+	if strings.HasSuffix(opening[:insert], "/") {
+		insert--
+	}
+	return opening[:insert] + ` ` + name + `="` + escapeAttributeValue(value) + `"` + opening[insert:]
+}
+
+func escapeAttributeValue(value string) string {
+	replacer := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+	)
+	return replacer.Replace(value)
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
 
 // extractElementName extracts the element name from an XML tag
