@@ -31,6 +31,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 	registerAttachmentMethods(dbPool, reg)
 	registerCronMethods(dbPool, reg)
 	registerMailThreadMethods(dbPool, reg)
+	registerBusPresenceMethods(dbPool, reg)
 
 	// Register methods for sale.order
 	if reg.Exists("sale.order") {

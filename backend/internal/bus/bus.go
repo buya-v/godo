@@ -65,6 +65,37 @@ func PartnerChannel(partnerID int64) string {
 	return "res.partner," + strconv.FormatInt(partnerID, 10)
 }
 
+// PresenceSubchannel is the subchannel a partner's presence updates are
+// published on.
+const PresenceSubchannel = "presence"
+
+// PresenceChannel renders the per-partner subchannel bus.presence publishes on.
+// The reference sends on the channel [db, "res.partner", partner_id, "presence"]
+// (bus/models/bus_presence.py:_send_status_updated_notification); godo's
+// channels are comma strings (PartnerChannel), so the same subchannel is
+// "res.partner,<partner_id>,presence".
+func PresenceChannel(partnerID int64) string {
+	return PartnerChannel(partnerID) + "," + PresenceSubchannel
+}
+
+// PresenceMessage is the body of a presence notification, the reference's
+// bus.bus._sendone(..., "bus.bus/im_status_updated", payload) wrapped with the
+// notification type.
+type PresenceMessage struct {
+	Type    string          `json:"type"`
+	Payload PresencePayload `json:"payload"`
+}
+
+// PresencePayload is the payload of a bus.bus/im_status_updated notification.
+// presence_status is the status the update wrote ("online" or "away"); im_status
+// is the partner's computed im_status, which for a partner with one user is the
+// presence row's own status.
+type PresencePayload struct {
+	PresenceStatus string `json:"presence_status"`
+	IMStatus       string `json:"im_status"`
+	PartnerID      int64  `json:"partner_id"`
+}
+
 var (
 	redisMu      sync.RWMutex
 	redisDefault *redis.Client
