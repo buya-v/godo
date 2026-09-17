@@ -130,6 +130,13 @@ func init() {
 			),
 		"amount_residual": registry.NewField("amount_residual", "float", "Amount Due", false, true, true, "", "", "", "", []string{}),
 		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// invoice_incoterm_id and incoterm_location are the reference
+		// account.move fields that carry an invoice's Incoterms selection and
+		// the named place it applies to (APP-ACC-001g). account.incoterms is
+		// registered by this module (000018); this only wires the two header
+		// fields and does not default or propagate an incoterm.
+		"invoice_incoterm_id": registry.NewField("invoice_incoterm_id", "many2one", "Incoterm", false, false, true, "account.incoterms", "", "International Commercial Terms are a series of predefined commercial terms used in international transactions.", "", []string{}),
+		"incoterm_location":   registry.NewField("incoterm_location", "char", "Incoterm Location", false, false, true, "", "", "", "", []string{}),
 		// line_ids is the reference account.move one2many to its journal items.
 		// The accounting form's Journal Items page has always shown it; the
 		// field itself was never registered, so the served view named a dangling

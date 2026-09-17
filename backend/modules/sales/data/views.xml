@@ -65,6 +65,8 @@
                                 <group>
                                     <field name="origin"/>
                                     <field name="note"/>
+                                    <field name="incoterm"/>
+                                    <field name="incoterm_location"/>
                                 </group>
                             </page>
                         </notebook>

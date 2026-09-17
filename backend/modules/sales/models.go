@@ -50,6 +50,12 @@ func init() {
 		// is sale_order_line.order_id, which no name-based guess produces, so
 		// the inverse is declared explicitly.
 		"order_line": registry.NewField("order_line", "one2many", "Order Lines", false, false, false, "sale.order.line", "", "", "", []string{}).SetRelationField("order_id"),
+		// incoterm and incoterm_location are the reference sale.order fields
+		// that carry the order's Incoterms selection and the named place it
+		// applies to (APP-ACC-001g). They point at account.incoterms, which
+		// accounting (a dependency of this module) registers.
+		"incoterm":          registry.NewField("incoterm", "many2one", "Incoterm", false, false, true, "account.incoterms", "", "International Commercial Terms are a series of predefined commercial terms used in international transactions.", "", []string{}),
+		"incoterm_location": registry.NewField("incoterm_location", "char", "Incoterm Location", false, false, true, "", "", "", "", []string{}),
 	}
 	orderModel := registry.NewModel("sale.order", "sale_order", "Sales Order", "base", orderFields)
 	reg.Register(orderModel)

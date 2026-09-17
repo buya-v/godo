@@ -140,8 +140,9 @@ var view001ExtendedArches = []view001ArchPin{
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "company_id",
-			"date_order", "name", "note", "opportunity_id", "order_line",
-			"origin", "partner_id", "state", "user_id", "validity_date",
+			"date_order", "incoterm", "incoterm_location", "name", "note",
+			"opportunity_id", "order_line", "origin", "partner_id", "state",
+			"user_id", "validity_date",
 		},
 		referenceOnly: []string{
 			"authorized_transaction_ids", "campaign_id", "client_order_ref",
@@ -150,7 +151,7 @@ var view001ExtendedArches = []view001ArchPin{
 			"customizable_pdf_form_fields", "delivery_count", "delivery_status",
 			"duplicated_order_ids", "effective_date", "expected_date",
 			"fiscal_position_id", "has_active_pricelist",
-			"has_archived_products", "incoterm", "incoterm_location",
+			"has_archived_products",
 			"invoice_count", "invoice_status", "is_pdf_quote_builder_available",
 			"is_product_milestone", "json_popover", "locked", "medium_id",
 			"partner_credit_warning", "partner_invoice_id", "payment_term_id",

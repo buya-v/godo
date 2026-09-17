@@ -144,8 +144,8 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 		},
 		godo: []string{
 			"amount_residual", "amount_total", "company_id",
-			"date", "invoice_date", "journal_id",
-			"line_ids", "name", "partner_id",
+			"date", "incoterm_location", "invoice_date", "invoice_incoterm_id",
+			"journal_id", "line_ids", "name", "partner_id",
 			"ref", "state",
 		},
 		referenceOnly: []string{
@@ -156,9 +156,9 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"delivery_date", "display_inactive_currency_warning", "display_qr_code",
 			"duplicated_ref_ids", "expected_currency_rate", "fiscal_position_id",
 			"has_reconciled_entries", "hide_post_button", "highest_name",
-			"id", "inalterable_hash", "incoterm_location",
+			"id", "inalterable_hash",
 			"invoice_currency_rate", "invoice_date_due", "invoice_filter_type_domain",
-			"invoice_has_outstanding", "invoice_incoterm_id", "invoice_line_ids",
+			"invoice_has_outstanding", "invoice_line_ids",
 			"invoice_origin", "invoice_outstanding_credits_debits_widget", "invoice_payment_term_id",
 			"invoice_payments_widget", "invoice_pdf_report_id", "invoice_source_email",
 			"invoice_user_id", "invoice_vendor_bill_id", "is_being_sent",

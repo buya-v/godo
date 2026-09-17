@@ -182,6 +182,8 @@
                                 <field name="ref"/>
                                 <field name="partner_id"/>
                                 <field name="company_id"/>
+                                <field name="invoice_incoterm_id"/>
+                                <field name="incoterm_location"/>
                             </group>
                         </group>
                         <notebook>

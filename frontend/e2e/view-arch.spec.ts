@@ -291,6 +291,8 @@ test.describe('VIEW-001 view/form arch semantics', () => {
       'Reference',
       'Partner',
       'Company',
+      'Incoterm',
+      'IncotermLocation',
       'Total',
     ]);
   });
