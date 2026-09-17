@@ -289,13 +289,60 @@ func TestStreamReplayRespectsLastID(t *testing.T) {
 	assertEvent(t, ev, id3, channel, body3)
 	expectNoEvent(t, reconnected, 1500*time.Millisecond, "reconnected client must not repeat or reorder")
 
-	// A fresh client (no last_id) replays everything in id order.
+	// A fresh client (no last_id) replays the recent rows in id order; all
+	// three were published just now, inside the replay window.
 	fresh := openStream(t, srv, token, "")
 	for _, want := range []struct {
 		id   int64
 		body string
 	}{{id1, body1}, {id2, body2}, {id3, body3}} {
 		assertEvent(t, waitEvent(t, fresh, 3*time.Second, "fresh client"), want.id, channel, want.body)
+	}
+}
+
+// TestStreamFreshSubscriberIsBoundedByReplayWindow checks that a fresh
+// subscriber (no last_id) is not handed a channel's whole retained backlog.
+// The reference's bus.bus._poll reads, for last == 0, only rows created within
+// its 50s longpolling window (addons/bus/models/bus.py: TIMEOUT = 50), while a
+// reconnect with a last id returns every row newer than it. godo mirrors both:
+// without the window the fresh subscriber replays every row still retained
+// (24h of a busy channel), which starves the live notification behind the
+// backlog. The channel here holds far more rows older than the window than it
+// holds inside it.
+func TestStreamFreshSubscriberIsBoundedByReplayWindow(t *testing.T) {
+	pool := busTestPool(t)
+	srv := newBusServer(t, pool, 100*time.Millisecond)
+
+	_, partner, token := userWithPartner(t, pool)
+	channel := bus.PartnerChannel(partner)
+
+	// Seed a backlog older than the window, oldest id first so the ids ascend
+	// with create_date.
+	const backlog = 25
+	oldestID := int64(0)
+	for i := 0; i < backlog; i++ {
+		created := time.Now().Add(-2*time.Hour - time.Duration(backlog-i)*time.Second)
+		id := insertBusRow(t, pool, channel, created)
+		if i == 0 {
+			oldestID = id
+		}
+	}
+
+	body := uniqueBody(t)
+	freshID := publish(t, pool, channel, body)
+
+	// A fresh client must see only the row published inside the window, never
+	// the older backlog, even though it is still retained and readable.
+	fresh := openStream(t, srv, token, "")
+	assertEvent(t, waitEvent(t, fresh, 3*time.Second, "fresh client"), freshID, channel, body)
+	expectNoEvent(t, fresh, 1500*time.Millisecond, "fresh client must not replay the backlog outside the window")
+
+	// A reconnect that names the oldest backlog row still gets the backlog it
+	// missed: the window bounds only the fresh first poll.
+	reconnected := openStream(t, srv, token, fmt.Sprintf("?last_id=%d", oldestID))
+	ev := waitEvent(t, reconnected, 3*time.Second, "reconnected client")
+	if ev.ID != oldestID+1 {
+		t.Fatalf("reconnected client first event id = %d, want %d (backlog must be replayed on reconnect)", ev.ID, oldestID+1)
 	}
 }
 

@@ -24,6 +24,14 @@ const (
 	defaultWakePollInterval  = 30 * time.Second
 	defaultHeartbeatInterval = 15 * time.Second
 	defaultReplayLimit       = 1000
+
+	// defaultReplayWindow limits how much history a fresh subscriber is sent.
+	// The reference's bus.bus._poll, when the client reports last=0, reads only
+	// rows created within TIMEOUT (50s) rather than the whole retained backlog;
+	// a reconnect (last>0) still returns every row with id > last. Mirroring
+	// the window keeps a fresh tab from being starved by a long-lived
+	// database's history (see addons/bus/models/bus.py: TIMEOUT = 50).
+	defaultReplayWindow = 50 * time.Second
 )
 
 // Event is one stored notification as the stream sends it.
@@ -52,6 +60,10 @@ type Streamer struct {
 	HeartbeatInterval time.Duration
 	// ReplayLimit caps how many rows are sent per table read.
 	ReplayLimit int
+	// ReplayWindow bounds the history a fresh subscriber (no last_id) is sent.
+	// It is the reference's first-poll window; a reconnect with a last id is
+	// not bounded by it.
+	ReplayWindow time.Duration
 }
 
 // NewStreamer returns a Streamer reading from pool.
@@ -62,6 +74,7 @@ func NewStreamer(pool *db.Pool) *Streamer {
 		WakePollInterval:  defaultWakePollInterval,
 		HeartbeatInterval: defaultHeartbeatInterval,
 		ReplayLimit:       defaultReplayLimit,
+		ReplayWindow:      defaultReplayWindow,
 	}
 }
 
@@ -175,9 +188,18 @@ func (s *Streamer) heartbeatInterval() time.Duration {
 	return defaultHeartbeatInterval
 }
 
+func (s *Streamer) replayWindow() time.Duration {
+	if s.ReplayWindow > 0 {
+		return s.ReplayWindow
+	}
+	return defaultReplayWindow
+}
+
 // eventsAfter returns every stored notification on channels with an id greater
 // than after, ascending, so a reconnect replays exactly the rows it missed and
-// nothing twice.
+// nothing twice. A fresh subscriber (after == 0) is additionally bounded to the
+// replay window, mirroring the reference's first poll; a reconnect (after > 0)
+// is not, so it still receives every row it missed.
 func (s *Streamer) eventsAfter(ctx context.Context, channels []string, after int64) ([]Event, error) {
 	if len(channels) == 0 {
 		return nil, nil
@@ -186,12 +208,19 @@ func (s *Streamer) eventsAfter(ctx context.Context, channels []string, after int
 	if limit <= 0 {
 		limit = defaultReplayLimit
 	}
+	// A zero cutoff compares below every stored row, so a reconnecting client
+	// replays the whole backlog it missed. Only a fresh subscriber is held to
+	// the reference's first-poll window.
+	cutoff := time.Time{}
+	if after == 0 {
+		cutoff = time.Now().Add(-s.replayWindow())
+	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, channel, message, create_date
 		   FROM `+Table+`
-		  WHERE channel = ANY($1) AND id > $2
+		  WHERE channel = ANY($1) AND id > $2 AND create_date > $3
 		  ORDER BY id ASC
-		  LIMIT $3`, channels, after, limit)
+		  LIMIT $4`, channels, after, cutoff, limit)
 	if err != nil {
 		return nil, fmt.Errorf("bus: read notifications: %w", err)
 	}
