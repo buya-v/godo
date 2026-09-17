@@ -6,6 +6,8 @@
 #
 #   1. no OpenHands run is active,
 #   2. no gate (scripts/verify-run.sh) is running, so a launch cannot race one,
+#   2b. main has no uncommitted changes -- a harvest in progress must never have
+#       the worktree parked and reset underneath it,
 #   3. RUN_QUEUE.md still has an unclaimed "- [ ] <ID>:" item.
 #
 # park-launch never discards work: it commits the worktree to branch oh-run-N
@@ -23,6 +25,8 @@ while true; do
     :
   elif pgrep -f "bash scripts/verify-run.sh" >/dev/null; then
     say "gate running; holding launch"
+  elif ! git diff --quiet || ! git diff --cached --quiet; then
+    say "main has uncommitted changes (harvest in progress); holding launch"
   elif ! grep -qE '^- \[ \] [A-Za-z0-9][A-Za-z0-9-]*:' docs/compatibility/RUN_QUEUE.md; then
     say "queue has no unclaimed item; nothing to launch"
   else
