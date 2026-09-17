@@ -178,6 +178,51 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 		return debit, credit
 	}
 
+	// moveLineRows reads a move's lines with the account m2o and display type
+	// so a line's ROLE can be resolved through the shared identity helpers.
+	// It is deliberately not accountPaymentLines: that normalises to account
+	// CODES, which are not comparable here (godo's dev chart is not the
+	// reference's, and Odoo 18 computes account.code from code_store).
+	moveLineRows := func(side string, move int64) []map[string]interface{} {
+		t.Helper()
+		fields := []interface{}{"account_id", "display_type", "debit", "credit"}
+		if side == "godo" {
+			return h.godoSearchRecords(t, "account.move.line",
+				[]interface{}{[]interface{}{"move_id", "=", move}}, fields, 10, "id asc")
+		}
+		var rows []map[string]interface{}
+		if err := h.odoo.ExecuteKW(h.ctx, "account.move.line", "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"move_id", "=", move}}},
+			map[string]interface{}{"fields": fields}, &rows); err != nil {
+			t.Fatalf("reference search_read account.move.line for move %d: %v", move, err)
+		}
+		return rows
+	}
+
+	// lineRole resolves one line row's account to that side's ROLE name through
+	// the shared helpers: godoAccountRole normalises godo's older-generation
+	// internal_type ('receivable' -> 'asset_receivable'), odooAccountRole reads
+	// the reference's Odoo 18 account_type.
+	lineRole := func(side string, row map[string]interface{}) string {
+		t.Helper()
+		if side == "godo" {
+			return h.godoAccountRole(t, row["account_id"])
+		}
+		return h.odooAccountRole(t, row["account_id"])
+	}
+
+	// lineByDisplayType returns the single line row of the given display type.
+	lineByDisplayType := func(side string, rows []map[string]interface{}, displayType string) map[string]interface{} {
+		t.Helper()
+		for _, row := range rows {
+			if cfString(row["display_type"]) == displayType {
+				return row
+			}
+		}
+		t.Fatalf("%s move has no %s line among %d line(s)", side, displayType, len(rows))
+		return nil
+	}
+
 	// paymentEntry returns a payment's two-line journal entry after asserting
 	// it balances to wantAmount, the shape each leg already pins.
 	paymentEntry := func(step, side string, payment int64, wantAmount float64) []accountPaymentLine {
@@ -371,6 +416,34 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 				i, gPairs[i].debit, gPairs[i].credit, oPairs[i].debit, oPairs[i].credit)
 		}
 	}
+	// Line IDENTITY: the product line credits the income account and the
+	// payment-term line debits the receivable account, on BOTH sides -- the
+	// assertion TestSaleInvoiceDifferential already makes
+	// (sale_invoice_differential_test.go:255-264) and the coverage this
+	// end-to-end run was missing. Only the ROLE is compared: godo's dev chart
+	// is not the reference's and Odoo 18 computes account.code from
+	// code_store, so codes are meaningless here.
+	gDraftRows, oDraftRows := moveLineRows("godo", gInvoice), moveLineRows("reference", oInvoice)
+	if len(gDraftRows) != 2 || len(oDraftRows) != 2 {
+		t.Fatalf("draft invoice line rows: godo %d, reference %d, want 2 each", len(gDraftRows), len(oDraftRows))
+	}
+	gProductRow := lineByDisplayType("godo", gDraftRows, "product")
+	gTermRow := lineByDisplayType("godo", gDraftRows, "payment_term")
+	oProductRow := lineByDisplayType("reference", oDraftRows, "product")
+	oTermRow := lineByDisplayType("reference", oDraftRows, "payment_term")
+	for _, check := range []struct {
+		label, got, want string
+	}{
+		{"godo product line account role", lineRole("godo", gProductRow), "income"},
+		{"reference product line account role", lineRole("reference", oProductRow), "income"},
+		{"godo payment-term line account role", lineRole("godo", gTermRow), "asset_receivable"},
+		{"reference payment-term line account role", lineRole("reference", oTermRow), "asset_receivable"},
+	} {
+		if check.got != check.want {
+			t.Errorf("%s = %q, want %q", check.label, check.got, check.want)
+		}
+	}
+	h.logf("equivalent: step 2 draft invoice account roles -> product line 'income' and payment-term line 'asset_receivable' on both")
 	h.logf("equivalent: step 2 create_invoices -> one draft out_invoice, balanced on both (godo debit %v = credit %v, reference debit %v = credit %v)",
 		gDebit, gCredit, oDebit, oCredit)
 
@@ -414,6 +487,46 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 		paymentEntry("partial payment", "reference", oPaymentA, 40.0))
 	assertPartial("partial payment", "godo", gInvoice, gPaymentA, 40.0)
 	assertPartial("partial payment", "reference", oInvoice, oPaymentA, 40.0)
+
+	// Line IDENTITY on the payment's two-line entry: for an inbound customer
+	// payment the liquidity side debits the outstanding-receipts account and
+	// the counterpart credits the receivable account. Compare the ROLES, not
+	// the codes, and MEASURE the reference's own value rather than assuming
+	// godo's vocabulary: godoAccountRole only normalises 'receivable' onto the
+	// reference's account_type name, so an un-normalised difference is a real
+	// divergence to record, not a value to assert away.
+	paymentEntryRoles := func(side string, payment int64) (liquidity, receivable string) {
+		t.Helper()
+		rows := moveLineRows(side, h.accountPaymentMoveID(t, side, payment))
+		if len(rows) != 2 {
+			t.Fatalf("%s payment %d move line rows = %d, want 2", side, payment, len(rows))
+		}
+		for _, row := range rows {
+			debit, ok := numericFrom(row["debit"])
+			if !ok {
+				t.Fatalf("%s payment %d line debit not numeric: %#v", side, payment, row)
+			}
+			if debit > 0 {
+				liquidity = lineRole(side, row)
+			} else {
+				receivable = lineRole(side, row)
+			}
+		}
+		return liquidity, receivable
+	}
+	gLiqRole, gRecvRole := paymentEntryRoles("godo", gPaymentA)
+	oLiqRole, oRecvRole := paymentEntryRoles("reference", oPaymentA)
+	if gRecvRole != oRecvRole {
+		t.Errorf("partial payment receivable line role: godo %q != reference %q", gRecvRole, oRecvRole)
+	}
+	if gRecvRole != "asset_receivable" {
+		t.Errorf("godo partial payment receivable line role = %q, want asset_receivable", gRecvRole)
+	}
+	if gLiqRole == oLiqRole {
+		h.logf("equivalent: step 4 payment entry account roles -> outstanding-receipts line %q and receivable line %q on both", gLiqRole, gRecvRole)
+	} else {
+		h.logf("divergence (recorded, not asserted away): step 4 payment entry outstanding-receipts line role is godo %q vs reference %q; godo's internal_type vocabulary differs from the reference's account_type, and godoAccountRole does not normalise it", gLiqRole, oLiqRole)
+	}
 
 	gResidual := cfNumeric(t, h.accountPaymentField(t, "godo", "account.move", gInvoice, "amount_residual"))
 	oResidual := cfNumeric(t, h.accountPaymentField(t, "reference", "account.move", oInvoice, "amount_residual"))
