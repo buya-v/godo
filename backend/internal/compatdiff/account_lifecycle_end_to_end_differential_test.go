@@ -155,11 +155,11 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Lifecycle Receivable " + suffix,
-			"internal_type": "receivable",
+			"internal_type": "asset_receivable",
 		})
 	}
 
@@ -200,9 +200,10 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	}
 
 	// lineRole resolves one line row's account to that side's ROLE name through
-	// the shared helpers: godoAccountRole normalises godo's older-generation
-	// internal_type ('receivable' -> 'asset_receivable'), odooAccountRole reads
-	// the reference's Odoo 18 account_type.
+	// the shared helpers. Accounting migration 000022 moved godo's stored
+	// internal_type onto the reference's account_type vocabulary (APP-ACC-001q),
+	// so godoAccountRole reads the raw value with no normalisation and
+	// odooAccountRole reads the reference's Odoo 18 account_type.
 	lineRole := func(side string, row map[string]interface{}) string {
 		t.Helper()
 		if side == "godo" {
@@ -491,10 +492,9 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	// Line IDENTITY on the payment's two-line entry: for an inbound customer
 	// payment the liquidity side debits the outstanding-receipts account and
 	// the counterpart credits the receivable account. Compare the ROLES, not
-	// the codes, and MEASURE the reference's own value rather than assuming
-	// godo's vocabulary: godoAccountRole only normalises 'receivable' onto the
-	// reference's account_type name, so an un-normalised difference is a real
-	// divergence to record, not a value to assert away.
+	// the codes: accounting migration 000022 moved godo's stored internal_type
+	// onto the reference's own account_type vocabulary (APP-ACC-001q), so both
+	// sides must now agree on the outstanding-receipts role too.
 	paymentEntryRoles := func(side string, payment int64) (liquidity, receivable string) {
 		t.Helper()
 		rows := moveLineRows(side, h.accountPaymentMoveID(t, side, payment))
@@ -522,11 +522,13 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	if gRecvRole != "asset_receivable" {
 		t.Errorf("godo partial payment receivable line role = %q, want asset_receivable", gRecvRole)
 	}
-	if gLiqRole == oLiqRole {
-		h.logf("equivalent: step 4 payment entry account roles -> outstanding-receipts line %q and receivable line %q on both", gLiqRole, gRecvRole)
-	} else {
-		h.logf("divergence (recorded, not asserted away): step 4 payment entry outstanding-receipts line role is godo %q vs reference %q; godo's internal_type vocabulary differs from the reference's account_type, and godoAccountRole does not normalise it", gLiqRole, oLiqRole)
+	if gLiqRole != oLiqRole {
+		t.Errorf("partial payment outstanding-receipts line role: godo %q != reference %q", gLiqRole, oLiqRole)
 	}
+	if gLiqRole != "asset_current" {
+		t.Errorf("partial payment outstanding-receipts line role = %q, want asset_current", gLiqRole)
+	}
+	h.logf("equivalent: step 4 payment entry account roles -> outstanding-receipts line %q and receivable line %q on both", gLiqRole, gRecvRole)
 
 	gResidual := cfNumeric(t, h.accountPaymentField(t, "godo", "account.move", gInvoice, "amount_residual"))
 	oResidual := cfNumeric(t, h.accountPaymentField(t, "reference", "account.move", oInvoice, "amount_residual"))

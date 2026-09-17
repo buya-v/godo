@@ -75,7 +75,7 @@ func receivableLineForMove(ctx context.Context, pool *db.Pool, moveID int64) (in
 		`SELECT l.id, (COALESCE(l.debit, 0) - COALESCE(l.credit, 0))::float8
 		 FROM `+accountMoveLineTable+` l
 		 JOIN account_account a ON a.id = l.account_id
-		 WHERE l.move_id = $1 AND a.internal_type IN ('receivable', 'payable')
+		 WHERE l.move_id = $1 AND a.internal_type IN ('asset_receivable', 'liability_payable')
 		 ORDER BY l.id LIMIT 1`, moveID).Scan(&lineID, &balance)
 	if err == sql.ErrNoRows {
 		return 0, 0, false, nil
@@ -96,7 +96,7 @@ func counterpartLineForMove(ctx context.Context, pool *db.Pool, moveID int64) (i
 		`SELECT l.id, (COALESCE(l.debit, 0) - COALESCE(l.credit, 0))::float8
 		 FROM `+accountMoveLineTable+` l
 		 JOIN account_account a ON a.id = l.account_id
-		 WHERE l.move_id = $1 AND a.internal_type IN ('receivable', 'payable')
+		 WHERE l.move_id = $1 AND a.internal_type IN ('asset_receivable', 'liability_payable')
 		 ORDER BY l.id LIMIT 1`, moveID).Scan(&lineID, &balance)
 	if err == sql.ErrNoRows {
 		return 0, 0, false, nil
@@ -171,7 +171,7 @@ func recomputeMovePaymentStates(ctx context.Context, pool *db.Pool, moveIDs []in
 			            FROM `+accountPartialReconcileTable+` GROUP BY debit_move_id) pd ON pd.line_id = l.id
 			 LEFT JOIN (SELECT credit_move_id AS line_id, SUM(amount) AS total
 			            FROM `+accountPartialReconcileTable+` GROUP BY credit_move_id) pc ON pc.line_id = l.id
-			 WHERE l.move_id = $1 AND a.internal_type IN ('receivable', 'payable')`, moveID).Scan(&residual); err != nil {
+			 WHERE l.move_id = $1 AND a.internal_type IN ('asset_receivable', 'liability_payable')`, moveID).Scan(&residual); err != nil {
 			return fmt.Errorf("failed to compute the residual of move %d: %w", moveID, err)
 		}
 		var moveState, moveType string

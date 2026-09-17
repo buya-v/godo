@@ -159,11 +159,11 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Register Receivable " + suffix,
-			"internal_type": "receivable",
+			"internal_type": "asset_receivable",
 		})
 	}
 

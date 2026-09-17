@@ -139,11 +139,11 @@ func TestSaleInvoiceIncotermPropagationDifferential(t *testing.T) {
 	gAccount := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
 	h.godoSaleJournalOrCreate(t, suffix, gAccount, &gSeededJournal)
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeededReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Invoice Incoterm Receivable " + suffix,
-			"internal_type": "receivable",
+			"internal_type": "asset_receivable",
 		})
 	}
 

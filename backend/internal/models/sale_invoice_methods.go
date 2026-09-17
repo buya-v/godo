@@ -150,10 +150,10 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	// The payment-term line lands on the customer's receivable account, the
 	// account the reference's res.partner.property_account_receivable_id
 	// points at. godo has no partner property, so it takes the first
-	// receivable account. Both the older-generation `receivable` value and
-	// Odoo 18's `asset_receivable` are accepted.
+	// receivable account. internal_type now carries the reference's own
+	// account_type vocabulary (APP-ACC-001q), so the single value is enough.
 	receivableAccountID, err := firstAccountID(ctx, pool,
-		`SELECT id FROM account_account WHERE internal_type IN ('receivable', 'asset_receivable') ORDER BY id LIMIT 1`)
+		`SELECT id FROM account_account WHERE internal_type = 'asset_receivable' ORDER BY id LIMIT 1`)
 	if err != nil {
 		return err
 	}

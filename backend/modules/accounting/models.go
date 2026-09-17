@@ -26,13 +26,33 @@ func init() {
 
 	// Account model
 	accountFields := map[string]*registry.Field{
-		"code":          registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
-		"name":          registry.NewField("name", "char", "Account Name", true, false, true, "", "", "", "", []string{}),
-		"user_type_id":  registry.NewField("user_type_id", "many2one", "Type", false, false, true, "account.account.type", "", "", "", []string{}),
-		"internal_type": registry.NewField("internal_type", "selection", "Internal Type", false, false, true, "", "", "", "", []string{}),
-		"reconcile":     registry.NewField("reconcile", "boolean", "Allow Reconciliation", false, false, true, "", "", "", "", []string{}),
-		"deprecated":    registry.NewField("deprecated", "boolean", "Deprecated", false, false, true, "", "", "", "", []string{}),
-		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"code":         registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"name":         registry.NewField("name", "char", "Account Name", true, false, true, "", "", "", "", []string{}),
+		"user_type_id": registry.NewField("user_type_id", "many2one", "Type", false, false, true, "account.account.type", "", "", "", []string{}),
+		"internal_type": registry.NewField("internal_type", "selection", "Internal Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection(
+				"asset_receivable", "Receivable",
+				"asset_cash", "Bank and Cash",
+				"asset_current", "Current Assets",
+				"asset_non_current", "Non-current Assets",
+				"asset_prepayments", "Prepayments",
+				"asset_fixed", "Fixed Assets",
+				"liability_payable", "Payable",
+				"liability_credit_card", "Credit Card",
+				"liability_current", "Current Liabilities",
+				"liability_non_current", "Non-current Liabilities",
+				"equity", "Equity",
+				"equity_unaffected", "Current Year Earnings",
+				"income", "Income",
+				"income_other", "Other Income",
+				"expense", "Expenses",
+				"expense_depreciation", "Depreciation",
+				"expense_direct_cost", "Cost of Revenue",
+				"off_balance", "Off-Balance Sheet",
+			),
+		"reconcile":  registry.NewField("reconcile", "boolean", "Allow Reconciliation", false, false, true, "", "", "", "", []string{}),
+		"deprecated": registry.NewField("deprecated", "boolean", "Deprecated", false, false, true, "", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	accountModel := registry.NewModel("account.account", "account_account", "Account", "accounting", accountFields)
 	reg.Register(accountModel)

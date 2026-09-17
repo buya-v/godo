@@ -577,11 +577,11 @@ func TestDifferentialSaleOrderLineTax(t *testing.T) {
 	account := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
 	h.godoSaleJournalOrCreate(t, suffix, account, &gSeededJournal)
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "in", []interface{}{"receivable", "asset_receivable"}}},
+		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeededReceivable = h.createModelRPC(t, "godo", "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": accountTaxPrefix + " Receivable " + suffix,
-			"internal_type": "receivable",
+			"internal_type": "asset_receivable",
 		})
 	}
 
