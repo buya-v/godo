@@ -837,6 +837,38 @@ func recomputeSaleOrderEffectiveDate(ctx context.Context, pool *db.Pool, picking
 		 WHERE o.id = $1`, *orderID, time.Now().UTC()); err != nil {
 		return fmt.Errorf("recompute effective_date of sale order %d: %w", *orderID, err)
 	}
+	// sale_stock's account_move._compute_delivery_date depends on
+	// line_ids.sale_line_ids.order_id.effective_date, so when the order's
+	// completion date changes an invoice already linked to the order picks the
+	// new date up (APP-ACC-001m). An invoice that is not linked to the order --
+	// e.g. one created before any delivery but not written after -- is left
+	// alone. The reference recomputes over ALL the invoice's linked orders and
+	// assigns max() only when a truthy date exists, so a manual delivery_date is
+	// never cleared by this path.
+	if _, err := pool.Exec(ctx,
+		`WITH affected AS (
+		     SELECT DISTINCT aml.move_id
+		     FROM `+accountMoveLineTable+` aml
+		     JOIN `+saleOrderLineInvoiceRelTable+` rel ON rel.invoice_line_id = aml.id
+		     JOIN sale_order_line sol ON sol.id = rel.order_line_id
+		     WHERE sol.order_id = $1
+		 ),
+		 per_invoice AS (
+		     SELECT aml.move_id, MAX(so.effective_date) AS max_effective
+		     FROM `+accountMoveLineTable+` aml
+		     JOIN `+saleOrderLineInvoiceRelTable+` rel ON rel.invoice_line_id = aml.id
+		     JOIN sale_order_line sol ON sol.id = rel.order_line_id
+		     JOIN `+saleOrderTable+` so ON so.id = sol.order_id
+		     WHERE aml.move_id IN (SELECT move_id FROM affected)
+		     GROUP BY aml.move_id
+		 )
+		 UPDATE `+accountMoveTable+` am
+		 SET delivery_date = pi.max_effective::date, write_date = $2
+		 FROM per_invoice pi
+		 WHERE am.id = pi.move_id AND pi.max_effective IS NOT NULL`,
+		*orderID, time.Now().UTC()); err != nil {
+		return fmt.Errorf("recompute delivery_date of the invoices of sale order %d: %w", *orderID, err)
+	}
 	return nil
 }
 

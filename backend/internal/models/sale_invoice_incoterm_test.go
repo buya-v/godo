@@ -43,7 +43,8 @@ func TestLoadSaleOrderForInvoiceIncoterm(t *testing.T) {
 			partner_id bigint,
 			company_id bigint,
 			incoterm_id bigint,
-			incoterm_location text
+			incoterm_location text,
+			effective_date timestamp
 		);
 		INSERT INTO sale_order (id, name, state, partner_id, company_id, incoterm_id, incoterm_location) VALUES
 			(1, 'S00001', 'sale', 7, 3, 4, 'FOB Shanghai'),

@@ -48,6 +48,23 @@ func TestRecomputeSaleOrderEffectiveDate(t *testing.T) {
 			date_done timestamp,
 			location_dest_id bigint
 		);
+		CREATE TABLE sale_order_line (
+			id bigint PRIMARY KEY,
+			order_id bigint
+		);
+		CREATE TABLE account_move (
+			id bigint PRIMARY KEY,
+			delivery_date date,
+			write_date timestamp
+		);
+		CREATE TABLE account_move_line (
+			id bigint PRIMARY KEY,
+			move_id bigint
+		);
+		CREATE TABLE sale_order_line_invoice_rel (
+			invoice_line_id bigint,
+			order_line_id bigint
+		);
 		INSERT INTO sale_order (id) VALUES (1), (2), (3), (4);
 		INSERT INTO stock_location (id, usage) VALUES (10, 'customer'), (11, 'internal');
 		INSERT INTO stock_picking (id, sale_id, state, date_done, location_dest_id) VALUES
@@ -100,6 +117,41 @@ func TestRecomputeSaleOrderEffectiveDate(t *testing.T) {
 		t.Fatalf("recompute for a transfer with no sale order: %v", err)
 	}
 	assertEffectiveDateUnset(t, txPool, 3)
+
+	// An invoice already linked to order 1 through
+	// sale_order_line_invoice_rel picks up the order's effective_date when the
+	// order is recomputed, and an invoice with no linked order line keeps its
+	// manual value (APP-ACC-001m).
+	invoicedExec(t, txPool, `INSERT INTO sale_order_line (id, order_id) VALUES (200, 1)`)
+	invoicedExec(t, txPool, `INSERT INTO account_move (id) VALUES (900), (901)`)
+	invoicedExec(t, txPool, `INSERT INTO account_move_line (id, move_id) VALUES (9000, 900), (9001, 901)`)
+	invoicedExec(t, txPool, `INSERT INTO sale_order_line_invoice_rel (invoice_line_id, order_line_id) VALUES (9000, 200)`)
+	if err := recomputeSaleOrderEffectiveDate(ctx, txPool, 101); err != nil {
+		t.Fatalf("recompute order 1 with a linked invoice: %v", err)
+	}
+	assertMoveDeliveryDate(t, txPool, 900, "2026-01-01")
+	assertMoveDeliveryDate(t, txPool, 901, "")
+}
+
+func assertMoveDeliveryDate(t *testing.T, pool *db.Pool, moveID int64, want string) {
+	t.Helper()
+	var got *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT delivery_date FROM account_move WHERE id = $1`, moveID).Scan(&got); err != nil {
+		t.Fatalf("read delivery_date of account_move %d: %v", moveID, err)
+	}
+	if want == "" {
+		if got != nil {
+			t.Errorf("account_move %d delivery_date = %s, want unset", moveID, got.Format("2006-01-02"))
+		}
+		return
+	}
+	if got == nil {
+		t.Fatalf("account_move %d delivery_date is unset, want %s", moveID, want)
+	}
+	if got.Format("2006-01-02") != want {
+		t.Errorf("account_move %d delivery_date = %s, want %s", moveID, got.Format("2006-01-02"), want)
+	}
 }
 
 func assertEffectiveDate(t *testing.T, pool *db.Pool, orderID int64, want string) {

@@ -137,6 +137,13 @@ func init() {
 		// fields and does not default or propagate an incoterm.
 		"invoice_incoterm_id": registry.NewField("invoice_incoterm_id", "many2one", "Incoterm", false, false, true, "account.incoterms", "", "International Commercial Terms are a series of predefined commercial terms used in international transactions.", "", []string{}),
 		"incoterm_location":   registry.NewField("incoterm_location", "char", "Incoterm Location", false, false, true, "", "", "", "", []string{}),
+		// delivery_date is the reference account.move Date that sale_stock
+		// derives from the invoice's sale orders' effective_date (APP-ACC-001m).
+		// The reference marks it stored but readonly=False, so a manual value is
+		// legal; godo writes it from the order at invoice creation and again
+		// when effective_date changes. show_delivery_date and the
+		// _inverse_delivery_date write-back are NOT implemented here.
+		"delivery_date": registry.NewField("delivery_date", "date", "Delivery Date", false, false, true, "", "", "", "", []string{}),
 		// line_ids is the reference account.move one2many to its journal items.
 		// The accounting form's Journal Items page has always shown it; the
 		// field itself was never registered, so the served view named a dangling

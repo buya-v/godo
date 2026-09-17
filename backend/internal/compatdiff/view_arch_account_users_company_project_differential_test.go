@@ -144,7 +144,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 		},
 		godo: []string{
 			"amount_residual", "amount_total", "company_id",
-			"date", "incoterm_location", "invoice_date", "invoice_incoterm_id",
+			"date", "delivery_date", "incoterm_location", "invoice_date", "invoice_incoterm_id",
 			"journal_id", "line_ids", "name", "partner_id",
 			"ref", "state",
 		},
@@ -153,7 +153,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"auto_post", "auto_post_until", "bank_partner_id",
 			"checked", "commercial_partner_id", "company_currency_id",
 			"company_price_include", "country_code", "currency_id",
-			"delivery_date", "display_inactive_currency_warning", "display_qr_code",
+			"display_inactive_currency_warning", "display_qr_code",
 			"duplicated_ref_ids", "expected_currency_rate", "fiscal_position_id",
 			"has_reconciled_entries", "hide_post_button", "highest_name",
 			"id", "inalterable_hash",

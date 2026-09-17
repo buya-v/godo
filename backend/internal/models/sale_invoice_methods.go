@@ -218,6 +218,17 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	if order.incotermLocation != "" {
 		moveValues["incoterm_location"] = order.incotermLocation
 	}
+	// sale_stock's sale.order._prepare_invoice also sets
+	// invoice_vals['delivery_date'] = self.effective_date, so an order whose
+	// delivery is already done prepares an invoice dated on that delivery.
+	// delivery_date is a Date while effective_date is a Datetime, and both
+	// systems keep the timestamp in UTC (measured on the reference:
+	// effective_date 2026-09-17 05:55:38 -> delivery_date 2026-09-17), so the
+	// date part of the stored timestamp is what the reference stores. An order
+	// with no completed delivery leaves the invoice's delivery_date unset.
+	if order.effectiveDate.Valid {
+		moveValues["delivery_date"] = order.effectiveDate.Time.Format("2006-01-02")
+	}
 
 	moveID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveModel, accountMoveTable, moveValues)
 	if err != nil {
@@ -323,13 +334,16 @@ type saleOrderForInvoice struct {
 	companyID        int64
 	incotermID       int64
 	incotermLocation string
+	// effectiveDate is sale_stock's completion date of the order's first done
+	// customer delivery, the source of the invoice's delivery_date (APP-ACC-001m).
+	effectiveDate sql.NullTime
 }
 
 func loadSaleOrderForInvoice(ctx context.Context, pool *db.Pool, orderID int64) (saleOrderForInvoice, error) {
 	var order saleOrderForInvoice
 	err := pool.QueryRow(ctx,
-		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0), COALESCE(incoterm_id, 0), COALESCE(incoterm_location, '') FROM `+saleOrderTable+` WHERE id = $1`,
-		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID, &order.incotermID, &order.incotermLocation)
+		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0), COALESCE(incoterm_id, 0), COALESCE(incoterm_location, ''), effective_date FROM `+saleOrderTable+` WHERE id = $1`,
+		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID, &order.incotermID, &order.incotermLocation, &order.effectiveDate)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order, fmt.Errorf("sale order %d does not exist", orderID)
 	}

@@ -293,6 +293,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
       'Company',
       'Incoterm',
       'IncotermLocation',
+      'DeliveryDate',
       'Total',
     ]);
   });

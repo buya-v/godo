@@ -184,6 +184,7 @@
                                 <field name="company_id"/>
                                 <field name="invoice_incoterm_id"/>
                                 <field name="incoterm_location"/>
+                                <field name="delivery_date"/>
                             </group>
                         </group>
                         <notebook>
