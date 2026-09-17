@@ -18,9 +18,11 @@ import (
 // change, the pinned set below fails and the fixture must be re-captured. The
 // recorded differences at the bottom are the fields that legitimately differ,
 // either because godo does not register them (mobile, category_id, ...) or
-// because REF-001 records a generation rename/type change (country -> country_id,
-// street vs the address field). Fixing those is REF-001 work, not VIEW-001, so
-// the test pins the gap instead of hiding it.
+// because REF-001 records a generation rename (street vs the address field).
+// country_id is no longer one of them: REF-001d registers it and migration
+// 000009 names it in the list/form/kanban arches, so the only country field
+// still differing is godo's legacy `country` char, which the reference has no
+// counterpart for and which REF-001d deliberately leaves untouched.
 //
 // Nothing is created on either side, so there is nothing to clean up in the
 // shared reference database.
@@ -66,20 +68,20 @@ var (
 var (
 	view001GodoListFields = []string{
 		"active", "city", "company_id", "complete_name", "country",
-		"create_date", "display_name", "email", "is_company", "name", "phone",
-		"vat", "write_date",
+		"country_id", "create_date", "display_name", "email", "is_company",
+		"name", "phone", "vat", "write_date",
 	}
 	view001GodoFormFields = []string{
 		"active", "city", "company_id", "company_name", "company_registry",
-		"email", "industry_id", "is_company", "name", "parent_id", "phone",
-		"ref", "type", "vat", "website",
+		"country_id", "email", "industry_id", "is_company", "name", "parent_id",
+		"phone", "ref", "type", "vat", "website",
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
 	}
 	view001GodoKanbanFields = []string{
-		"active", "city", "country", "display_name", "email", "is_company",
-		"opportunity_count", "parent_id",
+		"active", "city", "country", "country_id", "display_name", "email",
+		"is_company", "opportunity_count", "parent_id",
 	}
 )
 
@@ -88,7 +90,7 @@ var (
 // declare (audit columns, godo extensions).
 var (
 	view001ListReferenceOnly = []string{
-		"category_id", "country_id", "mobile", "state_id",
+		"category_id", "mobile", "state_id",
 		"street", "user_id",
 	}
 	view001ListGodoOnly = []string{
@@ -101,12 +103,12 @@ var (
 	// default (the class of bug fixed for sale.order in a0d10ed and for
 	// stock.picking/project.task in 79849ab).
 	view001ListDefaultVisible = []string{
-		"display_name", "phone", "email", "city", "company_id",
+		"display_name", "phone", "email", "city", "country_id", "company_id",
 	}
 	view001FormReferenceOnly = []string{
 		"active_lang_count", "avatar_128", "category_id", "child_ids", "color",
 		"comment", "company_registry_label",
-		"company_type", "country_id", "function", "image_1920",
+		"company_type", "function", "image_1920",
 		"lang", "mobile", "same_company_registry_partner_id",
 		"same_vat_partner_id", "state_id", "street", "street2", "title",
 		"user_id", "user_ids", "vat_label", "zip",
@@ -116,9 +118,10 @@ var (
 	view001SearchGodoOnly      = []string{}
 	// VIEW-003 kanban: the reference names card fields godo does not register
 	// (the mail-backed activity_ids, the avatar/category/function/counter
-	// helpers); godo carries country while the reference names country_id.
+	// helpers); godo still carries the legacy `country` char the reference does
+	// not name, alongside the country_id relation added by REF-001d.
 	view001KanbanReferenceOnly = []string{
-		"activity_ids", "avatar_128", "category_id", "country_id", "function",
+		"activity_ids", "avatar_128", "category_id", "function",
 		"meeting_count", "sale_order_count",
 	}
 	view001KanbanGodoOnly = []string{"country"}

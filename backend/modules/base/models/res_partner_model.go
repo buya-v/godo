@@ -11,7 +11,12 @@ func init() {
 		"address": registry.NewField("address", "char", "Address", false, false, true, "", "", "", "", nil),
 		"city":    registry.NewField("city", "char", "City", false, false, true, "", "", "", "", nil),
 		"country": registry.NewField("country", "char", "Country", false, false, true, "", "", "", "", nil),
-		"website": registry.NewField("website", "char", "Website", false, false, true, "", "", "", "", nil),
+		// REF-001d: the reference's real relation, a stored many2one to
+		// res.country (string "Country", required=false) that reads back as an
+		// [id, name] pair. The plain `country` char above is left exactly as it
+		// is; how it relates to this field is a separate, still-open question.
+		"country_id": registry.NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", nil),
+		"website":    registry.NewField("website", "char", "Website", false, false, true, "", "", "", "", nil),
 		// The reference's res.partner._rec_names_search columns. vat and
 		// company_registry are commercial fields there (synced from the
 		// commercial partner); godo models them as plain columns on the partner.
