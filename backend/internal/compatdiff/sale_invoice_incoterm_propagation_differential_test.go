@@ -6,26 +6,28 @@ import (
 	"time"
 )
 
-// TestSaleInvoiceIncotermPropagationDifferential pins APP-ACC-001i: the Incoterm
-// a sale order carries has to reach the draft invoice its create_invoices
-// wizard prepares. The pinned reference's sale_stock/models/sale_order.py
-// overrides _prepare_invoice and sets invoice_vals['invoice_incoterm_id'] =
-// self.incoterm.id, so the invoice is created with the order's own pointer.
-// APP-ACC-001h added the company default (account.move create fills
-// invoice_incoterm_id from res.company.incoterm_id only when the caller omits
-// it); this slice makes the order's pointer explicit so it wins, matching the
-// reference.
+// TestSaleInvoiceIncotermPropagationDifferential pins APP-ACC-001i and
+// APP-ACC-001j: the Incoterm and the Incoterm Location a sale order carries
+// have to reach the draft invoice its create_invoices wizard prepares. The
+// pinned reference's sale_stock/models/sale_order.py overrides _prepare_invoice
+// and sets invoice_vals['invoice_incoterm_id'] = self.incoterm.id, so the
+// invoice is created with the order's own pointer; sale_stock's
+// account.move._compute_incoterm_location override maps the invoice lines' sale
+// orders' incoterm_location, takes the first non-empty one and assigns it only
+// when truthy, so the order's location reaches the invoice too. APP-ACC-001h
+// added the company default (account.move create fills invoice_incoterm_id from
+// res.company.incoterm_id only when the caller omits it); APP-ACC-001i made the
+// order's pointer explicit so it wins, and APP-ACC-001j does the same for the
+// location.
 //
 // The probe of the pinned reference (godo_ref_apps, admin), run before this
 // change and cleaning up after itself, measured: an order created with FOB and
-// a location invoices with invoice_incoterm_id = the order's FOB row; an order
-// created with no incoterm invoices empty (res.company.incoterm_id is unset on
-// the reference, so the company-default branch cannot be observed there and is
-// not asserted). The same probe measured that the order's incoterm_location
-// ALSO lands on the reference invoice, through sale_stock's separate
-// account.move._compute_incoterm_location; that compute is outside this item,
-// so godo does not copy the location and the difference is logged as a recorded
-// divergence, not asserted away.
+// a location invoices with invoice_incoterm_id = the order's FOB row and
+// incoterm_location = the order's own location; an order created with no
+// incoterm and no location invoices with both fields empty
+// (res.company.incoterm_id is unset on the reference, so the company-default
+// branch cannot be observed there and is not asserted). Both cases are
+// compared on both systems below.
 //
 // A final godo-only phase sets godo's company default to a different incoterm
 // (CIF) and checks an order's FOB still reaches the invoice, which is what
@@ -180,14 +182,17 @@ func TestSaleInvoiceIncotermPropagationDifferential(t *testing.T) {
 	}
 	h.assertIncotermPointerTargets(t, "account.move", gFob, oFob)
 	// Measured reference behaviour: the order's location also reaches the
-	// invoice. godo does not implement that separate compute, so the values
-	// differ; the difference is recorded rather than asserted away.
+	// invoice, through sale_stock/models/account_move.py
+	// _compute_incoterm_location. APP-ACC-001j copies it in godo, so both
+	// systems have to carry the order's own location.
+	if gWith["incoterm_location"] != location {
+		t.Errorf("godo invoice incoterm_location = %v, want the order's %q", gWith["incoterm_location"], location)
+	}
 	if oWith["incoterm_location"] != location {
 		t.Errorf("reference invoice incoterm_location = %v, want the order's %q", oWith["incoterm_location"], location)
 	}
 	if gWith["incoterm_location"] != oWith["incoterm_location"] {
-		t.Logf("recorded divergence: the order's incoterm_location reaches the invoice on the reference (%v) via sale_stock/models/account_move.py _compute_incoterm_location, but not in godo (%v); location propagation is outside APP-ACC-001i",
-			oWith["incoterm_location"], gWith["incoterm_location"])
+		t.Errorf("invoice incoterm_location = godo %v / reference %v, want both the order's %q", gWith["incoterm_location"], oWith["incoterm_location"], location)
 	}
 	t.Logf("equivalent: an order with incoterm FOB invoices with the order's FOB pointer on both systems")
 
@@ -214,7 +219,19 @@ func TestSaleInvoiceIncotermPropagationDifferential(t *testing.T) {
 	if got := m2oIDOrZero(oWithout["invoice_incoterm_id"]); got != 0 {
 		t.Errorf("reference invoice from an order with no incoterm carries invoice_incoterm_id %v, want unset (observed on the reference whose company default is unset)", oWithout["invoice_incoterm_id"])
 	}
-	t.Logf("equivalent: an order with no incoterm invoices with an unset pointer on both systems (company default unset on both)")
+	// An order with an empty location leaves the invoice's location untouched
+	// on both systems: the reference's override assigns only a truthy first
+	// non-empty location, and godo's propagation has the same guard.
+	if got := incotermLocationValue(gWithout["incoterm_location"]); got != "" {
+		t.Errorf("godo invoice from an order with no location carries incoterm_location %q, want empty", got)
+	}
+	if got := incotermLocationValue(oWithout["incoterm_location"]); got != "" {
+		t.Errorf("reference invoice from an order with no location carries incoterm_location %q, want empty", got)
+	}
+	if incotermLocationValue(gWithout["incoterm_location"]) != incotermLocationValue(oWithout["incoterm_location"]) {
+		t.Errorf("invoice incoterm_location = godo %v / reference %v, want both empty", gWithout["incoterm_location"], oWithout["incoterm_location"])
+	}
+	t.Logf("equivalent: an order with no incoterm invoices with an unset pointer and an empty location on both systems (company default unset on both)")
 
 	// --- godo-only: the order's incoterm wins over the company default ---
 	// The reference company default is never changed, so this phase runs on
@@ -362,4 +379,14 @@ func incotermRestoreValue(previous int64) interface{} {
 		return previous
 	}
 	return false
+}
+
+// incotermLocationValue normalizes the wire shape of the Char field both
+// systems return through read: a set value is the string, an unset one is false
+// (or nil), which normalizes to "".
+func incotermLocationValue(raw interface{}) string {
+	if s, ok := raw.(string); ok {
+		return s
+	}
+	return ""
 }

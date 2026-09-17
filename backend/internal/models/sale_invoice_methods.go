@@ -204,11 +204,19 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	// so the order's pointer, not the company default, is what a sale-order
 	// invoice carries. Passing it explicitly is also what stops
 	// defaultAccountMoveIncotermValues (APP-ACC-001h) from filling the company
-	// default: its chart only fills the field when the caller omitted it. The
-	// reference does not copy incoterm_location here, so this path does not
-	// either.
+	// default: its chart only fills the field when the caller omitted it.
 	if order.incotermID != 0 {
 		moveValues["invoice_incoterm_id"] = order.incotermID
+	}
+	// sale_stock/models/account_move.py overrides account.move's base
+	// _compute_incoterm_location (whose body is just `pass`): it maps the
+	// invoice lines' sale orders' incoterm_location, takes the first non-empty
+	// one and assigns it only when truthy. An invoice built from one order
+	// therefore inherits that order's location, and an order with an empty
+	// location leaves the invoice's field untouched -- hence the non-empty
+	// guard below rather than an unconditional assignment.
+	if order.incotermLocation != "" {
+		moveValues["incoterm_location"] = order.incotermLocation
 	}
 
 	moveID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveModel, accountMoveTable, moveValues)
@@ -309,18 +317,19 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 const noInvoiceableLineMessage = "There is no invoiceable line. If a product has a Delivered quantities invoicing policy, please make sure that a quantity has been delivered."
 
 type saleOrderForInvoice struct {
-	name       string
-	state      string
-	partnerID  int64
-	companyID  int64
-	incotermID int64
+	name             string
+	state            string
+	partnerID        int64
+	companyID        int64
+	incotermID       int64
+	incotermLocation string
 }
 
 func loadSaleOrderForInvoice(ctx context.Context, pool *db.Pool, orderID int64) (saleOrderForInvoice, error) {
 	var order saleOrderForInvoice
 	err := pool.QueryRow(ctx,
-		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0), COALESCE(incoterm_id, 0) FROM `+saleOrderTable+` WHERE id = $1`,
-		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID, &order.incotermID)
+		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0), COALESCE(incoterm_id, 0), COALESCE(incoterm_location, '') FROM `+saleOrderTable+` WHERE id = $1`,
+		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID, &order.incotermID, &order.incotermLocation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order, fmt.Errorf("sale order %d does not exist", orderID)
 	}
