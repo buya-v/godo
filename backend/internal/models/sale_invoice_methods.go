@@ -199,6 +199,17 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	if order.companyID != 0 {
 		moveValues["company_id"] = order.companyID
 	}
+	// sale_stock's sale.order._prepare_invoice puts the order's incoterm on the
+	// invoice it prepares (invoice_vals['invoice_incoterm_id'] = self.incoterm.id),
+	// so the order's pointer, not the company default, is what a sale-order
+	// invoice carries. Passing it explicitly is also what stops
+	// defaultAccountMoveIncotermValues (APP-ACC-001h) from filling the company
+	// default: its chart only fills the field when the caller omitted it. The
+	// reference does not copy incoterm_location here, so this path does not
+	// either.
+	if order.incotermID != 0 {
+		moveValues["invoice_incoterm_id"] = order.incotermID
+	}
 
 	moveID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveModel, accountMoveTable, moveValues)
 	if err != nil {
@@ -298,17 +309,18 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 const noInvoiceableLineMessage = "There is no invoiceable line. If a product has a Delivered quantities invoicing policy, please make sure that a quantity has been delivered."
 
 type saleOrderForInvoice struct {
-	name      string
-	state     string
-	partnerID int64
-	companyID int64
+	name       string
+	state      string
+	partnerID  int64
+	companyID  int64
+	incotermID int64
 }
 
 func loadSaleOrderForInvoice(ctx context.Context, pool *db.Pool, orderID int64) (saleOrderForInvoice, error) {
 	var order saleOrderForInvoice
 	err := pool.QueryRow(ctx,
-		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0) FROM `+saleOrderTable+` WHERE id = $1`,
-		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID)
+		`SELECT COALESCE(name, ''), COALESCE(state, ''), COALESCE(partner_id, 0), COALESCE(company_id, 0), COALESCE(incoterm_id, 0) FROM `+saleOrderTable+` WHERE id = $1`,
+		orderID).Scan(&order.name, &order.state, &order.partnerID, &order.companyID, &order.incotermID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return order, fmt.Errorf("sale order %d does not exist", orderID)
 	}
