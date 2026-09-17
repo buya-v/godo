@@ -114,8 +114,15 @@ func init() {
 	// moves but nothing to group them into, so stock_move carried a free-text
 	// `reference` where the reference model has a real picking_id link.
 	pickingFields := map[string]*registry.Field{
-		"name":             registry.NewField("name", "char", "Reference", true, false, true, "", "", "", "", []string{}),
-		"origin":           registry.NewField("origin", "char", "Source Document", false, false, true, "", "", "", "", []string{}),
+		"name":   registry.NewField("name", "char", "Reference", true, false, true, "", "", "", "", []string{}),
+		"origin": registry.NewField("origin", "char", "Source Document", false, false, true, "", "", "", "", []string{}),
+		// sale_stock stamps the transfer with the sale.order that launched it.
+		// The order name also stays in origin (the reference fills both); this
+		// is the real many2one link APP-ACC-001k depends on. Declared here
+		// because inventory does not depend on sales; the reference adds the
+		// field in sale_stock. Its column and guarded foreign key are added by
+		// migration 000013.
+		"sale_id":          registry.NewField("sale_id", "many2one", "Sales Order", false, false, true, "sale.order", "", "", "", []string{}),
 		"note":             registry.NewField("note", "text", "Notes", false, false, true, "", "", "", "", []string{}),
 		"state":            registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}),
 		"priority":         registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),

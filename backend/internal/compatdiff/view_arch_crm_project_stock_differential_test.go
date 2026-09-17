@@ -405,7 +405,7 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		},
 		godo: []string{
 			"backorder_id", "date_deadline", "date_done", "name", "note",
-			"origin", "partner_id", "picking_type_id", "priority",
+			"origin", "partner_id", "picking_type_id", "priority", "sale_id",
 			"scheduled_date", "state", "user_id",
 		},
 		referenceOnly: []string{
@@ -415,7 +415,7 @@ var view001CRMProjectStockArches = []view001ArchPin{
 			"picking_properties", "picking_type_code",
 			"picking_type_entire_packs", "products_availability",
 			"products_availability_state", "project_id", "return_count",
-			"sale_id", "show_check_availability", "show_next_pickings",
+			"show_check_availability", "show_next_pickings",
 			"use_create_lots",
 		},
 		godoOnly: []string{},

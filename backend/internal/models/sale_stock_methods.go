@@ -139,10 +139,10 @@ func createSaleOrderDelivery(ctx context.Context, pool *db.Pool, orderID int64) 
 	var pickingID int64
 	if err := pool.QueryRow(ctx,
 		`INSERT INTO stock_picking
-		   (name, origin, state, picking_type_id, partner_id, location_id, location_dest_id, company_id)
-		 VALUES ($1, $2, 'draft', $3, $4, $5, $6, $7)
+		   (name, origin, sale_id, state, picking_type_id, partner_id, location_id, location_dest_id, company_id)
+		 VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7, $8)
 		 RETURNING id`,
-		pickingName, orderName, typeID, partnerID, src, dst, companyID).Scan(&pickingID); err != nil {
+		pickingName, orderName, orderID, typeID, partnerID, src, dst, companyID).Scan(&pickingID); err != nil {
 		return fmt.Errorf("create delivery for %s: %w", orderName, err)
 	}
 	if !placeholder {
