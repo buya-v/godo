@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
@@ -31,6 +32,16 @@ func init() {
 	// returns only {"payment_date": ...}), and action_create_payments reads them
 	// from the invoice in context active_ids; godo's wizard does the same.
 	operations.RegisterModelContextDefaults("account.payment.register", defaultPaymentRegisterValues)
+
+	// account.move.invoice_incoterm_id is a stored compute in the reference
+	// (_compute_incoterm depends on company_id and move_type and copies
+	// res.company.incoterm_id onto a move whose move_type starts with 'out_').
+	// godo has no computes, so the value is served from default_get -- gated on
+	// the caller's default_move_type context, exactly the outbound guard -- and
+	// filled at create when the client omits it. An inbound or entry move stays
+	// empty, matching the reference's startswith('out_') condition.
+	operations.RegisterModelContextDefaults("account.move", accountMoveCompanyIncotermDefault)
+	operations.RegisterCreateDefaults("account.move", defaultAccountMoveIncotermValues)
 }
 
 // defaultPaymentRegisterValues is the register wizard's _default_* stand-in.
@@ -162,4 +173,73 @@ func accountIDByCode(ctx context.Context, dbPool *db.Pool, code string) int64 {
 		return 0
 	}
 	return id
+}
+
+// accountMoveCompanyIncotermDefault answers a new account.move's
+// invoice_incoterm_id from the company's stored default, the value the
+// reference's _compute_incoterm puts on an outbound invoice. It reads the
+// caller's default_move_type context so an entry or an inbound move stays
+// empty, and stays silent when the company has no default.
+func accountMoveCompanyIncotermDefault(ctx context.Context, dbPool *db.Pool, requested []string, kwargs map[string]interface{}) map[string]interface{} {
+	if !contains(requested, "invoice_incoterm_id") {
+		return nil
+	}
+	if !outboundMoveType(contextKwargString(kwargs, "default_move_type")) {
+		return nil
+	}
+	if id := companyDefaultIncotermID(ctx, dbPool); id != 0 {
+		return map[string]interface{}{"invoice_incoterm_id": id}
+	}
+	return nil
+}
+
+// defaultAccountMoveIncotermValues fills invoice_incoterm_id at create when an
+// outbound move arrives without it. It never overwrites a client value, so an
+// explicit incoterm (or an explicit empty one) wins, as it does over the
+// reference's readonly=False compute.
+func defaultAccountMoveIncotermValues(ctx context.Context, dbPool *db.Pool, _ *registry.Registry, values map[string]interface{}) error {
+	if _, set := values["invoice_incoterm_id"]; set {
+		return nil
+	}
+	moveType, _ := values["move_type"].(string)
+	if !outboundMoveType(moveType) {
+		return nil
+	}
+	if id := companyDefaultIncotermID(ctx, dbPool); id != 0 {
+		values["invoice_incoterm_id"] = id
+	}
+	return nil
+}
+
+// outboundMoveType is the reference's `move_type.startswith('out_')` guard:
+// only a customer invoice or credit note inherits the company's Incoterm.
+func outboundMoveType(moveType string) bool {
+	return strings.HasPrefix(moveType, "out_")
+}
+
+// contextKwargString reads one context entry from execute_kw kwargs. JSON-RPC
+// sends the context as a nested object; anything else yields "".
+func contextKwargString(kwargs map[string]interface{}, key string) string {
+	context, _ := kwargs["context"].(map[string]interface{})
+	value, _ := context[key].(string)
+	return value
+}
+
+// companyDefaultIncotermID returns the current company's stored Incoterm, or 0
+// when the company has none. The column is added by base migration 000007, so
+// a missing column or table also answers 0 rather than failing a default.
+func companyDefaultIncotermID(ctx context.Context, dbPool *db.Pool) int64 {
+	if dbPool == nil {
+		return 0
+	}
+	companyID := operations.CurrentCompanyID(ctx, dbPool)
+	if companyID == 0 {
+		return 0
+	}
+	var incotermID *int64
+	if err := dbPool.QueryRow(ctx,
+		`SELECT incoterm_id FROM res_company WHERE id = $1`, companyID).Scan(&incotermID); err != nil || incotermID == nil {
+		return 0
+	}
+	return *incotermID
 }
