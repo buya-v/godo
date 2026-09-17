@@ -69,12 +69,12 @@ var (
 	view001GodoListFields = []string{
 		"active", "city", "company_id", "complete_name", "country",
 		"country_id", "create_date", "display_name", "email", "is_company",
-		"name", "phone", "vat", "write_date",
+		"name", "phone", "state_id", "vat", "write_date",
 	}
 	view001GodoFormFields = []string{
 		"active", "city", "company_id", "company_name", "company_registry",
 		"country_id", "email", "industry_id", "is_company", "name", "parent_id",
-		"phone", "ref", "type", "vat", "website",
+		"phone", "ref", "state_id", "type", "vat", "website",
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
@@ -90,7 +90,7 @@ var (
 // declare (audit columns, godo extensions).
 var (
 	view001ListReferenceOnly = []string{
-		"category_id", "mobile", "state_id",
+		"category_id", "mobile",
 		"street", "user_id",
 	}
 	view001ListGodoOnly = []string{
@@ -110,7 +110,7 @@ var (
 		"comment", "company_registry_label",
 		"company_type", "function", "image_1920",
 		"lang", "mobile", "same_company_registry_partner_id",
-		"same_vat_partner_id", "state_id", "street", "street2", "title",
+		"same_vat_partner_id", "street", "street2", "title",
 		"user_id", "user_ids", "vat_label", "zip",
 	}
 	view001FormGodoOnly        = []string{}

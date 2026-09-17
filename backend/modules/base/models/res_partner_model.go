@@ -16,7 +16,14 @@ func init() {
 		// [id, name] pair. The plain `country` char above is left exactly as it
 		// is; how it relates to this field is a separate, still-open question.
 		"country_id": registry.NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", nil),
-		"website":    registry.NewField("website", "char", "Website", false, false, true, "", "", "", "", nil),
+		// REF-001e: the reference's res.partner.state_id, a stored many2one to
+		// res.country.state (string "State", required=false) that answers with
+		// a domain on country_id. res.country.state and its table already
+		// exist (core migration 000037); core migration 000064 seeds the 1780
+		// states the reference holds. The legacy plain `country` char and the
+		// country_id relation above are left exactly as they are.
+		"state_id": registry.NewField("state_id", "many2one", "State", false, false, true, "res.country.state", "", "", "", nil),
+		"website":  registry.NewField("website", "char", "Website", false, false, true, "", "", "", "", nil),
 		// The reference's res.partner._rec_names_search columns. vat and
 		// company_registry are commercial fields there (synced from the
 		// commercial partner); godo models them as plain columns on the partner.
