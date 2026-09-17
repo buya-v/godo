@@ -639,6 +639,41 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 		// compute registered here: the reference stores it, and a stored column
 		// is what lets a domain filter, group and sort on it.
 
+		// qty_delivered_method is the selector that decides how qty_delivered
+		// is maintained. sale_stock's _compute_qty_delivered_method sets
+		// 'stock_move' for a line whose product type is 'consu' and the base
+		// sale compute leaves everything else (services included) 'manual'.
+		// godo delivers exactly the lines whose product is not a service
+		// through stock moves (createSaleOrderDeliveries in
+		// sale_stock_methods.go), so the same product type decides it here.
+		// godo has no expense policy and no milestones, so the reference's
+		// 'analytic' and 'milestones' values are registered in the selection
+		// but never assigned (APP-SALE-001d).
+		if field, ok := saleLineModel.Fields()["qty_delivered_method"]; ok && field.Compute() != "" {
+			computeFunc := func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				const sql = `SELECT p.type
+				             FROM sale_order_line l
+				             LEFT JOIN product_product p ON p.id = l.product_id
+				             WHERE l.id = $1`
+				var productType *string
+				if err := poolFor(ctx, dbPool).QueryRow(ctx, sql, recordID).Scan(&productType); err != nil {
+					return "manual", fmt.Errorf("failed to compute qty_delivered_method: %w", err)
+				}
+				if productType != nil && *productType != "service" {
+					return "stock_move", nil
+				}
+				return "manual", nil
+			}
+			depends := field.Depends()
+			if len(depends) == 0 {
+				depends = []string{"product_id"}
+			}
+			err := computed.RegisterComputedField(saleLineModel, "qty_delivered_method", "_compute_qty_delivered_method", depends, computeFunc)
+			if err != nil {
+				return fmt.Errorf("failed to register sale.order.line qty_delivered_method compute: %w", err)
+			}
+		}
+
 		// invoice_status mirrors core sale's _compute_invoice_status for a line
 		// whose product uses the default invoice_policy 'order': qty_to_invoice
 		// is the ordered quantity minus what has been invoiced. A line outside

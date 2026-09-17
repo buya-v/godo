@@ -109,6 +109,16 @@ func init() {
 		// RecomputeSaleLineQtyDelivered when a linked transfer is validated,
 		// cancelled or returned.
 		"qty_delivered": registry.NewField("qty_delivered", "float", "Delivered Quantity", false, true, true, "", "", "", "", []string{}),
+		// qty_delivered_method is the selector that decides how a delivered
+		// quantity is maintained. The reference declares it as a stored
+		// selection computed by _compute_qty_delivered_method with exactly
+		// these four values. godo implements only the stock_move branch (see
+		// sale_delivered.go) and the manual branch for everything else, so
+		// 'analytic' and 'milestones' are registered for parity of the
+		// selection surface but are never assigned: godo has no expense policy
+		// and no milestones (APP-SALE-001d).
+		"qty_delivered_method": registry.NewField("qty_delivered_method", "selection", "Method to update delivered qty", false, true, true, "", "", "", "_compute_qty_delivered_method", []string{"product_id"}).
+			SetSelection("manual", "Manual", "analytic", "Analytic From Expenses", "stock_move", "Stock Moves", "milestones", "Milestones"),
 		// qty_invoiced is core sale's stored quantity already invoiced for the
 		// line. It is maintained by the invoice step rather than recomputed on
 		// read, so it is a plain stored float here.
