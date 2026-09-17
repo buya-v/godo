@@ -262,5 +262,136 @@ func TestDifferentialCRMLostReason(t *testing.T) {
 	h.compareRecordResult(t, "crm-lost-lead-read-back",
 		map[string]interface{}{"lost_reason": outcomes["godo"].reason, "active": outcomes["godo"].active},
 		map[string]interface{}{"lost_reason": outcomes["reference"].reason, "active": outcomes["reference"].active})
-	t.Logf("recorded gap: the reference marks a lead lost through crm.lead.action_set_lost (archive + write); godo has no such method, so the field declaration and its stored read-back are pinned through write")
+	t.Logf("this fixture still pins the field declaration and stored read-back through a direct write; crm.lead.action_set_lost itself is exercised by TestDifferentialCRMLostReasonCounts")
+}
+
+// TestDifferentialCRMLostReasonCounts pins APP-CRM-001d against the pinned
+// reference. It measures, on both systems: crm.lost.reason.leads_count's
+// declaration (type and store), its value before and after a lead is pointed at
+// the reason, and the lead's active/probability/lost_reason_id before and after
+// crm.lead.action_set_lost. The lead's probability is written to 25 first so
+// the reference's predictive lead scoring (recorded as a godo gap on
+// APP-CRM-001b) cannot make the before-value drift; the method itself is
+// expected to zero it.
+func TestDifferentialCRMLostReasonCounts(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s: %v", refURL, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("reference database %q is not reachable: %v", refDB, err)
+	}
+
+	prefix := fmt.Sprintf("%s-CRMLOSTCOUNT-%d", seedPrefix, time.Now().UnixNano())
+	type side struct {
+		name string
+		call func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error)
+	}
+	sides := []side{{"godo", h.godoExecuteKW}, {"reference", h.odooExecuteKW}}
+	must := func(t *testing.T, s side, model, method string, args []interface{}, kwargs map[string]interface{}) interface{} {
+		t.Helper()
+		result, class, err := s.call(t, model, method, args, kwargs)
+		if err != nil || class != nil {
+			t.Fatalf("%s %s.%s: %v %+v", s.name, model, method, err, class)
+		}
+		return result
+	}
+
+	type outcome struct {
+		declaration        map[string]interface{}
+		countBefore        interface{}
+		countAfter         interface{}
+		activeBefore       interface{}
+		activeAfter        interface{}
+		probBefore         interface{}
+		probAfter          interface{}
+		reasonLinkedBefore bool
+		reasonLinkedAfter  bool
+		returnedNil        bool
+	}
+	outcomes := map[string]outcome{}
+	for _, s := range sides {
+		s := s
+		fields, ok := must(t, s, "crm.lost.reason", "fields_get",
+			[]interface{}{[]interface{}{"leads_count"}},
+			map[string]interface{}{"attributes": []interface{}{"string", "type", "store", "readonly"}}).(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s crm.lost.reason.fields_get did not return an object", s.name)
+		}
+		field, ok := fields["leads_count"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s does not declare crm.lost.reason.leads_count: %#v", s.name, fields)
+		}
+		declaration := map[string]interface{}{"type": field["type"], "store": field["store"]}
+
+		reason := firstID(must(t, s, "crm.lost.reason", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Reason"}}, nil))
+		lead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Lead", "type": "lead"}}, nil))
+		t.Cleanup(func() {
+			_, _, _ = s.call(t, "crm.lead", "unlink", []interface{}{[]interface{}{lead}}, nil)
+			_, _, _ = s.call(t, "crm.lost.reason", "unlink", []interface{}{[]interface{}{reason}}, nil)
+		})
+		// Pin a value the scoring model cannot move, so before/after is a
+		// property of action_set_lost rather than of the reference's history.
+		must(t, s, "crm.lead", "write", []interface{}{[]interface{}{lead},
+			map[string]interface{}{"probability": 25}}, nil)
+
+		readLead := func() map[string]interface{} {
+			return firstRecord(t, s.name+" crm.lead", must(t, s, "crm.lead", "read",
+				[]interface{}{[]interface{}{lead}}, map[string]interface{}{"fields": []interface{}{"active", "probability", "lost_reason_id"}}))
+		}
+		readCount := func() interface{} {
+			return firstRecord(t, s.name+" crm.lost.reason", must(t, s, "crm.lost.reason", "read",
+				[]interface{}{[]interface{}{reason}}, map[string]interface{}{"fields": []interface{}{"leads_count"}}))["leads_count"]
+		}
+
+		before := readLead()
+		countBefore := readCount()
+		result, class, err := s.call(t, "crm.lead", "action_set_lost",
+			[]interface{}{[]interface{}{lead}}, map[string]interface{}{"lost_reason_id": reason})
+		if err != nil || class != nil {
+			t.Fatalf("%s crm.lead.action_set_lost: %v %+v", s.name, err, class)
+		}
+		after := readLead()
+		outcomes[s.name] = outcome{
+			declaration:        declaration,
+			countBefore:        countBefore,
+			countAfter:         readCount(),
+			activeBefore:       before["active"],
+			activeAfter:        after["active"],
+			probBefore:         before["probability"],
+			probAfter:          after["probability"],
+			reasonLinkedBefore: m2oIDOrZero(before["lost_reason_id"]) == reason,
+			reasonLinkedAfter:  m2oIDOrZero(after["lost_reason_id"]) == reason,
+			returnedNil:        result == nil,
+		}
+	}
+
+	godo, ref := outcomes["godo"], outcomes["reference"]
+	compare := func(scenario string, g, r interface{}) {
+		t.Helper()
+		h.compareRecordResult(t, scenario, g, r)
+	}
+	compare("crm-lost-count-declaration", godo.declaration, ref.declaration)
+	compare("crm-lost-count-before", godo.countBefore, ref.countBefore)
+	compare("crm-lost-count-after", godo.countAfter, ref.countAfter)
+	compare("crm-lost-active-before", godo.activeBefore, ref.activeBefore)
+	compare("crm-lost-active-after", godo.activeAfter, ref.activeAfter)
+	compare("crm-lost-probability-before", godo.probBefore, ref.probBefore)
+	compare("crm-lost-probability-after", godo.probAfter, ref.probAfter)
+	compare("crm-lost-reason-before", godo.reasonLinkedBefore, ref.reasonLinkedBefore)
+	compare("crm-lost-reason-after", godo.reasonLinkedAfter, ref.reasonLinkedAfter)
+	compare("crm-lost-returns-none", godo.returnedNil, ref.returnedNil)
+	t.Logf("recorded gap: action_set_won, the reference's lead scoring and crm.lost.reason.action_lost_leads/wizard are not modelled")
 }

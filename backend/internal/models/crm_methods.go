@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/jackc/pgx/v5"
@@ -28,13 +29,14 @@ import (
 // recorded as gaps in the APP-CRM-001 ledger row rather than silently invented.
 
 const (
-	crmLeadModel      = "crm.lead"
-	crmLeadTable      = "crm_lead"
-	crmStageTable     = "crm_stage"
-	crmPartnerModel   = "res.partner"
-	crmPartnerTable   = "res_partner"
-	quotationModel    = "sale.order"
-	quotationViewMode = "form,list,graph" // the reference action's view_mode
+	crmLeadModel       = "crm.lead"
+	crmLeadTable       = "crm_lead"
+	crmLostReasonModel = "crm.lost.reason"
+	crmStageTable      = "crm_stage"
+	crmPartnerModel    = "res.partner"
+	crmPartnerTable    = "res_partner"
+	quotationModel     = "sale.order"
+	quotationViewMode  = "form,list,graph" // the reference action's view_mode
 )
 
 // registerCRMMethods wires the crm.lead conversion methods into the model
@@ -50,6 +52,24 @@ func registerCRMMethods(dbPool *db.Pool, reg *registry.Registry) {
 	methodRegistry.Register(crmLeadModel, "action_new_quotation", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
 		return newQuotationAction(ctx, poolFor(ctx, dbPool), reg, ids)
 	})
+	methodRegistry.Register(crmLeadModel, "action_set_lost", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		return setLostLeads(ctx, poolFor(ctx, dbPool), reg, ids, kwargs)
+	})
+
+	// crm.lost.reason.leads_count is a non-stored compute on the reference.
+	reason, ok := reg.Get(crmLostReasonModel)
+	if !ok {
+		return
+	}
+	if _, ok := reason.Fields()["leads_count"]; !ok {
+		return
+	}
+	if err := computed.RegisterComputedField(reason, "leads_count", "_compute_leads_count", nil,
+		func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+			return lostReasonLeadsCount(ctx, poolFor(ctx, dbPool), recordID)
+		}); err != nil {
+		panic(err)
+	}
 }
 
 // crmLeadConversion holds the lead columns the conversion reads. partnerID,
@@ -318,4 +338,67 @@ func defaultCompanyID(ctx context.Context, pool *db.Pool) (int64, error) {
 		return 0, err
 	}
 	return companyID, nil
+}
+
+// setLostLeads mirrors crm.lead.action_set_lost. The reference calls
+// action_archive, whose base toggle_active archives only the currently active
+// records, and crm's toggle_active override writes probability 0 on the records
+// it archives; the keyword arguments are then written on top of every record in
+// self. The method returns None (base toggle_active has no return value), so
+// godo answers a nil result.
+//
+// Measured on the pinned reference before implementing: a lead with
+// probability 25 and lost_reason_id False moved to active=false,
+// probability=0, lost_reason_id=[reason, name] after
+// action_set_lost(lost_reason_id=reason), and re-calling it on the already
+// archived lead changed neither active nor probability.
+func setLostLeads(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64, additional map[string]interface{}) (interface{}, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("action_set_lost requires at least one lead")
+	}
+	activeIDs, err := activeCRMLeadIDs(ctx, pool, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(activeIDs) > 0 {
+		values := map[string]interface{}{"active": false, "probability": float64(0)}
+		if err := operations.Write(ctx, pool, reg, nil, nil, crmLeadModel, crmLeadTable, activeIDs, values); err != nil {
+			return nil, fmt.Errorf("archive lost leads: %w", err)
+		}
+	}
+	if len(additional) > 0 {
+		if err := operations.Write(ctx, pool, reg, nil, nil, crmLeadModel, crmLeadTable, ids, additional); err != nil {
+			return nil, fmt.Errorf("write lost-lead values: %w", err)
+		}
+	}
+	return nil, nil
+}
+
+// activeCRMLeadIDs returns the subset of ids whose active column is true, the
+// records action_archive would toggle.
+func activeCRMLeadIDs(ctx context.Context, pool *db.Pool, ids []int64) ([]int64, error) {
+	rows, err := pool.Query(ctx, `SELECT id FROM `+crmLeadTable+` WHERE id = ANY($1) AND COALESCE(active, true) ORDER BY id`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read active crm.lead: %w", err)
+	}
+	defer rows.Close()
+	var active []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		active = append(active, id)
+	}
+	return active, rows.Err()
+}
+
+// lostReasonLeadsCount counts every lead pointing at the reason. The reference
+// computes it with active_test=False, so archived leads are included.
+func lostReasonLeadsCount(ctx context.Context, pool *db.Pool, reasonID int64) (interface{}, error) {
+	var count int64
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM `+crmLeadTable+` WHERE lost_reason_id = $1`, reasonID).Scan(&count); err != nil {
+		return nil, fmt.Errorf("count leads for lost reason %d: %w", reasonID, err)
+	}
+	return count, nil
 }
