@@ -89,7 +89,7 @@ var view001ExtendedArches = []view001ArchPin{
 			"state", "tag_ids", "team_id", "user_id", "validity_date",
 		},
 		registeredHidden: []string{
-			"company_id", "message_needaction",
+			"company_id", "effective_date", "message_needaction",
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "date_order",
@@ -140,16 +140,16 @@ var view001ExtendedArches = []view001ArchPin{
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "company_id",
-			"date_order", "incoterm", "incoterm_location", "name", "note",
-			"opportunity_id", "order_line", "origin", "partner_id", "state",
-			"user_id", "validity_date",
+			"date_order", "effective_date", "incoterm", "incoterm_location",
+			"name", "note", "opportunity_id", "order_line", "origin",
+			"partner_id", "state", "user_id", "validity_date",
 		},
 		referenceOnly: []string{
 			"authorized_transaction_ids", "campaign_id", "client_order_ref",
 			"closed_task_count", "commitment_date", "company_price_include",
 			"completed_task_percentage", "country_code", "currency_id",
 			"customizable_pdf_form_fields", "delivery_count", "delivery_status",
-			"duplicated_order_ids", "effective_date", "expected_date",
+			"duplicated_order_ids", "expected_date",
 			"fiscal_position_id", "has_active_pricelist",
 			"has_archived_products",
 			"invoice_count", "invoice_status", "is_pdf_quote_builder_available",

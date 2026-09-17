@@ -67,6 +67,7 @@
                                     <field name="note"/>
                                     <field name="incoterm"/>
                                     <field name="incoterm_location"/>
+                                    <field name="effective_date"/>
                                 </group>
                             </page>
                         </notebook>

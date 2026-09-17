@@ -56,6 +56,13 @@ func init() {
 		// accounting (a dependency of this module) registers.
 		"incoterm":          registry.NewField("incoterm", "many2one", "Incoterm", false, false, true, "account.incoterms", "", "International Commercial Terms are a series of predefined commercial terms used in international transactions.", "", []string{}),
 		"incoterm_location": registry.NewField("incoterm_location", "char", "Incoterm Location", false, false, true, "", "", "", "", []string{}),
+		// effective_date is sale_stock's stored datetime: the completion date
+		// of the order's FIRST completed customer delivery (min date_done over
+		// its done transfers whose destination usage is 'customer'), unset
+		// when the order has none. The reference declares it as a stored
+		// compute; godo has no stored computes, so completePicking (inventory)
+		// recomputes it when a transfer reaches done (APP-ACC-001l).
+		"effective_date": registry.NewField("effective_date", "datetime", "Effective Date", false, true, true, "", "", "Completion date of the first delivery order.", "", []string{}),
 	}
 	orderModel := registry.NewModel("sale.order", "sale_order", "Sales Order", "base", orderFields)
 	reg.Register(orderModel)

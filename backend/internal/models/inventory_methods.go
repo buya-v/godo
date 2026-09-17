@@ -795,6 +795,48 @@ func completePicking(ctx context.Context, pool *db.Pool, id int64, companyID int
 	if err := recomputePickingSaleLines(ctx, pool, id); err != nil {
 		return err
 	}
+	// Sale_stock's stored sale.order.effective_date is maintained when one of
+	// the order's transfers reaches done. completePicking is the single path a
+	// transfer takes to done, so refresh the linked order here (APP-ACC-001l).
+	if err := recomputeSaleOrderEffectiveDate(ctx, pool, id); err != nil {
+		return err
+	}
+	return nil
+}
+
+// recomputeSaleOrderEffectiveDate refreshes sale.order.effective_date, the
+// sale_stock stored compute "Completion date of the first delivery order"
+// (depends on picking_ids.date_done). The reference derives it from
+// self.picking_ids filtered to the transfers whose state is 'done' and whose
+// location_dest_id.usage is 'customer', storing min(date_done) or False when
+// there is none. godo has no stored computes, so completePicking calls this
+// when a transfer reaches done. It re-derives the value from ALL of the
+// order's done customer transfers rather than stamping the transfer that just
+// completed: a backorder completed out of order must still leave the earliest
+// date in place. A transfer with no sale_id (a plain inventory transfer) is a
+// no-op.
+func recomputeSaleOrderEffectiveDate(ctx context.Context, pool *db.Pool, pickingID int64) error {
+	var orderID *int64
+	if err := pool.QueryRow(ctx,
+		`SELECT sale_id FROM stock_picking WHERE id = $1`, pickingID).Scan(&orderID); err != nil {
+		return fmt.Errorf("read sale order of picking %d: %w", pickingID, err)
+	}
+	if orderID == nil || *orderID == 0 {
+		return nil
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE sale_order o
+		 SET effective_date = (
+		       SELECT MIN(p.date_done)
+		       FROM stock_picking p
+		       JOIN stock_location l ON l.id = p.location_dest_id
+		       WHERE p.sale_id = o.id
+		         AND p.state = 'done'
+		         AND l.usage = 'customer'
+		     ), write_date = $2
+		 WHERE o.id = $1`, *orderID, time.Now().UTC()); err != nil {
+		return fmt.Errorf("recompute effective_date of sale order %d: %w", *orderID, err)
+	}
 	return nil
 }
 
