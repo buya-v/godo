@@ -277,6 +277,46 @@ func TestAccountMoveDeliveryDateDifferential(t *testing.T) {
 		t.Errorf("reference invoice from an order with no delivery carries delivery_date %q, want unset", oNone)
 	}
 	t.Logf("equivalent: an order with no delivery invoices with delivery_date unset on both systems")
+
+	// --- Case 4: invoice, POST it, then deliver (a posted invoice) ---
+	// APP-ACC-001n settles whether a POSTED invoice's delivery_date follows a
+	// later effective_date. The reference's sale_stock override carries no state
+	// condition, so any guard has to come from account.move.write's posted-move
+	// protection rather than from the compute; it was measured, not assumed. The
+	// invoice is created and posted while the order has no delivery (so its
+	// delivery_date starts unset), then the delivery is validated so the order's
+	// effective_date becomes set. The reference leaves the posted invoice's
+	// delivery_date unchanged, so godo's recompute updates draft moves only.
+	postedInvoice := newOrder()
+	confirmOrder(postedInvoice)
+	postedInvoice.gInvoice = h.invoiceSaleOrderRPC(t, "godo", postedInvoice.gOrder, postedInvoice.gName)
+	postedInvoice.oInvoice = h.invoiceSaleOrderRPC(t, "reference", postedInvoice.oOrder, postedInvoice.oName)
+	gUnposted := effectiveDateString(h.readModelRPC(t, "godo", "account.move", postedInvoice.gInvoice, []interface{}{"delivery_date"})["delivery_date"])
+	oUnposted := effectiveDateString(h.readModelRPC(t, "reference", "account.move", postedInvoice.oInvoice, []interface{}{"delivery_date"})["delivery_date"])
+	if gUnposted != "" || oUnposted != "" {
+		t.Errorf("posted-then-deliver: delivery_date before posting = godo %q / reference %q, want both unset", gUnposted, oUnposted)
+	}
+	h.godoExecuteKWRequired(t, "account.move", "action_post", postedInvoice.gInvoice)
+	h.odooExecuteKWRequired(t, "account.move", "action_post", postedInvoice.oInvoice)
+	gState, _ := h.readModelRPC(t, "godo", "account.move", postedInvoice.gInvoice, []interface{}{"state"})["state"].(string)
+	oState, _ := h.readModelRPC(t, "reference", "account.move", postedInvoice.oInvoice, []interface{}{"state"})["state"].(string)
+	if gState != "posted" || oState != "posted" {
+		t.Fatalf("posted-then-deliver: invoice state = godo %q / reference %q, want both posted", gState, oState)
+	}
+	deliver(postedInvoice)
+	if gEffective, oEffective := effectiveDateString(h.godoRecordField(t, "sale.order", postedInvoice.gOrder, "effective_date")),
+		effectiveDateString(h.odooRecordField(t, "sale.order", postedInvoice.oOrder, "effective_date")); gEffective == "" || oEffective == "" {
+		t.Fatalf("posted-then-deliver: effective_date unset after delivery (godo %q reference %q)", gEffective, oEffective)
+	}
+	gPosted := effectiveDateString(h.readModelRPC(t, "godo", "account.move", postedInvoice.gInvoice, []interface{}{"delivery_date"})["delivery_date"])
+	oPosted := effectiveDateString(h.readModelRPC(t, "reference", "account.move", postedInvoice.oInvoice, []interface{}{"delivery_date"})["delivery_date"])
+	if oPosted != "" {
+		t.Errorf("posted-then-deliver: reference posted invoice %d delivery_date = %q after the delivery, want unchanged (unset)", postedInvoice.oInvoice, oPosted)
+	}
+	if gPosted != oPosted {
+		t.Errorf("posted-then-deliver: delivery_date diverges across systems on the posted path: godo %q reference %q", gPosted, oPosted)
+	}
+	t.Logf("equivalent: a posted invoice's delivery_date does not follow a later effective_date (godo %q / reference %q)", gPosted, oPosted)
 }
 
 // deleteSeededAccountMoveDeliveryDate removes fixture rows this differential

@@ -55,6 +55,7 @@ func TestRecomputeSaleOrderEffectiveDate(t *testing.T) {
 		CREATE TABLE account_move (
 			id bigint PRIMARY KEY,
 			delivery_date date,
+			state text,
 			write_date timestamp
 		);
 		CREATE TABLE account_move_line (
@@ -121,16 +122,19 @@ func TestRecomputeSaleOrderEffectiveDate(t *testing.T) {
 	// An invoice already linked to order 1 through
 	// sale_order_line_invoice_rel picks up the order's effective_date when the
 	// order is recomputed, and an invoice with no linked order line keeps its
-	// manual value (APP-ACC-001m).
+	// manual value (APP-ACC-001m). Only draft moves move: a posted invoice
+	// linked the same way stays unset, matching the pinned reference where the
+	// posted-move write protection blocks the recompute (APP-ACC-001n).
 	invoicedExec(t, txPool, `INSERT INTO sale_order_line (id, order_id) VALUES (200, 1)`)
-	invoicedExec(t, txPool, `INSERT INTO account_move (id) VALUES (900), (901)`)
-	invoicedExec(t, txPool, `INSERT INTO account_move_line (id, move_id) VALUES (9000, 900), (9001, 901)`)
-	invoicedExec(t, txPool, `INSERT INTO sale_order_line_invoice_rel (invoice_line_id, order_line_id) VALUES (9000, 200)`)
+	invoicedExec(t, txPool, `INSERT INTO account_move (id, state) VALUES (900, 'draft'), (901, 'draft'), (902, 'posted')`)
+	invoicedExec(t, txPool, `INSERT INTO account_move_line (id, move_id) VALUES (9000, 900), (9001, 901), (9002, 902)`)
+	invoicedExec(t, txPool, `INSERT INTO sale_order_line_invoice_rel (invoice_line_id, order_line_id) VALUES (9000, 200), (9002, 200)`)
 	if err := recomputeSaleOrderEffectiveDate(ctx, txPool, 101); err != nil {
 		t.Fatalf("recompute order 1 with a linked invoice: %v", err)
 	}
 	assertMoveDeliveryDate(t, txPool, 900, "2026-01-01")
 	assertMoveDeliveryDate(t, txPool, 901, "")
+	assertMoveDeliveryDate(t, txPool, 902, "")
 }
 
 func assertMoveDeliveryDate(t *testing.T, pool *db.Pool, moveID int64, want string) {

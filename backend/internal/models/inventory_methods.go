@@ -844,7 +844,11 @@ func recomputeSaleOrderEffectiveDate(ctx context.Context, pool *db.Pool, picking
 	// e.g. one created before any delivery but not written after -- is left
 	// alone. The reference recomputes over ALL the invoice's linked orders and
 	// assigns max() only when a truthy date exists, so a manual delivery_date is
-	// never cleared by this path.
+	// never cleared by this path. Only DRAFT moves move: measured on the pinned
+	// reference (APP-ACC-001n), a posted invoice's stored delivery_date does not
+	// follow a later effective_date, because account.move.write declines the
+	// recompute on a posted move even though the sale_stock compute itself
+	// carries no state condition.
 	if _, err := pool.Exec(ctx,
 		`WITH affected AS (
 		     SELECT DISTINCT aml.move_id
@@ -865,7 +869,9 @@ func recomputeSaleOrderEffectiveDate(ctx context.Context, pool *db.Pool, picking
 		 UPDATE `+accountMoveTable+` am
 		 SET delivery_date = pi.max_effective::date, write_date = $2
 		 FROM per_invoice pi
-		 WHERE am.id = pi.move_id AND pi.max_effective IS NOT NULL`,
+		 WHERE am.id = pi.move_id
+		   AND am.state = 'draft'
+		   AND pi.max_effective IS NOT NULL`,
 		*orderID, time.Now().UTC()); err != nil {
 		return fmt.Errorf("recompute delivery_date of the invoices of sale order %d: %w", *orderID, err)
 	}
