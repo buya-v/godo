@@ -26,11 +26,16 @@ type ViewField struct {
 	Visible  bool    `json:"visible"`            // computed based on optional + user preference
 	Readonly bool    `json:"readonly,omitempty"`
 	Required bool    `json:"required,omitempty"`
-	// Invisible holds the raw arch expression of a non-literal invisible (or
-	// list column_invisible) attribute. A literal invisible="1"/"True" is a
-	// static hide and stays out of this field.
-	Invisible string      `json:"invisible,omitempty"`
-	Fields    []ViewField `json:"fields,omitempty"` // child fields declared by an x2many field's editor
+	// Invisible holds the raw arch expression of a non-literal invisible
+	// attribute. A literal invisible="1"/"True" is a static hide and stays out
+	// of this field.
+	Invisible string `json:"invisible,omitempty"`
+	// ColumnInvisible holds the raw column_invisible attribute of a list
+	// column. Unlike invisible, a literal value is served: "True" means the
+	// client must never show the column, which is not the same as an optional
+	// column the user can toggle back on.
+	ColumnInvisible string      `json:"column_invisible,omitempty"`
+	Fields          []ViewField `json:"fields,omitempty"` // child fields declared by an x2many field's editor
 }
 
 // FormGroup represents a group of fields in a form view
@@ -456,13 +461,14 @@ func parseViewFields(ctx context.Context, pool *db.Pool, model, arch, viewType s
 				Required: f.Required == "1" || f.Required == "true",
 			}
 
-			// A list hides a whole column with column_invisible; a form uses
-			// invisible. Pass through whichever is a non-literal expression.
-			invisible := f.Invisible
-			if viewType == "list" && f.ColumnInvisible != "" {
-				invisible = f.ColumnInvisible
-			}
-			field.Invisible = invisibleExpression(invisible)
+			// A form gates an element with invisible; a list hides a whole
+			// column with column_invisible. They are served as separate
+			// modifiers: invisible passes through only when it is not a literal
+			// static hide, while column_invisible is served raw (including a
+			// literal "True") because a never-show column is a display rule the
+			// client must honour, not an optional column the user can restore.
+			field.Invisible = invisibleExpression(f.Invisible)
+			field.ColumnInvisible = strings.TrimSpace(f.ColumnInvisible)
 
 			if f.Optional != "" {
 				field.Optional = &f.Optional

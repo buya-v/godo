@@ -272,6 +272,10 @@ type view001Field struct {
 	Type     string `json:"type"`
 	Relation string `json:"relation"`
 	Visible  bool   `json:"visible"`
+	// VIEW-001a: the raw visibility modifiers godo's view endpoint serves.
+	Optional        *string `json:"optional"`
+	Invisible       string  `json:"invisible"`
+	ColumnInvisible string  `json:"column_invisible"`
 }
 
 type view001ViewResponse struct {

@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -270,11 +271,29 @@ func TestParseViewFields_ColumnInvisible(t *testing.T) {
 		t.Fatalf("expected 3 fields, got %d", len(fields))
 	}
 
-	if fields[1].Invisible != "state == 'draft'" {
-		t.Errorf("field 1 invisible = %q, want %q", fields[1].Invisible, "state == 'draft'")
+	// column_invisible is served as its own modifier, not folded into
+	// invisible, so a client can tell a never-show column from a form element
+	// hidden by an invisible expression.
+	if fields[1].ColumnInvisible != "state == 'draft'" {
+		t.Errorf("field 1 column_invisible = %q, want %q", fields[1].ColumnInvisible, "state == 'draft'")
 	}
-	if fields[2].Invisible != "" {
-		t.Errorf("field 2 invisible = %q, want empty", fields[2].Invisible)
+	if fields[1].Invisible != "" {
+		t.Errorf("field 1 invisible = %q, want empty", fields[1].Invisible)
+	}
+	// A literal column_invisible is still served: the reference declares
+	// column_invisible="True" on columns the client must never show.
+	if fields[2].ColumnInvisible != "1" {
+		t.Errorf("field 2 column_invisible = %q, want %q", fields[2].ColumnInvisible, "1")
+	}
+
+	// The endpoint carries the modifier under its own JSON key alongside
+	// optional and invisible.
+	payload, err := json.Marshal(fields[1])
+	if err != nil {
+		t.Fatalf("marshal view field: %v", err)
+	}
+	if !strings.Contains(string(payload), `"column_invisible":"state == 'draft'"`) {
+		t.Errorf("marshalled view field %s does not carry column_invisible", payload)
 	}
 }
 
