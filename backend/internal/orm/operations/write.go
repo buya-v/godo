@@ -471,6 +471,35 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		return err
 	}
 
+	// Run the declared inverse for every explicitly written field. Odoo calls a
+	// writable computed field's inverse when the field is set directly so the
+	// value reaches whatever it is meant to persist; account.move.delivery_date
+	// declares _inverse_delivery_date (a no-op) so an explicit value is kept
+	// instead of being replaced by the next compute. An unregistered inverse is
+	// skipped, and the recompute below leaves an inverted field's explicit value
+	// alone.
+	if reg != nil {
+		if modelDef, ok := reg.Get(model); ok {
+			inverseRegistry := computed.GetMethodRegistry()
+			for fieldName, value := range filteredValues {
+				field, ok := modelDef.Fields()[fieldName]
+				if !ok || field.Inverse() == "" {
+					continue
+				}
+				inverseFunc, ok := inverseRegistry.GetInverse(model, fieldName)
+				if !ok {
+					continue
+				}
+				for _, id := range ids {
+					record := map[string]interface{}{"id": id, fieldName: value}
+					if err := inverseFunc(ctx, id, record); err != nil {
+						return fmt.Errorf("inverse %s.%s for record %d: %w", model, fieldName, id, err)
+					}
+				}
+			}
+		}
+	}
+
 	// Trigger recomputation for computed fields that depend on changed fields
 	if reg != nil && recomputeMgr != nil {
 		if modelDef, ok := reg.Get(model); ok {
@@ -487,6 +516,12 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 			// This ensures fields that compute from DB queries are recalculated
 			for fieldName, field := range modelDef.Fields() {
 				if field.Compute() != "" && field.Store() {
+					// A stored computed field with an inverse was written
+					// explicitly: Odoo treats that value as authoritative, so
+					// the compute must not clobber it in the same write.
+					if _, written := filteredValues[fieldName]; written && field.Inverse() != "" {
+						continue
+					}
 					recomputeMgr.MarkForRecompute(model, fieldName, ids)
 				}
 			}

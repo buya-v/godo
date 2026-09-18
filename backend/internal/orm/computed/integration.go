@@ -34,6 +34,17 @@ func RegisterPrepare(model *registry.Model, fieldName string, fn PrepareFunc) {
 	GetMethodRegistry().RegisterPrepare(model.Name(), fieldName, fn)
 }
 
+// RegisterInverseField registers the inverse method for a writable computed
+// field. The field must already declare its inverse name with SetInverse; the
+// write path only calls a registered inverse when the field declares one.
+func RegisterInverseField(model *registry.Model, fieldName string, fn InverseFunc) error {
+	if _, ok := model.Fields()[fieldName]; !ok {
+		return fmt.Errorf("field %s not found in model %s", fieldName, model.Name())
+	}
+	GetMethodRegistry().RegisterInverse(model.Name(), fieldName, fn)
+	return nil
+}
+
 // GetComputedFields returns all computed fields for a model
 func GetComputedFields(model *registry.Model) []string {
 	var computed []string

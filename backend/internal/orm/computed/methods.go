@@ -18,10 +18,18 @@ type ComputeFunc func(ctx context.Context, recordID int64, record map[string]int
 // compute still runs with the caller's context.
 type PrepareFunc func(ctx context.Context, records []map[string]interface{}) (context.Context, error)
 
+// InverseFunc handles a direct write to a writable computed field, Odoo's
+// `inverse` method. It receives the record id and the explicitly written
+// values; returning an error aborts the write. account.move.delivery_date
+// declares a no-op inverse, which records that the explicit value is
+// authoritative and must survive the next recompute.
+type InverseFunc func(ctx context.Context, recordID int64, record map[string]interface{}) error
+
 // MethodRegistry stores compute methods for fields
 type MethodRegistry struct {
 	methods  map[string]ComputeFunc // "model.field" -> compute function
 	prepares map[string]PrepareFunc // "model.field" -> read-wide preparation
+	inverses map[string]InverseFunc // "model.field" -> inverse method
 	mu       sync.RWMutex
 }
 
@@ -34,6 +42,7 @@ func GetMethodRegistry() *MethodRegistry {
 		globalMethodRegistry = &MethodRegistry{
 			methods:  make(map[string]ComputeFunc),
 			prepares: make(map[string]PrepareFunc),
+			inverses: make(map[string]InverseFunc),
 		}
 	})
 	return globalMethodRegistry
@@ -45,6 +54,23 @@ func (mr *MethodRegistry) Register(model, field string, fn ComputeFunc) {
 	defer mr.mu.Unlock()
 	key := fmt.Sprintf("%s.%s", model, field)
 	mr.methods[key] = fn
+}
+
+// RegisterInverse registers the inverse method for a writable computed field.
+func (mr *MethodRegistry) RegisterInverse(model, field string, fn InverseFunc) {
+	mr.mu.Lock()
+	defer mr.mu.Unlock()
+	key := fmt.Sprintf("%s.%s", model, field)
+	mr.inverses[key] = fn
+}
+
+// GetInverse retrieves the inverse method for a model field, if any.
+func (mr *MethodRegistry) GetInverse(model, field string) (InverseFunc, bool) {
+	mr.mu.RLock()
+	defer mr.mu.RUnlock()
+	key := fmt.Sprintf("%s.%s", model, field)
+	fn, ok := mr.inverses[key]
+	return fn, ok
 }
 
 // RegisterPrepare registers the read-wide preparation for a model field. It is

@@ -140,7 +140,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 		},
 		registeredHidden: []string{
 			"company_id", "invoice_origin", "journal_id",
-			"move_type", "payment_state", "state",
+			"move_type", "payment_state", "show_delivery_date", "state",
 		},
 		godo: []string{
 			"amount_residual", "amount_total", "company_id",

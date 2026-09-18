@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/sequence"
@@ -306,4 +307,108 @@ func accountMoveStates(ctx context.Context, pool *db.Pool, ids []int64) ([]strin
 		states = append(states, state.String)
 	}
 	return states, rows.Err()
+}
+
+// registerAccountMoveDeliveryDateMethods wires the reference's delivery-date
+// surface on account.move: the non-stored show_delivery_date compute and
+// delivery_date's inverse.
+//
+// account/models/account_move.py declares
+// show_delivery_date = fields.Boolean(compute='_compute_show_delivery_date')
+// and _compute_show_delivery_date sets it to
+// `move.delivery_date and move.is_sale_document()`, so the boolean is true only
+// for a sale document carrying a delivery_date. The field is non-stored and
+// readonly, so it only exists on reads.
+//
+// delivery_date's inverse (account_move.py's _inverse_delivery_date, extended
+// by sale_stock's _get_protected_vals) is a no-op: it exists only to mark the
+// field writable, so an explicitly set value is authoritative and is not
+// discarded by the field's own compute in the same write. godo registers the
+// same no-op, and its write path skips recomputing an inverted field that was
+// written explicitly. This does not weaken APP-ACC-001n's posted-move guard:
+// the recompute over a later effective_date still touches draft moves only.
+func registerAccountMoveDeliveryDateMethods(dbPool *db.Pool, reg *registry.Registry) {
+	if reg == nil || !reg.Exists(accountMoveModel) {
+		return
+	}
+	modelDef, ok := reg.Get(accountMoveModel)
+	if !ok {
+		return
+	}
+	if _, ok := modelDef.Fields()["show_delivery_date"]; ok {
+		_ = computed.RegisterComputedField(modelDef, "show_delivery_date", "_compute_show_delivery_date", []string{"delivery_date"},
+			func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+				return showDeliveryDateForRecord(ctx, poolFor(ctx, dbPool), recordID, record)
+			})
+	}
+	if field, ok := modelDef.Fields()["delivery_date"]; ok && field.Inverse() != "" {
+		_ = computed.RegisterInverseField(modelDef, "delivery_date",
+			func(_ context.Context, _ int64, _ map[string]interface{}) error {
+				// Matches the reference's no-op _inverse_delivery_date: the
+				// explicit value is already in the UPDATE this write issued.
+				return nil
+			})
+	}
+}
+
+// deliveryDateShows reports whether a delivery_date value is set. The record
+// map may carry it as a string (date column), a time.Time, or nil.
+func deliveryDateShows(value interface{}) bool {
+	if value == nil {
+		return false
+	}
+	switch typed := value.(type) {
+	case string:
+		return typed != ""
+	case []byte:
+		return len(typed) > 0
+	case time.Time:
+		return !typed.IsZero()
+	default:
+		return true
+	}
+}
+
+// isSaleDocumentMoveType mirrors account.move.is_sale_document(): only
+// out_invoice and out_refund are sale documents (include_receipts defaults to
+// false, so out_receipt is excluded).
+func isSaleDocumentMoveType(value interface{}) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == "out_invoice" || typed == "out_refund"
+	case []byte:
+		s := string(typed)
+		return s == "out_invoice" || s == "out_refund"
+	default:
+		return false
+	}
+}
+
+// showDeliveryDateForRecord answers account.move._compute_show_delivery_date:
+// `move.delivery_date and move.is_sale_document()`, so true exactly when the
+// move is a sale document carrying a delivery_date. Measured on the reference:
+// out_invoice/out_refund with a delivery_date are true; in_invoice, entry and a
+// sale document with no delivery_date are false. When the caller only asked for
+// show_delivery_date, the read loaded neither delivery_date nor move_type, so
+// both are fetched from the row; a read that carries both uses those values.
+func showDeliveryDateForRecord(ctx context.Context, pool *db.Pool, recordID int64, record map[string]interface{}) (bool, error) {
+	deliveryDate, dateOK := record["delivery_date"]
+	moveType, typeOK := record["move_type"]
+	if dateOK && typeOK {
+		return deliveryDateShows(deliveryDate) && isSaleDocumentMoveType(moveType), nil
+	}
+	if pool == nil || recordID <= 0 {
+		return false, nil
+	}
+	var deliveryDateColumn, moveTypeColumn sql.NullString
+	err := pool.QueryRow(ctx,
+		`SELECT delivery_date::text, COALESCE(move_type, '') FROM `+accountMoveTable+` WHERE id = $1`, recordID).
+		Scan(&deliveryDateColumn, &moveTypeColumn)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to compute account.move.show_delivery_date: %w", err)
+	}
+	return deliveryDateShows(deliveryDateColumn.String) && isSaleDocumentMoveType(moveTypeColumn.String), nil
 }

@@ -161,9 +161,17 @@ func init() {
 		// derives from the invoice's sale orders' effective_date (APP-ACC-001m).
 		// The reference marks it stored but readonly=False, so a manual value is
 		// legal; godo writes it from the order at invoice creation and again
-		// when effective_date changes. show_delivery_date and the
-		// _inverse_delivery_date write-back are NOT implemented here.
-		"delivery_date": registry.NewField("delivery_date", "date", "Delivery Date", false, false, true, "", "", "", "", []string{}),
+		// when effective_date changes. The declared inverse matches the
+		// reference's _inverse_delivery_date: an explicit write is authoritative
+		// and survives the next recompute (APP-ACC-001r).
+		"delivery_date": registry.NewField("delivery_date", "date", "Delivery Date", false, false, true, "", "", "", "", []string{}).
+			SetInverse("_inverse_delivery_date"),
+		// show_delivery_date is the reference's non-stored boolean that gates
+		// the Delivery Date field: sale_stock's _compute_show_delivery_date
+		// exposes it only for a sale document (out_invoice/out_refund), and its
+		// only dependency is delivery_date. The field is declared non-stored and
+		// readonly; internal/models registers the compute (APP-ACC-001r).
+		"show_delivery_date": registry.NewField("show_delivery_date", "boolean", "Show Delivery Date", false, true, false, "", "", "", "_compute_show_delivery_date", []string{"delivery_date"}),
 		// line_ids is the reference account.move one2many to its journal items.
 		// The accounting form's Journal Items page has always shown it; the
 		// field itself was never registered, so the served view named a dangling

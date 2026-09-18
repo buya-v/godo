@@ -100,10 +100,15 @@ type Field struct {
 	// ondelete='cascade' (sale.order.line.order_id) and otherwise clears the
 	// inverse, Odoo's default 'set null'. It is a string because the command
 	// handler keeps only the cascade case distinct.
-	ondelete         string
-	index            string
-	help             string
-	compute          string
+	ondelete string
+	index    string
+	help     string
+	compute  string
+	// inverse names the method Odoo calls when a writable computed field is
+	// set directly (account.move.delivery_date's `_inverse_delivery_date`).
+	// Its presence marks the field as one an explicit write may set, so the
+	// write path must not replace that value with the next compute.
+	inverse          string
 	depends          []string
 	translate        bool
 	companyDependent bool
@@ -292,8 +297,17 @@ func (f *Field) Relation() string    { return f.relation }
 func (f *Field) Index() string       { return f.index }
 func (f *Field) Help() string        { return f.help }
 func (f *Field) Compute() string     { return f.compute }
+func (f *Field) Inverse() string     { return f.inverse }
 func (f *Field) Depends() []string   { return f.depends }
 func (f *Field) Translate() bool     { return f.translate }
+
+// SetInverse names the method that handles a direct write to this computed
+// field, Odoo's `inverse` field option. account.move.delivery_date declares
+// _inverse_delivery_date so an explicit delivery_date is authoritative.
+func (f *Field) SetInverse(name string) *Field {
+	f.inverse = name
+	return f
+}
 
 // SetTranslate sets the field as translatable
 func (f *Field) SetTranslate(translate bool) *Field {
