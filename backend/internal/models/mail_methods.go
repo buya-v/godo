@@ -45,6 +45,10 @@ const (
 	mailNeedactionField        = "message_needaction"
 	mailNeedactionCounterField = "message_needaction_counter"
 
+	// MAIL-001j: the reference's non-stored mail.message.needaction
+	// (mail.message._compute_needaction).
+	mailMessageNeedactionField = "needaction"
+
 	// MAIL-001b: the reference's mail.message.attachment_ids junction and its
 	// columns, measured on the pinned reference (migration 000009).
 	mailMessageAttachmentRelTable = "message_attachment_rel"
@@ -115,6 +119,10 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 		registerMailCreateAutoFollow(reg, model)
 		registerMailUnlinkCleanup(reg, model)
 		registerMailMessagePartnerIDsSearch(model)
+	}
+	// MAIL-001j: mail.message.needaction, the per-message non-stored compute.
+	if reg.Exists("mail.message") {
+		registerMailMessageNeedaction(dbPool, reg)
 	}
 	if reg.Exists("mail.activity") {
 		registerMailActivityMethods(dbPool, reg)
@@ -741,6 +749,54 @@ func registerMailNeedactionFields(dbPool *db.Pool, reg *registry.Registry, model
 	}
 	computed.RegisterPrepare(modelDef, mailNeedactionCounterField, prepare)
 	computed.RegisterPrepare(modelDef, mailNeedactionField, prepare)
+}
+
+// registerMailMessageNeedaction wires the reference's non-stored
+// mail.message.needaction (mail_message.py: compute='_compute_needaction').
+// Unlike the mail.thread counters, the reference's message-level compute is
+// exact: it counts mail.notification rows for the current user's partner whose
+// is_read is strictly false -- a NULL is_read does not count -- and it does not
+// exclude user_notification messages. The field is declared in the mail module;
+// this only registers the compute against the live model.
+func registerMailMessageNeedaction(dbPool *db.Pool, reg *registry.Registry) {
+	modelDef, ok := reg.Get("mail.message")
+	if !ok {
+		return
+	}
+	if _, ok := modelDef.Fields()[mailMessageNeedactionField]; !ok {
+		return
+	}
+	if err := computed.RegisterComputedField(modelDef, mailMessageNeedactionField, "_compute_needaction", nil,
+		func(ctx context.Context, recordID int64, _ map[string]interface{}) (interface{}, error) {
+			return mailMessageNeedactionForRecord(ctx, poolFor(ctx, dbPool), recordID)
+		}); err != nil {
+		return
+	}
+}
+
+// mailMessageNeedactionForRecord answers the reference's per-message
+// _compute_needaction lookup: does the calling user's partner have a
+// mail.notification row for this message whose is_read is false?
+func mailMessageNeedactionForRecord(ctx context.Context, pool *db.Pool, messageID int64) (bool, error) {
+	if pool == nil || messageID <= 0 {
+		return false, nil
+	}
+	partnerID, err := mailAuthorPartnerID(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	if partnerID <= 0 {
+		return false, nil
+	}
+	var needaction bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM `+mailNotificationTable+`
+		    WHERE mail_message_id = $1 AND res_partner_id = $2 AND is_read = false)`,
+		messageID, partnerID).Scan(&needaction); err != nil {
+		return false, fmt.Errorf("failed to compute mail.message.needaction: %w", err)
+	}
+	return needaction, nil
 }
 
 // mailNeedactionCtxKey carries a read-wide res_id -> unread-notification count

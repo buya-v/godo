@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/buya-v/godo/internal/db"
@@ -18,6 +19,44 @@ import (
 
 	"github.com/rs/zerolog/log"
 )
+
+// writeDateColumnCache caches whether a table physically carries the
+// write_date column, so the schema check runs at most once per table.
+var writeDateColumnCache sync.Map // table name -> bool
+
+// modelNeedsWriteDate reports whether an UPDATE of model should set
+// write_date. It is true when the registry does not describe the model or the
+// model declares the field. Otherwise the physical table is consulted: some
+// callers pass a partial registry for a table that does carry the column
+// (res_partner), while mail.notification genuinely has none.
+func modelNeedsWriteDate(ctx context.Context, pool *db.Pool, reg *registry.Registry, model string) bool {
+	if reg == nil {
+		return true
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return true
+	}
+	if _, declared := modelDef.Fields()["write_date"]; declared {
+		return true
+	}
+	table := modelDef.Table()
+	if table == "" {
+		return true
+	}
+	if cached, ok := writeDateColumnCache.Load(table); ok {
+		return cached.(bool)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		  WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'write_date')`,
+		table).Scan(&exists); err != nil {
+		return true
+	}
+	writeDateColumnCache.Store(table, exists)
+	return exists
+}
 
 // Write updates records
 func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomputeMgr *computed.RecomputeManager, constraintValidator *constraint.Validator, model string, table string, ids []int64, values map[string]interface{}) error {
@@ -299,8 +338,17 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
-	// Add write_date timestamp
-	regularValues["write_date"] = time.Now().UTC() // timestamp columns hold UTC
+	// Add write_date timestamp. The reference maintains it only for models
+	// with _log_access, and godo's mail.notification genuinely has no such
+	// column (the reference sets _log_access = False), so it must not be
+	// forced into that UPDATE. A model that declares the field, or one the
+	// registry does not describe, keeps the legacy behaviour; a model that
+	// does not declare it gets a cached schema check, so a partial registry
+	// for a table that does carry the column (res_partner) still advances the
+	// audit trail.
+	if modelNeedsWriteDate(ctx, dbPool, reg, model) {
+		regularValues["write_date"] = time.Now().UTC() // timestamp columns hold UTC
+	}
 
 	// ... and who made the write, when the model declares the field and the
 	// context names a user.
@@ -327,61 +375,67 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 		}
 	}
 
-	// Build UPDATE query
-	builder := query.NewBuilder(table)
+	// A write that only touched relational or company-dependent fields (or a
+	// model with no audit column) has nothing to put in the main UPDATE. An
+	// empty SET is a SQL syntax error, so skip the statement and let the
+	// handlers below apply the real changes.
+	if len(regularValues) > 0 {
+		// Build UPDATE query
+		builder := query.NewBuilder(table)
 
-	// Add WHERE clause for IDs
-	// Note: Placeholders will be renumbered in BuildUpdate to continue from SET clause
-	placeholders := make([]string, len(ids))
-	args := make([]interface{}, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1) // Will be renumbered in BuildUpdate
-		args[i] = id
-	}
-	builder.Where(fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", ")), args...)
+		// Add WHERE clause for IDs
+		// Note: Placeholders will be renumbered in BuildUpdate to continue from SET clause
+		placeholders := make([]string, len(ids))
+		args := make([]interface{}, len(ids))
+		for i, id := range ids {
+			placeholders[i] = fmt.Sprintf("$%d", i+1) // Will be renumbered in BuildUpdate
+			args[i] = id
+		}
+		builder.Where(fmt.Sprintf("id IN (%s)", strings.Join(placeholders, ", ")), args...)
 
-	// Build query
-	sql, queryArgs := builder.BuildUpdate(regularValues)
+		// Build query
+		sql, queryArgs := builder.BuildUpdate(regularValues)
 
-	// Count placeholders in SQL to verify match
-	placeholderCount := strings.Count(sql, "$")
+		// Count placeholders in SQL to verify match
+		placeholderCount := strings.Count(sql, "$")
 
-	// Always log on error to help debug
-	if placeholderCount != len(queryArgs) {
-		log.Error().
+		// Always log on error to help debug
+		if placeholderCount != len(queryArgs) {
+			log.Error().
+				Str("sql", sql).
+				Int("args_count", len(queryArgs)).
+				Int("placeholder_count", placeholderCount).
+				Interface("args", queryArgs).
+				Msg("Write: Placeholder/argument count mismatch - DETAILED DEBUG")
+			return fmt.Errorf("mismatched param and argument count: SQL has %d placeholders but %d arguments provided. SQL: %s, Args: %v", placeholderCount, len(queryArgs), sql, queryArgs)
+		}
+
+		// Debug logging (only if level is debug)
+		log.Debug().
 			Str("sql", sql).
 			Int("args_count", len(queryArgs)).
 			Int("placeholder_count", placeholderCount).
 			Interface("args", queryArgs).
-			Msg("Write: Placeholder/argument count mismatch - DETAILED DEBUG")
-		return fmt.Errorf("mismatched param and argument count: SQL has %d placeholders but %d arguments provided. SQL: %s, Args: %v", placeholderCount, len(queryArgs), sql, queryArgs)
-	}
+			Msg("Write: Executing UPDATE query")
 
-	// Debug logging (only if level is debug)
-	log.Debug().
-		Str("sql", sql).
-		Int("args_count", len(queryArgs)).
-		Int("placeholder_count", placeholderCount).
-		Interface("args", queryArgs).
-		Msg("Write: Executing UPDATE query")
-
-	// Execute query
-	_, err := dbPool.Exec(ctx, sql, queryArgs...)
-	if err != nil {
-		log.Error().
-			Err(err).
-			Str("sql", sql).
-			Int("args_count", len(queryArgs)).
-			Int("placeholder_count", placeholderCount).
-			Msg("Write: Failed to execute UPDATE")
-		if reg != nil {
-			if modelDef, ok := reg.Get(model); ok {
-				if classified := requiredFieldViolation(err, model, modelDef); classified != nil {
-					return classified
+		// Execute query
+		_, err := dbPool.Exec(ctx, sql, queryArgs...)
+		if err != nil {
+			log.Error().
+				Err(err).
+				Str("sql", sql).
+				Int("args_count", len(queryArgs)).
+				Int("placeholder_count", placeholderCount).
+				Msg("Write: Failed to execute UPDATE")
+			if reg != nil {
+				if modelDef, ok := reg.Get(model); ok {
+					if classified := requiredFieldViolation(err, model, modelDef); classified != nil {
+						return classified
+					}
 				}
 			}
+			return fmt.Errorf("failed to update records: %w", err)
 		}
-		return fmt.Errorf("failed to update records: %w", err)
 	}
 
 	// Merge company-dependent scalar values into their per-company JSONB columns.

@@ -29,6 +29,10 @@ func init() {
 		"body":         registry.NewField("body", "text", "Body", false, false, true, "", "", "", "", nil),
 		"message_type": registry.NewField("message_type", "selection", "Type", true, false, true, "", "", "", "", nil).SetSelection("email", "Email", "comment", "Comment", "email_outgoing", "Outgoing Email", "notification", "Notification", "auto_comment", "Automated Comment", "user_notification", "User Notification", "sms", "SMS", "snailmail", "Snailmail"),
 		"subtype_id":   registry.NewField("subtype_id", "many2one", "Subtype", false, false, true, "mail.message.subtype", "", "", "", nil),
+		// MAIL-001j: the reference's non-stored mail.message.needaction
+		// (mail_message.py: compute='_compute_needaction'). The compute is
+		// registered at runtime; see registerMailMessageNeedaction.
+		"needaction": registry.NewField("needaction", "boolean", "Need Action", false, true, false, "", "", "", "_compute_needaction", nil),
 		// MAIL-001b: the reference's mail.message.attachment_ids is a stored
 		// many2many to ir.attachment whose junction table is
 		// message_attachment_rel(message_id, attachment_id), measured on the

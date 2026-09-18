@@ -29,6 +29,12 @@ func TestMailModelsRegistered(t *testing.T) {
 	requireField(t, message, "author_id", "many2one", false, "res.partner")
 	requireField(t, message, "date", "datetime", false, "")
 	requireField(t, message, "record_name", "char", false, "")
+	// MAIL-001j: the reference's mail.message.needaction is a computed boolean
+	// that never backs a column (mail_message.py: compute='_compute_needaction').
+	needaction := requireField(t, message, "needaction", "boolean", false, "")
+	if needaction.Store() {
+		t.Errorf("mail.message.needaction is computed from mail.notification and must not be stored")
+	}
 
 	wantTypes := []string{"email", "comment", "email_outgoing", "notification", "auto_comment", "user_notification", "sms", "snailmail"}
 	gotTypes := make([]string, 0, len(messageType.Selection()))
@@ -53,8 +59,17 @@ func TestMailModelsRegistered(t *testing.T) {
 		t.Errorf("mail.followers.subtype_ids relation = (%q, %q, %q), want (mail_followers_mail_message_subtype_rel, mail_followers_id, mail_message_subtype_id)", table, own, other)
 	}
 
+	// MAIL-001j: needaction is the one declared non-stored field; every other
+	// field on these models backs a column.
+	nonStored := map[string]bool{"mail.message.needaction": true}
 	for _, model := range []*registry.Model{subtype, message, followers} {
 		for name, field := range model.Fields() {
+			if nonStored[model.Name()+"."+name] {
+				if field.Store() {
+					t.Errorf("%s.%s is declared NON-STORED but the field says stored", model.Name(), name)
+				}
+				continue
+			}
 			if !field.Store() {
 				t.Errorf("%s.%s is not a stored field", model.Name(), name)
 			}

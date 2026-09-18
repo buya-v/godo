@@ -47,6 +47,11 @@ const (
 	mailNeedactionField        = "message_needaction"
 	mailNeedactionCounterField = "message_needaction_counter"
 	mailPostUserPassword       = "ZQ7-MailPost-pass-1"
+
+	// MAIL-001j: the non-stored mail.message.needaction (the reference's
+	// mail.message._compute_needaction, strictly is_read = false for the
+	// calling user's partner, no notification_status filter).
+	mailMessageNeedactionField = "needaction"
 )
 
 // mailExecutor is the raw execute_kw shape both adapters share. It returns the
@@ -115,6 +120,23 @@ type mailPostView struct {
 	userCounterBefore    int64
 	userNeedactionAfter  bool
 	userCounterAfter     int64
+
+	// MAIL-001j: mail.message.needaction read through the ZQ7 user's session.
+	// notifiedMessageNeedaction is the message the user was notified of (the
+	// posted message); nonNotifiedMessageNeedaction is a message on a ZQ7
+	// partner the user does not follow, so no notification row exists for the
+	// user's partner. messageNeedactionAfterRead and the thread counters are
+	// read again after the user marks its notification read. notificationID is
+	// the row the user writes, nonNotifiedPartnerID/nonNotifiedMessageID are
+	// kept for cleanup.
+	notifiedMessageNeedaction    bool
+	nonNotifiedPartnerID         int64
+	nonNotifiedMessageID         int64
+	nonNotifiedMessageNeedaction bool
+	notificationID               int64
+	messageNeedactionAfterRead   bool
+	userNeedactionAfterRead      bool
+	userCounterAfterRead         int64
 
 	// MAIL-001b: the one ZQ7 ir.attachment record posted with the message.
 	// messageAttachmentCount is the message's attachment_ids count read back
@@ -227,6 +249,8 @@ func TestDifferentialMailMessagePost(t *testing.T) {
 	compareMailAutoFollow(t, godoView, odooView)
 	compareMailNotifications(t, godoView, odooView)
 	compareMailNeedaction(t, godoView, odooView)
+	compareMailMessageNeedaction(t, godoView, odooView)
+	compareMailMessageNeedactionSurface(t, h)
 	compareMailUnlinkCleanup(t, godoView, odooView)
 	compareMailAttachmentLink(t, godoView, odooView)
 }
@@ -282,6 +306,13 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 		for _, followerID := range view.followerPartnerIDs {
 			if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{followerID}}, nil); err != nil || class != nil {
 				t.Logf("%s cleanup: unlink ZQ7 follower %d failed (err=%v class=%+v)", side, followerID, err, class)
+			}
+		}
+		// MAIL-001j: remove the ZQ7 partner the non-notified message lives on;
+		// unlinking it cascades that message and its notifications on both sides.
+		if view.nonNotifiedPartnerID > 0 {
+			if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{view.nonNotifiedPartnerID}}, nil); err != nil || class != nil {
+				t.Logf("%s cleanup: unlink ZQ7 non-notified partner %d failed (err=%v class=%+v)", side, view.nonNotifiedPartnerID, err, class)
 			}
 		}
 		if view.partnerUnlinked {
@@ -388,6 +419,40 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 	// MAIL-001d: after the post the ZQ7 user's unread inbox notification makes
 	// the counters nonzero; read both fields through the user's session again.
 	view.userNeedactionAfter, view.userCounterAfter = mailReadNeedaction(t, side, userExec, partnerID)
+
+	// MAIL-001j: mail.message.needaction for the message the user was notified
+	// of (true) and for a message on a separate ZQ7 partner the user does not
+	// follow (false -- the message exists, but the user's partner has no
+	// notification row for it).
+	view.notifiedMessageNeedaction = mailReadMessageNeedaction(t, side, userExec, view.messageID)
+
+	nonNotifiedPartnerName := unique + " Non Notified"
+	createdNonNotified, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{"name": nonNotifiedPartnerName}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 non-notified partner failed: err=%v class=%+v", side, err, class)
+	}
+	view.nonNotifiedPartnerID = mailInt(t, side, "res.partner.create non-notified", createdNonNotified)
+	postedNonNotified, class, err := exec(t, "res.partner", "message_post", []interface{}{[]interface{}{view.nonNotifiedPartnerID}}, map[string]interface{}{
+		"body":          "<p>ZQ7 not notified</p>",
+		"message_type":  "comment",
+		"subtype_xmlid": mailCommentXMLID,
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: message_post on non-notified partner failed: err=%v class=%+v", side, err, class)
+	}
+	view.nonNotifiedMessageID = mailInt(t, side, "message_post non-notified return", postedNonNotified)
+	view.nonNotifiedMessageNeedaction = mailReadMessageNeedaction(t, side, userExec, view.nonNotifiedMessageID)
+
+	// MAIL-001j: mark the user's own notification for the posted message read
+	// through the user's session (the reference's own-notification write rule)
+	// and read mail.message.needaction and the thread counters again; both must
+	// clear because the reference's message compute reads is_read strictly.
+	view.notificationID = mailUserNotificationID(t, side, userExec, view.messageID, view.userPartnerID)
+	if _, class, err := userExec(t, "mail.notification", "write", []interface{}{[]interface{}{view.notificationID}, map[string]interface{}{"is_read": true}}, nil); err != nil || class != nil {
+		t.Fatalf("%s: mark ZQ7 notification %d read failed: err=%v class=%+v", side, view.notificationID, err, class)
+	}
+	view.messageNeedactionAfterRead = mailReadMessageNeedaction(t, side, userExec, view.messageID)
+	view.userNeedactionAfterRead, view.userCounterAfterRead = mailReadNeedaction(t, side, userExec, partnerID)
 
 	// A missing message id makes every later comparison meaningless.
 	if view.messageResID != partnerID {
@@ -984,4 +1049,127 @@ func compareMailNeedaction(t *testing.T, godo, odoo mailPostView) {
 	t.Logf("equivalent: message_needaction counters match the pinned reference (before=%v/%d after=%v/%d on godo, before=%v/%d after=%v/%d on the reference)",
 		godo.userNeedactionBefore, godo.userCounterBefore, godo.userNeedactionAfter, godo.userCounterAfter,
 		odoo.userNeedactionBefore, odoo.userCounterBefore, odoo.userNeedactionAfter, odoo.userCounterAfter)
+}
+
+// mailReadMessageNeedaction reads one mail.message's non-stored needaction as
+// the session behind exec, which must be the ZQ7 user. A failed read is fatal.
+func mailReadMessageNeedaction(t *testing.T, side string, exec mailExecutor, messageID int64) bool {
+	t.Helper()
+	result, class, err := exec(t, mailMessageModel, "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"id", "=", messageID}}},
+		map[string]interface{}{"fields": []interface{}{mailMessageNeedactionField}})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.message %d needaction failed: err=%v class=%+v", side, messageID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.message needaction search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: needaction read for mail.message %d returned %d rows, want 1", side, messageID, len(rows))
+	}
+	needaction, _ := rows[0][mailMessageNeedactionField].(bool)
+	return needaction
+}
+
+// mailUserNotificationID resolves the mail.notification row the ZQ7 user's
+// partner holds for messageID, read through the user's own session. The id is
+// per-system and only used to mark that row read.
+func mailUserNotificationID(t *testing.T, side string, exec mailExecutor, messageID, partnerID int64) int64 {
+	t.Helper()
+	result, class, err := exec(t, mailNotificationModel, "search_read",
+		[]interface{}{[]interface{}{
+			[]interface{}{"mail_message_id", "=", messageID},
+			[]interface{}{"res_partner_id", "=", partnerID},
+		}},
+		map[string]interface{}{"fields": []interface{}{"id"}})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read mail.notification for message %d partner %d failed: err=%v class=%+v", side, messageID, partnerID, err, class)
+	}
+	rows := asRecordList(t, side+" mail.notification search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: mail.notification for message %d partner %d returned %d rows, want 1", side, messageID, partnerID, len(rows))
+	}
+	return asInt64(rows[0]["id"])
+}
+
+// compareMailMessageNeedaction asserts the MAIL-001j contract: the reference's
+// per-message mail.message.needaction is true for a message the reading user's
+// partner was notified of and false for a message on a thread the user does
+// not follow, and it clears once the notification is marked read, as does the
+// mail.thread message_needaction counter. godo must report the same values at
+// the same steps.
+func compareMailMessageNeedaction(t *testing.T, godo, odoo mailPostView) {
+	t.Helper()
+	if !godo.notifiedMessageNeedaction || !odoo.notifiedMessageNeedaction {
+		t.Errorf("MAIL-001j mail.message.needaction for the notified message: godo=%v reference=%v, want true on both (the user has an unread notification)",
+			godo.notifiedMessageNeedaction, odoo.notifiedMessageNeedaction)
+	}
+	if godo.nonNotifiedMessageNeedaction || odoo.nonNotifiedMessageNeedaction {
+		t.Errorf("MAIL-001j mail.message.needaction for the non-notified message: godo=%v reference=%v, want false on both (the user's partner has no notification row)",
+			godo.nonNotifiedMessageNeedaction, odoo.nonNotifiedMessageNeedaction)
+	}
+	if godo.messageNeedactionAfterRead || odoo.messageNeedactionAfterRead {
+		t.Errorf("MAIL-001j mail.message.needaction after marking the notification read: godo=%v reference=%v, want false on both",
+			godo.messageNeedactionAfterRead, odoo.messageNeedactionAfterRead)
+	}
+	if godo.userNeedactionAfterRead || odoo.userNeedactionAfterRead {
+		t.Errorf("MAIL-001j message_needaction after marking the notification read: godo=%v reference=%v, want false on both",
+			godo.userNeedactionAfterRead, odoo.userNeedactionAfterRead)
+	}
+	if godo.userCounterAfterRead != 0 || odoo.userCounterAfterRead != 0 {
+		t.Errorf("MAIL-001j message_needaction_counter after marking the notification read: godo=%d reference=%d, want 0 on both",
+			godo.userCounterAfterRead, odoo.userCounterAfterRead)
+	}
+	t.Logf("equivalent: mail.message.needaction matches the pinned reference (notified=%v non-notified=%v, after read message=%v counter=%v/%d on both)",
+		godo.notifiedMessageNeedaction, godo.nonNotifiedMessageNeedaction,
+		godo.messageNeedactionAfterRead, godo.userNeedactionAfterRead, godo.userCounterAfterRead)
+}
+
+// compareMailMessageNeedactionSurface asserts the non-stored field surface the
+// reference exposes for mail.message.needaction and the two mail.thread
+// counters: mail.message.needaction is a non-stored boolean, and res.partner's
+// message_needaction / message_needaction_counter are a non-stored boolean and
+// integer. Only the compared fields are read from fields_get.
+func compareMailMessageNeedactionSurface(t *testing.T, h *diffHarness) {
+	t.Helper()
+	cases := []struct {
+		model, field, typ string
+	}{
+		{mailMessageModel, mailMessageNeedactionField, "boolean"},
+		{"res.partner", mailNeedactionField, "boolean"},
+		{"res.partner", mailNeedactionCounterField, "integer"},
+	}
+	for _, tc := range cases {
+		godoType, godoStore := mailFieldTypeStore(t, h, "godo", tc.model, tc.field)
+		odooType, odooStore := mailFieldTypeStore(t, h, "odoo", tc.model, tc.field)
+		if godoType != odooType {
+			t.Errorf("MAIL-001j %s.%s type: godo=%q reference=%q", tc.model, tc.field, godoType, odooType)
+		}
+		if godoType != tc.typ {
+			t.Errorf("MAIL-001j %s.%s type: godo=%q reference=%q, want %q", tc.model, tc.field, godoType, odooType, tc.typ)
+		}
+		if godoStore != odooStore {
+			t.Errorf("MAIL-001j %s.%s store: godo=%v reference=%v", tc.model, tc.field, godoStore, odooStore)
+		}
+		if godoStore {
+			t.Errorf("MAIL-001j %s.%s store: godo=%v reference=%v, want non-stored (false) on both", tc.model, tc.field, godoStore, odooStore)
+		}
+	}
+	t.Logf("equivalent: needaction surface matches the pinned reference (mail.message.needaction boolean store=false; res.partner.message_needaction boolean store=false; res.partner.message_needaction_counter integer store=false)")
+}
+
+// mailFieldTypeStore reads one field's type and store flag out of a model's
+// fields_get response on the given side.
+func mailFieldTypeStore(t *testing.T, h *diffHarness, side, model, field string) (string, bool) {
+	t.Helper()
+	result := h.callModelRPC(t, side, model, "fields_get", []interface{}{})
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s %s fields_get returned %T, want an object", side, model, result)
+	}
+	entry, ok := fields[field].(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s %s fields_get has no %q", side, model, field)
+	}
+	typ, _ := entry["type"].(string)
+	store, _ := entry["store"].(bool)
+	return typ, store
 }
