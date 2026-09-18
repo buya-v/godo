@@ -19,10 +19,21 @@ cd "$(dirname "$0")/.."
 INTERVAL="${OH_AUTOLAUNCH_INTERVAL:-300}"
 LOG=".oh-runs/autolaunch.log"
 say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+# Only THIS project's run counts. A global `pgrep -f "openhands --headless"`
+# also matches other projects' OpenHands processes on the same machine, which
+# silently held the launch for as long as an unrelated run lived. The pipeline
+# already owns a per-worktree lock; ask it the same question it asks itself.
+OH_WT="${OH_WORKTREE:-$(dirname "$PWD")/godo-oh}"
+run_pid() {
+  local pid="" f="$OH_WT/.compat-task.lock/pid"
+  [[ -f "$f" ]] && pid="$(<"$f")"
+  if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; return 0; fi
+  return 1
+}
 say "autolaunch started (interval ${INTERVAL}s, pid $$)"
 while true; do
-  if pgrep -f "openhands --headless" >/dev/null; then
-    :
+  if oh_pid="$(run_pid)"; then
+    say "run active (pid ${oh_pid}); holding launch"
   elif pgrep -f "bash scripts/verify-run.sh" >/dev/null; then
     say "gate running; holding launch"
   elif ! git diff --quiet || ! git diff --cached --quiet; then
