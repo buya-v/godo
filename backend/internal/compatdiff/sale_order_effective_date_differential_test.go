@@ -2,6 +2,7 @@ package compatdiff
 
 import (
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 )
@@ -26,9 +27,19 @@ import (
 // same order and asserts the value is unchanged, which is the min-over-all-
 // completed-deliveries rule rather than a stamp of the transfer just finished.
 //
-// account.move.delivery_date, sale.order.picking_ids as a computed one2many,
-// returns and the backorder wizard are deliberately NOT implemented in this item
-// and stay recorded as open.
+// APP-ACC-001s extends the file to sale.order.picking_ids and delivery_count.
+// The reference declares picking_ids as a plain STORED one2many whose inverse
+// is the already-built stock.picking.sale_id, and delivery_count as a
+// non-stored integer compute whose body is len(self.picking_ids). The test
+// compares both fields_get surfaces, then measures the count rule on the pinned
+// reference by cancelling one of the order's own transfers and re-reading the
+// count: delivery_count does not move and the cancelled transfer stays inside
+// picking_ids. godo's inverted one2many is unstored like sale.order.order_line,
+// so the reference's store=true on picking_ids is the one metadata flag that
+// cannot be reproduced; it is recorded as a divergence, not asserted away.
+//
+// account.move.delivery_date, returns and the backorder wizard are deliberately
+// NOT implemented in this item and stay recorded as open.
 func TestSaleOrderEffectiveDateDifferential(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	if !h.godoHasModel(t, "stock.picking") || !h.godoHasModel(t, "sale.order") {
@@ -66,6 +77,63 @@ func TestSaleOrderEffectiveDateDifferential(t *testing.T) {
 		t.Errorf("sale.order.effective_date store diverges: godo %v reference %v want true", gStore, oStore)
 	}
 	h.logBankStatementFieldDifference(t, "sale.order", gFields, oFields)
+
+	// --- APP-ACC-001s: the picking_ids / delivery_count surface ---
+	gPickField, gPickOK := gFields["picking_ids"]
+	oPickField, oPickOK := oFields["picking_ids"]
+	if !gPickOK || !oPickOK {
+		t.Fatalf("sale.order.picking_ids fields_get: godo present=%v reference present=%v, want present on both", gPickOK, oPickOK)
+	}
+	for _, tc := range []struct {
+		side  string
+		field interface{}
+	}{{"godo", gPickField}, {"reference", oPickField}} {
+		if got := bankStatementFieldType(tc.field); got != "one2many" {
+			t.Errorf("%s sale.order.picking_ids type = %q, want one2many", tc.side, got)
+		}
+		if got := incotermWiringFieldRelation(tc.field); got != "stock.picking" {
+			t.Errorf("%s sale.order.picking_ids relation = %q, want stock.picking", tc.side, got)
+		}
+		if got := bankStatementFieldString(tc.field); got != "Transfers" {
+			t.Errorf("%s sale.order.picking_ids label = %q, want Transfers", tc.side, got)
+		}
+		if got := fieldGetAttributeBool(tc.field, "readonly"); got {
+			t.Errorf("%s sale.order.picking_ids readonly = true, want false", tc.side)
+		}
+		if got := fieldGetAttributeString(tc.field, "relation_field"); got != "sale_id" {
+			t.Errorf("%s sale.order.picking_ids relation_field = %q, want sale_id", tc.side, got)
+		}
+	}
+	if oStore := incotermWiringFieldStore(oPickField); !oStore {
+		t.Errorf("reference sale.order.picking_ids store = false, want true (the stored-one2many premise moved)")
+	} else if gStore := incotermWiringFieldStore(gPickField); gStore {
+		t.Errorf("godo sale.order.picking_ids store = true, want false (godo's inverted one2many is unstored like order_line)")
+	} else {
+		t.Logf("recorded divergence: sale.order.picking_ids store is true in the reference (a plain stored one2many) and false in godo (an inverted one2many), the same shape already recorded for sale.order.order_line")
+	}
+
+	gCountField, gCountOK := gFields["delivery_count"]
+	oCountField, oCountOK := oFields["delivery_count"]
+	if !gCountOK || !oCountOK {
+		t.Fatalf("sale.order.delivery_count fields_get: godo present=%v reference present=%v, want present on both", gCountOK, oCountOK)
+	}
+	for _, tc := range []struct {
+		side  string
+		field interface{}
+	}{{"godo", gCountField}, {"reference", oCountField}} {
+		if got := bankStatementFieldType(tc.field); got != "integer" {
+			t.Errorf("%s sale.order.delivery_count type = %q, want integer", tc.side, got)
+		}
+		if got := bankStatementFieldString(tc.field); got != "Delivery Orders" {
+			t.Errorf("%s sale.order.delivery_count label = %q, want Delivery Orders", tc.side, got)
+		}
+		if got := fieldGetAttributeBool(tc.field, "readonly"); !got {
+			t.Errorf("%s sale.order.delivery_count readonly = false, want true", tc.side)
+		}
+		if got := fieldGetAttributeBool(tc.field, "store"); got {
+			t.Errorf("%s sale.order.delivery_count store = true, want false", tc.side)
+		}
+	}
 
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	customer := fmt.Sprintf("%s-EffDate-Customer-%s", seedPrefix, suffix)
@@ -217,6 +285,9 @@ func TestSaleOrderEffectiveDateDifferential(t *testing.T) {
 	}
 	t.Logf("equivalent: completed delivery -> effective_date (godo %s, reference %s), each equal to its own date_done", gFirst, oFirst)
 
+	// --- APP-ACC-001s: after the first delivery the order lists and counts it ---
+	assertSaleOrderPickingLink(t, h, "after first delivery", gOrder, oOrder, []int64{gPicking}, []int64{oPicking})
+
 	// --- second, later delivery: the value stays at the first date ---
 	// A transfer completed after the first must not move the value: the
 	// reference takes min(date_done) over ALL done customer transfers, so this
@@ -296,6 +367,122 @@ func TestSaleOrderEffectiveDateDifferential(t *testing.T) {
 	}
 	t.Logf("equivalent: a second later delivery (%s / %s) leaves effective_date at the first date (%s / %s)",
 		gSecondDone.Format("2006-01-02 15:04:05"), oSecondDone.Format("2006-01-02 15:04:05"), gFirst, oFirst)
+
+	// --- APP-ACC-001s: a second done transfer joins the list and the count ---
+	assertSaleOrderPickingLink(t, h, "after second delivery", gOrder, oOrder,
+		[]int64{gPicking, gSecond}, []int64{oPicking, oSecond})
+
+	// --- APP-ACC-001s: measure what delivery_count counts ---
+	// The reference's _compute_delivery_count is len(self.picking_ids) with no
+	// state filter: it is NOT a count of open or done transfers. Measure that on
+	// the pinned reference by adding a third transfer, cancelling it, and
+	// re-reading both fields, rather than assuming delivery_count tracks only
+	// some subset. godo must agree on the same three records.
+	gThirdVals := map[string]interface{}{
+		"name": gOrderName + "-3", "origin": gOrderName, "sale_id": gOrder, "state": "draft",
+		"picking_type_id": gTypeID, "partner_id": gPartnerID,
+		"location_id": gSrcID, "location_dest_id": gDestID}
+	if gCompanyID != 0 {
+		gThirdVals["company_id"] = gCompanyID
+	}
+	gThird := h.godoCreateModel(t, "stock.picking", gThirdVals)
+	oThirdVals := map[string]interface{}{
+		"name": oOrderName + "-3", "origin": oOrderName, "sale_id": oOrder, "state": "draft",
+		"picking_type_id": oTypeID, "partner_id": oPartnerID,
+		"location_id": oSrcID, "location_dest_id": oDestID}
+	if oCompanyID != 0 {
+		oThirdVals["company_id"] = oCompanyID
+	}
+	oThird := h.odooCreateModel(t, "stock.picking", oThirdVals)
+	h.godoCreateModel(t, "stock.move", map[string]interface{}{
+		"name": productName, "product_id": gProduct, "product_uom_qty": 2.0, "quantity": 2.0,
+		"location_id": gSrcID, "location_dest_id": gDestID, "picking_id": gThird, "state": "draft"})
+	h.odooCreateModel(t, "stock.move", map[string]interface{}{
+		"name": productName, "product_id": oProduct, "product_uom_qty": 2.0,
+		"location_id": oSrcID, "location_dest_id": oDestID, "picking_id": oThird})
+	assertSaleOrderPickingLink(t, h, "third transfer open", gOrder, oOrder,
+		[]int64{gPicking, gSecond, gThird}, []int64{oPicking, oSecond, oThird})
+	h.runPickingMethod(t, "stock.picking", "action_cancel", gThird, oThird)
+	h.compareReceiptState(t, "third transfer action_cancel", gThird, oThird, "cancel")
+	// The cancelled transfer is still linked to the order on both sides, and the
+	// count still includes it: the reference counts every transfer, not a
+	// filtered subset.
+	assertSaleOrderPickingLink(t, h, "third transfer cancelled", gOrder, oOrder,
+		[]int64{gPicking, gSecond, gThird}, []int64{oPicking, oSecond, oThird})
+	t.Logf("equivalent: a cancelled transfer stays in picking_ids and still counts (godo delivery_count=%d, reference delivery_count=%d)",
+		asInt64(h.godoRecordField(t, "sale.order", gOrder, "delivery_count")),
+		asInt64(h.odooRecordField(t, "sale.order", oOrder, "delivery_count")))
+}
+
+// saleOrderPickingIDs normalises a picking_ids read into a sorted id list. The
+// reference reads the one2many as bare ids, while godo's REST reader inlines
+// each related record (or an [id, display_name] pair in other paths); all three
+// shapes are unwrapped to the id.
+func saleOrderPickingIDs(value interface{}) []int64 {
+	list, ok := value.([]interface{})
+	if !ok {
+		return nil
+	}
+	ids := make([]int64, 0, len(list))
+	for _, item := range list {
+		switch typed := item.(type) {
+		case map[string]interface{}:
+			ids = append(ids, asInt64(typed["id"]))
+		case []interface{}:
+			if len(typed) > 0 {
+				ids = append(ids, asInt64(typed[0]))
+			}
+		default:
+			ids = append(ids, asInt64(item))
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// fieldGetAttributeBool reads a boolean attribute out of a fields_get entry.
+func fieldGetAttributeBool(field interface{}, attribute string) bool {
+	entry, ok := field.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	value, _ := entry[attribute].(bool)
+	return value
+}
+
+// fieldGetAttributeString reads a string attribute out of a fields_get entry.
+func fieldGetAttributeString(field interface{}, attribute string) string {
+	entry, ok := field.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	value, _ := entry[attribute].(string)
+	return value
+}
+
+// assertSaleOrderPickingLink asserts that both orders list exactly the given
+// transfers in picking_ids and that delivery_count equals that list's length.
+// The reference computes delivery_count as len(self.picking_ids), so a
+// cancelled transfer stays counted; the measured count rule is asserted here so
+// a divergence on either side is reported rather than assumed away.
+func assertSaleOrderPickingLink(t *testing.T, h *diffHarness, label string, gOrder, oOrder int64, wantGodo, wantReference []int64) {
+	t.Helper()
+	gPicks := saleOrderPickingIDs(h.godoRecordField(t, "sale.order", gOrder, "picking_ids"))
+	oPicks := saleOrderPickingIDs(h.odooRecordField(t, "sale.order", oOrder, "picking_ids"))
+	if !equalInt64Set(gPicks, wantGodo) {
+		t.Errorf("%s: godo sale.order %d picking_ids = %v, want %v", label, gOrder, gPicks, wantGodo)
+	}
+	if !equalInt64Set(oPicks, wantReference) {
+		t.Errorf("%s: reference sale.order %d picking_ids = %v, want %v", label, oOrder, oPicks, wantReference)
+	}
+	gCount := asInt64(h.godoRecordField(t, "sale.order", gOrder, "delivery_count"))
+	oCount := asInt64(h.odooRecordField(t, "sale.order", oOrder, "delivery_count"))
+	if gCount != int64(len(wantGodo)) {
+		t.Errorf("%s: godo sale.order %d delivery_count = %d, want %d (len of picking_ids)", label, gOrder, gCount, len(wantGodo))
+	}
+	if oCount != int64(len(wantReference)) {
+		t.Errorf("%s: reference sale.order %d delivery_count = %d, want %d (len of picking_ids)", label, oOrder, oCount, len(wantReference))
+	}
 }
 
 // effectiveDateString normalises a datetime field's unset sentinel (nil, false

@@ -6,8 +6,51 @@ import (
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/computed"
 	"github.com/buya-v/godo/internal/orm/registry"
 )
+
+// registerSaleOrderStockMethods wires sale.order.delivery_count, the
+// reference's non-stored integer count of the order's transfers.
+//
+// sale_stock/models/sale_order.py declares delivery_count as
+// fields.Integer('Delivery Orders', compute='_compute_delivery_count') with no
+// store flag, and _compute_delivery_count assigns len(self.picking_ids); it
+// filters on nothing, so a cancelled transfer and a return both stay in the
+// count. Measured on the pinned reference (APP-ACC-001s): an order confirmed
+// for a storable product reported picking_ids=[<delivery>] and
+// delivery_count=1, and cancelling that transfer left delivery_count at 1 and
+// the cancelled picking inside picking_ids.
+//
+// godo reads the count straight from the existing stock_picking.sale_id
+// column, so no migration or new table is involved. The field is declared
+// (modules/sales/models.go) with compute="_compute_delivery_count"; this only
+// registers the per-record compute against the live model, following the
+// non-stored shape registerMailMessageNeedaction uses.
+func registerSaleOrderStockMethods(dbPool *db.Pool, reg *registry.Registry) {
+	modelDef, ok := reg.Get("sale.order")
+	if !ok || !reg.Exists("stock.picking") {
+		return
+	}
+	if _, ok := modelDef.Fields()["delivery_count"]; !ok {
+		return
+	}
+	if err := computed.RegisterComputedField(modelDef, "delivery_count", "_compute_delivery_count",
+		[]string{"picking_ids"},
+		func(ctx context.Context, recordID int64, _ map[string]interface{}) (interface{}, error) {
+			if recordID <= 0 {
+				return 0, nil
+			}
+			var count int64
+			if err := poolFor(ctx, dbPool).QueryRow(ctx,
+				`SELECT COUNT(*) FROM stock_picking WHERE sale_id = $1`, recordID).Scan(&count); err != nil {
+				return 0, fmt.Errorf("failed to compute sale.order.delivery_count: %w", err)
+			}
+			return count, nil
+		}); err != nil {
+		return
+	}
+}
 
 // createSaleOrderDeliveries reproduces the sale_stock half of sale.order
 // action_confirm: every order line whose product is not a service launches an

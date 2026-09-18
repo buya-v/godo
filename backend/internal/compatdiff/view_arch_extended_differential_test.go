@@ -52,10 +52,16 @@ type view001ArchPin struct {
 	viewType         string
 	reference        []string
 	registeredHidden []string
-	godo             []string
-	referenceOnly    []string
-	godoOnly         []string
-	defaultVisible   []string
+	// registeredUnrendered records registered reference fields that the
+	// reference arch declares and does not statically hide, but godo's served
+	// arch does not render. It is a recorded divergence, not a weakened gap
+	// assertion: every entry is named here and logged when skipped, so a field
+	// can only be exempted by an explicit pin, never silently.
+	registeredUnrendered []string
+	godo                 []string
+	referenceOnly        []string
+	godoOnly             []string
+	defaultVisible       []string
 	// defaultVisibleRenames maps a reference list field to the godo field that
 	// carries it under a REF-001 generation rename, so the renamed column keeps
 	// the reference column's default visibility.
@@ -137,6 +143,15 @@ var view001ExtendedArches = []view001ArchPin{
 			// arch pins it invisible, so record it as registered-hidden rather
 			// than demand godo's arch render it.
 			"company_id", "locked",
+		},
+		registeredUnrendered: []string{
+			// APP-ACC-001s registers sale.order.delivery_count as a non-stored
+			// compute, so godo now knows the field the reference's form shows as
+			// the "Delivery Orders" stat. godo's form arch still does not render
+			// it; that UI gap is recorded here rather than covered by adding a
+			// view field (which would need a view data update and migration this
+			// field-only slice does not have).
+			"delivery_count",
 		},
 		godo: []string{
 			"amount_tax", "amount_total", "amount_untaxed", "company_id",
@@ -470,11 +485,34 @@ func view001RunArchPins(t *testing.T, h *diffHarness, models []string, pins []vi
 			for _, name := range pin.registeredHidden {
 				hiddenRegistered[name] = true
 			}
+			unrenderedRegistered := make(map[string]bool, len(pin.registeredUnrendered))
+			for _, name := range pin.registeredUnrendered {
+				unrenderedRegistered[name] = true
+				// A recorded divergence must be real: the field has to be
+				// registered by godo, genuinely shown by the reference and
+				// genuinely absent from godo's arch. Refuse to let the pin
+				// excuse a field godo already renders or the reference hides.
+				if _, ok := registry[name]; !ok {
+					t.Errorf("%s %s pin records %q as unrendered but godo does not register it", pin.model, pin.viewType, name)
+					continue
+				}
+				if hidden[name] {
+					t.Errorf("%s %s pin records %q as unrendered but the reference statically hides it; use registeredHidden", pin.model, pin.viewType, name)
+					continue
+				}
+				if view001Contains(godoFields, name) {
+					t.Errorf("%s %s pin records %q as unrendered but godo's arch renders it", pin.model, pin.viewType, name)
+				}
+			}
 			for _, name := range declared {
 				if _, ok := registry[name]; !ok {
 					continue
 				}
 				if hiddenRegistered[name] {
+					continue
+				}
+				if unrenderedRegistered[name] {
+					t.Logf("%s %s recorded divergence: reference shows registered field %q, godo registers but does not render it", pin.model, pin.viewType, name)
 					continue
 				}
 				if !view001Contains(godoFields, name) {

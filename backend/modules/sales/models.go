@@ -63,6 +63,21 @@ func init() {
 		// compute; godo has no stored computes, so completePicking (inventory)
 		// recomputes it when a transfer reaches done (APP-ACC-001l).
 		"effective_date": registry.NewField("effective_date", "datetime", "Effective Date", false, true, true, "", "", "Completion date of the first delivery order.", "", []string{}),
+		// picking_ids lists the order's transfers. The reference declares it
+		// as a plain stored one2many (sale_stock adds it with no compute); its
+		// inverse is stock.picking.sale_id, which APP-ACC-001k already stores.
+		// godo derives every one2many from its inverse, so the flag is
+		// declared unstored here as for sale.order.order_line -- the
+		// fields_get store divergence (reference true because the inverse
+		// column is stored, godo false) is the same recorded one2many shape,
+		// not a second relationship.
+		"picking_ids": registry.NewField("picking_ids", "one2many", "Transfers", false, false, false, "stock.picking", "", "", "", []string{}).SetRelationField("sale_id"),
+		// delivery_count is the reference's non-stored integer compute over
+		// picking_ids. It counts EVERY linked picking, whatever its state or
+		// operation type -- measured on the pinned reference by cancelling one
+		// of an order's transfers (the count did not move; see
+		// TestSaleOrderEffectiveDateDifferential).
+		"delivery_count": registry.NewField("delivery_count", "integer", "Delivery Orders", false, true, false, "", "", "", "_compute_delivery_count", []string{"picking_ids"}),
 	}
 	orderModel := registry.NewModel("sale.order", "sale_order", "Sales Order", "base", orderFields)
 	reg.Register(orderModel)
