@@ -47,7 +47,6 @@ type CronJob struct {
 	IntervalNumber   int
 	IntervalType     string
 	NumberCall       int
-	DoAll            bool
 	NextCall         time.Time
 	LastCall         *time.Time
 	Priority         int
@@ -200,7 +199,7 @@ func (s *Scheduler) claimJob(ctx context.Context, pool *db.Pool, id int64) (*Cro
 		SELECT c.id, c.name, COALESCE(c.model_name, ''), COALESCE(c.code, ''),
 		       COALESCE(c.cron_expression, ''), COALESCE(c.interval_number, 1),
 		       COALESCE(c.interval_type, 'days'), COALESCE(c.numbercall, -1),
-		       COALESCE(c.doall, FALSE), c.nextcall, c.lastcall, COALESCE(c.priority, 10),
+		       c.nextcall, c.lastcall, COALESCE(c.priority, 10),
 		       c.user_id, c.active, COALESCE(c.failure_count, 0), c.first_failure_date,
 		       COALESCE(u.tz, '')
 		FROM ir_cron c
@@ -213,7 +212,7 @@ func (s *Scheduler) claimJob(ctx context.Context, pool *db.Pool, id int64) (*Cro
 	`, id).Scan(
 		&job.ID, &job.Name, &job.ModelName, &job.Code,
 		&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
-		&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
+		&job.NumberCall, &job.NextCall, &job.LastCall,
 		&job.Priority, &job.UserID, &job.Active,
 		&job.FailureCount, &job.FirstFailureDate, &job.tz,
 	)
@@ -232,7 +231,7 @@ func (s *Scheduler) getPendingJobs(ctx context.Context) ([]CronJob, error) {
 		SELECT id, name, COALESCE(model_name, ''), COALESCE(code, ''),
 		       COALESCE(cron_expression, ''), COALESCE(interval_number, 1),
 		       COALESCE(interval_type, 'days'), COALESCE(numbercall, -1),
-		       COALESCE(doall, FALSE), nextcall, lastcall, COALESCE(priority, 10),
+		       nextcall, lastcall, COALESCE(priority, 10),
 		       user_id, active
 		FROM ir_cron
 		WHERE active = TRUE
@@ -251,7 +250,7 @@ func (s *Scheduler) getPendingJobs(ctx context.Context) ([]CronJob, error) {
 		if err := rows.Scan(
 			&job.ID, &job.Name, &job.ModelName, &job.Code,
 			&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
-			&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
+			&job.NumberCall, &job.NextCall, &job.LastCall,
 			&job.Priority, &job.UserID, &job.Active,
 		); err != nil {
 			log.Warn().Err(err).Msg("Failed to scan cron job")
@@ -503,14 +502,14 @@ func (s *Scheduler) GetJob(ctx context.Context, id int64) (*CronJob, error) {
 		SELECT id, name, COALESCE(model_name, ''), COALESCE(code, ''),
 		       COALESCE(cron_expression, ''), COALESCE(interval_number, 1),
 		       COALESCE(interval_type, 'days'), COALESCE(numbercall, -1),
-		       COALESCE(doall, FALSE), nextcall, lastcall, COALESCE(priority, 10),
+		       nextcall, lastcall, COALESCE(priority, 10),
 		       user_id, active
 		FROM ir_cron
 		WHERE id = $1
 	`, id).Scan(
 		&job.ID, &job.Name, &job.ModelName, &job.Code,
 		&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
-		&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
+		&job.NumberCall, &job.NextCall, &job.LastCall,
 		&job.Priority, &job.UserID, &job.Active,
 	)
 	if err != nil {
@@ -525,7 +524,7 @@ func (s *Scheduler) ListJobs(ctx context.Context) ([]CronJob, error) {
 		SELECT id, name, COALESCE(model_name, ''), COALESCE(code, ''),
 		       COALESCE(cron_expression, ''), COALESCE(interval_number, 1),
 		       COALESCE(interval_type, 'days'), COALESCE(numbercall, -1),
-		       COALESCE(doall, FALSE), nextcall, lastcall, COALESCE(priority, 10),
+		       nextcall, lastcall, COALESCE(priority, 10),
 		       user_id, active
 		FROM ir_cron
 		ORDER BY priority ASC, name ASC
@@ -541,7 +540,7 @@ func (s *Scheduler) ListJobs(ctx context.Context) ([]CronJob, error) {
 		if err := rows.Scan(
 			&job.ID, &job.Name, &job.ModelName, &job.Code,
 			&job.CronExpression, &job.IntervalNumber, &job.IntervalType,
-			&job.NumberCall, &job.DoAll, &job.NextCall, &job.LastCall,
+			&job.NumberCall, &job.NextCall, &job.LastCall,
 			&job.Priority, &job.UserID, &job.Active,
 		); err != nil {
 			continue

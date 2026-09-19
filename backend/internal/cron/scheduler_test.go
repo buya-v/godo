@@ -790,6 +790,68 @@ func TestIntegration_ManualTriggerLeavesSchedule(t *testing.T) {
 	}
 }
 
+// TestIntegration_NumberCallLimitsRuns pins numbercall's behaviour, the reason
+// TECH-003c keeps the column as a deliberate godo extension: the reference's
+// ir.cron has no bounded-run count. A due job with numbercall 1 runs once, is
+// left at numbercall 0 and inactive, and is not claimable again.
+func TestIntegration_NumberCallLimitsRuns(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	name := fmt.Sprintf("test_numbercall_%d", time.Now().UnixNano())
+	var id int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ir_cron (name, model_name, code, interval_number, interval_type, nextcall, numbercall, active)
+		VALUES ($1, 'test.model', 'numbercall_limit', 1, 'days', NOW() - INTERVAL '1 minute', 1, true)
+		RETURNING id
+	`, name).Scan(&id); err != nil {
+		t.Fatalf("insert test job: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM ir_cron WHERE id = $1", id)
+	})
+
+	var runs int
+	s.RegisterHandler("test.model.numbercall_limit", func(ctx context.Context, job *CronJob) error {
+		runs++
+		return nil
+	})
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		numberCall int
+		active     bool
+	)
+	if err := pool.QueryRow(ctx, `SELECT numbercall, active FROM ir_cron WHERE id = $1`, id).
+		Scan(&numberCall, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if runs != 1 {
+		t.Errorf("numbercall 1 job ran %d times, want 1", runs)
+	}
+	if numberCall != 0 {
+		t.Errorf("numbercall = %d, want 0 after the single run", numberCall)
+	}
+	if active {
+		t.Error("active = true, want false once numbercall is exhausted")
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	again, err := s.claimJob(ctx, pool.WithTx(tx), id)
+	if err != nil {
+		t.Fatalf("claim exhausted job: %v", err)
+	}
+	if again != nil {
+		t.Error("a numbercall-exhausted job was claimable again; the bounded-run limit was not honoured")
+	}
+}
+
 // TestIntegration_GetPendingJobsOrdersByFailureCount pins the reference's
 // ORDER BY failure_count, priority, id: of two due jobs with equal priority,
 // the one that keeps failing (failure_count 2) is claimed after the healthy one

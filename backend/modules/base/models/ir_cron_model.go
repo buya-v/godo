@@ -4,16 +4,24 @@ import "github.com/buya-v/godo/internal/orm/registry"
 
 func init() {
 	irCronFields := map[string]*registry.Field{
-		"id":              registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
-		"name":            registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
-		"model_id":        registry.NewField("model_id", "many2one", "Model", false, false, true, "ir.model", "", "", "", nil),
-		"model_name":      registry.NewField("model_name", "char", "Model Name", false, false, true, "", "", "", "", nil),
-		"code":            registry.NewField("code", "char", "Method/Action", false, false, true, "", "", "", "", nil),
+		"id":         registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":       registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"model_id":   registry.NewField("model_id", "many2one", "Model", false, false, true, "ir.model", "", "", "", nil),
+		"model_name": registry.NewField("model_name", "char", "Model Name", false, false, true, "", "", "", "", nil),
+		"code":       registry.NewField("code", "char", "Method/Action", false, false, true, "", "", "", "", nil),
+		// cron_expression and numbercall are deliberate godo extensions with no
+		// reference counterpart, recorded by TECH-003c. The pinned Odoo 18
+		// ir.cron schedules only through interval_number/interval_type and has
+		// no bounded-run count, so neither behaviour can be expressed there:
+		// cron_expression drives the scheduler's cron-syntax path
+		// (calculateNextCall/rescheduleLater) and numbercall limits how many
+		// times a job runs before it deactivates. (doall was dropped by the
+		// same slice: the scheduler read it into its struct but never branched
+		// on it, so it was inert.)
 		"cron_expression": registry.NewField("cron_expression", "char", "Cron Expression", false, false, true, "", "", "", "", nil),
 		"interval_number": registry.NewField("interval_number", "integer", "Interval Number", false, false, true, "", "", "", "", nil),
 		"interval_type":   registry.NewField("interval_type", "selection", "Interval Type", false, false, true, "", "", "", "", nil).SetSelection("minutes", "Minutes", "hours", "Hours", "days", "Days", "weeks", "Weeks", "months", "Months"),
 		"numbercall":      registry.NewField("numbercall", "integer", "Number of Calls", false, false, true, "", "", "", "", nil),
-		"doall":           registry.NewField("doall", "boolean", "Execute Missed", false, false, true, "", "", "", "", nil),
 		"nextcall":        registry.NewField("nextcall", "datetime", "Next Execution", false, false, true, "", "", "", "", nil),
 		"lastcall":        registry.NewField("lastcall", "datetime", "Last Execution", false, false, true, "", "", "", "", nil),
 		"priority":        registry.NewField("priority", "integer", "Priority", false, false, true, "", "", "", "", nil),

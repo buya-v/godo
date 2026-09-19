@@ -192,9 +192,13 @@ func (h *diffHarness) cronTriggerFieldSurface(t *testing.T) {
 	// The reference delegates name/model_id/state/code to the linked action, so
 	// ir.cron still answers state and derives cron_name; godo does not.
 	referenceOnly := []string{"state", "cron_name"}
-	// godo's scheduler still reads these legacy columns; the reference removed
-	// them in Odoo 17/18.
-	godoOnly := []string{"numbercall", "doall", "cron_expression"}
+	// TECH-003c decided these per field. numbercall and cron_expression are
+	// deliberate godo extensions with no reference counterpart and are kept
+	// because the scheduler honours them; doall was inert -- the scheduler read
+	// it into its struct but no path branched on it, and there is no missed-run
+	// catch-up -- so it was dropped and must now be absent on both sides.
+	godoOnly := []string{"numbercall", "cron_expression"}
+	dropped := []string{"doall"}
 
 	for _, field := range append(append([]string{}, aligned...), shared...) {
 		if _, ok := referenceFields[field]; !ok {
@@ -214,15 +218,24 @@ func (h *diffHarness) cronTriggerFieldSurface(t *testing.T) {
 	}
 	for _, field := range godoOnly {
 		if _, ok := godoFields[field]; !ok {
-			t.Errorf("godo ir.cron lost legacy field %q", field)
+			t.Errorf("godo ir.cron lost deliberate extension field %q", field)
 		}
 		if _, ok := referenceFields[field]; ok {
-			t.Errorf("reference ir.cron now exposes %q; godo's legacy-extension divergence is stale", field)
+			t.Errorf("reference ir.cron now exposes %q; godo's extension divergence is stale", field)
+		}
+	}
+	for _, field := range dropped {
+		if _, ok := godoFields[field]; ok {
+			t.Errorf("godo ir.cron still exposes %q after TECH-003c dropped it as inert", field)
+		}
+		if _, ok := referenceFields[field]; ok {
+			t.Errorf("reference ir.cron now exposes %q; the recorded field surface changed", field)
 		}
 	}
 	t.Logf("equivalent: aligned fields present on both sides: %s", strings.Join(aligned, ", "))
 	t.Logf("divergence: reference delegates/derives %s on ir.cron; godo keeps them on the cron", strings.Join(referenceOnly, ", "))
-	t.Logf("divergence: godo keeps legacy scheduler columns %s; the reference removed them", strings.Join(godoOnly, ", "))
+	t.Logf("divergence: godo keeps deliberate scheduler extensions %s; the reference cannot express them", strings.Join(godoOnly, ", "))
+	t.Logf("equivalent: %s is absent on both sides after TECH-003c dropped the inert godo-only column", strings.Join(dropped, ", "))
 }
 
 // cronTriggerLegacyNoAction pins godo's legacy manual-trigger path: a godo cron

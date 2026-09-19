@@ -31,7 +31,6 @@ func TestCron(t *testing.T) {
 			interval_number INTEGER DEFAULT 1,
 			interval_type VARCHAR(20) DEFAULT 'days',
 			numbercall INTEGER DEFAULT -1,
-			doall BOOLEAN DEFAULT FALSE,
 			nextcall TIMESTAMP,
 			lastcall TIMESTAMP,
 			priority INTEGER DEFAULT 10,

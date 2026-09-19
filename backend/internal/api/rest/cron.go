@@ -114,7 +114,6 @@ func (r *Router) GetCronJob(c *gin.Context) {
 		"interval_number": job.IntervalNumber,
 		"interval_type":   job.IntervalType,
 		"numbercall":      job.NumberCall,
-		"doall":           job.DoAll,
 		"nextcall":        job.NextCall,
 		"priority":        job.Priority,
 		"active":          job.Active,
