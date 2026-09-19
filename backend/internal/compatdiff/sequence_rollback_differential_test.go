@@ -30,15 +30,23 @@ import (
 // seed and reads nextval's prediction, while godo stores the advanced value in
 // the single row counter.
 //
-// Contention is NOT pinned here. When a second transaction reaches a held
-// no_gap row the reference does not simply surface the NOWAIT error: its RPC
-// dispatcher wraps the model call in service.model.retrying
-// (MAX_TRIES_ON_CONCURRENCY_FAILURE=5) with a jittered backoff, so a lock held
-// for a few seconds is retried and the call usually succeeds. godo surfaces
-// SQLSTATE 55P03 at once and has no such transaction-level retry. Because godo
-// cannot reproduce the reference's retry-then-succeed outcome, that divergence
-// is recorded in the MATRIX.md TECH-002 row instead of pinned by a
-// timing-dependent test.
+// Contention is NOT pinned here, but not for the reason this comment first
+// gave. When a second transaction reaches a held no_gap row the reference does
+// not simply surface the NOWAIT error: its RPC dispatcher wraps the model call
+// in service.model.retrying (MAX_TRIES_ON_CONCURRENCY_FAILURE=5,
+// PG_CONCURRENCY_ERRORS_TO_RETRY includes LOCK_NOT_AVAILABLE) with a jittered
+// backoff, so a lock held briefly is retried and the call usually succeeds.
+// godo does the SAME: executeInTransaction retries concurrencyErrorCodes
+// (55P03/40001/40P01) up to maxTriesOnConcurrencyFailure=5, added 2026-09-14
+// and explicitly mirroring the reference's constant. The earlier claim here
+// that godo "surfaces SQLSTATE 55P03 at once and has no such transaction-level
+// retry" was stale and is corrected by audit TECH-002a.
+//
+// So there is no divergence to record. Because BOTH dispatchers roll back and
+// replay a lock conflict, any forced contention is masked into the same
+// successful retried result on both systems, leaving nothing client-visible to
+// compare: the contention leg is not differentially testable over JSON-RPC at
+// all, rather than an open slice. See the TECH-002 row for the measurement.
 func TestDifferentialSequenceRollback(t *testing.T) {
 	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
 	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
