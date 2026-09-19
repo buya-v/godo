@@ -75,8 +75,12 @@ while true; do
   elif ! grep -qE '^- \[ \] [A-Za-z0-9][A-Za-z0-9-]*:' docs/compatibility/RUN_QUEUE.md; then
     say "queue has no unclaimed item; nothing to launch"
   else
+    # The pipeline's pick_item skips any queue line already recorded in a
+    # .oh-runs/task-N marker, so the item it launches is NOT necessarily this
+    # head line -- log the head only as context, and let park-launch's own
+    # "run N launched ... on: <item>" line be the record of what actually ran.
     item=$(grep -oE '^- \[ \] [A-Za-z0-9][A-Za-z0-9-]*:' docs/compatibility/RUN_QUEUE.md | head -1)
-    say "no run active; park-launch for ${item}"
+    say "no run active; park-launch (queue head: ${item}; pick_item skips already-claimed items)"
     ./scripts/oh-pipeline.sh park-launch >> "$LOG" 2>&1
     say "park-launch exit=$?"
   fi
