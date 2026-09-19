@@ -62,12 +62,33 @@ ensure_docker() {
   say "godo containers healthy: $(docker ps --filter health=healthy --format '{{.Names}}' 2>/dev/null | grep -c '^godo-')/5"
   return 0
 }
+# Credit floor. Decided with the user 2026-09-19: hold launches below $2 rather
+# than let a run die mid-flight with a half-finished slice in the worktree. At
+# roughly $0.40 a run that leaves a few runs of headroom to notice and top up.
+CREDIT_FLOOR="${OH_CREDIT_FLOOR:-2.00}"
+credit_ok() {
+  local out bal
+  out="$(./scripts/oh-pipeline.sh balance 2>/dev/null | tail -1)"
+  bal="$(printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+' | head -1)"
+  # An unreadable balance must not silently stop the pipeline: log and continue.
+  if [[ -z "$bal" ]]; then
+    say "could not read credit balance (got: ${out:-nothing}); continuing"
+    return 0
+  fi
+  if awk -v b="$bal" -v f="$CREDIT_FLOOR" 'BEGIN{exit !(b < f)}'; then
+    say "credit \$$bal is below the \$$CREDIT_FLOOR floor; holding launches until topped up"
+    return 1
+  fi
+  return 0
+}
 say "autolaunch started (interval ${INTERVAL}s, pid $$)"
 while true; do
   if ! ensure_docker; then
     :
   elif oh_pid="$(run_pid)"; then
     say "run active (pid ${oh_pid}); holding launch"
+  elif ! credit_ok; then
+    :
   elif pgrep -f "bash scripts/verify-run.sh" >/dev/null; then
     say "gate running; holding launch"
   elif ! git diff --quiet || ! git diff --cached --quiet; then
