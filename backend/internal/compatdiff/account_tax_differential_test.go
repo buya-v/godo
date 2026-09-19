@@ -695,7 +695,7 @@ func TestDifferentialSaleOrderLineTax(t *testing.T) {
 	gOrderName := h.godoOrderName(t, gOrder)
 
 	gWizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices: %v %+v", err, class)

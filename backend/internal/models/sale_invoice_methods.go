@@ -21,6 +21,12 @@ const (
 	saleOrderLineTable = "sale_order_line"
 	saleOrderTable     = "sale_order"
 
+	// saleWizardSaleOrderRelTable is the junction the reference uses for
+	// sale.advance.payment.inv.sale_order_ids
+	// (sale_advance_payment_inv_sale_order_rel, columns
+	// sale_advance_payment_inv_id and sale_order_id).
+	saleWizardSaleOrderRelTable = "sale_advance_payment_inv_sale_order_rel"
+
 	accountMoveModel     = "account.move"
 	accountMoveTable     = "account_move"
 	accountMoveLineModel = "account.move.line"
@@ -68,27 +74,68 @@ func registerSaleInvoiceMethods(dbPool *db.Pool, reg *registry.Registry) {
 }
 
 // createInvoiceFromWizard turns one wizard record into a draft customer
-// invoice for its sale order.
+// invoice for each of the sale orders it links. The reference wizard carries
+// sale_order_ids as a many2many because it can invoice several orders at once,
+// and create_invoices loops over them; godo reads the junction rows rather
+// than a single order.
 func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.Registry, wizardID int64) error {
-	var orderID sql.NullInt64
 	var method sql.NullString
 	err := pool.QueryRow(ctx,
-		`SELECT sale_order_id, advance_payment_method FROM `+saleWizardTable+` WHERE id = $1`,
-		wizardID).Scan(&orderID, &method)
+		`SELECT advance_payment_method FROM `+saleWizardTable+` WHERE id = $1`,
+		wizardID).Scan(&method)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("sale.advance.payment.inv record %d does not exist", wizardID)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to load sale.advance.payment.inv %d: %w", wizardID, err)
 	}
-	if !orderID.Valid {
-		return fmt.Errorf("sale.advance.payment.inv %d has no sale order", wizardID)
-	}
 	if method.Valid && method.String != "" && method.String != "delivered" {
 		return fmt.Errorf("advance_payment_method %q is not supported; only the regular invoice (delivered) is modelled", method.String)
 	}
 
-	order, err := loadSaleOrderForInvoice(ctx, pool, orderID.Int64)
+	orderIDs, err := loadWizardSaleOrderIDs(ctx, pool, wizardID)
+	if err != nil {
+		return err
+	}
+	if len(orderIDs) == 0 {
+		return fmt.Errorf("sale.advance.payment.inv %d has no sale order", wizardID)
+	}
+	for _, orderID := range orderIDs {
+		if err := createInvoiceForOrder(ctx, pool, reg, orderID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadWizardSaleOrderIDs reads the orders a wizard is linked to through the
+// reference's junction table, in a stable order.
+func loadWizardSaleOrderIDs(ctx context.Context, pool *db.Pool, wizardID int64) ([]int64, error) {
+	rows, err := pool.Query(ctx,
+		`SELECT sale_order_id FROM `+saleWizardSaleOrderRelTable+` WHERE sale_advance_payment_inv_id = $1 ORDER BY sale_order_id`,
+		wizardID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load the sale orders of sale.advance.payment.inv %d: %w", wizardID, err)
+	}
+	defer rows.Close()
+	var orderIDs []int64
+	for rows.Next() {
+		var orderID int64
+		if err := rows.Scan(&orderID); err != nil {
+			return nil, fmt.Errorf("failed to scan a sale order of sale.advance.payment.inv %d: %w", wizardID, err)
+		}
+		orderIDs = append(orderIDs, orderID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read the sale orders of sale.advance.payment.inv %d: %w", wizardID, err)
+	}
+	return orderIDs, nil
+}
+
+// createInvoiceForOrder creates the draft invoice for one order the wizard
+// links.
+func createInvoiceForOrder(ctx context.Context, pool *db.Pool, reg *registry.Registry, orderID int64) error {
+	order, err := loadSaleOrderForInvoice(ctx, pool, orderID)
 	if err != nil {
 		return err
 	}
@@ -99,7 +146,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 	// empty or duplicate invoice.
 	var lines []saleOrderLineForInvoice
 	if order.state == "sale" {
-		if lines, err = loadInvoiceableOrderLines(ctx, pool, orderID.Int64); err != nil {
+		if lines, err = loadInvoiceableOrderLines(ctx, pool, orderID); err != nil {
 			return err
 		}
 	}
@@ -119,7 +166,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		}
 	}
 	if journalID == 0 {
-		return fmt.Errorf("no journal is configured; the reference requires a sales journal to invoice sale order %d", orderID.Int64)
+		return fmt.Errorf("no journal is configured; the reference requires a sales journal to invoice sale order %d", orderID)
 	}
 
 	// The product line's account is the sale journal's default account, which
@@ -144,7 +191,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		}
 	}
 	if incomeAccountID == 0 {
-		return fmt.Errorf("no income account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
+		return fmt.Errorf("no income account is configured; the reference requires one to invoice sale order %d", orderID)
 	}
 
 	// The payment-term line lands on the customer's receivable account, the
@@ -158,7 +205,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		return err
 	}
 	if receivableAccountID == 0 {
-		return fmt.Errorf("no receivable account is configured; the reference requires one to invoice sale order %d", orderID.Int64)
+		return fmt.Errorf("no receivable account is configured; the reference requires one to invoice sale order %d", orderID)
 	}
 
 	// The invoice header mirrors the reference: the untaxed total is the sum of
@@ -232,7 +279,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 
 	moveID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveModel, accountMoveTable, moveValues)
 	if err != nil {
-		return fmt.Errorf("failed to create the invoice for sale order %d: %w", orderID.Int64, err)
+		return fmt.Errorf("failed to create the invoice for sale order %d: %w", orderID, err)
 	}
 
 	// credited sums the rounded product-line credits, so the payment-term
@@ -283,7 +330,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		}
 		invoiceLineID, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, lineValues)
 		if err != nil {
-			return fmt.Errorf("failed to create a line of the invoice for sale order %d: %w", orderID.Int64, err)
+			return fmt.Errorf("failed to create a line of the invoice for sale order %d: %w", orderID, err)
 		}
 		// The reference creates the invoice line with sale_line_ids pointing at
 		// the order line, so an invoice line's link exists from draft time and
@@ -318,7 +365,7 @@ func createInvoiceFromWizard(ctx context.Context, pool *db.Pool, reg *registry.R
 		paymentTermValues["company_id"] = order.companyID
 	}
 	if _, err := operations.Create(ctx, pool, reg, nil, nil, accountMoveLineModel, accountMoveLineTable, paymentTermValues); err != nil {
-		return fmt.Errorf("failed to create the receivable line of the invoice for sale order %d: %w", orderID.Int64, err)
+		return fmt.Errorf("failed to create the receivable line of the invoice for sale order %d: %w", orderID, err)
 	}
 	return nil
 }

@@ -300,13 +300,14 @@ func (h *diffHarness) confirmGodoSaleOrderRPC(t *testing.T, order int64) {
 
 // invoiceSaleOrderRPC confirms an order and runs each side's own
 // sale.advance.payment.inv wizard shape, then returns the one invoice the call
-// created. godo's wizard takes its order in sale_order_id where the reference
-// reads the call context's active_ids.
+// created. Both sides' wizards carry sale_order_ids as a many2many; godo
+// writes it from the create values where the reference fills it from the
+// create call's active_ids context (recorded divergence).
 func (h *diffHarness) invoiceSaleOrderRPC(t *testing.T, side string, order int64, orderName string) int64 {
 	t.Helper()
 	if side == "godo" {
-		wizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-			"sale_order_id": order, "advance_payment_method": "delivered",
+		wizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+			"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{order}}}, "advance_payment_method": "delivered",
 		})
 		if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{wizard}}, nil); err != nil || class != nil {
 			t.Fatalf("godo create_invoices for order %d: %v %+v", order, err, class)

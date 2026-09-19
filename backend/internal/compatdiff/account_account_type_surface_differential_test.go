@@ -303,8 +303,8 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder, oOrder)
 
 	// Step 2: invoice it, on both sides, and post the invoice.
-	gWizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	gWizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices",
 		[]interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {

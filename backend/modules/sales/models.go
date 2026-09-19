@@ -162,12 +162,20 @@ func init() {
 	//
 	// The reference wizard (sale/wizard/sale_make_invoice_advance.py) carries a
 	// sale_order_ids many2many, because it can invoice several orders at once.
-	// godo models the single-order case with sale_order_id; create_invoices
-	// reads that order and creates its draft invoice. advance_payment_method
+	// Measured on the pinned reference through fields_get and its own schema:
+	// type many2many, relation sale.order, string 'Sale Order', required false,
+	// store true, junction sale_advance_payment_inv_sale_order_rel with columns
+	// sale_advance_payment_inv_id and sale_order_id. create_invoices reads the
+	// linked orders and creates their draft invoices. advance_payment_method
 	// stays a writable selection so callers can pass 'delivered', matching the
 	// reference wizard's get_default_advance_payment_method.
+	//
+	// The reference leaves the field not required, so godo does not constrain
+	// it either (recorded choice). A wizard with no order still fails at
+	// create_invoices time with godo's error rather than at create time.
 	wizardFields := map[string]*registry.Field{
-		"sale_order_id": registry.NewField("sale_order_id", "many2one", "Sale Order", true, false, true, "sale.order", "", "", "", []string{}),
+		"sale_order_ids": registry.NewField("sale_order_ids", "many2many", "Sale Order", false, false, true, "sale.order", "", "", "", []string{}).
+			SetRelationTable("sale_advance_payment_inv_sale_order_rel", "sale_advance_payment_inv_id", "sale_order_id"),
 		"advance_payment_method": registry.NewField("advance_payment_method", "selection", "Create Invoice", true, false, true, "", "", "", "", []string{}).
 			SetSelection("delivered", "Regular invoice", "percentage", "Down payment (percentage)", "fixed", "Down payment (fixed amount)"),
 	}

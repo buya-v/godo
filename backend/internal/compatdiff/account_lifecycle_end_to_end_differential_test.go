@@ -352,8 +352,8 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	h.logf("equivalent: step 1 one ZQ7 service order confirmed (state %q, amount_total 100)", gOrderState)
 
 	// --- Step 2: invoice it and assert the draft move balances -------------
-	gWizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	gWizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices",
 		[]interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {

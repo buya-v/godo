@@ -269,8 +269,8 @@ func TestSaleEndToEndDifferential(t *testing.T) {
 	h.logf("equivalent: step 3 button_validate -> transfer done and qty_delivered 2")
 
 	// --- Step 4: each side's own create_invoices wizard -------------------
-	gWizard = h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	gWizard = h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}}, "advance_payment_method": "delivered",
 	})
 	h.godoExecuteKWRequired(t, "sale.advance.payment.inv", "create_invoices", gWizard)
 

@@ -23,8 +23,11 @@ import (
 //
 // Services keep the scenario free of stock moves, and the reference line's
 // default tax is cleared as TestSaleLifecycleDifferential does, because godo
-// has no account.tax. godo's wizard takes its order in sale_order_id where the
-// reference reads the call context's active_ids (recorded divergence).
+// has no account.tax. Both sides' wizards now carry sale_order_ids as a
+// many2many; the reference fills it from the create call's active_ids context
+// while godo writes the field from the create values, so a caller must pass
+// the order explicitly (recorded divergence, see the field-shape assertion
+// below).
 func TestSaleInvoiceDifferential(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	if !h.godoHasModel(t, "sale.advance.payment.inv") || !h.godoHasModel(t, "account.move") {
@@ -133,10 +136,65 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder, oOrder)
 	h.compareInvoiceLineState(t, "confirmed order", gLine, oLine, 0, "to invoice")
 
-	// Step 1: the regular invoice. Each side drives its own wizard shape.
-	gWizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
-	})
+	// APP-SALE-001f: the wizard's order field must have the reference's
+	// shape, not godo's former sale_order_id many2one. Measured on the pinned
+	// reference through fields_get: sale_order_ids is a many2many to
+	// sale.order, string 'Sale Order', required false, store true; sale_order_id
+	// does not exist. The reference is not required, so godo keeps no required
+	// constraint (recorded choice); a wizard with no order still fails at
+	// create_invoices time.
+	wizardShape := func(side, field string) map[string]interface{} {
+		t.Helper()
+		result := h.callModelRPC(t, side, "sale.advance.payment.inv", "fields_get", []interface{}{
+			[]interface{}{field},
+			[]interface{}{"type", "relation", "string", "required", "store"},
+		})
+		all, ok := result.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s sale.advance.payment.inv.fields_get returned %T, want an object keyed by field name", side, result)
+		}
+		def, ok := all[field].(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s sale.advance.payment.inv has no %s field: %v", side, field, all)
+		}
+		return def
+	}
+	for _, side := range []string{"godo", "reference"} {
+		def := wizardShape(side, "sale_order_ids")
+		for field, want := range map[string]interface{}{
+			"type": "many2many", "relation": "sale.order", "string": "Sale Order",
+			"required": false, "store": true,
+		} {
+			if got := def[field]; got != want {
+				t.Errorf("%s sale.advance.payment.inv.sale_order_ids.%s = %v, want %v", side, field, got, want)
+			}
+		}
+		absent := h.callModelRPC(t, side, "sale.advance.payment.inv", "fields_get", []interface{}{
+			[]interface{}{"sale_order_id"}, []interface{}{"type"},
+		})
+		if all, ok := absent.(map[string]interface{}); ok {
+			if _, found := all["sale_order_id"]; found {
+				t.Errorf("%s sale.advance.payment.inv still exposes sale_order_id", side)
+			}
+		}
+	}
+
+	// Step 1: the regular invoice. Each side drives its own wizard shape. The
+	// wizard is created through execute_kw on both sides: the reference's own
+	// JSON-RPC create carries the many2many command list, and godo's JSON-RPC
+	// create accepts it (its REST create validates many2many as a scalar ID,
+	// which is a general surface divergence recorded in MATRIX APP-SALE-001,
+	// not something this slice asserts away).
+	var gWizard int64
+	if raw, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{
+			"sale_order_ids":         []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}},
+			"advance_payment_method": "delivered",
+		}}, nil); err != nil || class != nil {
+		t.Fatalf("godo sale.advance.payment.inv create: %v %+v", err, class)
+	} else {
+		gWizard = firstID(raw)
+	}
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices: %v %+v", err, class)
 	}
@@ -147,6 +205,27 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		t.Fatalf("reference sale.advance.payment.inv create: %v %+v", err, class)
 	} else {
 		oWizard = firstID(raw)
+	}
+	// Read the wizard's order link back on both sides, the shape a client
+	// receives. The reference derives it from the create context: its field is
+	// declared default=lambda self: self.env.context.get('active_ids'), and the
+	// 'Create invoice(s)' action stores context {} (measured via ir_act_window),
+	// so there is no default_* key -- the client supplies active_ids and the
+	// wizard fills sale_order_ids from it. godo registers no such field default;
+	// a caller must pass sale_order_ids explicitly. That create-shape difference
+	// is recorded, not asserted away: this only requires each wizard to carry
+	// the one order it was opened for.
+	for _, wizard := range []struct {
+		side  string
+		id    int64
+		order int64
+	}{{"godo", gWizard, gOrder}, {"reference", oWizard, oOrder}} {
+		record := h.readModelRPC(t, wizard.side, "sale.advance.payment.inv", wizard.id, []interface{}{"sale_order_ids"})
+		ids, ok := record["sale_order_ids"].([]interface{})
+		if !ok || len(ids) != 1 || asInt64(ids[0]) != wizard.order {
+			t.Errorf("%s wizard sale_order_ids = %v, want [%d] (reference defaults from context active_ids, godo from the create payload)",
+				wizard.side, record["sale_order_ids"], wizard.order)
+		}
 	}
 	if _, class, err := h.odooExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{oWizard}}, odooContext); err != nil || class != nil {
 		t.Fatalf("reference create_invoices: %v %+v", err, class)
@@ -395,9 +474,18 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 
 	// Step 5: nothing is left to invoice, so a second wizard is refused on both
 	// systems rather than invoicing the order twice.
-	gWizard2 := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
-	})
+	gRaw, gCreateClass, createErr := h.godoExecuteKW(t, "sale.advance.payment.inv", "create",
+		[]interface{}{map[string]interface{}{
+			"sale_order_ids":         []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}},
+			"advance_payment_method": "delivered",
+		}}, nil)
+	if createErr != nil {
+		t.Fatalf("godo second wizard create transport failure: %v", createErr)
+	}
+	if gCreateClass != nil {
+		t.Fatalf("godo second wizard create: %+v", gCreateClass)
+	}
+	gWizard2 := firstID(gRaw)
 	_, gClass, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard2}}, nil)
 	if err != nil {
 		t.Fatalf("godo second create_invoices transport failure: %v", err)
@@ -529,8 +617,8 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	})
 	gOrderBName, oOrderBName := h.godoOrderName(t, gOrderB), h.odooOrderName(t, oOrderB)
 	h.runPickingMethod(t, "sale.order", "action_confirm", gOrderB, oOrderB)
-	gWizardB := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrderB, "advance_payment_method": "delivered",
+	gWizardB := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrderB}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardB}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices for the draft-cancel order: %v %+v", err, class)
@@ -603,8 +691,8 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	h.compareInvoiceLineState(t, "direct-cancel order confirmed", gLineC, oLineC, 0, "to invoice")
 
 	// (a) invoice the confirmed order.
-	gWizardC := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrderC, "advance_payment_method": "delivered",
+	gWizardC := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrderC}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardC}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices for the direct-cancel order: %v %+v", err, class)
@@ -652,8 +740,8 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 
 	// (c) invoice again: the cancelled invoice no longer counts, so the ordered
 	// quantity is invoiceable once more and a new draft is linked.
-	gWizardC2 := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrderC, "advance_payment_method": "delivered",
+	gWizardC2 := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrderC}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardC2}}, nil); err != nil || class != nil {
 		t.Fatalf("godo re-invoice for the direct-cancel order: %v %+v", err, class)
@@ -734,8 +822,8 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	h.runPickingMethod(t, "sale.order", "action_confirm", gOrderD, oOrderD)
 	h.compareInvoiceLineState(t, "unlink-order confirmed", gLineD, oLineD, 0, "to invoice")
 
-	gWizardD := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrderD, "advance_payment_method": "delivered",
+	gWizardD := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrderD}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizardD}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices for the unlink order: %v %+v", err, class)
@@ -966,8 +1054,8 @@ func TestSaleLockedOrderWriteDifferential(t *testing.T) {
 	}
 
 	// --- Scenario 2: cancelling an order cancels its draft invoice ---------
-	gWizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-		"sale_order_id": gOrder, "advance_payment_method": "delivered",
+	gWizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+		"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{gOrder}}}, "advance_payment_method": "delivered",
 	})
 	if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices", []interface{}{[]interface{}{gWizard}}, nil); err != nil || class != nil {
 		t.Fatalf("godo create_invoices for the cancel step: %v %+v", err, class)

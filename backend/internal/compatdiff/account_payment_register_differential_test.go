@@ -177,8 +177,8 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 	createInvoice := func(side string, order int64) (moveID int64) {
 		t.Helper()
 		if side == "godo" {
-			wizard := h.godoCreateModel(t, "sale.advance.payment.inv", map[string]interface{}{
-				"sale_order_id": order, "advance_payment_method": "delivered",
+			wizard := h.createModelRPC(t, "godo", "sale.advance.payment.inv", map[string]interface{}{
+				"sale_order_ids": []interface{}{[]interface{}{6, 0, []interface{}{order}}}, "advance_payment_method": "delivered",
 			})
 			if _, class, err := h.godoExecuteKW(t, "sale.advance.payment.inv", "create_invoices",
 				[]interface{}{[]interface{}{wizard}}, nil); err != nil || class != nil {
