@@ -52,8 +52,16 @@ func TestDifferentialX2manyCommands(t *testing.T) {
 					if obs.Fates["A"] != "deleted" {
 						t.Errorf("one2many %s: %s line A fate = %q, want deleted (required inverse cascades)", label, name, obs.Fates["A"])
 					}
-					if label == "clear5" && obs.Fates["B"] != "deleted" {
-						t.Errorf("one2many clear5: %s line B fate = %q, want deleted (required inverse cascades)", name, obs.Fates["B"])
+					if label == "clear5" {
+						// Command 5 must empty the relation outright, not just
+						// agree with the reference; pin the emptiness so a
+						// shared bug cannot pass as equivalence.
+						if len(obs.Links) != 0 {
+							t.Errorf("one2many clear5: %s relation not empty after CLEAR: links=%v", name, obs.Links)
+						}
+						if obs.Fates["B"] != "deleted" {
+							t.Errorf("one2many clear5: %s line B fate = %q, want deleted (required inverse cascades)", name, obs.Fates["B"])
+						}
 					}
 				}
 				t.Logf("one2many %s: both systems deleted the child of the required inverse and kept no orphan", label)
@@ -72,6 +80,16 @@ func TestDifferentialX2manyCommands(t *testing.T) {
 				for name, obs := range map[string]x2mObservation{"godo": godo, "reference": odoo} {
 					if obs.Fates["T1"] != "kept" {
 						t.Errorf("many2many %s: %s target T1 fate = %q, want kept", label, name, obs.Fates["T1"])
+					}
+					if label == "clear5" {
+						// Command 5 must empty the relation outright and keep
+						// every target row; pin both facts per side.
+						if len(obs.Links) != 0 {
+							t.Errorf("many2many clear5: %s relation not empty after CLEAR: links=%v", name, obs.Links)
+						}
+						if obs.Fates["T2"] != "kept" {
+							t.Errorf("many2many clear5: %s target T2 fate = %q, want kept", name, obs.Fates["T2"])
+						}
 					}
 				}
 				t.Logf("many2many %s: both systems unlinked without deleting the target", label)
