@@ -3,6 +3,7 @@ package compatdiff
 import (
 	"context"
 	"fmt"
+	"sort"
 	"testing"
 	"time"
 )
@@ -608,4 +609,235 @@ func TestDifferentialCRMSetWon(t *testing.T) {
 	compare("crm-won-between-won-stage-picked", godo.betweenWonPicked, ref.betweenWonPicked)
 	compare("crm-won-between-won-no-restamp", godo.betweenWonNoRestamp, ref.betweenWonNoRestamp)
 	t.Logf("recorded gap: godo's crm.lead.stage_id has no default stage on create (the reference defaults to New), so a fresh godo lead reaches the won stage from no stage; the reference's predictive lead scoring still leaves a fresh probability incomparable before the call")
+}
+
+// TestDifferentialCRMLostReasonAction pins crm.lost.reason.action_lost_leads
+// against the pinned reference (godo_ref_apps, crm + sale_crm). The reference
+// body returns one window action:
+//
+//	{'name': 'Leads', 'view_mode': 'list,form',
+//	 'domain': [('lost_reason_id', 'in', self.ids)], 'res_model': 'crm.lead',
+//	 'type': 'ir.actions.act_window',
+//	 'context': {'create': False, 'active_test': False}}
+//
+// and the method is callable on an empty recordset (domain id list []), so it
+// can be measured without data. The live measurement here confirms the domain
+// carries the recordset's own ids in the order given (one-element for a reason
+// with no leads, two-element and order-preserving for two reasons); searching
+// crm.lead with the returned domain AND context returns the archived lead
+// (active false) as well as the active one, while the same domain without the
+// context does not, and leads_count counts both. Ids differ across systems, so
+// the action is compared by its key set, scalar fields, context and domain
+// shape, the id list is checked per side against the reason ids the test
+// supplied, and the search outcome is compared as names and counts.
+func TestDifferentialCRMLostReasonAction(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s: %v", refURL, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	t.Cleanup(cancel)
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("reference database %q is not reachable: %v", refDB, err)
+	}
+
+	prefix := fmt.Sprintf("%s-CRMLOSTACT-%d", seedPrefix, time.Now().UnixNano())
+	type side struct {
+		name string
+		call func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error)
+	}
+	sides := []side{{"godo", h.godoExecuteKW}, {"reference", h.odooExecuteKW}}
+	must := func(t *testing.T, s side, model, method string, args []interface{}, kwargs map[string]interface{}) interface{} {
+		t.Helper()
+		result, class, err := s.call(t, model, method, args, kwargs)
+		if err != nil || class != nil {
+			t.Fatalf("%s %s.%s: %v %+v", s.name, model, method, err, class)
+		}
+		return result
+	}
+
+	// actionShape reduces a window action to the parts comparable across two
+	// systems whose record ids differ: the key set, the scalar fields, the
+	// context, and the single domain leaf's field and operator. The domain's id
+	// list comes back separately so each side can be checked against the reason
+	// ids the test supplied.
+	actionShape := func(t *testing.T, sideName string, result interface{}) (map[string]interface{}, []float64) {
+		t.Helper()
+		action, ok := result.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s action_lost_leads returned %#v, want an object", sideName, result)
+		}
+		keys := make([]string, 0, len(action))
+		for key := range action {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		shape := map[string]interface{}{
+			"keys":      keys,
+			"type":      action["type"],
+			"name":      action["name"],
+			"res_model": action["res_model"],
+			"view_mode": action["view_mode"],
+			"context":   action["context"],
+		}
+		domain, ok := action["domain"].([]interface{})
+		if !ok || len(domain) != 1 {
+			t.Fatalf("%s action domain = %#v, want one leaf", sideName, action["domain"])
+		}
+		leaf, ok := domain[0].([]interface{})
+		if !ok || len(leaf) != 3 {
+			t.Fatalf("%s action domain leaf = %#v, want [field, operator, ids]", sideName, domain[0])
+		}
+		shape["domain_field"], shape["domain_operator"] = leaf[0], leaf[1]
+		values, ok := leaf[2].([]interface{})
+		if !ok {
+			t.Fatalf("%s action domain id list = %#v, want an array", sideName, leaf[2])
+		}
+		ids := make([]float64, 0, len(values))
+		for _, value := range values {
+			ids = append(ids, float64(asInt64(value)))
+		}
+		return shape, ids
+	}
+	sameIDs := func(got []float64, want ...int64) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for index, id := range want {
+			if got[index] != float64(id) {
+				return false
+			}
+		}
+		return true
+	}
+	sortedNames := func(rows interface{}) []string {
+		list, _ := rows.([]interface{})
+		names := make([]string, 0, len(list))
+		for _, row := range list {
+			if record, ok := row.(map[string]interface{}); ok {
+				names = append(names, fmt.Sprint(record["name"]))
+			}
+		}
+		sort.Strings(names)
+		return names
+	}
+	contains := func(names []string, want string) bool {
+		for _, name := range names {
+			if name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	type outcome struct {
+		shape               map[string]interface{}
+		emptyShape          map[string]interface{}
+		emptyRecordsetIDs   int
+		singleIDIncluded    bool
+		noLeadIDsIncluded   bool
+		twoIDsOrder         bool
+		twoIDsReverseOrder  bool
+		leadsCount          interface{}
+		withContextNames    []string
+		withoutContextNames []string
+		archivedIncluded    bool
+		archivedExcluded    bool
+		countMatchesContext bool
+	}
+	outcomes := map[string]outcome{}
+	for _, s := range sides {
+		s := s
+		reason := firstID(must(t, s, "crm.lost.reason", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Reason"}}, nil))
+		noLeadReason := firstID(must(t, s, "crm.lost.reason", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " NoLead"}}, nil))
+		activeLead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Active", "type": "lead"}}, nil))
+		archivedLead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Archived", "type": "lead"}}, nil))
+		t.Cleanup(func() {
+			_, _, _ = s.call(t, "crm.lead", "unlink", []interface{}{[]interface{}{activeLead, archivedLead}}, nil)
+			_, _, _ = s.call(t, "crm.lost.reason", "unlink", []interface{}{[]interface{}{reason, noLeadReason}}, nil)
+		})
+		must(t, s, "crm.lead", "write", []interface{}{[]interface{}{activeLead, archivedLead},
+			map[string]interface{}{"lost_reason_id": reason}}, nil)
+		must(t, s, "crm.lead", "write", []interface{}{[]interface{}{archivedLead},
+			map[string]interface{}{"active": false}}, nil)
+
+		singleShape, singleIDs := actionShape(t, s.name,
+			must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{reason}}, nil))
+		_, noLeadIDs := actionShape(t, s.name,
+			must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{noLeadReason}}, nil))
+		emptyShape, emptyIDs := actionShape(t, s.name,
+			must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{}}, nil))
+		_, twoIDs := actionShape(t, s.name,
+			must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{reason, noLeadReason}}, nil))
+		_, twoReverseIDs := actionShape(t, s.name,
+			must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{noLeadReason, reason}}, nil))
+
+		single, _ := must(t, s, "crm.lost.reason", "action_lost_leads", []interface{}{[]interface{}{reason}}, nil).(map[string]interface{})
+		withContext := must(t, s, "crm.lead", "search_read", []interface{}{single["domain"]},
+			map[string]interface{}{"fields": []interface{}{"name", "active"}, "context": single["context"]})
+		withoutContext := must(t, s, "crm.lead", "search_read", []interface{}{single["domain"]},
+			map[string]interface{}{"fields": []interface{}{"name", "active"}})
+		count := firstRecord(t, s.name+" crm.lost.reason", must(t, s, "crm.lost.reason", "read",
+			[]interface{}{[]interface{}{reason}}, map[string]interface{}{"fields": []interface{}{"leads_count"}}))["leads_count"]
+		withNames, withoutNames := sortedNames(withContext), sortedNames(withoutContext)
+		outcomes[s.name] = outcome{
+			shape:               singleShape,
+			emptyShape:          emptyShape,
+			emptyRecordsetIDs:   len(emptyIDs),
+			singleIDIncluded:    sameIDs(singleIDs, reason),
+			noLeadIDsIncluded:   sameIDs(noLeadIDs, noLeadReason),
+			twoIDsOrder:         sameIDs(twoIDs, reason, noLeadReason),
+			twoIDsReverseOrder:  sameIDs(twoReverseIDs, noLeadReason, reason),
+			leadsCount:          count,
+			withContextNames:    withNames,
+			withoutContextNames: withoutNames,
+			archivedIncluded:    contains(withNames, prefix+" Archived"),
+			archivedExcluded:    !contains(withoutNames, prefix+" Archived"),
+			countMatchesContext: len(withNames) == int(asInt64(count)),
+		}
+		t.Logf("%s action_lost_leads singleton = %#v (domain ids %v); no-lead ids %v; empty ids %v", s.name, single, singleIDs, noLeadIDs, emptyIDs)
+	}
+
+	godo, ref := outcomes["godo"], outcomes["reference"]
+	compare := func(scenario string, g, r interface{}) {
+		t.Helper()
+		h.compareRecordResult(t, scenario, g, r)
+	}
+	// The reference itself must keep the measured behaviour, or the parity
+	// legs below would compare two wrong sides.
+	if !ref.singleIDIncluded || !ref.noLeadIDsIncluded || !ref.twoIDsOrder || !ref.twoIDsReverseOrder {
+		t.Fatalf("pinned reference no longer builds the domain from the recordset's own ordered ids: %+v", ref)
+	}
+	if !ref.archivedIncluded || !ref.archivedExcluded {
+		t.Fatalf("pinned reference no longer includes archived leads under context {active_test: false}: %+v", ref)
+	}
+	if !ref.countMatchesContext {
+		t.Fatalf("pinned reference search_read count no longer matches crm.lost.reason.leads_count: %+v", ref)
+	}
+	compare("crm-lost-action-shape", godo.shape, ref.shape)
+	compare("crm-lost-action-empty-recordset-shape", godo.emptyShape, ref.emptyShape)
+	compare("crm-lost-action-empty-recordset-id-count", godo.emptyRecordsetIDs, ref.emptyRecordsetIDs)
+	compare("crm-lost-action-domain-own-id", godo.singleIDIncluded, ref.singleIDIncluded)
+	compare("crm-lost-action-domain-no-lead-id", godo.noLeadIDsIncluded, ref.noLeadIDsIncluded)
+	compare("crm-lost-action-two-reasons-order", godo.twoIDsOrder, ref.twoIDsOrder)
+	compare("crm-lost-action-two-reasons-reverse-order", godo.twoIDsReverseOrder, ref.twoIDsReverseOrder)
+	compare("crm-lost-action-leads-count", godo.leadsCount, ref.leadsCount)
+	compare("crm-lost-action-search-with-context-names", godo.withContextNames, ref.withContextNames)
+	compare("crm-lost-action-search-without-context-names", godo.withoutContextNames, ref.withoutContextNames)
+	compare("crm-lost-action-archived-included", godo.archivedIncluded, ref.archivedIncluded)
+	compare("crm-lost-action-archived-excluded-without-context", godo.archivedExcluded, ref.archivedExcluded)
+	compare("crm-lost-action-count-matches-context-search", godo.countMatchesContext, ref.countMatchesContext)
+	t.Logf("recorded gap: the reference's crm.lost.reason.action_lost_leads UI wizard wrapper is not modelled; only the returned action is compared")
 }

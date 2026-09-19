@@ -60,11 +60,15 @@ func registerCRMMethods(dbPool *db.Pool, reg *registry.Registry) {
 		return setWonLeads(ctx, poolFor(ctx, dbPool), reg, ids)
 	})
 
-	// crm.lost.reason.leads_count is a non-stored compute on the reference.
+	// crm.lost.reason methods: action_lost_leads returns the window action over
+	// the reason's leads, and leads_count is a non-stored compute.
 	reason, ok := reg.Get(crmLostReasonModel)
 	if !ok {
 		return
 	}
+	methodRegistry.Register(crmLostReasonModel, "action_lost_leads", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		return lostReasonLeadsAction(ids), nil
+	})
 	if _, ok := reason.Fields()["leads_count"]; !ok {
 		return
 	}
@@ -514,6 +518,26 @@ func crmWonStageID(ctx context.Context, pool *db.Pool, teamID, currentSeq int64)
 		}
 	}
 	return ids[len(ids)-1], nil
+}
+
+// lostReasonLeadsAction mirrors crm.lost.reason.action_lost_leads: a window
+// action over crm.lead whose domain lists the leads pointing at any of the
+// reason's own ids, with create disabled and active_test off so archived leads
+// are included. Measured on the pinned reference: the domain carries the
+// recordset's ids in the order given (even for a reason with no leads, where it
+// is a one-element list), and context is exactly {create: False,
+// active_test: False}.
+func lostReasonLeadsAction(ids []int64) map[string]interface{} {
+	idList := make([]int64, 0, len(ids))
+	idList = append(idList, ids...)
+	return map[string]interface{}{
+		"type":      "ir.actions.act_window",
+		"name":      "Leads",
+		"res_model": crmLeadModel,
+		"view_mode": "list,form",
+		"domain":    []interface{}{[]interface{}{"lost_reason_id", "in", idList}},
+		"context":   map[string]interface{}{"create": false, "active_test": false},
+	}
 }
 
 // lostReasonLeadsCount counts every lead pointing at the reason. The reference
