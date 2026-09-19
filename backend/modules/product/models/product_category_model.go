@@ -14,12 +14,13 @@ func init() {
 		// as absent. The inverse is now declared properly.
 		"child_id":      registry.NewField("child_id", "one2many", "Child Categories", false, false, false, "product.category", "", "", "", nil).SetRelationField("parent_id"),
 		"complete_name": registry.NewField("complete_name", "char", "Complete Name", false, true, false, "", "", "", "_compute_complete_name", []string{"name", "parent_id"}),
-		"active":        registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"description":   registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", nil).SetTranslate(true),
-		"create_date":   registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
-		"write_date":    registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
-		"create_uid":    registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
-		"write_uid":     registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
+		// The pinned reference declares no active and no description on
+		// product.category (REF-001f); both godo-only fields were dropped by
+		// migration 000005 and the schema follows.
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("product.category", "product_category", "Product Categories", "", productCategoryFields),

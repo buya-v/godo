@@ -269,3 +269,105 @@ func TestProductIsStorableDifferential(t *testing.T) {
 	odooWrite(map[string]interface{}{"type": "consu"})
 	compare("type=consu")
 }
+
+// Differential check for REF-001f: the product module's remaining Odoo 15/16
+// field divergences. It is read-only on both sides -- it creates no records.
+//
+//  1. product.category. The pinned reference (godo_ref_apps) declares neither
+//     `active` nor `description` on product.category; it carries name,
+//     parent_id and complete_name, all of which godo also declares. godo alone
+//     declared the two fields; migration 000005_product_category_field_parity
+//     dropped them and this asserts the two registries agree, so a re-added
+//     godo-only field or a reference rename fails here.
+//
+//  2. product.product.margin / margin_percent are RECORDED, not changed. They
+//     are a deliberate godo extension with no reference counterpart: the
+//     reference has no margin/margin_percent on product.product,
+//     product.template or sale.order.line. Odoo puts margin on sale.order.line
+//     through its sale_margin module, which is not installed on this reference,
+//     so there is nothing to compare against in either place. godo keeps both
+//     as non-stored computes; the assertion pins that shape so silently storing
+//     or renaming them does not pass unnoticed.
+func TestProductCategoryFieldParityDifferential(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping product category differential test. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
+	}
+
+	// product.category: the reference's field set, without the two godo-only
+	// fields that migration 000005 dropped.
+	refCategory, err := referenceFieldAttrs(ctx, h.odoo, "product.category",
+		[]interface{}{"store", "type", "string"})
+	if err != nil {
+		t.Fatalf("reference fields_get(product.category) failed: %v", err)
+	}
+	godoCategory, err := godoFieldAttrs(ctx, h, t, "product.category",
+		[]interface{}{"store", "type", "string"})
+	if err != nil {
+		t.Fatalf("godo fields_get(product.category) failed: %v", err)
+	}
+
+	for _, name := range []string{"active", "description"} {
+		if _, ok := refCategory[name]; ok {
+			t.Errorf("reference product.category declares %q; the REF-001f premise is that it does not", name)
+		}
+		if _, ok := godoCategory[name]; ok {
+			t.Errorf("godo product.category still declares %q; migration 000005 should have dropped it", name)
+		}
+	}
+	for _, name := range []string{"name", "parent_id", "complete_name"} {
+		if _, ok := refCategory[name]; !ok {
+			t.Errorf("reference product.category lost %q", name)
+		}
+		if _, ok := godoCategory[name]; !ok {
+			t.Errorf("godo product.category lacks %q; it must still carry every reference field", name)
+		}
+	}
+
+	// The reference has margin/margin_percent on none of the three models godo
+	// might mirror; sale_margin is not installed, so there is no counterpart.
+	for _, model := range []string{"product.product", "product.template", "sale.order.line"} {
+		reference, err := referenceFieldAttrs(ctx, h.odoo, model, []interface{}{"store"})
+		if err != nil {
+			t.Fatalf("reference fields_get(%s) failed: %v", model, err)
+		}
+		for _, name := range []string{"margin", "margin_percent"} {
+			if _, ok := reference[name]; ok {
+				t.Errorf("reference %s declares %q; the REF-001f premise is that it does not", model, name)
+			}
+		}
+	}
+
+	// godo keeps both as deliberate non-stored computes.
+	godoProduct, err := godoFieldAttrs(ctx, h, t, "product.product", []interface{}{"store", "string"})
+	if err != nil {
+		t.Fatalf("godo fields_get(product.product) failed: %v", err)
+	}
+	for _, name := range []string{"margin", "margin_percent"} {
+		meta, ok := godoProduct[name]
+		if !ok {
+			t.Errorf("godo product.product no longer declares %q; REF-001f records it as a deliberate godo extension", name)
+			continue
+		}
+		if store, _ := meta["store"].(bool); store {
+			t.Errorf("godo product.product.%s is stored; REF-001f records it as a non-stored compute", name)
+		}
+	}
+}
