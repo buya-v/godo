@@ -127,10 +127,17 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
-	// Add timestamps
+	// Add timestamps. They carry the same registry gate as create_uid and
+	// write_uid below: the model has to declare the field, because a table that
+	// does not carry the columns must not have them forced into its INSERT.
 	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
-	values["create_date"] = now
-	values["write_date"] = now
+	setCreateDate, setWriteDate := auditTimestampColumns(reg, model)
+	if setCreateDate {
+		values["create_date"] = now
+	}
+	if setWriteDate {
+		values["write_date"] = now
+	}
 
 	// Record authorship alongside the timestamps, as Odoo does. Two things gate
 	// it: the model has to declare the fields (a table that does not carry the
@@ -232,9 +239,23 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		}
 	}
 
-	// Build INSERT query
-	builder := query.NewBuilder(table)
-	sql, args := builder.BuildInsert(values)
+	// Build the INSERT. A model can be left with no column-backed value at
+	// all: stock.backorder.confirmation declares only pick_ids, a many2many
+	// stored in its junction table and handled after this statement, and the
+	// registry gate above drops its audit columns. A column-less INSERT is a
+	// SQL syntax error, so create the row from the table's own defaults
+	// instead -- the id comes from its sequence and the audit columns from
+	// their DEFAULT CURRENT_TIMESTAMP. This mirrors the empty-SET guard in
+	// write.go; the statement still returns the new id so the many2many and
+	// one2many handlers below can write the relation rows.
+	var sql string
+	var args []interface{}
+	if len(values) == 0 {
+		sql = fmt.Sprintf("INSERT INTO %s DEFAULT VALUES", table)
+	} else {
+		builder := query.NewBuilder(table)
+		sql, args = builder.BuildInsert(values)
+	}
 
 	// Execute query and get the new ID
 	var id int64
@@ -337,6 +358,28 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	return id, nil
 }
 
+// auditTimestampColumns reports whether an INSERT of model should carry
+// create_date and write_date. The registry is authoritative when it describes
+// the model: a table that does not declare a column must not have it forced
+// into its INSERT, the same gate create_uid and write_uid already use. When the
+// registry cannot describe the model -- a nil registry, or a model it does not
+// know -- the answer is not knowable, so the timestamps keep their previous
+// unconditional behaviour, mirroring modelNeedsWriteDate (write.go) which
+// defaults to true for the same reason.
+func auditTimestampColumns(reg *registry.Registry, model string) (setCreateDate, setWriteDate bool) {
+	setCreateDate, setWriteDate = true, true
+	if reg == nil {
+		return
+	}
+	modelDef, ok := reg.Get(model)
+	if !ok {
+		return
+	}
+	_, setCreateDate = modelDef.Fields()["create_date"]
+	_, setWriteDate = modelDef.Fields()["write_date"]
+	return
+}
+
 // getParentIDFromColumn extracts parent ID from values for a many2one field
 // At this point values has column names (with _id suffix for many2one fields)
 func getParentIDFromColumn(values map[string]interface{}, fieldName string) int64 {
@@ -375,11 +418,18 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 		return []int64{}, nil
 	}
 
-	// Add timestamps to all records
+	// Add timestamps to all records, beneath the same registry gate as the
+	// single-create path: a model that does not declare the columns must not
+	// have them forced into the batch INSERT.
 	now := time.Now().UTC() // timestamp columns hold UTC, as in the reference
+	setCreateDate, setWriteDate := auditTimestampColumns(reg, model)
 	for _, record := range records {
-		record["create_date"] = now
-		record["write_date"] = now
+		if setCreateDate {
+			record["create_date"] = now
+		}
+		if setWriteDate {
+			record["write_date"] = now
+		}
 	}
 
 	// Check if all records have the same fields (optimized path)
@@ -463,6 +513,24 @@ func createBatchOptimized(ctx context.Context, dbPool *db.Pool, table string, re
 				fields[i], fields[j] = fields[j], fields[i]
 			}
 		}
+	}
+
+	// Every record can be column-less when the model declares no scalar
+	// field at all (only x2many relations, applied after the row exists) and
+	// the audit gate above dropped the timestamps. A column-less batch INSERT
+	// is a SQL syntax error, so create each row from the table's defaults and
+	// collect its sequence id, mirroring the single-create guard and the
+	// empty-SET guard in write.go.
+	if len(fields) == 0 {
+		ids := make([]int64, 0, len(records))
+		for range records {
+			var id int64
+			if err := dbPool.QueryRow(ctx, fmt.Sprintf("INSERT INTO %s DEFAULT VALUES RETURNING id", table)).Scan(&id); err != nil {
+				return nil, fmt.Errorf("failed to create record: %w", err)
+			}
+			ids = append(ids, id)
+		}
+		return ids, nil
 	}
 
 	// Build batch INSERT query: INSERT INTO table (cols...) VALUES (vals1), (vals2), ...

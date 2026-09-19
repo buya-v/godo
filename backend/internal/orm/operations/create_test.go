@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -742,4 +743,253 @@ func TestIntegration_CreateAndWriteStampUTC(t *testing.T) {
 			t.Errorf("%s = %s, want within a minute of the UTC time %s", name, wall, nowUTC)
 		}
 	}
+}
+
+// ORM-002a: create_date and write_date must be gated on the model's declared
+// fields exactly as create_uid and write_uid are. A model that does not declare
+// the columns must not have them forced into its INSERT -- even when the
+// physical table happens to carry them -- and a model that does declare them
+// keeps the historical stamping. The INSERT text is observed directly so the
+// omission is asserted, not merely inferred from the statement succeeding.
+func TestCreateTimestampsGatedOnDeclaredFields(t *testing.T) {
+	var mu sync.Mutex
+	var queries []string
+	pool := testutil.SharedTestDBWithQueryObserver(t, func(sql string) {
+		mu.Lock()
+		queries = append(queries, sql)
+		mu.Unlock()
+	})
+	ctx := context.Background()
+
+	insertsFor := func(table string) []string {
+		mu.Lock()
+		defer mu.Unlock()
+		var out []string
+		for _, q := range queries {
+			if strings.Contains(q, "INSERT INTO "+table) {
+				out = append(out, q)
+			}
+		}
+		return out
+	}
+	resetQueries := func() {
+		mu.Lock()
+		queries = nil
+		mu.Unlock()
+	}
+	register := func(t *testing.T, table string, declareTimestamps bool) *registry.Registry {
+		t.Helper()
+		fields := map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		}
+		if declareTimestamps {
+			fields["create_date"] = registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil)
+			fields["write_date"] = registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil)
+		}
+		reg := registry.NewRegistry()
+		if err := reg.Register(registry.NewModel("test."+table, table, "ORM-002a audit gate", "", fields)); err != nil {
+			t.Fatalf("register test.%s: %v", table, err)
+		}
+		return reg
+	}
+	mustCreateTable := func(t *testing.T, table, ddl string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, ddl); err != nil {
+			t.Fatalf("create table %s: %v", table, err)
+		}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), fmt.Sprintf("DROP TABLE IF EXISTS %s CASCADE", table))
+		})
+	}
+	onlyInsert := func(t *testing.T, table string) string {
+		t.Helper()
+		ins := insertsFor(table)
+		if len(ins) != 1 {
+			t.Fatalf("INSERT statements for %s = %d, want 1: %v", table, len(ins), ins)
+		}
+		return strings.ToUpper(ins[0])
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+
+	t.Run("create_omits_both_when_not_declared_and_columns_absent", func(t *testing.T) {
+		table := "orm002a_a_" + suffix
+		reg := register(t, table, false)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)", table))
+		resetQueries()
+		id, err := Create(ctx, pool, reg, nil, nil, "test."+table, table, map[string]interface{}{"name": "a"})
+		if err != nil {
+			t.Fatalf("Create on a model without create_date/write_date failed, so the columns were forced into the INSERT: %v", err)
+		}
+		if id <= 0 {
+			t.Fatalf("Create returned id %d", id)
+		}
+		sql := onlyInsert(t, table)
+		if strings.Contains(sql, "CREATE_DATE") || strings.Contains(sql, "WRITE_DATE") {
+			t.Errorf("INSERT forced an undeclared timestamp into the statement: %s", sql)
+		}
+	})
+
+	t.Run("create_omits_both_when_not_declared_even_if_columns_present", func(t *testing.T) {
+		table := "orm002a_b_" + suffix
+		reg := register(t, table, false)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, create_date TIMESTAMP, write_date TIMESTAMP)", table))
+		resetQueries()
+		id, err := Create(ctx, pool, reg, nil, nil, "test."+table, table, map[string]interface{}{"name": "b"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		sql := onlyInsert(t, table)
+		if strings.Contains(sql, "CREATE_DATE") || strings.Contains(sql, "WRITE_DATE") {
+			t.Errorf("INSERT forced an undeclared timestamp into the statement: %s", sql)
+		}
+		var bothNull bool
+		if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT create_date IS NULL AND write_date IS NULL FROM %s WHERE id = $1", table), id).Scan(&bothNull); err != nil {
+			t.Fatalf("read stamps: %v", err)
+		}
+		if !bothNull {
+			t.Error("undeclared create_date/write_date were written to a table that carries the columns")
+		}
+	})
+
+	t.Run("create_stamps_both_when_declared", func(t *testing.T) {
+		table := "orm002a_c_" + suffix
+		reg := register(t, table, true)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, create_date TIMESTAMP, write_date TIMESTAMP)", table))
+		resetQueries()
+		id, err := Create(ctx, pool, reg, nil, nil, "test."+table, table, map[string]interface{}{"name": "c"})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		sql := onlyInsert(t, table)
+		if !strings.Contains(sql, "CREATE_DATE") || !strings.Contains(sql, "WRITE_DATE") {
+			t.Errorf("INSERT dropped a declared timestamp from the statement: %s", sql)
+		}
+		var bothSet bool
+		if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT create_date IS NOT NULL AND write_date IS NOT NULL FROM %s WHERE id = $1", table), id).Scan(&bothSet); err != nil {
+			t.Fatalf("read stamps: %v", err)
+		}
+		if !bothSet {
+			t.Error("declared create_date/write_date were not stamped")
+		}
+	})
+
+	t.Run("createbatch_omits_both_when_not_declared", func(t *testing.T) {
+		table := "orm002a_d_" + suffix
+		reg := register(t, table, false)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL)", table))
+		resetQueries()
+		ids, err := CreateBatch(ctx, pool, reg, nil, nil, "test."+table, table, []map[string]interface{}{{"name": "d1"}, {"name": "d2"}})
+		if err != nil {
+			t.Fatalf("CreateBatch on a model without create_date/write_date failed, so the columns were forced into the INSERT: %v", err)
+		}
+		if len(ids) != 2 {
+			t.Fatalf("CreateBatch returned %d ids, want 2", len(ids))
+		}
+		sql := onlyInsert(t, table)
+		if strings.Contains(sql, "CREATE_DATE") || strings.Contains(sql, "WRITE_DATE") {
+			t.Errorf("batch INSERT forced an undeclared timestamp into the statement: %s", sql)
+		}
+	})
+
+	t.Run("createbatch_stamps_both_when_declared", func(t *testing.T) {
+		table := "orm002a_e_" + suffix
+		reg := register(t, table, true)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, name VARCHAR(255) NOT NULL, create_date TIMESTAMP, write_date TIMESTAMP)", table))
+		resetQueries()
+		ids, err := CreateBatch(ctx, pool, reg, nil, nil, "test."+table, table, []map[string]interface{}{{"name": "e1"}, {"name": "e2"}})
+		if err != nil {
+			t.Fatalf("CreateBatch: %v", err)
+		}
+		if len(ids) != 2 {
+			t.Fatalf("CreateBatch returned %d ids, want 2", len(ids))
+		}
+		sql := onlyInsert(t, table)
+		if !strings.Contains(sql, "CREATE_DATE") || !strings.Contains(sql, "WRITE_DATE") {
+			t.Errorf("batch INSERT dropped a declared timestamp from the statement: %s", sql)
+		}
+		var stamped int
+		if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT count(*) FROM %s WHERE create_date IS NOT NULL AND write_date IS NOT NULL", table)).Scan(&stamped); err != nil {
+			t.Fatalf("read stamps: %v", err)
+		}
+		if stamped != 2 {
+			t.Errorf("%d of 2 batch rows carry both timestamps", stamped)
+		}
+	})
+
+	// registerRelationalOnly models stock.backorder.confirmation: its only
+	// declared field is pick_ids, a many2many stored in a junction table, and
+	// it declares neither audit timestamp. After the many2many value is split
+	// out for the post-INSERT handler and the timestamp gate drops the audit
+	// columns, no column-backed value remains. The INSERT must fall back to
+	// the table defaults rather than emit the column-less statement
+	// `INSERT INTO <table> () VALUES ()`, which is a SQL syntax error.
+	registerRelationalOnly := func(t *testing.T, table string) *registry.Registry {
+		t.Helper()
+		fields := map[string]*registry.Field{
+			"id":       registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+			"pick_ids": registry.NewField("pick_ids", "many2many", "Transfers", false, false, true, "stock.picking", "", "", "", nil),
+		}
+		reg := registry.NewRegistry()
+		if err := reg.Register(registry.NewModel("test."+table, table, "ORM-002b column-less gate", "", fields)); err != nil {
+			t.Fatalf("register test.%s: %v", table, err)
+		}
+		return reg
+	}
+
+	t.Run("create_uses_default_values_when_no_column_backed_value_remains", func(t *testing.T) {
+		table := "orm002b_f_" + suffix
+		reg := registerRelationalOnly(t, table)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP)", table))
+		resetQueries()
+		// A wizard's pick_ids value is relational, not column-backed, so after
+		// it is split out for the post-INSERT handler no column-backed value
+		// remains and the INSERT carries no columns at all.
+		id, err := Create(ctx, pool, reg, nil, nil, "test."+table, table, map[string]interface{}{})
+		if err != nil {
+			t.Fatalf("Create on a relational-only model emitted a column-less INSERT: %v", err)
+		}
+		if id <= 0 {
+			t.Fatalf("Create returned id %d, so the caller cannot write the relation rows afterwards", id)
+		}
+		sql := onlyInsert(t, table)
+		if strings.Contains(sql, "()") {
+			t.Errorf("INSERT for a relational-only model kept a column-less column list: %s", sql)
+		}
+		if !strings.Contains(sql, "DEFAULT VALUES") {
+			t.Errorf("INSERT for a relational-only model = %s, want DEFAULT VALUES", sql)
+		}
+		var stamped bool
+		if err := pool.QueryRow(ctx, fmt.Sprintf("SELECT create_date IS NOT NULL AND write_date IS NOT NULL FROM %s WHERE id = $1", table), id).Scan(&stamped); err != nil {
+			t.Fatalf("read stamps: %v", err)
+		}
+		if !stamped {
+			t.Error("the row did not take the table's default audit timestamps")
+		}
+	})
+
+	t.Run("createbatch_uses_default_values_when_no_column_backed_value_remains", func(t *testing.T) {
+		table := "orm002b_g_" + suffix
+		reg := registerRelationalOnly(t, table)
+		mustCreateTable(t, table, fmt.Sprintf("CREATE TABLE %s (id SERIAL PRIMARY KEY, create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP)", table))
+		resetQueries()
+		ids, err := CreateBatch(ctx, pool, reg, nil, nil, "test."+table, table, []map[string]interface{}{{}, {}})
+		if err != nil {
+			t.Fatalf("CreateBatch on a relational-only model emitted a column-less INSERT: %v", err)
+		}
+		if len(ids) != 2 || ids[0] <= 0 || ids[1] <= 0 {
+			t.Fatalf("CreateBatch returned ids %v, want two positive ids", ids)
+		}
+		ins := insertsFor(table)
+		if len(ins) != 2 {
+			t.Fatalf("INSERT statements for %s = %d, want 2: %v", table, len(ins), ins)
+		}
+		for _, q := range ins {
+			sql := strings.ToUpper(q)
+			if !strings.Contains(sql, "DEFAULT VALUES") {
+				t.Errorf("batch INSERT for a relational-only model = %s, want DEFAULT VALUES", sql)
+			}
+		}
+	})
 }
