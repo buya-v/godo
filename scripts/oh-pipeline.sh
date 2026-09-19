@@ -193,6 +193,18 @@ cmd_harvest() {
   if pid="$(active_pid)"; then die "run $n is still active (pid $pid); stop it first"; fi
   clear_stale_lock
   if [[ -z "$(git -C "$wt" status --porcelain)" ]]; then
+    # A clean worktree means one of two very different things: the run really
+    # produced nothing, OR its work is already parked on oh-run-$n (park commits
+    # the worktree and resets it, leaving it clean). Marking the second case
+    # harvested is a lie that hides finished work: run 249's slice sat on its
+    # branch for 16 hours while `status` reported "finished and harvested",
+    # because status only tests that the marker file exists.
+    if [[ ! -f "$runs/harvested-$n" ]] \
+       && git -C "$main_root" rev-parse -q --verify "oh-run-$n" >/dev/null 2>&1; then
+      echo "run $n is parked on oh-run-$n ($(git -C "$main_root" rev-parse --short "oh-run-$n")) and NOT harvested;"
+      echo "  harvest it by hand and record .oh-runs/harvested-$n before launching anything else"
+      return 1
+    fi
     echo "run $n left no changes"
     touch "$runs/harvested-$n"
     return 0
@@ -259,6 +271,18 @@ cmd_park() {
   if pid="$(active_pid)"; then die "run $n is still active (pid $pid); stop it first"; fi
   clear_stale_lock
   if [[ -z "$(git -C "$wt" status --porcelain)" ]]; then
+    # A clean worktree means one of two very different things: the run really
+    # produced nothing, OR its work is already parked on oh-run-$n (park commits
+    # the worktree and resets it, leaving it clean). Marking the second case
+    # harvested is a lie that hides finished work: run 249's slice sat on its
+    # branch for 16 hours while `status` reported "finished and harvested",
+    # because status only tests that the marker file exists.
+    if [[ ! -f "$runs/harvested-$n" ]] \
+       && git -C "$main_root" rev-parse -q --verify "oh-run-$n" >/dev/null 2>&1; then
+      echo "run $n is parked on oh-run-$n ($(git -C "$main_root" rev-parse --short "oh-run-$n")) and NOT harvested;"
+      echo "  harvest it by hand and record .oh-runs/harvested-$n before launching anything else"
+      return 1
+    fi
     echo "run $n left no changes; nothing to park"
     touch "$runs/harvested-$n"
     return 0
