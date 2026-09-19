@@ -271,6 +271,42 @@ func TestDifferentialRPCAttachments(t *testing.T) {
 	}
 }
 
+// TestDifferentialAttachmentActiveColumnAbsent pins REF-001h's premise and its
+// result. Odoo 18 models no archive state on ir.attachment or
+// ir.config_parameter, so after godo's base module migration 000013 drops the
+// two godo-only columns neither side's fields_get may declare `active`. Before
+// the drop godo answered `active` on both models, which is the generational
+// leftover this slice removes; the reference never did.
+func TestDifferentialAttachmentActiveColumnAbsent(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+
+	for _, model := range []string{"ir.attachment", "ir.config_parameter"} {
+		model := model
+		t.Run(model, func(t *testing.T) {
+			if !h.referenceHasModel(t, model) {
+				t.Fatalf("reference database has no %s model; the REF-001h premise cannot be verified", model)
+			}
+			for _, side := range []string{"godo", "reference"} {
+				fields := attachmentFieldSurface(t, h, side, model)
+				if _, ok := fields["active"]; ok {
+					t.Errorf("%s %s.fields_get declares active, but Odoo 18 models no archive state on %s", side, model, model)
+				}
+			}
+		})
+	}
+}
+
+// attachmentFieldSurface runs fields_get on one model for one side.
+func attachmentFieldSurface(t *testing.T, h *diffHarness, side, model string) map[string]interface{} {
+	t.Helper()
+	result := h.callModelRPC(t, side, model, "fields_get", []interface{}{})
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s %s fields_get returned %#v, want an object", side, model, result)
+	}
+	return fields
+}
+
 // comparableAttachmentFields drops the per-database id and res_id so the
 // derived values can be compared cross-side.
 func comparableAttachmentFields(record map[string]interface{}) map[string]interface{} {

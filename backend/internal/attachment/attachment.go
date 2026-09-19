@@ -44,7 +44,6 @@ type Attachment struct {
 	CompanyID   *int64
 	Public      bool
 	AccessToken string
-	Active      bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
@@ -120,15 +119,15 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 		INSERT INTO ir_attachment (
 			name, type, res_model, res_id, res_field, datas, url, store_fname,
 			file_size, mimetype, checksum, description, company_id, public,
-			access_token, active, create_date, write_date
+			access_token, create_date, write_date
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW()
 		) RETURNING id
 	`,
 		att.Name, att.Type, nullString(att.ResModel), nullInt64(att.ResID), nullString(att.ResField),
 		att.Datas, nullString(att.URL), nullString(att.StoreFname), att.FileSize,
 		att.Mimetype, nullString(att.Checksum), nullString(att.Description),
-		att.CompanyID, att.Public, nullString(att.AccessToken), true,
+		att.CompanyID, att.Public, nullString(att.AccessToken),
 	).Scan(&id)
 
 	if err != nil {
@@ -153,13 +152,13 @@ func (s *AttachmentService) GetByID(ctx context.Context, id int64) (*Attachment,
 	err := s.dbPool.QueryRow(ctx, `
 		SELECT id, name, type, res_model, res_id, res_field, datas, url, store_fname,
 		       file_size, mimetype, checksum, description, company_id, public,
-		       access_token, active, create_date, write_date
+		       access_token, create_date, write_date
 		FROM ir_attachment
 		WHERE id = $1
 	`, id).Scan(
 		&att.ID, &att.Name, &att.Type, &resModel, &resID, &resField, &att.Datas,
 		&url, &storeFname, &att.FileSize, &att.Mimetype, &checksum, &description,
-		&companyID, &att.Public, &accessToken, &att.Active, &att.CreatedAt, &att.UpdatedAt,
+		&companyID, &att.Public, &accessToken, &att.CreatedAt, &att.UpdatedAt,
 	)
 
 	if err != nil {
@@ -222,9 +221,9 @@ func (s *AttachmentService) GetData(ctx context.Context, id int64) ([]byte, erro
 func (s *AttachmentService) GetByResource(ctx context.Context, resModel string, resID int64) ([]Attachment, error) {
 	rows, err := s.dbPool.Query(ctx, `
 		SELECT id, name, type, res_model, res_id, res_field, file_size, mimetype,
-		       description, public, active, create_date, write_date
+		       description, public, create_date, write_date
 		FROM ir_attachment
-		WHERE res_model = $1 AND res_id = $2 AND active = TRUE
+		WHERE res_model = $1 AND res_id = $2
 		ORDER BY create_date DESC
 	`, resModel, resID)
 	if err != nil {
@@ -241,7 +240,7 @@ func (s *AttachmentService) GetByResource(ctx context.Context, resModel string, 
 		if err := rows.Scan(
 			&att.ID, &att.Name, &att.Type, &resModel, &resID, &resField,
 			&att.FileSize, &att.Mimetype, &description, &att.Public,
-			&att.Active, &att.CreatedAt, &att.UpdatedAt,
+			&att.CreatedAt, &att.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan attachment: %w", err)
 		}
@@ -351,7 +350,7 @@ func (s *AttachmentService) deleteFile(storeFname string) error {
 func (s *AttachmentService) findByChecksum(ctx context.Context, checksum string) (int64, error) {
 	var id int64
 	err := s.dbPool.QueryRow(ctx,
-		"SELECT id FROM ir_attachment WHERE checksum = $1 AND active = TRUE LIMIT 1",
+		"SELECT id FROM ir_attachment WHERE checksum = $1 LIMIT 1",
 		checksum,
 	).Scan(&id)
 	return id, err

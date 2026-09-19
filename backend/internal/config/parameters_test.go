@@ -68,8 +68,7 @@ func setupTestDB(t *testing.T) *db.Pool {
 			key VARCHAR(255) UNIQUE NOT NULL,
 			value TEXT NOT NULL,
 			create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			active BOOLEAN DEFAULT TRUE
+			write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)
 	`)
 

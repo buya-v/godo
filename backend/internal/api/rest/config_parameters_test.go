@@ -24,9 +24,9 @@ func TestConfigParameters(t *testing.T) {
 	// Use unique key to avoid conflicts with parallel tests
 	uniqueKey := fmt.Sprintf("test.param_%d", time.Now().UnixNano())
 
-	// Ensure column exists
+	// Ensure the godo-only active column is absent (REF-001h)
 	ctx := context.Background()
-	if _, err := pool.Exec(ctx, "ALTER TABLE ir_config_parameter ADD COLUMN IF NOT EXISTS active BOOLEAN DEFAULT TRUE"); err != nil {
+	if _, err := pool.Exec(ctx, "ALTER TABLE ir_config_parameter DROP COLUMN IF EXISTS active"); err != nil {
 		t.Logf("Failed to alter table ir_config_parameter: %v", err)
 	}
 

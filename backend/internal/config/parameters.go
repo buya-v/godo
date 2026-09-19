@@ -47,7 +47,7 @@ func (s *ParameterService) GetParam(ctx context.Context, key string) (string, er
 	// Query database
 	var value string
 	err := s.dbPool.QueryRow(ctx,
-		"SELECT value FROM ir_config_parameter WHERE key = $1 AND active = TRUE",
+		"SELECT value FROM ir_config_parameter WHERE key = $1",
 		key,
 	).Scan(&value)
 
@@ -127,8 +127,8 @@ func (s *ParameterService) GetParamFloat(ctx context.Context, key string, defaul
 // SetParam sets a parameter value (creates if not exists)
 func (s *ParameterService) SetParam(ctx context.Context, key, value string) error {
 	_, err := s.dbPool.Exec(ctx, `
-		INSERT INTO ir_config_parameter (key, value, active, create_date, write_date)
-		VALUES ($1, $2, TRUE, NOW(), NOW())
+		INSERT INTO ir_config_parameter (key, value, create_date, write_date)
+		VALUES ($1, $2, NOW(), NOW())
 		ON CONFLICT (key) DO UPDATE SET
 			value = EXCLUDED.value,
 			write_date = NOW()
@@ -174,10 +174,10 @@ func (s *ParameterService) DeleteParam(ctx context.Context, key string) error {
 	return nil
 }
 
-// GetAllParams returns all active parameters
+// GetAllParams returns all parameters
 func (s *ParameterService) GetAllParams(ctx context.Context) (map[string]string, error) {
 	rows, err := s.dbPool.Query(ctx,
-		"SELECT key, value FROM ir_config_parameter WHERE active = TRUE ORDER BY key",
+		"SELECT key, value FROM ir_config_parameter ORDER BY key",
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get parameters: %w", err)

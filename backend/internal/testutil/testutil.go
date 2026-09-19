@@ -325,15 +325,6 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		END IF;
 	END $$;
 
-	-- Add active to ir_config_parameter if it doesn't exist
-	DO $$
-	BEGIN
-		IF NOT EXISTS (SELECT 1 FROM information_schema.columns
-			WHERE table_name = 'ir_config_parameter' AND column_name = 'active') THEN
-			ALTER TABLE ir_config_parameter ADD COLUMN active BOOLEAN DEFAULT TRUE;
-		END IF;
-	END $$;
-
 	-- Add implementation to ir_sequence if it doesn't exist
 	-- (mirrors production migration 000001_initial_schema)
 	DO $$
@@ -645,8 +636,7 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
-		write_uid INTEGER,
-		active BOOLEAN DEFAULT TRUE
+		write_uid INTEGER
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_attachment (
@@ -666,7 +656,6 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		company_id INTEGER,
 		public BOOLEAN DEFAULT FALSE,
 		access_token VARCHAR(255),
-		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
