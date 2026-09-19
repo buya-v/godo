@@ -30,9 +30,43 @@ run_pid() {
   if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then echo "$pid"; return 0; fi
   return 1
 }
+# Docker recovery. Docker Desktop has now died twice under memory pressure; the
+# 2026-09-18 crash idled the pipeline ~16.5h because every launch failed at the
+# isolated dev-server step with no way back. Decided with the user 2026-09-19:
+# the watchdog brings the daemon back and starts ONLY this project's five
+# containers. Other projects' containers are never started by name here -- any
+# that return do so through their own restart policy, which is Docker's call.
+GODO_CONTAINERS=(godo-postgres godo-postgres-test godo-redis godo-odoo-ref-db godo-odoo-ref)
+ensure_docker() {
+  docker info >/dev/null 2>&1 && return 0
+  say "docker daemon is DOWN; starting Docker Desktop"
+  open -a Docker >/dev/null 2>&1 || { say "could not launch Docker Desktop"; return 1; }
+  local i
+  for i in $(seq 1 60); do
+    docker info >/dev/null 2>&1 && break
+    sleep 5
+  done
+  if ! docker info >/dev/null 2>&1; then
+    say "docker daemon still down after 300s; holding launch"
+    return 1
+  fi
+  say "docker daemon back up; starting only the five godo containers"
+  local c
+  for c in "${GODO_CONTAINERS[@]}"; do
+    docker start "$c" >/dev/null 2>&1 && say "  started $c" || say "  FAILED to start $c"
+  done
+  for i in $(seq 1 36); do
+    [[ "$(docker ps --filter health=healthy --format '{{.Names}}' 2>/dev/null | grep -c '^godo-')" -ge 5 ]] && break
+    sleep 5
+  done
+  say "godo containers healthy: $(docker ps --filter health=healthy --format '{{.Names}}' 2>/dev/null | grep -c '^godo-')/5"
+  return 0
+}
 say "autolaunch started (interval ${INTERVAL}s, pid $$)"
 while true; do
-  if oh_pid="$(run_pid)"; then
+  if ! ensure_docker; then
+    :
+  elif oh_pid="$(run_pid)"; then
     say "run active (pid ${oh_pid}); holding launch"
   elif pgrep -f "bash scripts/verify-run.sh" >/dev/null; then
     say "gate running; holding launch"
