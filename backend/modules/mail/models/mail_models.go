@@ -119,7 +119,15 @@ func init() {
 		// It stores the value in an integer column, so only the declared type
 		// changes here; the storage and the stored ids already match and are
 		// deliberately left alone.
-		"res_id":           registry.NewField("res_id", "many2one_reference", "Related Document ID", false, false, true, "", "", "", "", nil),
+		"res_id": registry.NewField("res_id", "many2one_reference", "Related Document ID", false, false, true, "", "", "", "", nil),
+		// MAIL-002l: the reference's stored res_name compute. fields_get of
+		// mail.activity declares it as char "Document Name", readonly true,
+		// store true, compute _compute_res_name, depends on res_model/res_id
+		// (mail_activity.py:68,144). It holds the related record's display_name,
+		// measured on the pinned reference, so unlike state it needs a column;
+		// migration 000014 adds it. The compute is registered in
+		// internal/models/mail_methods.go.
+		"res_name":         registry.NewField("res_name", "char", "Document Name", false, true, true, "", "", "", "_compute_res_name", []string{"res_model", "res_id"}),
 		"activity_type_id": registry.NewField("activity_type_id", "many2one", "Activity Type", false, false, true, "mail.activity.type", "", "", "", nil),
 		"summary":          registry.NewField("summary", "char", "Summary", false, false, true, "", "", "", "", nil),
 		"note":             registry.NewField("note", "html", "Note", false, false, true, "", "", "", "", nil),

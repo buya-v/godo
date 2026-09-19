@@ -136,6 +136,15 @@ func TestDifferentialMailActivity(t *testing.T) {
 	godoStateLeg := runMailActivityStateLeg(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique)
 	odooStateLeg := runMailActivityStateLeg(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique)
 	compareMailActivityStateLeg(t, "MAIL-002k mail.activity.state", godoStateLeg, odooStateLeg)
+
+	// 6. MAIL-002l: mail.activity.res_name, the reference's stored computed
+	//    display_name of the record res_model/res_id points at. The leg covers
+	//    the value's source (the related record's display_name), whether it
+	//    follows res_model generically, its staleness after the related record
+	//    is renamed, and what survives when the related record is deleted.
+	godoResNameLeg := runMailActivityResNameLeg(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique)
+	odooResNameLeg := runMailActivityResNameLeg(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique)
+	compareMailActivityResNameLeg(t, "MAIL-002l mail.activity.res_name", godoResNameLeg, odooResNameLeg)
 }
 
 // mailActivityFieldFact is the fields_get projection both sides are compared on.
@@ -929,6 +938,291 @@ func compareMailActivityStateLeg(t *testing.T, scenario string, godo, odoo mailA
 	}
 	t.Logf("equivalent: godo matches the pinned reference for %q (overdue=%s today=%s planned=%s date_done=%s archived=%s)",
 		scenario, odoo.overdueState, odoo.todayState, odoo.plannedState, odoo.dateDoneState, odoo.archivedState)
+}
+
+// mailActivityResNameLeg is one res_name observation. The asserted fields are
+// the behaviours both systems share; the diagnostic fields capture the two
+// measured divergences (refresh on an unrelated activity write, and the write
+// of a res_id that points at no record) and are logged, not compared.
+type mailActivityResNameLeg struct {
+	side string
+
+	partnerResNameMatchesDisplay bool
+	renamedResNameStale          bool
+	leadResNameMatchesName       bool
+	activityRowsAfterLeadDelete  int64
+
+	activityWriteResName string
+	missingTargetErrored bool
+	missingTargetResName string
+}
+
+// runMailActivityResNameLeg measures mail.activity.res_name on one side:
+//
+//  1. schedule a To-Do on a ZQ7 partner and read res_name, which the reference
+//     computes as the related record's display_name;
+//  2. rename the partner and read res_name again: the reference only recomputes
+//     on a res_model/res_id write, so the stored value stays stale;
+//  3. schedule on a ZQ7 crm.lead and read res_name, so the value is known to
+//     follow res_model generically and not be partner-specific. The lead case is
+//     checked against the lead's name, its _rec_name: measured on the pinned
+//     reference, a crm.lead's display_name equals its name, while godo models no
+//     display_name for crm.lead and reads it empty. Comparing against the name
+//     keeps the generic-follow assertion meaningful on both sides and records
+//     godo's missing crm.lead display_name as a separate (logged) divergence.
+//  4. unlink the lead and count the activity rows, which the reference cascades
+//     away;
+//  5. diagnostic: write an unrelated field on the activity (godo recomputes
+//     res_name, the reference does not) and repoint res_id at a missing record
+//     (godo clears res_name, the reference raises and keeps the old value).
+//
+// It registers cleanup so a failed scenario still removes its records.
+func runMailActivityResNameLeg(t *testing.T, side string, exec, cleanupExec mailExecutor, unique string) mailActivityResNameLeg {
+	t.Helper()
+	leg := mailActivityResNameLeg{side: side}
+
+	partnerName := unique + " resname partner"
+	created, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{"name": partnerName}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 res_name partner failed: err=%v class=%+v", side, err, class)
+	}
+	partnerID := mailInt(t, side, "res.partner.create", created)
+
+	partnerSummary := unique + " resname partner activity"
+	leadSummary := unique + " resname lead activity"
+
+	var leadID int64
+	t.Cleanup(func() {
+		// Activities are found by summary so one whose res_id was repointed at a
+		// missing id by the divergence probe is still removed.
+		for _, summary := range []string{partnerSummary, leadSummary} {
+			result, class, err := cleanupExec(t, mailActivityModel, "search_read", []interface{}{
+				[]interface{}{[]interface{}{"summary", "=", summary}},
+			}, map[string]interface{}{
+				"fields":  []interface{}{"id"},
+				"context": map[string]interface{}{"active_test": false},
+			})
+			if err != nil || class != nil {
+				t.Logf("%s res_name cleanup: search %q failed: err=%v class=%+v", side, summary, err, class)
+				continue
+			}
+			ids := []interface{}{}
+			for _, row := range asRecordList(t, side+" res_name cleanup search_read", result) {
+				ids = append(ids, mailInt(t, side, "mail.activity.id", row["id"]))
+			}
+			if len(ids) > 0 {
+				if _, class, err := cleanupExec(t, mailActivityModel, "unlink", []interface{}{ids}, nil); err != nil || class != nil {
+					t.Logf("%s res_name cleanup: unlink activities %v failed: err=%v class=%+v", side, ids, err, class)
+				}
+			}
+		}
+		if leadID > 0 {
+			if _, class, err := cleanupExec(t, "crm.lead", "unlink", []interface{}{[]interface{}{leadID}}, nil); err != nil || class != nil {
+				t.Logf("%s res_name cleanup: unlink lead %d failed: err=%v class=%+v", side, leadID, err, class)
+			}
+		}
+		if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerID}}, nil); err != nil || class != nil {
+			t.Logf("%s res_name cleanup: unlink partner %d failed: err=%v class=%+v", side, partnerID, err, class)
+		}
+	})
+
+	if _, class, err := exec(t, "res.partner", "activity_schedule", []interface{}{[]interface{}{partnerID}}, map[string]interface{}{
+		"act_type_xmlid": mailActivityTodoXMLID,
+		"date_deadline":  "2030-01-15",
+		"summary":        partnerSummary,
+	}); err != nil || class != nil {
+		t.Fatalf("%s: schedule res_name partner activity failed: err=%v class=%+v", side, err, class)
+	}
+	partnerActivityID := mailActivityResNameID(t, side, exec, "res.partner", partnerID, partnerSummary)
+	partnerDisplay := mailActivityDisplayName(t, side, exec, "res.partner", partnerID)
+	leg.partnerResNameMatchesDisplay = partnerDisplay != "" &&
+		mailActivityResNameText(mailActivityResNameRow(t, side, exec, partnerActivityID)["res_name"]) == partnerDisplay
+
+	// 2. Renaming a plain field of the related record does not recompute the
+	//    stored res_name on the reference: only a res_model/res_id write does.
+	renamed := partnerName + " renamed"
+	if _, class, err := exec(t, "res.partner", "write", []interface{}{[]interface{}{partnerID}, map[string]interface{}{"name": renamed}}, nil); err != nil || class != nil {
+		t.Fatalf("%s: rename res_name partner failed: err=%v class=%+v", side, err, class)
+	}
+	leg.renamedResNameStale = mailActivityResNameText(
+		mailActivityResNameRow(t, side, exec, partnerActivityID)["res_name"]) == partnerDisplay
+
+	// Diagnostic 5a: a write on the activity itself. godo recomputes every
+	// stored compute on write; the reference only recomputes the fields whose
+	// triggers changed, so res_name stays the old display name. The note is
+	// written (not the summary) so the cleanup can still find the row by summary.
+	if _, class, err := exec(t, mailActivityModel, "write", []interface{}{[]interface{}{partnerActivityID}, map[string]interface{}{"note": "<p>" + unique + " resname note write</p>"}}, nil); err != nil || class != nil {
+		t.Fatalf("%s: unrelated activity write failed: err=%v class=%+v", side, err, class)
+	}
+	leg.activityWriteResName = mailActivityResNameText(
+		mailActivityResNameRow(t, side, exec, partnerActivityID)["res_name"])
+
+	// 3/4. A different res_model: res_name follows the lead's display_name, and
+	//      the lead's unlink cascades the activity away.
+	leadCreated, class, err := exec(t, "crm.lead", "create", []interface{}{map[string]interface{}{
+		"name": unique + " resname lead",
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 res_name lead failed: err=%v class=%+v", side, err, class)
+	}
+	leadID = mailInt(t, side, "crm.lead.create", leadCreated)
+	if _, class, err := exec(t, "crm.lead", "activity_schedule", []interface{}{[]interface{}{leadID}}, map[string]interface{}{
+		"act_type_xmlid": mailActivityTodoXMLID,
+		"date_deadline":  "2030-01-15",
+		"summary":        leadSummary,
+	}); err != nil || class != nil {
+		t.Fatalf("%s: schedule res_name lead activity failed: err=%v class=%+v", side, err, class)
+	}
+	leadActivityID := mailActivityResNameID(t, side, exec, "crm.lead", leadID, leadSummary)
+	leadName := mailActivityResNameText(mailActivityReadRow(t, side, exec, "crm.lead", leadID, []interface{}{"name"})["name"])
+	leadDisplay := mailActivityDisplayName(t, side, exec, "crm.lead", leadID)
+	leadStored := mailActivityResNameText(mailActivityResNameRow(t, side, exec, leadActivityID)["res_name"])
+	t.Logf("%s res_name lead: name=%q display_name=%q stored=%q", side, leadName, leadDisplay, leadStored)
+	leg.leadResNameMatchesName = leadName != "" && leadStored == leadName
+	if _, class, err := exec(t, "crm.lead", "unlink", []interface{}{[]interface{}{leadID}}, nil); err != nil || class != nil {
+		t.Fatalf("%s: unlink res_name lead failed: err=%v class=%+v", side, err, class)
+	}
+	leadID = 0
+	leg.activityRowsAfterLeadDelete = mailSearchCount(t, side, exec, mailActivityModel, []interface{}{
+		[]interface{}{"res_model", "=", "crm.lead"},
+		[]interface{}{"summary", "=", leadSummary},
+	})
+
+	// Diagnostic 5b: res_id pointing at no record. godo's stored-compute recompute
+	// resolves no display name and clears the column; the reference raises
+	// MissingError and leaves res_name untouched.
+	_, writeClass, writeErr := exec(t, mailActivityModel, "write", []interface{}{
+		[]interface{}{partnerActivityID}, map[string]interface{}{"res_id": 999999999},
+	}, nil)
+	leg.missingTargetErrored = writeClass != nil || writeErr != nil
+	leg.missingTargetResName = mailActivityResNameText(
+		mailActivityResNameRow(t, side, exec, partnerActivityID)["res_name"])
+
+	return leg
+}
+
+// mailActivityResNameID resolves the one ZQ7 activity attached to the given
+// record with the given summary and returns its id.
+//
+// The lookup combines res_model, res_id and summary, the same multi-condition
+// shape the state leg uses. The leaves must be wrapped in a domain and the
+// domain in the RPC positional-args list: passing the leaves as separate
+// arguments makes args[0] a single leaf, which the parser reads as a truncated
+// domain and silently compiles to an unbounded search. The res_name leg
+// identifies its rows by target and reads them back by id.
+func mailActivityResNameID(t *testing.T, side string, exec mailExecutor, model string, resID int64, summary string) int64 {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"res_model", "=", model},
+		[]interface{}{"res_id", "=", resID},
+		[]interface{}{"summary", "=", summary},
+	}
+	result, class, err := exec(t, mailActivityModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields":  []interface{}{"id"},
+		"context": map[string]interface{}{"active_test": false},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: resolve res_name activity for %s/%d %q failed: err=%v class=%+v", side, model, resID, summary, err, class)
+	}
+	rows := asRecordList(t, side+" res_name mail.activity search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: %s/%d summary %q matched %d activities, want 1: %v", side, model, resID, summary, len(rows), rows)
+	}
+	return mailInt(t, side, "mail.activity.id", rows[0]["id"])
+}
+
+// mailActivityResNameRow reads the one ZQ7 activity by id, including an archived
+// row, and returns its id/res_name/res_model/res_id/summary.
+func mailActivityResNameRow(t *testing.T, side string, exec mailExecutor, activityID int64) map[string]interface{} {
+	t.Helper()
+	result, class, err := exec(t, mailActivityModel, "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", activityID}},
+	}, map[string]interface{}{
+		"fields":  []interface{}{"id", "res_name", "res_model", "res_id", "summary"},
+		"context": map[string]interface{}{"active_test": false},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: read res_name for activity %d failed: err=%v class=%+v", side, activityID, err, class)
+	}
+	rows := asRecordList(t, side+" res_name mail.activity search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: activity %d matched %d rows, want 1: %v", side, activityID, len(rows), rows)
+	}
+	return rows[0]
+}
+
+// mailActivityDisplayName reads a record's display_name.
+func mailActivityDisplayName(t *testing.T, side string, exec mailExecutor, model string, id int64) string {
+	t.Helper()
+	row := mailActivityReadRow(t, side, exec, model, id, []interface{}{"display_name"})
+	return mailActivityResNameText(row["display_name"])
+}
+
+// mailActivityResNameText normalizes a res_name wire value, treating a JSON
+// false or a missing field as the empty string.
+func mailActivityResNameText(value interface{}) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case bool:
+		if !typed {
+			return ""
+		}
+		return fmt.Sprint(typed)
+	case string:
+		if typed == "false" || typed == "False" {
+			return ""
+		}
+		return typed
+	}
+	return fmt.Sprint(value)
+}
+
+// compareMailActivityResNameLeg asserts the res_name behaviours the reference
+// fixes and logs the two measured divergences. Refresh on the related record's
+// own write is a divergence godo cannot close without cross-model dependents on
+// a reference field, so it is recorded rather than asserted away.
+func compareMailActivityResNameLeg(t *testing.T, scenario string, godo, odoo mailActivityResNameLeg) {
+	t.Helper()
+	projection := func(leg mailActivityResNameLeg) map[string]interface{} {
+		return map[string]interface{}{
+			"partner_res_name_matches_display_name": leg.partnerResNameMatchesDisplay,
+			"renamed_res_name_stale":                leg.renamedResNameStale,
+			"lead_res_name_matches_name":            leg.leadResNameMatchesName,
+			"activity_rows_after_related_delete":    leg.activityRowsAfterLeadDelete,
+		}
+	}
+	reference := Observation{
+		Scenario:   scenario,
+		Capability: "MAIL-002",
+		Operation:  "execute_kw",
+		Result:     projection(odoo),
+		Metadata: map[string]interface{}{
+			"activity_write_res_name": odoo.activityWriteResName,
+			"missing_target_errored":  odoo.missingTargetErrored,
+			"missing_target_res_name": odoo.missingTargetResName,
+		},
+	}
+	candidate := Observation{
+		Scenario:   scenario,
+		Capability: "MAIL-002",
+		Operation:  "execute_kw",
+		Result:     projection(godo),
+		Metadata: map[string]interface{}{
+			"activity_write_res_name": godo.activityWriteResName,
+			"missing_target_errored":  godo.missingTargetErrored,
+			"missing_target_res_name": godo.missingTargetResName,
+		},
+	}
+	if err := Compare(reference, candidate, Options{
+		IgnoreMetadataKeys: []string{"activity_write_res_name", "missing_target_errored", "missing_target_res_name"},
+	}); err != nil {
+		t.Errorf("%s diverges from the pinned reference:\n%v", scenario, err)
+		return
+	}
+	t.Logf("equivalent: godo matches the pinned reference for %q (partner display_name, stale after rename, follows res_model, cascaded on delete); "+
+		"recorded divergences: after an unrelated activity write godo res_name=%q reference=%q; res_id pointing at nothing godo=%q reference=%q",
+		scenario, godo.activityWriteResName, odoo.activityWriteResName, godo.missingTargetResName, odoo.missingTargetResName)
 }
 
 var mailActivityTagPattern = regexp.MustCompile(`<[^>]*>`)

@@ -127,6 +127,7 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 	if reg.Exists("mail.activity") {
 		registerMailActivityMethods(dbPool, reg)
 		registerMailActivityState(dbPool, reg)
+		registerMailActivityResName(dbPool, reg)
 	}
 	// MAIL-002j: the composition wizard's comment mode.
 	if reg.Exists(mailComposeMessageModel) {
@@ -598,7 +599,7 @@ func registerMailThreadModel(dbPool *db.Pool, reg *registry.Registry, model stri
 			if err := mailRequireDocumentAccess(ctx, pool, reg, model, id, security.PermWrite); err != nil {
 				return nil, err
 			}
-			activityID, err := mailActivitySchedule(ctx, pool, model, id, args, kwargs)
+			activityID, err := mailActivitySchedule(ctx, pool, reg, model, id, args, kwargs)
 			if err != nil {
 				return nil, err
 			}
@@ -1283,7 +1284,7 @@ func mailIDArgument(args []interface{}, kwargs map[string]interface{}, index int
 // mail.thread.activity_schedule. The reference takes act_type_xmlid,
 // date_deadline, summary, note, res_id and user_id; the same values are read
 // from the kwargs or the matching positional slots.
-func mailActivitySchedule(ctx context.Context, pool *db.Pool, model string, resID int64, args []interface{}, kwargs map[string]interface{}) (int64, error) {
+func mailActivitySchedule(ctx context.Context, pool *db.Pool, reg *registry.Registry, model string, resID int64, args []interface{}, kwargs map[string]interface{}) (int64, error) {
 	typeXMLID := mailStringArgument(args, kwargs, 0, "act_type_xmlid")
 	var typeID int64
 	var err error
@@ -1347,13 +1348,21 @@ func mailActivitySchedule(ctx context.Context, pool *db.Pool, model string, resI
 	}
 
 	uid := mailEnvironmentUID(ctx)
+	// MAIL-002l: the reference stores res_name, the display name of the record
+	// the activity is attached to, computed when the activity is created. This
+	// path inserts with raw SQL, so the ORM's stored-computed lifecycle does
+	// not run; resolve and store the value here.
+	resName, err := mailRecordDisplayName(ctx, pool, reg, model, resID)
+	if err != nil {
+		return 0, err
+	}
 	var activityID int64
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO `+mailActivityTable+`
-			(res_model, res_id, activity_type_id, summary, note, date_deadline, user_id, active, create_uid, write_uid)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, true, $8, $8)
+			(res_model, res_id, res_name, activity_type_id, summary, note, date_deadline, user_id, active, create_uid, write_uid)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9, $9)
 		RETURNING id`,
-		model, resID, mailNullableID(typeID), mailNullableString(summary), mailNullableString(note),
+		model, resID, mailNullableString(resName), mailNullableID(typeID), mailNullableString(summary), mailNullableString(note),
 		dueDate, mailNullableID(userID), mailNullableID(uid),
 	).Scan(&activityID); err != nil {
 		return 0, fmt.Errorf("failed to create mail activity: %w", err)
@@ -1486,6 +1495,63 @@ func registerMailActivityState(dbPool *db.Pool, reg *registry.Registry) {
 	_ = computed.RegisterComputedField(modelDef, "state", "_compute_state", []string{"active", "date_deadline"},
 		func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 			return mailActivityStateForRecord(ctx, poolFor(ctx, dbPool), recordID, record)
+		})
+}
+
+// registerMailActivityResName wires the reference's stored mail.activity.res_name
+// compute (mail_activity.py:68,144):
+//
+//	res_name = fields.Char('Document Name', compute='_compute_res_name',
+//	                       compute_sudo=True, store=True)
+//
+//	@api.depends('res_model', 'res_id')
+//	def _compute_res_name(self):
+//	    for activity in self:
+//	        activity.res_name = activity.res_model and \
+//	            self.env[activity.res_model].browse(activity.res_id).display_name
+//
+// The field declaration (char, "Document Name", readonly, store, depends on
+// res_model/res_id) lives in modules/mail/models/mail_models.go and migration
+// 000014 adds its column. Measured on the pinned reference: res_name is the
+// related record's display_name at create time; renaming the related record
+// afterwards leaves it stale, because res_model/res_id did not change. The
+// reference recomputes only when those two fields are written, which the stored
+// compute's dependencies reproduce here.
+//
+// Recorded divergence: godo's write path marks every stored computed field on
+// any write to mail.activity, so an unrelated write (for example summary) also
+// refreshes res_name, while the reference leaves the stale value until
+// res_model/res_id changes. And where the reference raises MissingError when
+// res_name is recomputed against a res_id that names no record, godo's
+// mailRecordDisplayName yields "" and this compute writes NULL; that path is
+// only reachable when res_id points at a deleted record and is recorded rather
+// than reproduced.
+func registerMailActivityResName(dbPool *db.Pool, reg *registry.Registry) {
+	modelDef, ok := reg.Get("mail.activity")
+	if !ok {
+		return
+	}
+	if _, ok := modelDef.Fields()["res_name"]; !ok {
+		return
+	}
+	_ = computed.RegisterComputedField(modelDef, "res_name", "_compute_res_name", []string{"res_model", "res_id"},
+		func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+			model, _ := record["res_model"].(string)
+			if model == "" {
+				return nil, nil
+			}
+			resID := relationID(record["res_id"])
+			if resID <= 0 {
+				return nil, nil
+			}
+			name, err := mailRecordDisplayName(ctx, poolFor(ctx, dbPool), reg, model, resID)
+			if err != nil {
+				return nil, err
+			}
+			if name == "" {
+				return nil, nil
+			}
+			return name, nil
 		})
 }
 
