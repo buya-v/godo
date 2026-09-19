@@ -52,16 +52,18 @@ func init() {
 		panic(err)
 	}
 
+	// MAIL-001l: the reference declares no audit columns on this join-like
+	// model (fields_get of godo_ref_apps returns exactly display_name, email,
+	// id, is_active, name, partner_id, res_id, res_model and subtype_ids), so
+	// neither does godo. Migration 000015 drops the four columns and the
+	// write_date trigger together with this declaration; the create and write
+	// paths stamp them only when the registry declares them.
 	mailFollowersFields := map[string]*registry.Field{
 		"id":          registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
 		"res_model":   registry.NewField("res_model", "char", "Related Document Model", true, false, true, "", "", "", "", nil),
 		"res_id":      registry.NewField("res_id", "integer", "Related Document ID", false, false, true, "", "", "", "", nil),
 		"partner_id":  registry.NewField("partner_id", "many2one", "Related Partner", true, false, true, "res.partner", "", "", "", nil),
 		"subtype_ids": registry.NewField("subtype_ids", "many2many", "Subtypes", false, false, true, "mail.message.subtype", "", "", "", nil).SetRelationTable("mail_followers_mail_message_subtype_rel", "mail_followers_id", "mail_message_subtype_id"),
-		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
-		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
-		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
-		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("mail.followers", "mail_followers", "Followers", "", mailFollowersFields),

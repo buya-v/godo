@@ -148,6 +148,14 @@ type mailPostView struct {
 	attachmentName         string
 	attachmentResModel     string
 	attachmentResIDMatches bool
+
+	// MAIL-001l: mail.followers is a join-like model and the reference declares
+	// no audit columns on it. followerFields is the model's declared field
+	// names from fields_get (sorted); followerCountAfterSubscribe is the number
+	// of follower rows message_subscribe created for the ZQ7 record, the create
+	// path the audit-column drop could have broken.
+	followerFields              []string
+	followerCountAfterSubscribe int64
 }
 
 func TestDifferentialMailMessagePost(t *testing.T) {
@@ -253,6 +261,7 @@ func TestDifferentialMailMessagePost(t *testing.T) {
 	compareMailMessageNeedactionSurface(t, h)
 	compareMailUnlinkCleanup(t, godoView, odooView)
 	compareMailAttachmentLink(t, godoView, odooView)
+	compareMailFollowerAuditColumns(t, godoView, odooView)
 }
 
 // runMailPostScenario creates a ZQ7 partner, reads its followers, posts one
@@ -372,6 +381,15 @@ func runMailPostScenario(t *testing.T, side string, exec, cleanupExec mailExecut
 		map[string]interface{}{"partner_ids": subscribeIDs}); err != nil || class != nil {
 		t.Fatalf("%s: message_subscribe ZQ7 followers failed: err=%v class=%+v", side, err, class)
 	}
+	// MAIL-001l: message_subscribe creates mail.followers rows through the
+	// create path, so this count proves the audit-column drop did not break it.
+	// followerFields is the model surface the drop must leave without the four
+	// columns, matching the reference.
+	view.followerCountAfterSubscribe = mailSearchCount(t, side, exec, mailFollowersModel, []interface{}{
+		[]interface{}{"res_model", "=", "res.partner"},
+		[]interface{}{"res_id", "=", partnerID},
+	})
+	view.followerFields = mailDeclaredFieldNames(t, side, exec, mailFollowersModel)
 
 	// MAIL-001d: read the record's needaction counters through the ZQ7 user's
 	// own session before the post; with no notification yet both are 0/false.
@@ -1172,4 +1190,88 @@ func mailFieldTypeStore(t *testing.T, h *diffHarness, side, model, field string)
 	typ, _ := entry["type"].(string)
 	store, _ := entry["store"].(bool)
 	return typ, store
+}
+
+// mailDeclaredFieldNames returns a model's declared field names (sorted) as
+// fields_get reports them. It is how MAIL-001l reads the mail.followers
+// surface, which has no record to search_read.
+func mailDeclaredFieldNames(t *testing.T, side string, exec mailExecutor, model string) []string {
+	t.Helper()
+	result, class, err := exec(t, model, "fields_get", []interface{}{}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: %s fields_get failed: err=%v class=%+v", side, model, err, class)
+	}
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: %s fields_get returned %T, want an object", side, model, result)
+	}
+	names := make([]string, 0, len(fields))
+	for name := range fields {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// compareMailFollowerAuditColumns asserts the MAIL-001l contract. mail.followers
+// is a join-like model, and the pinned reference declares exactly display_name,
+// email, id, is_active, name, partner_id, res_id, res_model and subtype_ids on
+// it -- no audit columns. godo used to declare create_date, create_uid,
+// write_date and write_uid and carry them in mail_followers; MAIL-001k refused
+// to drop them while the create path stamped the timestamps unconditionally,
+// and this slice removes the registry declaration and drops the columns
+// together now that the create path is registry-gated (b875678) and the write
+// path was already gated by modelNeedsWriteDate.
+//
+// The reference side of the assertion pins the measurement the cleanup rests
+// on: if the pinned reference ever starts declaring an audit column on this
+// model, the test fails rather than silently comparing against a changed
+// reference. followerCountAfterSubscribe is message_subscribe's row count, the
+// create-path proof the task asks for.
+//
+// The reference's display_name, email, is_active and name on this model are
+// coverage EXPANSION, not this cleanup: godo implements subtype_ids but not
+// those four, which are recorded here as still absent.
+func compareMailFollowerAuditColumns(t *testing.T, godo, odoo mailPostView) {
+	t.Helper()
+	audit := []string{"create_date", "create_uid", "write_date", "write_uid"}
+	has := func(fields []string, name string) bool {
+		for _, f := range fields {
+			if f == name {
+				return true
+			}
+		}
+		return false
+	}
+	for _, name := range audit {
+		if has(odoo.followerFields, name) {
+			t.Errorf("MAIL-001l the pinned reference now declares mail.followers.%s; it declared no audit column when this cleanup was measured", name)
+		}
+		if has(godo.followerFields, name) {
+			t.Errorf("MAIL-001l godo still declares mail.followers.%s, want it dropped to match the reference", name)
+		}
+	}
+	if godo.followerCountAfterSubscribe <= 0 {
+		t.Errorf("MAIL-001l godo message_subscribe created %d mail.followers rows, want a nonzero count; the create path must still work without the audit columns", godo.followerCountAfterSubscribe)
+	}
+	if odoo.followerCountAfterSubscribe <= 0 {
+		t.Errorf("MAIL-001l reference message_subscribe created %d mail.followers rows, want a nonzero count", odoo.followerCountAfterSubscribe)
+	}
+	// The fields the drop must not have removed: the identity, relation and
+	// subtype columns the model stores.
+	for _, name := range []string{"id", "res_model", "res_id", "partner_id", "subtype_ids"} {
+		if !has(godo.followerFields, name) {
+			t.Errorf("MAIL-001l godo mail.followers lost the %s field", name)
+		}
+	}
+	referenceOnly := []string{"display_name", "email", "is_active", "name"}
+	var absent []string
+	for _, name := range referenceOnly {
+		if has(odoo.followerFields, name) && !has(godo.followerFields, name) {
+			absent = append(absent, name)
+		}
+	}
+	t.Logf("equivalent: mail.followers declares no audit columns on either side (godo=%v reference=%v); message_subscribe created %d/%d follower rows (godo/reference)",
+		godo.followerFields, odoo.followerFields, godo.followerCountAfterSubscribe, odoo.followerCountAfterSubscribe)
+	t.Logf("recorded gap: the reference declares mail.followers %v which godo does not implement; that is coverage expansion, not the MAIL-001l audit-column cleanup", absent)
 }
