@@ -301,6 +301,93 @@ func TestDifferentialMultiCompanyIsolation(t *testing.T) {
 				}
 			})
 		}
+		// --- SEC-004c: company_id defaulting -----------------------------
+		//
+		// SEC-004a named company_id DEFAULTING as an uncompared half of the
+		// differential: every restricted-user create above names company_id B
+		// to test refusal and every other create runs as admin with an explicit
+		// company, so nothing measures what each side assigns when the caller
+		// omits it. Each probe creates as the restricted A-only user with
+		// company_id absent, reads the assigned value back as that user, and
+		// compares it with the user's own company: agreement is asserted as an
+		// equivalence, and a difference is pinned on each side as a recorded
+		// divergence instead.
+		t.Run("SEC-004c company_id defaulting for the restricted A-only user", func(t *testing.T) {
+			// readAssigned reads company_id back through one session and normalizes it
+			// against the session's own company: "unset" for Odoo's False, "own" when the
+			// value is the caller's company, and the fixture-specific label otherwise.
+			readAssigned := func(t *testing.T, side, model string, session rpcSession, id int64, own any) string {
+				t.Helper()
+				rows, class := session(t, model, "read", []interface{}{[]interface{}{id}}, map[string]interface{}{"fields": []interface{}{"company_id"}})
+				if class != nil {
+					t.Fatalf("%s read %s %d company_id: %s: %s", side, model, id, class.Name, class.Message)
+				}
+				row := firstRecord(t, side+" "+model, rows)
+				pair, _ := row["company_id"].([]interface{})
+				if len(pair) < 2 {
+					return "unset"
+				}
+				if asInt64(pair[0]) == asInt64(own) {
+					return "own"
+				}
+				return fmt.Sprint(pair[1])
+			}
+
+			// probe pins what each side assigns when the restricted A-only user omits
+			// company_id. wantGodo and wantRef are the values measured when this slice
+			// was written; a change on either side fails the suite. When the two differ
+			// the probe records a divergence instead of asserting equivalence.
+			probe := func(t *testing.T, label string, values map[string]interface{},
+				godoModel string, godoSession, godoAdmin rpcSession, godoOwn any, wantGodo string,
+				refModel string, refSession, refAdmin rpcSession, refOwn any, wantRef string) {
+				t.Helper()
+				create := func(side, model string, session, adminSession rpcSession, own any) (string, string) {
+					result, class := session(t, model, "create", []interface{}{values}, nil)
+					if class != nil {
+						t.Fatalf("%s create %s without company_id: %s: %s", side, model, class.Name, class.Message)
+					}
+					id := firstID(result)
+					t.Cleanup(func() {
+						if _, unlinkClass := adminSession(t, model, "unlink", []interface{}{[]interface{}{id}}, nil); unlinkClass != nil {
+							t.Logf("%s cleanup: unlink %s %d: %s: %s", side, model, id, unlinkClass.Name, unlinkClass.Message)
+						}
+					})
+					caller := readAssigned(t, side, model, session, id, own)
+					stored := readAssigned(t, side, model, adminSession, id, own)
+					t.Logf("%s %s: restricted caller reads company_id=%s, admin reads company_id=%s", side, model, caller, stored)
+					return caller, stored
+				}
+				godoCaller, godoStored := create("godo", godoModel, godoSession, godoAdmin, godoOwn)
+				refCaller, refStored := create("reference", refModel, refSession, refAdmin, refOwn)
+				if godoStored != wantGodo || refStored != wantRef {
+					t.Errorf("%s defaulting changed: godo stores %s (want %s), reference stores %s (want %s)", label, godoStored, wantGodo, refStored, wantRef)
+					return
+				}
+				if wantGodo == wantRef {
+					h.compareRecordResult(t, "multicompany-default-company-"+label,
+						[]interface{}{godoCaller, godoStored}, []interface{}{refCaller, refStored})
+					t.Logf("equivalent: a %s created by the restricted A-only user with company_id omitted defaults to their own company on both systems (godo %s, reference %s)", label, godoStored, refStored)
+					return
+				}
+				if godoCaller != wantGodo || refCaller != wantRef {
+					t.Errorf("%s caller-visible defaulting changed: godo reads %s (want %s), reference reads %s (want %s)", label, godoCaller, wantGodo, refCaller, wantRef)
+				}
+				t.Logf("RECORDED DIVERGENCE (SEC-004c): a %s created by the restricted A-only user with company_id omitted stores %s on godo and %s on the reference", label, godoStored, refStored)
+			}
+
+			// The reference's res.partner.company_id carries no default at all
+			// (odoo/addons/base/models/res_partner.py declares it bare), so a
+			// create that omits it stores False, while godo's create path
+			// assigns the environment company: recorded divergence. crm.lead
+			// agrees because its company_id is a stored computed field that
+			// falls back to env.company on both systems.
+			probe(t, "res.partner", map[string]interface{}{"name": prefix + " PD"},
+				"res.partner", godo.modelCall, godo.modelAdminCall, godo.companyA, "own",
+				"res.partner", ref.modelCall, ref.modelAdminCall, ref.companyA, "unset")
+			probe(t, "crm.lead", map[string]interface{}{"name": prefix + " LeadD"},
+				"crm.lead", godo.modelCall, godo.modelAdminCall, godoA, "own",
+				"crm.lead", appsRef.modelCall, appsRef.modelAdminCall, appsRef.companyA, "own")
+		})
 	})
 }
 
