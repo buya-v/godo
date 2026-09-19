@@ -243,6 +243,23 @@ func TestDifferentialRPCAttachments(t *testing.T) {
 		}
 	}
 
+	// ACCESS leg (TECH-001a): a restricted non-admin user must see an
+	// attachment only when it can read the record the attachment hangs off.
+	// Odoo 18 models no ir.rule on ir.attachment and gates the owning record in
+	// ir_attachment._search, which delegates to ResModel.search's record rules;
+	// godo's REST route mirrors that by checking security.PermRead against
+	// att.ResModel. search_read (not read-by-id) is the RPC that observes the
+	// reference's delegation, because ir_attachment.read never calls check().
+	// The subtest authenticates as the same salesman role
+	// TestSecurityACLDifferential and TestDifferentialIdentityContextSpoof
+	// build and reads fixtures[0] (attached to the readable ZQ7Diff partner)
+	// and an attachment on a ZQ7AttAcl sale.order owned by another salesman.
+	// Differences are RECORDED, not forced to agree, matching SEC-004c; no
+	// production access-control code is changed.
+	t.Run("restricted_user_attachment_access", func(t *testing.T) {
+		h.runAttachmentAccessLeg(t, tokenAttachment.godo, tokenAttachment.odoo)
+	})
+
 	// Unlinking the resource deletes its attachments: the reference's
 	// BaseModel.unlink does this, and a search_read afterwards must find none on
 	// either side.
@@ -424,4 +441,291 @@ func sideLabel(godo bool) string {
 		return "godo"
 	}
 	return "reference"
+}
+
+// attachmentAccessPrefix marks every record the attachment access leg creates
+// on either side so it can be removed before the test returns.
+const attachmentAccessPrefix = "ZQ7AttAcl"
+
+// runAttachmentAccessLeg is TECH-001a. It builds the same restricted salesman
+// role TestSecurityACLDifferential and TestDifferentialIdentityContextSpoof use,
+// creates an owning sale.order that belongs to a different salesman, creates an
+// attachment on the readable partner (the caller's fixture) and one on that
+// foreign order, then reads both as the restricted user over JSON-RPC and
+// compares the two sides through the harness equivalence helper.
+func (h *diffHarness) runAttachmentAccessLeg(t *testing.T, gReadable, oReadable int64) {
+	t.Helper()
+	godoURL := h.godo.BaseURL
+	refURL := h.odoo.BaseURL
+	refDB := h.odoo.DB
+
+	godoAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+			[]interface{}{"godo", int64(2), "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolving the reference roles for the access leg: %v", err)
+	}
+	var role aclRole
+	for _, candidate := range roles {
+		if candidate.key == "salesman" {
+			role = candidate
+		}
+	}
+	if len(role.godoGroups) == 0 || len(role.odooGroups) == 0 {
+		t.Fatalf("the salesman role did not resolve to groups on both sides: %+v", role)
+	}
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	const password = "ZQ7-AttAcl-pass-1"
+	partnerName := attachmentAccessPrefix + " Partner " + suffix
+	loginFor := func(tag string) string {
+		return fmt.Sprintf("%s.%s.%s@example.test", attachmentAccessPrefix, tag, suffix)
+	}
+
+	// The leg owns a sale.order assigned to a second salesman; the reader is a
+	// salesman too, so the order is hidden from it by the reference's personal
+	// rule (and by godo's equivalent), which is what makes the owning record
+	// unreadable rather than merely unassigned (unassigned orders are readable).
+	createUser := func(call accessCall, tag string, groups []int64) int64 {
+		t.Helper()
+		result, class := call(t, "res.users", "create", []interface{}{map[string]interface{}{
+			"name":  attachmentAccessPrefix + " " + tag + " " + suffix,
+			"login": loginFor(tag), "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(groups)}},
+		}}, nil)
+		if class != nil {
+			t.Fatalf("admin res.users.create for the %s probe refused: %s %s", tag, class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+	gOwnerID := createUser(godoAdminCall, "owner", role.godoGroups)
+	oOwnerID := createUser(odooAdminCall, "owner", role.odooGroups)
+	createUser(godoAdminCall, "reader", role.godoGroups)
+	createUser(odooAdminCall, "reader", role.odooGroups)
+
+	createPartner := func(call accessCall) int64 {
+		t.Helper()
+		result, class := call(t, "res.partner", "create", []interface{}{map[string]interface{}{"name": partnerName}}, nil)
+		if class != nil {
+			t.Fatalf("admin res.partner.create for the access leg refused: %s %s", class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+	gPartnerID := createPartner(godoAdminCall)
+	oPartnerID := createPartner(odooAdminCall)
+
+	createForeignOrder := func(call accessCall, ownerID, partnerID int64) int64 {
+		t.Helper()
+		result, class := call(t, "sale.order", "create", []interface{}{map[string]interface{}{
+			"partner_id": partnerID, "user_id": ownerID,
+			"origin": attachmentAccessPrefix + " Foreign Order " + suffix,
+		}}, nil)
+		if class != nil {
+			t.Fatalf("admin sale.order.create for the access leg refused: %s %s", class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+	gOrderID := createForeignOrder(godoAdminCall, gOwnerID, gPartnerID)
+	oOrderID := createForeignOrder(odooAdminCall, oOwnerID, oPartnerID)
+
+	foreignDatas := base64.StdEncoding.EncodeToString([]byte("ZQ7 access foreign order!\n"))
+	gUnreadable := h.attachmentCreate(t, true, map[string]interface{}{
+		"name":      attachmentAccessPrefix + "-unreadable-" + suffix,
+		"res_model": "sale.order", "res_id": gOrderID, "datas": foreignDatas,
+	})
+	oUnreadable := h.attachmentCreate(t, false, map[string]interface{}{
+		"name":      attachmentAccessPrefix + "-unreadable-" + suffix,
+		"res_model": "sale.order", "res_id": oOrderID, "datas": foreignDatas,
+	})
+
+	// Best effort: the probe is found by its own prefix, so an interrupted run
+	// cannot accumulate ZQ7AttAcl rows on the shared reference. The harness
+	// context is swapped only for the duration of the cleanup so the parent
+	// test's later unlink calls still have a live context.
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		parentCtx := h.ctx
+		h.ctx = ctx
+		defer func() { h.ctx = parentCtx }()
+		cleanupAttachmentAccessRecords(t, godoAdminCall, attachmentAccessPrefix)
+		cleanupAttachmentAccessRecords(t, odooAdminCall, attachmentAccessPrefix)
+	})
+
+	// The internal-user ACL on ir.attachment is the structural reason a
+	// restricted JSON-RPC caller is refused: the reference grants base.group_user
+	// read on the model and delegates to the owning record, godo seeds only an
+	// admin-group row. Recorded, not asserted equal.
+	gACL := attachmentModelACLCount(t, godoAdminCall)
+	oACL := attachmentModelACLCount(t, odooAdminCall)
+	t.Logf("ir.attachment ir.model.access rows: godo=%d reference=%d", gACL, oACL)
+
+	gReaderLogin := loginFor("reader")
+	gReaderSession := &GodoAdapter{BaseURL: godoURL}
+	gReader, err := gReaderSession.Login(h.ctx, gReaderLogin, password)
+	if err != nil {
+		t.Fatalf("godo login as the restricted reader: %v", err)
+	}
+	oReaderSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := oReaderSession.Authenticate(h.ctx, gReaderLogin, password); err != nil {
+		t.Fatalf("reference login as the restricted reader: %v", err)
+	}
+	godoReaderCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", gReaderSession.Token,
+			[]interface{}{"godo", gReader.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooReaderCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, oReaderSession.UID, oReaderSession.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	// A user must be able to read the readable attachment on both sides; if the
+	// reference hides it the leg's premise has changed and is reported as
+	// reference drift, not absorbed.
+	gReadableOut := attachmentAccessObservation(t, godoReaderCall, gReadable)
+	oReadableOut := attachmentAccessObservation(t, odooReaderCall, oReadable)
+	t.Logf("measured attachment access on a READABLE owning record: godo=%v reference=%v", gReadableOut, oReadableOut)
+	if !attachmentObservationVisible(oReadableOut) {
+		t.Errorf("reference: a restricted salesman cannot see an attachment on a readable partner: %v", oReadableOut)
+	}
+	h.compareAttachmentAccess(t, "attachment-access/readable-owner",
+		"an attachment on a record the caller can read must be readable", gReadableOut, oReadableOut)
+
+	gUnreadableOut := attachmentAccessObservation(t, godoReaderCall, gUnreadable)
+	oUnreadableOut := attachmentAccessObservation(t, odooReaderCall, oUnreadable)
+	t.Logf("measured attachment access on an UNREADABLE owning record: godo=%v reference=%v", gUnreadableOut, oUnreadableOut)
+	if attachmentObservationVisible(oUnreadableOut) {
+		t.Errorf("reference: a restricted salesman can see an attachment on an order it cannot read: %v", oUnreadableOut)
+	}
+	if attachmentObservationVisible(gUnreadableOut) {
+		t.Logf("POSSIBLE ACCESS-CONTROL FINDING (TECH-001): godo exposed an attachment whose owning sale.order is hidden from the restricted caller: %v", gUnreadableOut)
+	}
+	h.compareAttachmentAccess(t, "attachment-access/unreadable-owner",
+		"an attachment on a record the caller cannot read must not be exposed", gUnreadableOut, oUnreadableOut)
+}
+
+// attachmentAccessObservation reads one attachment by id through search_read as
+// the restricted caller and projects what is observable: whether the attachment
+// was exposed, and the mechanism by which it was decided -- "allowed" (returned
+// to the caller), "filtered" (the call succeeded but returned nothing) or
+// "refused" (an AccessError). search_read is the gated RPC: the reference
+// delegates attachment access to the owning record in ir_attachment._search,
+// whereas read-by-id is not filtered by the reference.
+func attachmentAccessObservation(t *testing.T, call accessCall, id int64) map[string]interface{} {
+	t.Helper()
+	result, class := call(t, "ir.attachment", "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", id}},
+		[]interface{}{"id", "name"},
+	}, nil)
+	if class != nil {
+		name := class.Name
+		if name == "" {
+			name = class.Message
+		}
+		return map[string]interface{}{"exposed": false, "mechanism": "refused", "error": name}
+	}
+	visible := false
+	for _, row := range asMapList(result) {
+		if asInt64(row["id"]) == id {
+			visible = true
+		}
+	}
+	mechanism := "filtered"
+	if visible {
+		mechanism = "allowed"
+	}
+	return map[string]interface{}{"exposed": visible, "mechanism": mechanism}
+}
+
+// attachmentObservationVisible reports whether the restricted caller could see
+// the attachment, the dimension the access leg is about; the mechanism may still
+// differ between the sides and is compared separately.
+func attachmentObservationVisible(observation map[string]interface{}) bool {
+	visible, _ := observation["exposed"].(bool)
+	return visible
+}
+
+// compareAttachmentAccess compares the two sides with the harness equivalence
+// helper. A divergence is RECORDED with both measurements and the reason
+// instead of being absorbed or forced to agree, matching SEC-004c.
+func (h *diffHarness) compareAttachmentAccess(t *testing.T, scenario, reason string, godo, odoo map[string]interface{}) {
+	t.Helper()
+	reference := Observation{Scenario: scenario, Capability: "TECH-001", Operation: "execute_kw", Result: odoo}
+	candidate := Observation{Scenario: scenario, Capability: "TECH-001", Operation: "execute_kw", Result: godo}
+	if err := Compare(reference, candidate, Options{IgnoreErrorMessage: true}); err != nil {
+		t.Logf("RECORDED DIVERGENCE (TECH-001 access leg): %s; reason: %s; godo=%v reference=%v\n%v",
+			scenario, reason, godo, odoo, err)
+		return
+	}
+	t.Logf("equivalent: godo matches the pinned Odoo reference for %q", scenario)
+}
+
+// attachmentModelACLCount counts the ir.model.access rows that name
+// ir.attachment on one side, resolved through ir.model so no id is assumed.
+func attachmentModelACLCount(t *testing.T, call accessCall) int {
+	t.Helper()
+	rows, class := call(t, "ir.model", "search_read",
+		[]interface{}{[]interface{}{[]interface{}{"model", "=", "ir.attachment"}}},
+		map[string]interface{}{"fields": []interface{}{"id"}})
+	if class != nil {
+		t.Fatalf("ir.model search_read for ir.attachment refused: %s %s", class.Name, class.Message)
+	}
+	list := asMapList(rows)
+	if len(list) != 1 {
+		t.Fatalf("ir.model rows for ir.attachment = %d, want 1", len(list))
+	}
+	modelID := asInt64(list[0]["id"])
+	count, class := call(t, "ir.model.access", "search_count",
+		[]interface{}{[]interface{}{[]interface{}{"model_id", "=", modelID}}}, nil)
+	if class != nil {
+		t.Fatalf("ir.model.access search_count refused: %s %s", class.Name, class.Message)
+	}
+	return int(asInt64(count))
+}
+
+// cleanupAttachmentAccessRecords removes ZQ7AttAcl probe rows on one side in
+// dependency order: attachments and orders before the users and partner they
+// reference. godo's sale_order.user_id foreign key is NO ACTION, so an order
+// left behind would block its owner's unlink.
+func cleanupAttachmentAccessRecords(t *testing.T, call accessCall, prefix string) {
+	t.Helper()
+	if ids := securityACLSearchIDs(t, call, "ir.attachment", [][]interface{}{{"name", "ilike", prefix}}); len(ids) > 0 {
+		call(t, "ir.attachment", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	if ids := securityACLSearchIDs(t, call, "sale.order", [][]interface{}{{"origin", "ilike", prefix}}); len(ids) > 0 {
+		call(t, "sale.order", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	users := securityACLSearchIDs(t, call, "res.users", [][]interface{}{{"login", "ilike", prefix}})
+	var partners []int64
+	for _, userID := range users {
+		rows, class := call(t, "res.users", "read", []interface{}{int64IDs([]int64{userID}), []interface{}{"partner_id"}}, nil)
+		if class != nil {
+			continue
+		}
+		for _, row := range asMapList(rows) {
+			if id, ok := relationID(row["partner_id"]); ok && id != 0 {
+				partners = append(partners, id)
+			}
+		}
+	}
+	if len(users) > 0 {
+		call(t, "res.users", "unlink", []interface{}{int64IDs(users)}, nil)
+	}
+	if ids := uniqueIDs(partners); len(ids) > 0 {
+		call(t, "res.partner", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	if ids := securityACLSearchIDs(t, call, "res.partner", [][]interface{}{{"name", "ilike", prefix}}); len(ids) > 0 {
+		call(t, "res.partner", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
 }
