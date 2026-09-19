@@ -149,6 +149,15 @@ func m2oIDOrZero(value interface{}) int64 {
 	return 0
 }
 
+// m2oName reads the display name from a many2one value in either wire form
+// and returns nil when the relation is empty.
+func m2oName(value interface{}) interface{} {
+	if pair, ok := value.([]interface{}); ok && len(pair) > 1 {
+		return pair[1]
+	}
+	return nil
+}
+
 // TestDifferentialCRMLostReason pins APP-CRM-001c against the pinned reference:
 // crm.lead must declare lost_reason_id as a many2one to crm.lost.reason with the
 // reference's label and no plain lost_reason field, and a lead whose reason is
@@ -393,5 +402,210 @@ func TestDifferentialCRMLostReasonCounts(t *testing.T) {
 	compare("crm-lost-reason-before", godo.reasonLinkedBefore, ref.reasonLinkedBefore)
 	compare("crm-lost-reason-after", godo.reasonLinkedAfter, ref.reasonLinkedAfter)
 	compare("crm-lost-returns-none", godo.returnedNil, ref.returnedNil)
-	t.Logf("recorded gap: action_set_won, the reference's lead scoring and crm.lost.reason.action_lost_leads/wizard are not modelled")
+	t.Logf("recorded gap: the reference's lead scoring and crm.lost.reason.action_lost_leads/wizard are not modelled")
+}
+
+// TestDifferentialCRMSetWon pins crm.lead.action_set_won against the pinned
+// reference (godo_ref_apps, which has crm + sale_crm): an empty recordset
+// returns True; a fresh lead moves to the won stage at probability 100 with
+// active true and date_closed stamped; re-calling it on an already-won lead
+// restamps date_closed; an archived lead is restored (active true, lost_reason
+// cleared) and moved to the won stage; with a second won stage at a lower
+// sequence the reference picks it, and with it at a higher sequence it falls
+// back to the seeded won stage; a lead already in a won stage that moves to the
+// next won stage keeps its date_closed. The reference's predictive lead scoring
+// (recorded on APP-CRM-001b) makes a fresh lead's probability unusable as a
+// before-value, so the comparison starts after the call. Every record is
+// deleted in t.Cleanup, leads before the stage they reference.
+func TestDifferentialCRMSetWon(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s: %v", refURL, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	t.Cleanup(cancel)
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("reference database %q is not reachable: %v", refDB, err)
+	}
+
+	prefix := fmt.Sprintf("%s-CRMWON-%d", seedPrefix, time.Now().UnixNano())
+	type side struct {
+		name string
+		call func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass, error)
+	}
+	sides := []side{{"godo", h.godoExecuteKW}, {"reference", h.odooExecuteKW}}
+	must := func(t *testing.T, s side, model, method string, args []interface{}, kwargs map[string]interface{}) interface{} {
+		t.Helper()
+		result, class, err := s.call(t, model, method, args, kwargs)
+		if err != nil || class != nil {
+			t.Fatalf("%s %s.%s: %v %+v", s.name, model, method, err, class)
+		}
+		return result
+	}
+
+	type outcome struct {
+		declaration         map[string]interface{}
+		emptyReturnedTrue   bool
+		wonStageName        interface{}
+		probAfter           interface{}
+		activeAfter         interface{}
+		dateClosedStamped   bool
+		alreadyWonRestamped bool
+		archiveActiveBefore interface{}
+		archiveActiveAfter  interface{}
+		archiveReasonBefore bool
+		archiveReasonAfter  bool
+		archiveStageName    interface{}
+		archiveDateStamped  bool
+		lowSeqPicked        bool
+		lowSeqPickedName    interface{}
+		highSeqSeededName   interface{}
+		betweenWonPicked    bool
+		betweenWonNoRestamp bool
+	}
+	outcomes := map[string]outcome{}
+	for _, s := range sides {
+		s := s
+		fields, ok := must(t, s, "crm.lead", "fields_get",
+			[]interface{}{[]interface{}{"stage_id", "probability", "active", "date_closed"}},
+			map[string]interface{}{"attributes": []interface{}{"string", "type", "store", "readonly"}}).(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s crm.lead.fields_get did not return an object", s.name)
+		}
+		declaration := map[string]interface{}{}
+		for _, name := range []string{"stage_id", "probability", "active", "date_closed"} {
+			field, ok := fields[name].(map[string]interface{})
+			if !ok {
+				t.Fatalf("%s does not declare crm.lead.%s: %#v", s.name, name, fields)
+			}
+			declaration[name] = map[string]interface{}{
+				"string": field["string"], "type": field["type"],
+				"store": field["store"], "readonly": field["readonly"],
+			}
+		}
+
+		var stage, reason int64
+		var leads []int64
+		t.Cleanup(func() {
+			for _, id := range leads {
+				_, _, _ = s.call(t, "crm.lead", "unlink", []interface{}{[]interface{}{id}}, nil)
+			}
+			if stage != 0 {
+				_, _, _ = s.call(t, "crm.stage", "unlink", []interface{}{[]interface{}{stage}}, nil)
+			}
+			if reason != 0 {
+				_, _, _ = s.call(t, "crm.lost.reason", "unlink", []interface{}{[]interface{}{reason}}, nil)
+			}
+		})
+
+		readLead := func(id int64) map[string]interface{} {
+			return firstRecord(t, s.name+" crm.lead", must(t, s, "crm.lead", "read",
+				[]interface{}{[]interface{}{id}},
+				map[string]interface{}{"fields": []interface{}{"stage_id", "probability", "active", "date_closed", "lost_reason_id"}}))
+		}
+		stageName := func(record map[string]interface{}) interface{} { return m2oName(record["stage_id"]) }
+		dateClosedSet := func(record map[string]interface{}) bool {
+			value := record["date_closed"]
+			return value != nil && value != false && value != ""
+		}
+
+		empty := must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{}}, nil)
+
+		lead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Lead", "type": "opportunity"}}, nil))
+		leads = append(leads, lead)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{lead}}, nil)
+		after := readLead(lead)
+
+		time.Sleep(1200 * time.Millisecond)
+		beforeRestamp := readLead(lead)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{lead}}, nil)
+		afterRestamp := readLead(lead)
+
+		reason = firstID(must(t, s, "crm.lost.reason", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Reason"}}, nil))
+		archived := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " Archived", "type": "opportunity"}}, nil))
+		leads = append(leads, archived)
+		must(t, s, "crm.lead", "write", []interface{}{[]interface{}{archived},
+			map[string]interface{}{"active": false, "lost_reason_id": reason}}, nil)
+		archivedBefore := readLead(archived)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{archived}}, nil)
+		archivedAfter := readLead(archived)
+
+		stage = firstID(must(t, s, "crm.stage", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " WonLow", "is_won": true, "sequence": 20}}, nil))
+		lowLead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " LowLead", "type": "opportunity"}}, nil))
+		leads = append(leads, lowLead)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{lowLead}}, nil)
+		lowAfter := readLead(lowLead)
+
+		must(t, s, "crm.stage", "write", []interface{}{[]interface{}{stage},
+			map[string]interface{}{"sequence": 90}}, nil)
+		highLead := firstID(must(t, s, "crm.lead", "create",
+			[]interface{}{map[string]interface{}{"name": prefix + " HighLead", "type": "opportunity"}}, nil))
+		leads = append(leads, highLead)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{highLead}}, nil)
+		highAfter := readLead(highLead)
+
+		time.Sleep(1200 * time.Millisecond)
+		betweenBefore := readLead(highLead)
+		must(t, s, "crm.lead", "action_set_won", []interface{}{[]interface{}{highLead}}, nil)
+		betweenAfter := readLead(highLead)
+
+		outcomes[s.name] = outcome{
+			declaration:         declaration,
+			emptyReturnedTrue:   empty == true,
+			wonStageName:        stageName(after),
+			probAfter:           after["probability"],
+			activeAfter:         after["active"],
+			dateClosedStamped:   dateClosedSet(after),
+			alreadyWonRestamped: beforeRestamp["date_closed"] != afterRestamp["date_closed"],
+			archiveActiveBefore: archivedBefore["active"],
+			archiveActiveAfter:  archivedAfter["active"],
+			archiveReasonBefore: m2oIDOrZero(archivedBefore["lost_reason_id"]) == reason,
+			archiveReasonAfter:  m2oIDOrZero(archivedAfter["lost_reason_id"]) == reason,
+			archiveStageName:    stageName(archivedAfter),
+			archiveDateStamped:  dateClosedSet(archivedAfter),
+			lowSeqPicked:        m2oIDOrZero(lowAfter["stage_id"]) == stage,
+			lowSeqPickedName:    stageName(lowAfter),
+			highSeqSeededName:   stageName(highAfter),
+			betweenWonPicked:    m2oIDOrZero(betweenAfter["stage_id"]) == stage,
+			betweenWonNoRestamp: betweenAfter["date_closed"] == betweenBefore["date_closed"],
+		}
+	}
+
+	godo, ref := outcomes["godo"], outcomes["reference"]
+	compare := func(scenario string, g, r interface{}) {
+		t.Helper()
+		h.compareRecordResult(t, scenario, g, r)
+	}
+	compare("crm-won-declaration", godo.declaration, ref.declaration)
+	compare("crm-won-empty-returns-true", godo.emptyReturnedTrue, ref.emptyReturnedTrue)
+	compare("crm-won-stage-name", godo.wonStageName, ref.wonStageName)
+	compare("crm-won-probability-after", godo.probAfter, ref.probAfter)
+	compare("crm-won-active-after", godo.activeAfter, ref.activeAfter)
+	compare("crm-won-date-closed-stamped", godo.dateClosedStamped, ref.dateClosedStamped)
+	compare("crm-won-already-won-restamped", godo.alreadyWonRestamped, ref.alreadyWonRestamped)
+	compare("crm-won-archive-active-before", godo.archiveActiveBefore, ref.archiveActiveBefore)
+	compare("crm-won-archive-active-after", godo.archiveActiveAfter, ref.archiveActiveAfter)
+	compare("crm-won-archive-reason-before", godo.archiveReasonBefore, ref.archiveReasonBefore)
+	compare("crm-won-archive-reason-after", godo.archiveReasonAfter, ref.archiveReasonAfter)
+	compare("crm-won-archive-stage-name", godo.archiveStageName, ref.archiveStageName)
+	compare("crm-won-archive-date-closed-stamped", godo.archiveDateStamped, ref.archiveDateStamped)
+	compare("crm-won-low-sequence-stage-picked", godo.lowSeqPicked, ref.lowSeqPicked)
+	compare("crm-won-low-sequence-stage-name", godo.lowSeqPickedName, ref.lowSeqPickedName)
+	compare("crm-won-high-sequence-seeded-stage", godo.highSeqSeededName, ref.highSeqSeededName)
+	compare("crm-won-between-won-stage-picked", godo.betweenWonPicked, ref.betweenWonPicked)
+	compare("crm-won-between-won-no-restamp", godo.betweenWonNoRestamp, ref.betweenWonNoRestamp)
+	t.Logf("recorded gap: godo's crm.lead.stage_id has no default stage on create (the reference defaults to New), so a fresh godo lead reaches the won stage from no stage; the reference's predictive lead scoring still leaves a fresh probability incomparable before the call")
 }

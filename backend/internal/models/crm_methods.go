@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/buya-v/godo/internal/db"
 	"github.com/buya-v/godo/internal/orm/computed"
@@ -54,6 +55,9 @@ func registerCRMMethods(dbPool *db.Pool, reg *registry.Registry) {
 	})
 	methodRegistry.Register(crmLeadModel, "action_set_lost", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
 		return setLostLeads(ctx, poolFor(ctx, dbPool), reg, ids, kwargs)
+	})
+	methodRegistry.Register(crmLeadModel, "action_set_won", func(ctx context.Context, ids []int64, args []interface{}, kwargs map[string]interface{}) (interface{}, error) {
+		return setWonLeads(ctx, poolFor(ctx, dbPool), reg, ids)
 	})
 
 	// crm.lost.reason.leads_count is a non-stored compute on the reference.
@@ -391,6 +395,125 @@ func activeCRMLeadIDs(ctx context.Context, pool *db.Pool, ids []int64) ([]int64,
 		active = append(active, id)
 	}
 	return active, rows.Err()
+}
+
+// setWonLeads mirrors crm.lead.action_set_won. The reference first unarchives
+// any archived record (action_unarchive clears lost_reason_id), finds the won
+// stage with _stage_find(is_won=True), then writes stage_id and probability
+// 100. Its write override stamps date_closed whenever probability reaches 100,
+// except when the lead moves from one won stage to another (the stage_is_won
+// branch pops date_closed). It returns True, including for an empty recordset.
+//
+// Measured on the pinned reference before implementing:
+//   - a fresh lead (New) becomes stage [Won], probability 100, active true and
+//     date_closed now;
+//   - re-calling it on a lead already in the won stage restamps date_closed;
+//   - an archived lead is restored (active true), its lost_reason_id cleared,
+//     and moved to the won stage at probability 100;
+//   - with two won stages it picks the first by sequence above the lead's
+//     current stage, not the team's; a lead already in a won stage moves to the
+//     next one without restamping date_closed.
+func setWonLeads(ctx context.Context, pool *db.Pool, reg *registry.Registry, ids []int64) (interface{}, error) {
+	for _, id := range ids {
+		if err := setOneWonLead(ctx, pool, reg, id); err != nil {
+			return nil, err
+		}
+	}
+	return true, nil
+}
+
+// setOneWonLead applies action_set_won to a single lead.
+func setOneWonLead(ctx context.Context, pool *db.Pool, reg *registry.Registry, id int64) error {
+	var teamID, stageID int64
+	var active bool
+	err := pool.QueryRow(ctx, `
+		SELECT COALESCE(team_id, 0), COALESCE(stage_id, 0), COALESCE(active, true)
+		FROM `+crmLeadTable+` WHERE id = $1`, id).Scan(&teamID, &stageID, &active)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("crm.lead record %d does not exist", id)
+		}
+		return fmt.Errorf("read crm.lead %d: %w", id, err)
+	}
+
+	currentSeq := int64(0)
+	currentWon := false
+	if stageID != 0 {
+		if err := pool.QueryRow(ctx, `SELECT COALESCE(sequence, 0), COALESCE(is_won, false) FROM `+crmStageTable+` WHERE id = $1`, stageID).Scan(&currentSeq, &currentWon); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read current crm.stage %d: %w", stageID, err)
+		}
+	}
+
+	wonStageID, err := crmWonStageID(ctx, pool, teamID, currentSeq)
+	if err != nil {
+		return err
+	}
+
+	values := map[string]interface{}{"probability": float64(100)}
+	if wonStageID > 0 {
+		values["stage_id"] = wonStageID
+	} else {
+		values["stage_id"] = nil
+	}
+	if !active {
+		values["active"] = true
+		values["lost_reason_id"] = nil
+	}
+	// The reference only keeps the existing date_closed when the lead moves
+	// from one won stage to a different one; every other path stamps it now.
+	// date_closed is readonly in the registry (as it is in the reference's
+	// fields_get), so operations.Write would drop it; the reference sets it
+	// inside its own write override, so stamp the column directly afterwards.
+	stampDateClosed := !(currentWon && wonStageID > 0 && wonStageID != stageID)
+
+	if err := operations.Write(ctx, pool, reg, nil, nil, crmLeadModel, crmLeadTable, []int64{id}, values); err != nil {
+		return fmt.Errorf("set lead %d won: %w", id, err)
+	}
+	if stampDateClosed {
+		now := time.Now().UTC()
+		if _, err := pool.Exec(ctx, `UPDATE `+crmLeadTable+` SET date_closed = $1, write_date = $1 WHERE id = $2`, now, id); err != nil {
+			return fmt.Errorf("stamp lead %d date_closed: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// crmWonStageID mirrors crm.lead._stage_find(is_won=True): the won stages bound
+// to the lead's team or shared, ordered by sequence and id. It returns the
+// first stage with a sequence above the lead's current one, falling back to the
+// last, and 0 when no won stage is configured.
+func crmWonStageID(ctx context.Context, pool *db.Pool, teamID, currentSeq int64) (int64, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT id, COALESCE(sequence, 0)
+		FROM `+crmStageTable+`
+		WHERE COALESCE(is_won, false) AND (team_id IS NULL OR $1 = 0 OR team_id = $1)
+		ORDER BY sequence, id`, teamID)
+	if err != nil {
+		return 0, fmt.Errorf("find won stage for team %d: %w", teamID, err)
+	}
+	defer rows.Close()
+	var ids []int64
+	var seqs []int64
+	for rows.Next() {
+		var stageID, seq int64
+		if err := rows.Scan(&stageID, &seq); err != nil {
+			return 0, err
+		}
+		ids = append(ids, stageID)
+		seqs = append(seqs, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	for i, seq := range seqs {
+		if seq > currentSeq {
+			return ids[i], nil
+		}
+	}
+	return ids[len(ids)-1], nil
 }
 
 // lostReasonLeadsCount counts every lead pointing at the reason. The reference
