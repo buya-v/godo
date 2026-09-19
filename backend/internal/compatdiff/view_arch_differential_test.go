@@ -18,11 +18,11 @@ import (
 // change, the pinned set below fails and the fixture must be re-captured. The
 // recorded differences at the bottom are the fields that legitimately differ,
 // either because godo does not register them (mobile, category_id, ...) or
-// because REF-001 records a generation rename (street vs the address field).
-// country_id is no longer one of them: REF-001d registers it and migration
-// 000009 names it in the list/form/kanban arches, so the only country field
-// still differing is godo's legacy `country` char, which the reference has no
-// counterpart for and which REF-001d deliberately leaves untouched.
+// because they are reference-only surface godo has not built (street2, zip).
+// country_id is not one of them: REF-001d registers it and migration 000009
+// names it in the list/form/kanban arches. The legacy godo-only `country` char
+// and the `address` char it duplicated were removed by REF-001g: address is the
+// reference's `street`, renamed and now shown by godo's list and form arches.
 //
 // Nothing is created on either side, so there is nothing to clean up in the
 // shared reference database.
@@ -67,20 +67,20 @@ var (
 // godo sets after VIEW-001, in the order a user sees them.
 var (
 	view001GodoListFields = []string{
-		"active", "city", "company_id", "complete_name", "country",
+		"active", "city", "company_id", "complete_name",
 		"country_id", "create_date", "display_name", "email", "is_company",
-		"name", "phone", "state_id", "vat", "write_date",
+		"name", "phone", "state_id", "street", "vat", "write_date",
 	}
 	view001GodoFormFields = []string{
 		"active", "city", "company_id", "company_name", "company_registry",
 		"country_id", "email", "industry_id", "is_company", "name", "parent_id",
-		"phone", "ref", "state_id", "type", "vat", "website",
+		"phone", "ref", "state_id", "street", "type", "vat", "website",
 	}
 	view001GodoSearchFields = []string{
 		"name", "parent_id", "email", "phone",
 	}
 	view001GodoKanbanFields = []string{
-		"active", "city", "country", "country_id", "display_name", "email",
+		"active", "city", "country_id", "display_name", "email",
 		"is_company", "opportunity_count", "parent_id",
 	}
 )
@@ -91,10 +91,10 @@ var (
 var (
 	view001ListReferenceOnly = []string{
 		"category_id", "mobile",
-		"street", "user_id",
+		"user_id",
 	}
 	view001ListGodoOnly = []string{
-		"active", "country", "create_date", "is_company", "name", "write_date",
+		"active", "create_date", "is_company", "name", "write_date",
 	}
 	// view001ListDefaultVisible is the reference list's default-visible columns
 	// in arch order, restricted to the fields godo registers. It must equal both
@@ -110,7 +110,7 @@ var (
 		"comment", "company_registry_label",
 		"company_type", "function", "image_1920",
 		"lang", "mobile", "same_company_registry_partner_id",
-		"same_vat_partner_id", "street", "street2", "title",
+		"same_vat_partner_id", "street2", "title",
 		"user_id", "user_ids", "vat_label", "zip",
 	}
 	view001FormGodoOnly        = []string{}
@@ -118,13 +118,13 @@ var (
 	view001SearchGodoOnly      = []string{}
 	// VIEW-003 kanban: the reference names card fields godo does not register
 	// (the mail-backed activity_ids, the avatar/category/function/counter
-	// helpers); godo still carries the legacy `country` char the reference does
-	// not name, alongside the country_id relation added by REF-001d.
+	// helpers). REF-001g removed godo's legacy `country` char, which the
+	// reference never named; the country_id relation added by REF-001d remains.
 	view001KanbanReferenceOnly = []string{
 		"activity_ids", "avatar_128", "category_id", "function",
 		"meeting_count", "sale_order_count",
 	}
-	view001KanbanGodoOnly = []string{"country"}
+	view001KanbanGodoOnly = []string{}
 )
 
 // TestDifferentialViewArchResPartner pins the differential arch comparison for

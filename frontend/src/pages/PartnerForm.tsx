@@ -12,9 +12,8 @@ interface Partner {
   name: string;
   email?: string;
   phone?: string;
-  address?: string;
+  street?: string;
   city?: string;
-  country?: string;
   website?: string;
   is_company: boolean;
   active: boolean;
@@ -130,20 +129,14 @@ const PartnerForm: React.FC = () => {
       required: false,
     },
     {
-      name: 'address',
-      label: 'Address',
+      name: 'street',
+      label: 'Street',
       type: 'text',
       required: false,
     },
     {
       name: 'city',
       label: 'City',
-      type: 'text',
-      required: false,
-    },
-    {
-      name: 'country',
-      label: 'Country',
       type: 'text',
       required: false,
     },

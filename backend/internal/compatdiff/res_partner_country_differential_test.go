@@ -21,7 +21,10 @@ import (
 //   - res.partner.state_id and the non-stored country_code char exist on the
 //     reference but are deliberately out of scope here (the reference seeds
 //     1780 states where godo has 0, and the char country_code is a separate
-//     slice). godo's existing plain `country` char column is left untouched.
+//     slice).
+//   - REF-001g: neither system declares a `country` char. The reference
+//     declares `street` (char, "Street") instead of godo's legacy `address`
+//     char, and godo now does too.
 //
 // Every record carries a ZQ7 prefix and is removed from both systems at the
 // end.
@@ -81,16 +84,35 @@ func TestResPartnerCountryDifferential(t *testing.T) {
 		t.Error("reference res.partner.country_id is not stored")
 	}
 
-	// The untouched godo-only plain char must remain, and the reference has no
-	// such field: recorded, not reconciled, because how the two relate is not
-	// this item's job.
-	if _, ok := gFields["country"]; !ok {
-		t.Error("godo res.partner.country char column disappeared; REF-001d must leave it in place")
-	}
-	if _, ok := oFields["country"]; ok {
-		t.Logf("reference now also declares res.partner.country; that is a new finding, not part of REF-001d")
-	} else {
-		t.Logf("recorded divergence: godo keeps a plain res.partner.country char with no reference counterpart; left untouched by REF-001d")
+	// REF-001g: the legacy godo-only `country` and `address` chars are gone.
+	// The reference declares neither; it declares `street` (char, "Street"),
+	// which is godo's renamed address column, so the country_id relation the
+	// assertions above pin still carries the country. This replaces the
+	// pre-REF-001g assertion that the godo-only `country` char must remain.
+	for _, side := range []string{"godo", "reference"} {
+		fields := gFields
+		if side == "reference" {
+			fields = oFields
+		}
+		if _, ok := fields["country"]; ok {
+			t.Errorf("%s still declares res.partner.country; REF-001g dropped it in favour of country_id", side)
+		}
+		if _, ok := fields["address"]; ok {
+			t.Errorf("%s still declares res.partner.address; REF-001g renamed it to street", side)
+		}
+		street, ok := fields["street"]
+		if !ok {
+			t.Fatalf("%s does not declare res.partner.street", side)
+		}
+		if got := bankStatementFieldType(street); got != "char" {
+			t.Errorf("%s res.partner.street type = %q, want char", side, got)
+		}
+		if got := bankStatementFieldString(street); got != "Street" {
+			t.Errorf("%s res.partner.street label = %q, want %q", side, got, "Street")
+		}
+		if got := incotermWiringFieldStore(street); !got {
+			t.Errorf("%s res.partner.street is not stored", side)
+		}
 	}
 
 	// --- resolve the same country by code on each side. ---

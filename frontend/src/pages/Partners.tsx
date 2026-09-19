@@ -57,9 +57,9 @@ interface Partner {
   display_name?: string;
   email?: string;
   phone?: string;
-  address?: string;
+  street?: string;
   city?: string;
-  country?: string;
+  country_id?: number | [number, string];
   website?: string;
   is_company: boolean;
   active: boolean;
@@ -153,7 +153,7 @@ const Partners: React.FC = () => {
 
       const response = await apiClient.searchRead<Partner>('res.partner', {
         domain,
-        fields: ['id', 'display_name', 'name', 'email', 'phone', 'address', 'city', 'country', 'website', 'is_company', 'active'],
+        fields: ['id', 'display_name', 'name', 'email', 'phone', 'street', 'city', 'country_id', 'website', 'is_company', 'active'],
         limit: rowsPerPage,
         offset: page * rowsPerPage,
       });
@@ -225,9 +225,8 @@ const Partners: React.FC = () => {
     { name: 'name', label: 'Name', type: 'text', required: false },
     { name: 'email', label: 'Email', type: 'email', required: false },
     { name: 'phone', label: 'Phone', type: 'tel', required: false },
-    { name: 'address', label: 'Address', type: 'text', required: false },
+    { name: 'street', label: 'Street', type: 'text', required: false },
     { name: 'city', label: 'City', type: 'text', required: false },
-    { name: 'country', label: 'Country', type: 'text', required: false },
     { name: 'website', label: 'Website', type: 'url', required: false },
     { name: 'is_company', label: 'Is Company', type: 'boolean', required: false },
     { name: 'active', label: 'Active', type: 'boolean', required: false },

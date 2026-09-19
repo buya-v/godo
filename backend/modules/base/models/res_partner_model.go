@@ -4,24 +4,28 @@ import "github.com/buya-v/godo/internal/orm/registry"
 
 func init() {
 	resPartnerFields := map[string]*registry.Field{
-		"id":      registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
-		"name":    registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
-		"email":   registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
-		"phone":   registry.NewField("phone", "char", "Phone", false, false, true, "", "", "", "", nil),
-		"address": registry.NewField("address", "char", "Address", false, false, true, "", "", "", "", nil),
-		"city":    registry.NewField("city", "char", "City", false, false, true, "", "", "", "", nil),
-		"country": registry.NewField("country", "char", "Country", false, false, true, "", "", "", "", nil),
+		"id":    registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
+		"name":  registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		"email": registry.NewField("email", "char", "Email", false, false, true, "", "", "", "", nil),
+		"phone": registry.NewField("phone", "char", "Phone", false, false, true, "", "", "", "", nil),
+		// REF-001g: the reference declares `street` (char, "Street"), not an
+		// `address` char. This is the same column renamed, keeping its char
+		// type and its data. street2 and zip are reference surface godo does
+		// not have yet and are deliberately left absent (coverage expansion,
+		// not this cleanup).
+		"street": registry.NewField("street", "char", "Street", false, false, true, "", "", "", "", nil),
+		"city":   registry.NewField("city", "char", "City", false, false, true, "", "", "", "", nil),
 		// REF-001d: the reference's real relation, a stored many2one to
 		// res.country (string "Country", required=false) that reads back as an
-		// [id, name] pair. The plain `country` char above is left exactly as it
-		// is; how it relates to this field is a separate, still-open question.
+		// [id, name] pair. REF-001g dropped the plain `country` char that used
+		// to sit here: it was a duplicate of this relation and its measured
+		// values were all empty.
 		"country_id": registry.NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", nil),
 		// REF-001e: the reference's res.partner.state_id, a stored many2one to
 		// res.country.state (string "State", required=false) that answers with
 		// a domain on country_id. res.country.state and its table already
 		// exist (core migration 000037); core migration 000064 seeds the 1780
-		// states the reference holds. The legacy plain `country` char and the
-		// country_id relation above are left exactly as they are.
+		// states the reference holds.
 		"state_id": registry.NewField("state_id", "many2one", "State", false, false, true, "res.country.state", "", "", "", nil),
 		"website":  registry.NewField("website", "char", "Website", false, false, true, "", "", "", "", nil),
 		// The reference's res.partner._rec_names_search columns. vat and
