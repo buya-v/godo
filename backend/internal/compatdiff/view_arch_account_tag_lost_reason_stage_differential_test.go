@@ -25,11 +25,14 @@ import "testing"
 // project.task.type user_id/sms_template_id/mail_template_id/project_ids) are
 // recorded as reference-only and are REF-001/other-capability work, not a
 // VIEW-001 gap; fields godo serves that the reference arch does not declare
-// (account.account company_id, crm.lost.reason active, project.task.stage
-// sequence/project_id) are recorded as godo-only extensions. Nothing is created
-// on either side. APP-ACC-001t removed account.account's dead Odoo 15/16
-// user_type_id/internal_type fields and the account.account.type model, so
-// account_type is now a field both sides register and render.
+// (crm.lost.reason active, project.task.stage sequence/project_id) are recorded
+// as godo-only extensions. Nothing is created on either side. APP-ACC-001t
+// removed account.account's dead Odoo 15/16 user_type_id/internal_type fields
+// and the account.account.type model, so account_type is now a field both sides
+// register and render. APP-ACC-001u replaced account.account's godo-only scalar
+// company_id with the reference's company_ids many2many, so the list and form
+// arches now name a field the reference declares too and company_ids is no
+// longer recorded as godo-only.
 //
 // The reference declares account.account list `reconcile` and `non_trade`
 // conditionally (invisible="account_type in (...)"/"... not in (...)") and its
@@ -42,7 +45,8 @@ import "testing"
 //
 // The gaps this fixture closes -- account.account's list showing
 // user_type_id/internal_type/company_id by default where the reference shows
-// code/name/reconcile, crm.lost.reason's list showing active by default where
+// code/name/reconcile (the last since replaced by the reference's company_ids,
+// APP-ACC-001u), crm.lost.reason's list showing active by default where
 // the reference shows only name, and project.task.stage's list showing
 // project_id by default where the reference (project.task.type) shows only
 // sequence/name/fold -- are fixed in module migrations 000007 (accounting),
@@ -77,18 +81,16 @@ var view001AccountTagLostReasonStageArches = []view001ArchPin{
 			"currency_id", "group_id", "internal_group", "name", "non_trade",
 			"placeholder_code", "reconcile", "tag_ids", "tax_ids",
 		},
-		registeredHidden: []string{},
+		registeredHidden: []string{"company_ids"},
 		godo: []string{
-			"account_type", "code", "name", "reconcile", "company_id",
+			"account_type", "code", "company_ids", "name", "reconcile",
 		},
 		referenceOnly: []string{
-			"allowed_journal_ids", "company_ids", "currency_id",
+			"allowed_journal_ids", "currency_id",
 			"group_id", "internal_group", "non_trade", "placeholder_code",
 			"tag_ids", "tax_ids",
 		},
-		godoOnly: []string{
-			"company_id",
-		},
+		godoOnly: []string{},
 		defaultVisible: []string{
 			"code", "name", "account_type", "reconcile",
 		},
@@ -102,18 +104,18 @@ var view001AccountTagLostReasonStageArches = []view001ArchPin{
 			"internal_group", "name", "placeholder_code",
 			"related_taxes_amount", "tag_ids", "tax_ids",
 		},
-		registeredHidden: []string{},
+		registeredHidden: []string{"company_ids"},
 		godo: []string{
-			"account_type", "code", "name", "reconcile",
-			"deprecated", "company_id",
+			"account_type", "code", "company_ids", "name", "reconcile",
+			"deprecated",
 		},
 		referenceOnly: []string{
-			"allowed_journal_ids", "company_ids", "currency_id",
+			"allowed_journal_ids", "currency_id",
 			"current_balance", "group_id", "internal_group", "placeholder_code",
 			"related_taxes_amount", "tag_ids", "tax_ids",
 		},
 		godoOnly: []string{
-			"company_id", "reconcile",
+			"reconcile",
 		},
 	},
 	{

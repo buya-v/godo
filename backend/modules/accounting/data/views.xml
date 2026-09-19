@@ -13,7 +13,7 @@
                     <field name="name"/>
                     <field name="account_type"/>
                     <field name="reconcile"/>
-                    <field name="company_id" optional="hide"/>
+                    <field name="company_ids" optional="hide"/>
                 </list>
             </field>
         </record>
@@ -36,7 +36,7 @@
                             <group>
                                 <field name="reconcile"/>
                                 <field name="deprecated"/>
-                                <field name="company_id"/>
+                                <field name="company_ids"/>
                             </group>
                         </group>
                     </sheet>

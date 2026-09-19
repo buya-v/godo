@@ -418,3 +418,147 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	}
 	h.logf("equivalent: registered payment account roles -> outstanding-receipts line %q, receivable line %q on both", gLiqRole, gRecvRole)
 }
+
+// TestAccountAccountCompanyIdsDifferential covers APP-ACC-001u. The pinned
+// reference dropped account.account.company_id -- a scalar many2one -- in favour
+// of company_ids, a many2many to res.company through
+// account_account_res_company_rel, because Odoo 17 made accounts shareable
+// across companies. godo still declared the scalar. This test pins both sides'
+// served field definitions on account.account, and drives one ZQ7 account on
+// each side, requiring company_ids to round-trip through the junction rather
+// than a column.
+//
+// Scope note: it only inspects account.account. The reference (and godo) still
+// declare a scalar company_id on account.journal and the other accounting
+// models, so those are deliberately not touched or compared here.
+func TestAccountAccountCompanyIdsDifferential(t *testing.T) {
+	h := setupAppsRecordAPIHarness(t)
+
+	fieldDefs := func(side string) map[string]interface{} {
+		t.Helper()
+		result := h.callModelRPC(t, side, "account.account", "fields_get", []interface{}{
+			[]interface{}{"company_id", "company_ids"},
+			[]interface{}{"type", "relation", "string", "store", "required"},
+		})
+		defs, ok := result.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s account.account.fields_get returned %T, want an object keyed by field name", side, result)
+		}
+		return defs
+	}
+
+	refFields := fieldDefs("reference")
+	godoFields := fieldDefs("godo")
+
+	refCompanyIDs, ok := refFields["company_ids"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("pinned reference account.account no longer declares company_ids: %#v", refFields)
+	}
+	if _, present := refFields["company_id"]; present {
+		t.Errorf("pinned reference account.account.company_id reappeared: %#v", refFields["company_id"])
+	}
+	if refCompanyIDs["type"] != "many2many" || refCompanyIDs["relation"] != "res.company" ||
+		refCompanyIDs["string"] != "Companies" || refCompanyIDs["store"] != true || refCompanyIDs["required"] != true {
+		t.Fatalf("pinned reference account.account.company_ids changed: %#v", refCompanyIDs)
+	}
+	if _, present := godoFields["company_id"]; present {
+		t.Errorf("godo account.account still serves the scalar company_id: %#v", godoFields["company_id"])
+	}
+	godoCompanyIDs, ok := godoFields["company_ids"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo account.account does not serve company_ids: %#v", godoFields)
+	}
+	if godoCompanyIDs["type"] != "many2many" || godoCompanyIDs["relation"] != "res.company" ||
+		godoCompanyIDs["string"] != "Companies" {
+		t.Errorf("account.account.company_ids surface diverges from the reference: godo %#v", godoCompanyIDs)
+	}
+	// Recorded, not hidden: godo declares the junction-backed many2many stored
+	// (store=true, matching the reference's stored relation table) but does not
+	// require the set on create, where the reference requires company_ids. The
+	// pair is pinned so a change on either side is reported rather than absorbed.
+	// The required divergence cannot be closed today: godo's account_account
+	// holds rows with no company at all, so a required set would invalidate them.
+	if godoCompanyIDs["store"] != true || godoCompanyIDs["required"] != false {
+		t.Errorf("recorded account.account.company_ids divergence changed: godo store=%v required=%v, want true/false",
+			godoCompanyIDs["store"], godoCompanyIDs["required"])
+	}
+	h.logf("recorded divergence: account.account.company_ids godo store=%v required=%v, reference store=%v required=%v (godo declares the junction many2many stored but does not require the set)",
+		godoCompanyIDs["store"], godoCompanyIDs["required"], refCompanyIDs["store"], refCompanyIDs["required"])
+
+	// --- Behaviour: the set round-trips through the junction on both sides ---
+	companyIDsOf := func(side string) []int64 {
+		t.Helper()
+		ids := h.searchIDsModel(t, side, "res.company", []interface{}{[]interface{}{"id", "!=", 0}})
+		if len(ids) == 0 {
+			t.Fatalf("%s has no res.company to scope the account with", side)
+		}
+		return ids
+	}
+	refCompanies := companyIDsOf("reference")
+	if len(refCompanies) != 1 {
+		t.Fatalf("pinned reference holds %d res.company rows, want 1; the account is scoped with one company", len(refCompanies))
+	}
+	godoCompanies := companyIDsOf("godo")
+
+	m2m := func(value interface{}) []int64 {
+		raw, ok := value.([]interface{})
+		if !ok {
+			return nil
+		}
+		ids := make([]int64, 0, len(raw))
+		for _, item := range raw {
+			ids = append(ids, asInt64(item))
+		}
+		return ids
+	}
+
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	var gAccount, oAccount int64
+	t.Cleanup(func() {
+		if gAccount != 0 {
+			h.deleteModelRPC(t, "godo", "account.account", gAccount)
+		}
+		if oAccount != 0 {
+			h.deleteModelRPC(t, "reference", "account.account", oAccount)
+		}
+	})
+
+	gAccount = h.createModelRPC(t, "godo", "account.account", map[string]interface{}{
+		"name":         seedPrefix + "-company-ids-account-" + suffix,
+		"code":         "ZQ7G" + suffix,
+		"account_type": "income",
+		"company_ids":  []interface{}{[]interface{}{6, 0, []interface{}{godoCompanies[0]}}},
+	})
+	oAccount = h.createModelRPC(t, "reference", "account.account", map[string]interface{}{
+		"name":         seedPrefix + "-company-ids-account-" + suffix,
+		"code":         "ZQ7R" + suffix,
+		"account_type": "income",
+		"company_ids":  []interface{}{[]interface{}{6, 0, []interface{}{refCompanies[0]}}},
+	})
+
+	gSet := m2m(h.readModelRPC(t, "godo", "account.account", gAccount, []interface{}{"company_ids"})["company_ids"])
+	oSet := m2m(h.readModelRPC(t, "reference", "account.account", oAccount, []interface{}{"company_ids"})["company_ids"])
+	if len(gSet) != 1 || gSet[0] != godoCompanies[0] {
+		t.Errorf("godo account.account.company_ids = %v, want [%d]", gSet, godoCompanies[0])
+	}
+	if len(oSet) != 1 || oSet[0] != refCompanies[0] {
+		t.Errorf("reference account.account.company_ids = %v, want [%d]", oSet, refCompanies[0])
+	}
+	h.logf("equivalent: account.account.company_ids round-trips one company through the junction on both sides (the reference holds one res.company, so the set cannot be exercised with a second member here)")
+
+	// Rewriting the same set must be idempotent, not append a second membership.
+	h.writeModelRPC(t, "godo", "account.account", gAccount, map[string]interface{}{
+		"company_ids": []interface{}{[]interface{}{6, 0, []interface{}{godoCompanies[0]}}},
+	})
+	h.writeModelRPC(t, "reference", "account.account", oAccount, map[string]interface{}{
+		"company_ids": []interface{}{[]interface{}{6, 0, []interface{}{refCompanies[0]}}},
+	})
+	gSet2 := m2m(h.readModelRPC(t, "godo", "account.account", gAccount, []interface{}{"company_ids"})["company_ids"])
+	oSet2 := m2m(h.readModelRPC(t, "reference", "account.account", oAccount, []interface{}{"company_ids"})["company_ids"])
+	if len(gSet2) != 1 || gSet2[0] != godoCompanies[0] {
+		t.Errorf("godo account.account.company_ids after rewrite = %v, want [%d]", gSet2, godoCompanies[0])
+	}
+	if len(oSet2) != 1 || oSet2[0] != refCompanies[0] {
+		t.Errorf("reference account.account.company_ids after rewrite = %v, want [%d]", oSet2, refCompanies[0])
+	}
+}

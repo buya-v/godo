@@ -44,7 +44,16 @@ func init() {
 			),
 		"reconcile":  registry.NewField("reconcile", "boolean", "Allow Reconciliation", false, false, true, "", "", "", "", []string{}),
 		"deprecated": registry.NewField("deprecated", "boolean", "Deprecated", false, false, true, "", "", "", "", []string{}),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// APP-ACC-001u: the pinned Odoo 18 reference replaced the scalar
+		// company_id with a company_ids many2many (Odoo made accounts shareable
+		// across companies in 17), stored in
+		// account_account_res_company_rel(account_account_id, res_company_id).
+		// The reference reports the field required; godo keeps it optional
+		// because every godo many2many is optional and its create path has no
+		// per-model default that would supply the current company -- a recorded
+		// divergence, not a silent behaviour change.
+		"company_ids": registry.NewField("company_ids", "many2many", "Companies", false, false, true, "res.company", "", "", "", []string{}).
+			SetRelationTable("account_account_res_company_rel", "account_account_id", "res_company_id"),
 	}
 	accountModel := registry.NewModel("account.account", "account_account", "Account", "accounting", accountFields)
 	reg.Register(accountModel)
