@@ -106,8 +106,8 @@ func (sm *StateManager) RegisterModule(ctx context.Context, module *Module) erro
 	}
 
 	_, err := sm.dbPool.Exec(ctx, `
-		INSERT INTO ir_module_module (name, shortdesc, description, author, website, version, latest_version, state)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
+		INSERT INTO ir_module_module (name, shortdesc, description, author, website, latest_version, state)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (name) DO NOTHING
 	`,
 		module.Name,
@@ -222,7 +222,6 @@ func (sm *StateManager) ensureTableExists(ctx context.Context) error {
 			description TEXT,
 			author VARCHAR(255),
 			website VARCHAR(255),
-			version VARCHAR(50),
 			installed_version VARCHAR(50),
 			latest_version VARCHAR(50),
 			state VARCHAR(50) DEFAULT 'uninstalled',

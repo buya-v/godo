@@ -1,0 +1,28 @@
+-- REF-001i: drop the godo-only ir.module.module.version column.
+--
+-- The generational survey flagged `version` as godo-only: the pinned Odoo 18
+-- reference's ir.module.module declares no `version` field at all. Measure-first
+-- audit before dropping (godo_oh, 2026-09-20): the column is written exactly
+-- once, by StateManager.RegisterModule, with the manifest version captured at
+-- first registration (`base` -> '1.0', `crm` -> '1.0.0', `project` -> '1.0.0'),
+-- and is never advanced. StateManager.SetState, the installer's upgrade path,
+-- ListModulesNeedingUpgrade and the REST menus.go query all read
+-- installed_version / latest_version instead. No Go code outside the registry
+-- declaration, the INSERT and the CREATE TABLE reads it, and no test asserts
+-- it, so it is inert metadata rather than module state.
+--
+-- The reference has no counterpart field, so there is no rename to make and no
+-- reader to move to latest_version: this is a DROP of a godo-only column. Do
+-- NOT re-introduce it to "match" the reference -- the reference's two version
+-- fields are latest_version (STORED, labelled "Installed Version") and
+-- installed_version (NON-STORED, labelled "Latest Version"); their names and
+-- labels are crossed. godo keeps those two names with intuitive labels and
+-- deliberately does not declare the reference's non-stored installed_version
+-- (recorded as a still-absent coverage gap, not this cleanup).
+--
+-- ir_module_module is the table the module installer itself reads; the column
+-- is not referenced by any query, so a plain DROP is safe. It is created by
+-- core migration 000001 and by StateManager.ensureTableExists, so on a fresh
+-- database it exists before this module migration runs and is dropped here too.
+
+ALTER TABLE ir_module_module DROP COLUMN IF EXISTS version;

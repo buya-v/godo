@@ -208,6 +208,123 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 	}
 }
 
+// REF-001i: resolve ir.module.module's godo-only `version` column and pin the
+// reference's crossed version naming so a later cleanup does not "correct"
+// godo's latest_version into the wrong field.
+//
+// Live measurement on godo_oh (2026-09-20) found `version` inert: it held the
+// manifest version captured at first registration and was never advanced
+// (base 1.0 while latest_version was 1.0.13), and every reader -- the
+// installer's upgrade path, ListModulesNeedingUpgrade, StateManager.SetState
+// and internal/api/rest/menus.go -- uses installed_version or latest_version.
+// The pinned Odoo 18 reference declares no `version` field at all, so the
+// column was dropped (base manifest 1.0.13 -> 1.0.14, migration 000015).
+//
+// The reference's two version fields are crossed: latest_version is the
+// STORED field labelled "Installed Version" and installed_version is the
+// NON-STORED field labelled "Latest Version". godo keeps the two names with
+// the intuitive labels, and its installed_version is stored -- the reference's
+// non-stored installed_version is recorded as still-absent coverage, not built
+// by this cleanup. This test pins those facts: godo must not declare `version`,
+// the reference's crossed labels must still be crossed, and the two shared
+// names must still carry the recorded label/store divergences. If someone
+// renames godo's latest_version to hold the installed version, or swaps the
+// labels, the recorded divergence no longer matches and the test fails.
+func TestDifferentialIrModuleModuleVersionNaming(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping ir.module.module version-naming differential. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
+	}
+
+	attributes := []interface{}{"store", "string", "type"}
+	ref, err := referenceFieldAttrs(ctx, h.odoo, "ir.module.module", attributes)
+	if err != nil {
+		t.Fatalf("reference fields_get(ir.module.module) failed: %v", err)
+	}
+	godo, err := godoFieldAttrs(ctx, h, t, "ir.module.module", attributes)
+	if err != nil {
+		t.Fatalf("godo fields_get(ir.module.module) failed: %v", err)
+	}
+
+	// The godo-only `version` column is gone from both the registry and the
+	// reference. A `version` reappearing on either side invalidates REF-001i.
+	if _, ok := ref["version"]; ok {
+		t.Errorf("reference ir.module.module now declares a `version` field; REF-001i assumed it has none -- re-measure before changing this test")
+	}
+	if _, ok := godo["version"]; ok {
+		t.Errorf("godo still declares ir.module.module.version; REF-001i dropped it and base migration 000015 removes the column")
+	}
+
+	// The reference's crossed naming, pinned literally.
+	assertCrossedVersionField(t, ref, "latest_version", true, "Installed Version")
+	assertCrossedVersionField(t, ref, "installed_version", false, "Latest Version")
+
+	// godo's latest_version must stay the latest available version (stored,
+	// uncrossed label). It is the field a future cleanup might wrongly rename
+	// to the installed version because the reference stores its installed
+	// version under that name.
+	if got := godo["latest_version"]; got == nil {
+		t.Errorf("godo no longer declares ir.module.module.latest_version; on the reference that name holds the installed version and on godo it is the latest available version -- do not rename it away")
+	} else {
+		if store, _ := got["store"].(bool); !store {
+			t.Errorf("godo ir.module.module.latest_version store=%v, want true", got["store"])
+		}
+		if label := stringAttr(got["string"]); label != "Latest Version" {
+			t.Errorf("godo ir.module.module.latest_version label=%q, want the uncrossed %q; re-read REF-001i's crossing note before \"fixing\" it", label, "Latest Version")
+		}
+	}
+
+	// godo stores installed_version where the reference computes it unstored;
+	// that divergence is recorded, not accidental.
+	if got := godo["installed_version"]; got == nil {
+		t.Errorf("godo no longer declares ir.module.module.installed_version")
+	} else {
+		if store, _ := got["store"].(bool); !store {
+			t.Errorf("godo ir.module.module.installed_version store=%v, want true (recorded divergence from the reference's non-stored field)", got["store"])
+		}
+		if label := stringAttr(got["string"]); label != "Installed Version" {
+			t.Errorf("godo ir.module.module.installed_version label=%q, want %q", label, "Installed Version")
+		}
+	}
+
+	t.Logf("equivalent: godo declares no ir.module.module.version; reference latest_version is stored and labelled %q while installed_version is non-stored and labelled %q (crossed); godo keeps latest_version/installed_version with intuitive labels and stores installed_version (recorded divergence)",
+		"Installed Version", "Latest Version")
+}
+
+// assertCrossedVersionField pins the reference's crossed version naming: field
+// `name` must exist with the given store flag and label.
+func assertCrossedVersionField(t *testing.T, fields map[string]map[string]interface{}, name string, wantStore bool, wantLabel string) {
+	t.Helper()
+	meta := fields[name]
+	if meta == nil {
+		t.Errorf("reference ir.module.module.%s is absent; REF-001i pins its crossed naming", name)
+		return
+	}
+	if store, _ := meta["store"].(bool); store != wantStore {
+		t.Errorf("reference ir.module.module.%s store=%v, want %t", name, meta["store"], wantStore)
+	}
+	if label := stringAttr(meta["string"]); label != wantLabel {
+		t.Errorf("reference ir.module.module.%s label=%q, want the crossed %q", name, label, wantLabel)
+	}
+}
+
 // divergence is one field where godo and the reference legitimately disagree on
 // store, with the reason recorded in the ledger.
 type divergence struct {
