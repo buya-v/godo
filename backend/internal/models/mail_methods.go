@@ -126,6 +126,7 @@ func registerMailThreadMethods(dbPool *db.Pool, reg *registry.Registry) {
 	}
 	if reg.Exists("mail.activity") {
 		registerMailActivityMethods(dbPool, reg)
+		registerMailActivityState(dbPool, reg)
 	}
 	// MAIL-002j: the composition wizard's comment mode.
 	if reg.Exists(mailComposeMessageModel) {
@@ -1468,6 +1469,131 @@ func registerMailActivityMethods(dbPool *db.Pool, reg *registry.Registry) {
 		}
 		return firstMessageID, nil
 	})
+}
+
+// registerMailActivityState wires the reference's non-stored mail.activity.state
+// compute (mail_activity.py:149). The field is declared in the mail module with
+// the reference's four values and order; this only registers the compute against
+// the live model. No column is written and no migration is involved.
+func registerMailActivityState(dbPool *db.Pool, reg *registry.Registry) {
+	modelDef, ok := reg.Get("mail.activity")
+	if !ok {
+		return
+	}
+	if _, ok := modelDef.Fields()["state"]; !ok {
+		return
+	}
+	_ = computed.RegisterComputedField(modelDef, "state", "_compute_state", []string{"active", "date_deadline"},
+		func(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
+			return mailActivityStateForRecord(ctx, poolFor(ctx, dbPool), recordID, record)
+		})
+}
+
+// mailActivityStateForRecord answers the reference's _compute_state: 'done' for
+// an archived activity (active is false) and otherwise a comparison of
+// date_deadline with today -- 'overdue' before today, 'today' on it, 'planned'
+// after it. Measured on the pinned reference: yesterday/today/tomorrow give
+// overdue/today/planned, writing date_done leaves the state unchanged, and
+// active=false gives 'done'.
+//
+// The reference resolves "today" in the assigned user's timezone when
+// user_id.tz is set (_compute_state_from_date with record.user_id.sudo().tz), so
+// a deadline that is yesterday in UTC reads 'today' for an assignee in
+// Pacific/Midway. The reference also declares a stored related mail.activity
+// user_tz. godo has a res.users.tz column but no mail.activity.user_tz, and this
+// compute ignores tz entirely, so it can only resolve in UTC. That is the
+// reference's own fallback when tz is unset -- the pinned admin's tz is NULL on
+// both sides, which is what the differential pins -- but an activity assigned to
+// a user with a non-UTC tz diverges; recorded, not built here.
+func mailActivityStateForRecord(ctx context.Context, pool *db.Pool, recordID int64, record map[string]interface{}) (interface{}, error) {
+	active, activeOK := mailActivityActiveValue(record["active"])
+	deadline, deadlineOK := mailActivityDeadlineValue(record["date_deadline"])
+	if !activeOK || !deadlineOK {
+		if pool == nil || recordID <= 0 {
+			return nil, nil
+		}
+		var activeColumn sql.NullBool
+		var deadlineColumn sql.NullString
+		err := pool.QueryRow(ctx,
+			`SELECT active, date_deadline::text FROM `+mailActivityTable+` WHERE id = $1`, recordID).
+			Scan(&activeColumn, &deadlineColumn)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to compute mail.activity.state: %w", err)
+		}
+		if !activeOK {
+			// The reference defaults active to True; a NULL column is treated
+			// the same way rather than as an archived row.
+			active = !activeColumn.Valid || activeColumn.Bool
+		}
+		if !deadlineOK {
+			deadline = deadlineColumn.String
+		}
+	}
+	if !active {
+		return "done", nil
+	}
+	if deadline == "" {
+		// The reference's _compute_state only assigns a state to records whose
+		// date_deadline is set; godo's column is required, so this is a guard.
+		return nil, nil
+	}
+	due, err := time.Parse("2006-01-02", deadline)
+	if err != nil {
+		return nil, nil
+	}
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	diff := int(due.Sub(today).Hours() / 24)
+	switch {
+	case diff == 0:
+		return "today", nil
+	case diff < 0:
+		return "overdue", nil
+	default:
+		return "planned", nil
+	}
+}
+
+// mailActivityActiveValue interprets a record's active as the reference's
+// boolean, reporting whether the value was present at all.
+func mailActivityActiveValue(value interface{}) (bool, bool) {
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		return typed != "" && typed != "false" && typed != "False", true
+	case []byte:
+		return mailActivityActiveValue(string(typed))
+	default:
+		return false, false
+	}
+}
+
+// mailActivityDeadlineValue normalizes a record's date_deadline to its calendar
+// day ("YYYY-MM-DD"), reporting whether the value was present at all.
+func mailActivityDeadlineValue(value interface{}) (string, bool) {
+	switch typed := value.(type) {
+	case string:
+		if typed == "" || typed == "false" || typed == "False" {
+			return "", true
+		}
+		if len(typed) >= 10 {
+			return typed[:10], true
+		}
+		return typed, true
+	case []byte:
+		return mailActivityDeadlineValue(string(typed))
+	case time.Time:
+		if typed.IsZero() {
+			return "", true
+		}
+		return typed.Format("2006-01-02"), true
+	default:
+		return "", false
+	}
 }
 
 // mailActivityFeedbackBody renders the body action_feedback posts. It mirrors

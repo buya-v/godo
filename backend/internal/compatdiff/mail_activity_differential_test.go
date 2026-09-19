@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -21,7 +22,10 @@ import (
 //     date_deadline, reading the activity back,
 //   - completing it with action_feedback, reading whether the row is deleted or
 //     archived (and with which flag) and the message that was posted (body,
-//     message_type, subtype xmlid, author).
+//     message_type, subtype xmlid, author),
+//   - MAIL-002k: the non-stored mail.activity.state selection -- its four values
+//     and order -- and the computed state for deadlines yesterday/today/tomorrow,
+//     after a date_done write and after archiving.
 //
 // Every record this scenario creates is ZQ7-prefixed and is deleted before the
 // run ends. The reference's settings, groups, companies, currencies,
@@ -119,6 +123,19 @@ func TestDifferentialMailActivity(t *testing.T) {
 	keepGodo := runMailActivityLeg(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique, "keepdone", "", unique+" Keep Done")
 	keepOdoo := runMailActivityLeg(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique, "keepdone", "", unique+" Keep Done")
 	compareMailActivityLeg(t, "MAIL-002a activity_schedule/action_feedback (keep_done true)", keepGodo, keepOdoo)
+
+	// 5. MAIL-002k: mail.activity.state. The reference declares it as a
+	//    non-stored selection; its four values and order are pinned here
+	//    because the generic field comparison cannot see a selection list. The
+	//    per-deadline leg then drives yesterday/today/tomorrow, the date_done
+	//    write and the archived case live.
+	godoStateSelection := mailActivityStateSelection(t, "godo", h.godoExecuteKW)
+	odooStateSelection := mailActivityStateSelection(t, "odoo", h.odooExecuteKW)
+	compareMailActivityStateSelection(t, godoStateSelection, odooStateSelection)
+
+	godoStateLeg := runMailActivityStateLeg(t, "godo", h.godoExecuteKW, cleanupHarness.godoExecuteKW, unique)
+	odooStateLeg := runMailActivityStateLeg(t, "odoo", h.odooExecuteKW, cleanupHarness.odooExecuteKW, unique)
+	compareMailActivityStateLeg(t, "MAIL-002k mail.activity.state", godoStateLeg, odooStateLeg)
 }
 
 // mailActivityFieldFact is the fields_get projection both sides are compared on.
@@ -652,6 +669,266 @@ func compareMailActivityLeg(t *testing.T, scenario string, godo, odoo mailActivi
 	}
 	t.Logf("equivalent: godo matches the pinned reference for %q (reference schedule return %s, godo %s; kept=%v active=%v date_done=%v)",
 		scenario, odoo.scheduleReturnType, godo.scheduleReturnType, godo.kept, godo.keptActive, godo.keptDateDone)
+}
+
+// mailActivityStateSelectionFact is mail.activity.state's fields_get metadata:
+// the declared type, the store/readonly flags and the ordered value/label pairs.
+type mailActivityStateSelectionFact struct {
+	Type     string
+	Store    bool
+	Readonly bool
+	Pairs    [][2]string
+}
+
+// mailActivityStateSelection reads mail.activity.state's metadata from one side.
+func mailActivityStateSelection(t *testing.T, side string, exec mailExecutor) mailActivityStateSelectionFact {
+	t.Helper()
+	result, class, err := exec(t, mailActivityModel, "fields_get", []interface{}{}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: %s fields_get failed: err=%v class=%+v", side, mailActivityModel, err, class)
+	}
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: %s fields_get returned %#v, want an object", side, mailActivityModel, result)
+	}
+	meta, ok := fields["state"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s: %s fields_get has no state metadata", side, mailActivityModel)
+	}
+	fact := mailActivityStateSelectionFact{
+		Type:     fmt.Sprint(meta["type"]),
+		Store:    mailActivityBool(meta["store"]),
+		Readonly: mailActivityBool(meta["readonly"]),
+	}
+	raw, ok := meta["selection"].([]interface{})
+	if !ok {
+		t.Fatalf("%s: %s state has no selection list: %#v", side, mailActivityModel, meta["selection"])
+	}
+	for _, item := range raw {
+		pair, ok := item.([]interface{})
+		if !ok || len(pair) != 2 {
+			t.Fatalf("%s: %s state selection entry %#v is not a [value, label] pair", side, mailActivityModel, item)
+		}
+		fact.Pairs = append(fact.Pairs, [2]string{fmt.Sprint(pair[0]), fmt.Sprint(pair[1])})
+	}
+	return fact
+}
+
+// mailActivityStateValuesPinned is the reference's exact four values in order.
+var mailActivityStateValuesPinned = [][2]string{
+	{"overdue", "Overdue"},
+	{"today", "Today"},
+	{"planned", "Planned"},
+	{"done", "Done"},
+}
+
+// compareMailActivityStateSelection checks both sides declare state as a
+// non-stored, readonly selection whose four values and labels are exactly the
+// reference's, in the reference's order.
+func compareMailActivityStateSelection(t *testing.T, godo, odoo mailActivityStateSelectionFact) {
+	t.Helper()
+	for _, side := range []struct {
+		name string
+		fact mailActivityStateSelectionFact
+	}{{"godo", godo}, {"odoo", odoo}} {
+		if side.fact.Type != "selection" {
+			t.Errorf("%s: mail.activity.state type = %q, want selection", side.name, side.fact.Type)
+		}
+		if side.fact.Store {
+			t.Errorf("%s: mail.activity.state store = true, want false", side.name)
+		}
+		if !side.fact.Readonly {
+			t.Errorf("%s: mail.activity.state readonly = false, want true", side.name)
+		}
+		if !reflect.DeepEqual(side.fact.Pairs, mailActivityStateValuesPinned) {
+			t.Errorf("%s: mail.activity.state values = %v, want %v", side.name, side.fact.Pairs, mailActivityStateValuesPinned)
+		}
+	}
+	if !reflect.DeepEqual(godo.Pairs, odoo.Pairs) {
+		t.Errorf("mail.activity.state values: godo %v, reference %v", godo.Pairs, odoo.Pairs)
+	}
+}
+
+// mailActivityStateLeg is the MAIL-002k per-deadline projection. deadlineToday
+// is the calendar day both sides are measured against, so a mismatch there
+// would explain a wrong state on every row rather than hiding one.
+type mailActivityStateLeg struct {
+	side          string
+	deadlineToday string
+	overdueState  string
+	todayState    string
+	plannedState  string
+	dateDoneState string
+	archivedState string
+}
+
+// runMailActivityStateLeg creates a ZQ7 partner and four activities on one side:
+// three with date_deadline yesterday/today/tomorrow, then writes date_done on the
+// overdue one, then archives the planned one and reads the state again. It
+// registers cleanup so a failed scenario still removes its records, including
+// archived rows (found with active_test=false).
+func runMailActivityStateLeg(t *testing.T, side string, exec, cleanupExec mailExecutor, unique string) mailActivityStateLeg {
+	t.Helper()
+	leg := mailActivityStateLeg{side: side}
+
+	created, class, err := exec(t, "res.partner", "create", []interface{}{map[string]interface{}{
+		"name": unique + " State Partner " + side,
+	}}, nil)
+	if err != nil || class != nil {
+		t.Fatalf("%s: create ZQ7 state partner failed: err=%v class=%+v", side, err, class)
+	}
+	partnerID := mailInt(t, side, "res.partner.create", created)
+
+	t.Cleanup(func() {
+		domain := []interface{}{
+			[]interface{}{"res_model", "=", "res.partner"},
+			[]interface{}{"res_id", "=", partnerID},
+		}
+		result, class, err := cleanupExec(t, mailActivityModel, "search_read", []interface{}{domain}, map[string]interface{}{
+			"fields":  []interface{}{"id"},
+			"context": map[string]interface{}{"active_test": false},
+		})
+		if err == nil && class == nil {
+			ids := []interface{}{}
+			for _, row := range asRecordList(t, side+" state cleanup mail.activity search_read", result) {
+				ids = append(ids, mailInt(t, side, "mail.activity.id", row["id"]))
+			}
+			if len(ids) > 0 {
+				if _, class, err := cleanupExec(t, mailActivityModel, "unlink", []interface{}{ids}, nil); err != nil || class != nil {
+					t.Logf("%s state cleanup: unlink activities %v failed: err=%v class=%+v", side, ids, err, class)
+				}
+			}
+		}
+		if _, class, err := cleanupExec(t, "res.partner", "unlink", []interface{}{[]interface{}{partnerID}}, nil); err != nil || class != nil {
+			t.Logf("%s state cleanup: reference refused to unlink partner %d (err=%v class=%+v); archiving", side, partnerID, err, class)
+			if _, class, err := cleanupExec(t, "res.partner", "write", []interface{}{[]interface{}{partnerID}, map[string]interface{}{"active": false}}, nil); err != nil || class != nil {
+				t.Logf("%s state cleanup: archive partner %d failed: err=%v class=%+v", side, partnerID, err, class)
+			}
+		}
+	})
+
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	leg.deadlineToday = today.Format("2006-01-02")
+
+	ids := map[string]int64{}
+	for label, deadline := range map[string]string{
+		"overdue": today.AddDate(0, 0, -1).Format("2006-01-02"),
+		"today":   leg.deadlineToday,
+		"planned": today.AddDate(0, 0, 1).Format("2006-01-02"),
+	} {
+		summary := unique + " state " + label + " " + side
+		if _, class, err := exec(t, "res.partner", "activity_schedule", []interface{}{[]interface{}{partnerID}}, map[string]interface{}{
+			"act_type_xmlid": mailActivityTodoXMLID,
+			"date_deadline":  deadline,
+			"summary":        summary,
+		}); err != nil || class != nil {
+			t.Fatalf("%s: activity_schedule state %s failed: err=%v class=%+v", side, label, err, class)
+		}
+		ids[label] = mailActivityStateIDBySummary(t, side, exec, partnerID, summary)
+	}
+
+	leg.overdueState = mailActivityStateValue(t, side, exec, ids["overdue"], false)
+	leg.todayState = mailActivityStateValue(t, side, exec, ids["today"], false)
+	leg.plannedState = mailActivityStateValue(t, side, exec, ids["planned"], false)
+
+	// The reference's _compute_state depends on active and date_deadline, not
+	// date_done, so writing date_done leaves the overdue state alone.
+	if _, class, err := exec(t, mailActivityModel, "write", []interface{}{
+		[]interface{}{ids["overdue"]}, map[string]interface{}{"date_done": leg.deadlineToday},
+	}, nil); err != nil || class != nil {
+		t.Fatalf("%s: write date_done failed: err=%v class=%+v", side, err, class)
+	}
+	leg.dateDoneState = mailActivityStateValue(t, side, exec, ids["overdue"], false)
+
+	// Archiving (active=false) is what makes the reference report done.
+	if _, class, err := exec(t, mailActivityModel, "write", []interface{}{
+		[]interface{}{ids["planned"]}, map[string]interface{}{"active": false},
+	}, nil); err != nil || class != nil {
+		t.Fatalf("%s: archive activity failed: err=%v class=%+v", side, err, class)
+	}
+	leg.archivedState = mailActivityStateValue(t, side, exec, ids["planned"], true)
+
+	return leg
+}
+
+// mailActivityStateIDBySummary resolves the one activity on the partner carrying
+// the summary. The reference returns the recordset repr over RPC, so the id is
+// read back rather than parsed from the schedule return.
+func mailActivityStateIDBySummary(t *testing.T, side string, exec mailExecutor, partnerID int64, summary string) int64 {
+	t.Helper()
+	domain := []interface{}{
+		[]interface{}{"res_model", "=", "res.partner"},
+		[]interface{}{"res_id", "=", partnerID},
+		[]interface{}{"summary", "=", summary},
+	}
+	result, class, err := exec(t, mailActivityModel, "search_read", []interface{}{domain}, map[string]interface{}{
+		"fields": []interface{}{"id"},
+	})
+	if err != nil || class != nil {
+		t.Fatalf("%s: find state activity %q failed: err=%v class=%+v", side, summary, err, class)
+	}
+	rows := asRecordList(t, side+" state mail.activity search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: summary %q matched %d activities, want 1", side, summary, len(rows))
+	}
+	return mailInt(t, side, "mail.activity.id", rows[0]["id"])
+}
+
+// mailActivityStateValue reads one activity's computed state. Archived rows are
+// only visible with active_test=false.
+func mailActivityStateValue(t *testing.T, side string, exec mailExecutor, id int64, includeArchived bool) string {
+	t.Helper()
+	kwargs := map[string]interface{}{"fields": []interface{}{"state", "date_deadline", "active"}}
+	if includeArchived {
+		kwargs["context"] = map[string]interface{}{"active_test": false}
+	}
+	result, class, err := exec(t, mailActivityModel, "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", id}},
+	}, kwargs)
+	if err != nil || class != nil {
+		t.Fatalf("%s: read state for activity %d failed: err=%v class=%+v", side, id, err, class)
+	}
+	rows := asRecordList(t, side+" state mail.activity search_read", result)
+	if len(rows) != 1 {
+		t.Fatalf("%s: activity %d read returned %d rows, want 1", side, id, len(rows))
+	}
+	return fmt.Sprint(rows[0]["state"])
+}
+
+// compareMailActivityStateLeg asserts the reference's state mapping: overdue
+// before today, today, planned after tomorrow, unchanged by date_done and done
+// once archived.
+func compareMailActivityStateLeg(t *testing.T, scenario string, godo, odoo mailActivityStateLeg) {
+	t.Helper()
+	projection := func(leg mailActivityStateLeg) map[string]interface{} {
+		return map[string]interface{}{
+			"deadline_today":  leg.deadlineToday,
+			"overdue_state":   leg.overdueState,
+			"today_state":     leg.todayState,
+			"planned_state":   leg.plannedState,
+			"date_done_state": leg.dateDoneState,
+			"archived_state":  leg.archivedState,
+		}
+	}
+	reference := Observation{
+		Scenario:   scenario,
+		Capability: "MAIL-002",
+		Operation:  "execute_kw",
+		Result:     projection(odoo),
+	}
+	candidate := Observation{
+		Scenario:   scenario,
+		Capability: "MAIL-002",
+		Operation:  "execute_kw",
+		Result:     projection(godo),
+	}
+	if err := Compare(reference, candidate, Options{}); err != nil {
+		t.Errorf("%s diverges from the pinned reference:\n%v", scenario, err)
+		return
+	}
+	t.Logf("equivalent: godo matches the pinned reference for %q (overdue=%s today=%s planned=%s date_done=%s archived=%s)",
+		scenario, odoo.overdueState, odoo.todayState, odoo.plannedState, odoo.dateDoneState, odoo.archivedState)
 }
 
 var mailActivityTagPattern = regexp.MustCompile(`<[^>]*>`)

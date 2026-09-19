@@ -125,12 +125,19 @@ func init() {
 		"note":             registry.NewField("note", "html", "Note", false, false, true, "", "", "", "", nil),
 		"date_deadline":    registry.NewField("date_deadline", "date", "Due Date", true, false, true, "", "", "", "", nil),
 		"date_done":        registry.NewField("date_done", "date", "Done Date", false, true, true, "", "", "", "", nil),
-		"user_id":          registry.NewField("user_id", "many2one", "Assigned to", true, false, true, "res.users", "", "", "", nil),
-		"active":           registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"create_date":      registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
-		"write_date":       registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
-		"create_uid":       registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
-		"write_uid":        registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
+		// MAIL-002k: the reference's non-stored state compute. The four values
+		// and their order are the reference's (mail_activity.py:98); the value is
+		// derived from active and date_deadline by _compute_state, registered in
+		// internal/models/mail_methods.go, so nothing is stored and no migration
+		// is involved.
+		"state": registry.NewField("state", "selection", "State", false, true, false, "", "", "", "_compute_state", []string{"active", "date_deadline"}).
+			SetSelection("overdue", "Overdue", "today", "Today", "planned", "Planned", "done", "Done"),
+		"user_id":     registry.NewField("user_id", "many2one", "Assigned to", true, false, true, "res.users", "", "", "", nil),
+		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("mail.activity", "mail_activity", "Activities", "", mailActivityFields),
