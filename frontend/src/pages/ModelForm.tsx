@@ -162,6 +162,7 @@ const ModelForm: React.FC<ModelFormProps> = ({ modelPath: modelPathProp, id: idP
     // Common relation patterns based on field names
     const relationMap: { [key: string]: string } = {
       'user_id': 'res.users',
+      'user_ids': 'res.users',
       'partner_id': 'res.partner',
       'company_id': 'res.company',
       'stage_id': 'crm.stage',

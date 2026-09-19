@@ -48,10 +48,14 @@ func init() {
 
 	// Task model
 	taskFields := map[string]*registry.Field{
-		"name":            registry.NewField("name", "char", "Task Title", true, false, true, "", "", "", "", []string{}),
-		"project_id":      registry.NewField("project_id", "many2one", "Project", true, false, true, "project.project", "", "", "", []string{}),
-		"stage_id":        registry.NewField("stage_id", "many2one", "Stage", false, false, true, "project.task.stage", "", "", "", []string{}),
-		"user_id":         registry.NewField("user_id", "many2one", "Assigned To", false, false, true, "res.users", "", "", "", []string{}),
+		"name":       registry.NewField("name", "char", "Task Title", true, false, true, "", "", "", "", []string{}),
+		"project_id": registry.NewField("project_id", "many2one", "Project", true, false, true, "project.project", "", "", "", []string{}),
+		"stage_id":   registry.NewField("stage_id", "many2one", "Stage", false, false, true, "project.task.stage", "", "", "", []string{}),
+		// The reference declares project.task assignees as a many2many to
+		// res.users named "Assignees"; the link table is shared with the
+		// reference's per-user personal stages, but only the task<->user link
+		// is modelled here (APP-PROJ-001d).
+		"user_ids":        registry.NewField("user_ids", "many2many", "Assignees", false, false, true, "res.users", "", "", "", []string{}).SetRelationTable("project_task_user_rel", "task_id", "user_id"),
 		"partner_id":      registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
 		"date_start":      registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
 		"date_end":        registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),

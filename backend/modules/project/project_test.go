@@ -133,3 +133,46 @@ func TestProjectTaskDependencies(t *testing.T) {
 		t.Errorf("project.task field depend_on_ids must not carry its junction in index/compute, got index %q compute %q", f.Index(), f.Compute())
 	}
 }
+
+// TestProjectTaskAssignees guards project.task's assignee shape against the
+// pinned Odoo 18 reference, which declares user_ids as a stored many2many to
+// res.users stringed 'Assignees' over project_task_user_rel (APP-PROJ-001d).
+// Only the task<->user link is modelled; the reference's personal-stage columns
+// on that shared table are out of scope.
+func TestProjectTaskAssignees(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	task, ok := reg.Get("project.task")
+	if !ok {
+		t.Fatal("project.task not registered")
+	}
+
+	f, ok := task.Fields()["user_ids"]
+	if !ok {
+		t.Fatal("project.task missing field user_ids")
+	}
+	if f.Type() != "many2many" {
+		t.Errorf("project.task user_ids should be many2many like the reference, got %q", f.Type())
+	}
+	if f.Relation() != "res.users" {
+		t.Errorf("project.task user_ids relation should be res.users, got %q", f.Relation())
+	}
+	if f.Description() != "Assignees" {
+		t.Errorf("project.task user_ids string should be Assignees like the reference, got %q", f.Description())
+	}
+	if !f.Store() {
+		t.Error("project.task user_ids must be stored like the reference")
+	}
+	if f.Required() {
+		t.Error("project.task user_ids must not be required")
+	}
+	if table, own, other := f.RelationTable(); table != "project_task_user_rel" || own != "task_id" || other != "user_id" {
+		t.Errorf("project.task user_ids junction should be project_task_user_rel(task_id, user_id), got %q(%q, %q)", table, own, other)
+	}
+	if _, stale := task.Fields()["user_id"]; stale {
+		t.Error("project.task must not also declare the old user_id many2one")
+	}
+	if f.Index() != "" || f.Compute() != "" {
+		t.Errorf("project.task user_ids must not carry its junction in index/compute, got index %q compute %q", f.Index(), f.Compute())
+	}
+}

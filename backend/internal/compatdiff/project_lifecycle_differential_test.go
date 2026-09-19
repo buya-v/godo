@@ -15,10 +15,11 @@ import (
 //
 // The compared fields are the same-named ones both systems expose on
 // project.task: stage_id (stage name), state and the date_deadline wire form.
-// Assignees are compared by identity through res.users.login, because the two
-// systems model them under different field names (godo project.task.user_id
-// many2one vs reference project.task.user_ids many2many); that field-shape
-// divergence is recorded rather than fixed. The reference's project.task.type
+// Assignees are compared by identity through res.users.login. APP-PROJ-001d
+// moved godo's assignee off the godo-only user_id many2one onto the reference's
+// user_ids many2many, so both sides now declare the same field and the
+// comparison is a positive equivalence rather than a recorded divergence.
+// The reference's project.task.type
 // is created inline for the project through project_ids; godo's equivalent
 // project.task.stage is created with project_id.
 //
@@ -194,12 +195,13 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 		oMoved = 0
 	}
 
-	// Step 7: assign the current user and set the deadline. godo's assignee is
-	// project.task.user_id (many2one), the reference's is project.task.user_ids
-	// (many2many); the comparison resolves each side through res.users.login so
-	// only the assigned identity is compared, not the naturally different ids.
+	// Step 7: assign the current user and set the deadline. Both systems model
+	// project.task assignees as the user_ids many2many, written with the same
+	// command list form the reference uses; the comparison resolves each side
+	// through res.users.login so only the assigned identity is compared, not the
+	// naturally different ids.
 	h.requireGodoWrite(t, "project.task", gTask, map[string]interface{}{
-		"user_id":       godoLogin.UserID,
+		"user_ids":      []interface{}{[]interface{}{6, 0, []interface{}{godoLogin.UserID}}},
 		"date_deadline": deadline,
 	})
 	h.requireOdooWrite(t, "project.task", oTask, map[string]interface{}{
@@ -246,22 +248,13 @@ func (h *diffHarness) taskSnapshot(t *testing.T, godo bool, id int64) projectTas
 	return snapshot
 }
 
-// assigneeIDs reads the assignee field each system actually declares. godo
-// models a single assignee as project.task.user_id (many2one); the Odoo 18
-// reference models assignees as project.task.user_ids (many2many). Requesting
-// one name on both systems would fail on the side that does not declare it, so
-// the divergence is encoded here and recorded as a divergence, not an
-// equivalence. The resolved identities are still compared.
+// assigneeIDs reads project.task.user_ids on both systems. APP-PROJ-001d moved
+// godo's assignee off its godo-only user_id many2one onto the reference's
+// user_ids many2many, so both sides are now read through the same field name on
+// the same relation.
 func (h *diffHarness) assigneeIDs(t *testing.T, godo bool, id int64) []int64 {
 	t.Helper()
-	if godo {
-		record := h.rpcReadFields(t, true, "project.task", id, "user_id")
-		if relation, ok := record["user_id"].([]interface{}); ok && len(relation) == 2 {
-			return []int64{asInt64(relation[0])}
-		}
-		return nil
-	}
-	record := h.rpcReadFields(t, false, "project.task", id, "user_ids")
+	record := h.rpcReadFields(t, godo, "project.task", id, "user_ids")
 	var ids []int64
 	if list, ok := record["user_ids"].([]interface{}); ok {
 		for _, item := range list {
@@ -269,6 +262,45 @@ func (h *diffHarness) assigneeIDs(t *testing.T, godo bool, id int64) []int64 {
 		}
 	}
 	return ids
+}
+
+// requireMany2manyField asserts, from fields_get on both systems, that model's
+// field is declared as a many2many rather than assuming its type.
+func (h *diffHarness) requireMany2manyField(t *testing.T, model, field string) {
+	t.Helper()
+	for _, side := range []struct {
+		name string
+		godo bool
+	}{{"godo", true}, {"reference", false}} {
+		args := []interface{}{[]interface{}{field}, []interface{}{"type"}}
+		var (
+			result interface{}
+			class  *rpcErrorClass
+			err    error
+		)
+		if side.godo {
+			result, class, err = h.godoExecuteKW(t, model, "fields_get", args, nil)
+		} else {
+			result, class, err = h.odooExecuteKW(t, model, "fields_get", args, nil)
+		}
+		if err != nil {
+			t.Fatalf("%s %s.fields_get(%s) transport failed: %v", side.name, model, field, err)
+		}
+		if class != nil {
+			t.Fatalf("%s %s.fields_get(%s) raised %s: %s", side.name, model, field, class.Name, class.Message)
+		}
+		all, ok := result.(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s %s.fields_get returned %T, want an object keyed by field name", side.name, model, result)
+		}
+		def, ok := all[field].(map[string]interface{})
+		if !ok {
+			t.Fatalf("%s %s has no %s field: %v", side.name, model, field, all)
+		}
+		if typ, _ := def["type"].(string); typ != "many2many" {
+			t.Errorf("%s %s.%s type = %q, want many2many like the reference", side.name, model, field, typ)
+		}
+	}
 }
 
 // userLogins resolves ids through res.users.login so the naturally different
@@ -284,18 +316,20 @@ func (h *diffHarness) userLogins(t *testing.T, godo bool, ids []int64) []string 
 	return logins
 }
 
-// compareAssignedIdentity asserts the assigned identity matches and records
-// the assignee field shape as a known divergence (godo user_id many2one vs
-// reference user_ids many2many).
+// compareAssignedIdentity requires that both systems declare the assignee as a
+// many2many and that the assigned identities read back equal. This was a
+// recorded divergence (godo user_id many2one vs reference user_ids many2many)
+// until APP-PROJ-001d; it is now a positive comparison.
 func (h *diffHarness) compareAssignedIdentity(t *testing.T, label string, godoID, odooID int64) {
 	t.Helper()
+	h.requireMany2manyField(t, "project.task", "user_ids")
 	g := h.userLogins(t, true, h.assigneeIDs(t, true, godoID))
 	o := h.userLogins(t, false, h.assigneeIDs(t, false, odooID))
 	if strings.Join(g, ",") != strings.Join(o, ",") {
 		t.Errorf("%s assigned identity diverges: godo %v != reference %v", label, g, o)
 		return
 	}
-	t.Logf("divergent (assignee field shape): %s godo project.task.user_id (many2one) vs reference project.task.user_ids (many2many); both resolve to %v", label, g)
+	h.logf("equivalent: %s project.task.user_ids (many2many) resolves to %v on both systems", label, g)
 }
 
 // compareTaskCreate checks the state, stage and unset deadline right after a
@@ -312,8 +346,8 @@ func (h *diffHarness) compareTaskCreate(t *testing.T, label string, godoID, odoo
 	}
 }
 
-// compareTaskAssignment checks the assigned identity (field shape differs and
-// is recorded separately) and the exact deadline wire form after a write.
+// compareTaskAssignment checks the assigned identity (now the same many2many
+// field on both systems) and the exact deadline wire form after a write.
 func (h *diffHarness) compareTaskAssignment(t *testing.T, label string, godoID, odooID int64, deadline string) {
 	t.Helper()
 	g := h.taskSnapshot(t, true, godoID)

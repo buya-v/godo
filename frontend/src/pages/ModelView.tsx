@@ -221,7 +221,7 @@ const ModelViewContent: React.FC<ModelViewContentProps> = ({ modelPath: modelPat
   // Compute groupable fields (selection-like fields that make sense for grouping)
   const groupableFields = useMemo(() => {
     // Common grouping fields that usually make sense
-    const preferredFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active', 'company_id', 'user_id', 'partner_id', 'parent_id'];
+    const preferredFields = ['type', 'state', 'status', 'category', 'stage', 'is_company', 'active', 'company_id', 'user_id', 'user_ids', 'partner_id', 'parent_id'];
     const available: Array<{ id: string; label: string }> = [];
 
     columns.forEach((col) => {

@@ -18,8 +18,10 @@ import "testing"
 // that the reference itself statically hides are recorded as reference-only and
 // are REF-001/other-capability work, not a VIEW-001 gap; fields godo serves
 // that the reference arch does not declare (crm activity_ids, project.task
-// user_id, allocated_hours) are recorded as godo-only extensions. Nothing is
-// created on either side.
+// allocated_hours) are recorded as godo-only extensions. project.task's
+// user_ids is the reference field under its own name since APP-PROJ-001d, so it
+// is no longer recorded as a godo-only extension. Nothing is created on either
+// side.
 //
 // The godo URL defaults to http://localhost:8081 in setupAppsRecordAPIHarness
 // like every other differential suite; run it against the isolated dev server
@@ -235,22 +237,21 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		},
 		godo: []string{
 			"allocated_hours", "date_deadline", "name", "partner_id",
-			"priority", "project_id", "sequence", "stage_id", "state", "user_id",
+			"priority", "project_id", "sequence", "stage_id", "state", "user_ids",
 		},
 		referenceOnly: []string{
 			"activity_ids", "allow_billable", "allow_milestones",
 			"closed_subtask_count", "company_id", "date_last_stage_update", "id",
 			"my_activity_date_deadline", "personal_stage_type_id",
 			"rating_active", "recurrence_id", "sale_line_id", "subtask_count",
-			"tag_ids", "task_properties", "user_ids",
+			"tag_ids", "task_properties",
 		},
 		godoOnly: []string{
-			"allocated_hours", "user_id",
+			"allocated_hours",
 		},
 		defaultVisible: []string{
-			"priority", "state", "name", "project_id", "user_id", "stage_id",
+			"priority", "state", "name", "project_id", "user_ids", "stage_id",
 		},
-		defaultVisibleRenames: map[string]string{"user_ids": "user_id"},
 	},
 
 	{
@@ -275,7 +276,7 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		godo: []string{
 			"active", "allocated_hours", "company_id", "date_deadline",
 			"description", "name", "partner_id", "priority", "project_id",
-			"stage_id", "state", "user_id",
+			"stage_id", "state", "user_ids",
 		},
 		referenceOnly: []string{
 			"allow_billable", "allow_milestones", "allow_task_dependencies",
@@ -286,11 +287,9 @@ var view001CRMProjectStockArches = []view001ArchPin{
 			"rating_active", "rating_avg", "rating_count", "rating_last_value",
 			"recurrence_id", "sale_line_id", "sale_order_id", "sale_order_state",
 			"show_display_in_project", "subtask_completion_percentage",
-			"subtask_count", "tag_ids", "task_properties", "user_ids",
+			"subtask_count", "tag_ids", "task_properties",
 		},
-		godoOnly: []string{
-			"user_id",
-		},
+		godoOnly: []string{},
 	},
 
 	{
@@ -302,10 +301,10 @@ var view001CRMProjectStockArches = []view001ArchPin{
 		},
 		registeredHidden: []string{},
 		godo: []string{
-			"name", "partner_id", "project_id", "stage_id",
+			"name", "partner_id", "project_id", "stage_id", "user_ids",
 		},
 		referenceOnly: []string{
-			"sale_order_id", "tag_ids", "task_properties", "user_ids",
+			"sale_order_id", "tag_ids", "task_properties",
 		},
 		godoOnly: []string{},
 	},

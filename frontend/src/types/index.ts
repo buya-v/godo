@@ -149,7 +149,7 @@ export interface Task extends BaseRecord {
   name: string;
   project_id: number;
   stage_id?: number | null;
-  user_id?: number | null;
+  user_ids?: number[];
   date_deadline?: string | null;
   priority?: string;
   description?: string | null;

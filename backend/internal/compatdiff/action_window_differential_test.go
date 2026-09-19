@@ -233,7 +233,7 @@ func actWindowActionPairs() []actWindowActionPair {
 			divergenceNotes: map[string]string{
 				"view_mode": "the reference exposes list,kanban,form,calendar,pivot,graph,activity; godo exposes kanban,list,form,calendar,gantt",
 				"domain":    "the reference filters on display_in_project; godo filters on active",
-				"context":   "the reference seeds search_default_open_tasks (a filter godo's project.task search view does not register), default_user_ids [(4, uid)] (godo has no project.task user_ids field, and the bare uid is not representable) and sale_show_partner_name (a display flag godo does not model), so godo carries no context",
+				"context":   "the reference seeds search_default_open_tasks (a filter godo's project.task search view does not register), default_user_ids [(4, uid)] (godo now has project.task user_ids, but its action_tasks carries no context to seed it) and sale_show_partner_name (a display flag godo does not model), so godo carries no context",
 				"views":     "godo computes views from its own kanban,list,form,calendar,gantt view_mode; the reference's mode sequence follows list,kanban,form,calendar,pivot,graph,activity",
 			},
 		},

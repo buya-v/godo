@@ -2,6 +2,8 @@ package operations
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/buya-v/godo/internal/db"
@@ -59,6 +61,12 @@ func resolveTraversalItems(ctx context.Context, dbPool *db.Pool, reg *registry.R
 				out = append(out, leaf)
 				continue
 			}
+			if leaf, handled, err := resolveRelationMembershipLeaf(ctx, dbPool, modelDef, value); err != nil {
+				return nil, err
+			} else if handled {
+				out = append(out, leaf)
+				continue
+			}
 			nested, err := resolveTraversalItems(ctx, dbPool, reg, modelDef, value)
 			if err != nil {
 				return nil, err
@@ -103,4 +111,85 @@ func resolveTraversalLeaf(ctx context.Context, dbPool *db.Pool, reg *registry.Re
 		values[i] = id
 	}
 	return []interface{}{base, "in", values}, true, nil
+}
+
+// resolveRelationMembershipLeaf rewrites a leaf on a stored many2many field --
+// ["user_ids", "in", ["user.id"]] -- into a membership test over the field's
+// junction table, expressed as an id IN (...) filter on the model's own table.
+//
+// Without it a many2many field reached SQL as a column of the model's table and
+// the query failed with `column ... does not exist`. That is what the
+// project.task followers-only rule and the "My Tasks" action domain did once
+// their assignee moved from the many2one user_id to the reference's many2many
+// user_ids (APP-PROJ-001d). Only list-membership operators are rewritten so a
+// leaf this cannot handle keeps its previous behaviour rather than guessing.
+func resolveRelationMembershipLeaf(ctx context.Context, dbPool *db.Pool, modelDef *registry.Model, leaf []interface{}) ([]interface{}, bool, error) {
+	if len(leaf) != 3 {
+		return nil, false, nil
+	}
+	name, ok := leaf[0].(string)
+	if !ok || strings.Contains(name, ".") {
+		return nil, false, nil
+	}
+	field, known := modelDef.Fields()[name]
+	if !known || field.Type() != "many2many" {
+		return nil, false, nil
+	}
+	junction, declared := junctionFor(field)
+	if !declared {
+		return nil, false, nil
+	}
+	operator, ok := leaf[1].(string)
+	if !ok {
+		return nil, false, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(operator)) {
+	case "in":
+		operator = "in"
+	case "not in":
+		operator = "not in"
+	default:
+		return nil, false, nil
+	}
+
+	resolved, ok := dom.EvaluateDomainValue(ctx, leaf[2]).([]interface{})
+	if !ok {
+		return nil, false, nil
+	}
+	relatedIDs := make([]int64, 0, len(resolved))
+	for _, value := range resolved {
+		switch typed := value.(type) {
+		case int64:
+			relatedIDs = append(relatedIDs, typed)
+		case int:
+			relatedIDs = append(relatedIDs, int64(typed))
+		case float64:
+			relatedIDs = append(relatedIDs, int64(typed))
+		case string:
+			if parsed, err := strconv.ParseInt(typed, 10, 64); err == nil {
+				relatedIDs = append(relatedIDs, parsed)
+			}
+		}
+	}
+	if len(relatedIDs) == 0 {
+		return []interface{}{"id", operator, []interface{}{}}, true, nil
+	}
+
+	rows, err := dbPool.Query(ctx, fmt.Sprintf(`SELECT DISTINCT "%s" FROM "%s" WHERE "%s" = ANY($1)`, junction.own, junction.table, junction.other), relatedIDs)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	matched := make([]interface{}, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, false, err
+		}
+		matched = append(matched, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return []interface{}{"id", operator, matched}, true, nil
 }

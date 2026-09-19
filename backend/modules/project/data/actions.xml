@@ -36,7 +36,7 @@
             <field name="target">current</field>
             <field name="limit" eval="80"/>
             <field name="active" eval="True"/>
-            <field name="domain">[["user_id", "=", uid], ["active", "=", true]]</field>
+            <field name="domain">[["user_ids", "in", [uid]], ["active", "=", true]]</field>
         </record>
 
         <!-- Task Stages Window Action -->
