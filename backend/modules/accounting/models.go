@@ -15,21 +15,13 @@ import (
 func init() {
 	reg := registry.GetRegistry()
 
-	// Account Type model
-	accountTypeFields := map[string]*registry.Field{
-		"name":                    registry.NewField("name", "char", "Type Name", true, false, true, "", "", "", "", []string{}),
-		"type":                    registry.NewField("type", "selection", "Type", true, false, true, "", "", "", "", []string{}),
-		"include_initial_balance": registry.NewField("include_initial_balance", "boolean", "Bring Accounts Balance Forward", false, false, true, "", "", "", "", []string{}),
-	}
-	accountTypeModel := registry.NewModel("account.account.type", "account_account_type", "Account Type", "accounting", accountTypeFields)
-	reg.Register(accountTypeModel)
-
-	// Account model
+	// Account model. Odoo 18 has no account.account.type model and no
+	// user_type_id/internal_type fields: account_type (a stored selection)
+	// replaced them, and APP-ACC-001q already gave godo that surface.
 	accountFields := map[string]*registry.Field{
-		"code":         registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
-		"name":         registry.NewField("name", "char", "Account Name", true, false, true, "", "", "", "", []string{}),
-		"user_type_id": registry.NewField("user_type_id", "many2one", "Type", false, false, true, "account.account.type", "", "", "", []string{}),
-		"internal_type": registry.NewField("internal_type", "selection", "Internal Type", false, false, true, "", "", "", "", []string{}).
+		"code": registry.NewField("code", "char", "Code", true, false, true, "", "", "", "", []string{}),
+		"name": registry.NewField("name", "char", "Account Name", true, false, true, "", "", "", "", []string{}),
+		"account_type": registry.NewField("account_type", "selection", "Account Type", false, false, true, "", "", "", "", []string{}).
 			SetSelection(
 				"asset_receivable", "Receivable",
 				"asset_cash", "Bank and Cash",

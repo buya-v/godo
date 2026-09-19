@@ -151,7 +151,7 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeedAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7P" + suffix[len(suffix)-6:], "name": seedPrefix + " Register Product Sales " + suffix,
-			"internal_type": "income",
+			"account_type": "income",
 		})
 		gSeedJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " Register Invoices " + suffix, "code": "ZP" + suffix[len(suffix)-5:],
@@ -159,11 +159,11 @@ func TestAccountPaymentRegisterDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Register Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 

@@ -21,13 +21,15 @@ import "testing"
 // view on godo; those types are recorded as godoAbsent, not created.
 //
 // Fields the reference shows that godo does not register (account.account
-// account_type/currency_id/tag_ids/..., crm.lost.reason leads_count,
+// currency_id/tag_ids/..., crm.lost.reason leads_count,
 // project.task.type user_id/sms_template_id/mail_template_id/project_ids) are
 // recorded as reference-only and are REF-001/other-capability work, not a
 // VIEW-001 gap; fields godo serves that the reference arch does not declare
-// (account.account user_type_id/internal_type/company_id, crm.lost.reason
-// active, project.task.stage sequence/project_id) are recorded as godo-only
-// extensions. Nothing is created on either side.
+// (account.account company_id, crm.lost.reason active, project.task.stage
+// sequence/project_id) are recorded as godo-only extensions. Nothing is created
+// on either side. APP-ACC-001t removed account.account's dead Odoo 15/16
+// user_type_id/internal_type fields and the account.account.type model, so
+// account_type is now a field both sides register and render.
 //
 // The reference declares account.account list `reconcile` and `non_trade`
 // conditionally (invisible="account_type in (...)"/"... not in (...)") and its
@@ -77,19 +79,18 @@ var view001AccountTagLostReasonStageArches = []view001ArchPin{
 		},
 		registeredHidden: []string{},
 		godo: []string{
-			"code", "name", "user_type_id", "internal_type", "reconcile",
-			"company_id",
+			"account_type", "code", "name", "reconcile", "company_id",
 		},
 		referenceOnly: []string{
-			"account_type", "allowed_journal_ids", "company_ids", "currency_id",
+			"allowed_journal_ids", "company_ids", "currency_id",
 			"group_id", "internal_group", "non_trade", "placeholder_code",
 			"tag_ids", "tax_ids",
 		},
 		godoOnly: []string{
-			"company_id", "internal_type", "user_type_id",
+			"company_id",
 		},
 		defaultVisible: []string{
-			"code", "name", "reconcile",
+			"code", "name", "account_type", "reconcile",
 		},
 	},
 	{
@@ -103,16 +104,16 @@ var view001AccountTagLostReasonStageArches = []view001ArchPin{
 		},
 		registeredHidden: []string{},
 		godo: []string{
-			"code", "name", "user_type_id", "internal_type", "reconcile",
+			"account_type", "code", "name", "reconcile",
 			"deprecated", "company_id",
 		},
 		referenceOnly: []string{
-			"account_type", "allowed_journal_ids", "company_ids", "currency_id",
+			"allowed_journal_ids", "company_ids", "currency_id",
 			"current_balance", "group_id", "internal_group", "placeholder_code",
 			"related_taxes_amount", "tag_ids", "tax_ids",
 		},
 		godoOnly: []string{
-			"company_id", "internal_type", "reconcile", "user_type_id",
+			"company_id", "reconcile",
 		},
 	},
 	{

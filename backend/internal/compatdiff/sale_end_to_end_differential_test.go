@@ -169,11 +169,11 @@ func TestSaleEndToEndDifferential(t *testing.T) {
 	gAccount := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
 	h.godoSaleJournalOrCreate(t, suffix, gAccount, &gSeededJournal)
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeededReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " E2E Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 

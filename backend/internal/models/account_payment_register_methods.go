@@ -308,7 +308,7 @@ func receivableAccountForMove(ctx context.Context, pool *db.Pool, moveID int64) 
 		`SELECT l.account_id
 		 FROM `+accountMoveLineTable+` l
 		 JOIN account_account a ON a.id = l.account_id
-		 WHERE l.move_id = $1 AND a.internal_type IN ('asset_receivable', 'liability_payable')
+		 WHERE l.move_id = $1 AND a.account_type IN ('asset_receivable', 'liability_payable')
 		 ORDER BY l.id LIMIT 1`, moveID).Scan(&accountID)
 	if err != nil {
 		return 0, false

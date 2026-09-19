@@ -101,7 +101,7 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7" + suffix[len(suffix)-6:], "name": seedPrefix + " Product Sales " + suffix,
-			"internal_type": "income",
+			"account_type": "income",
 		})
 		gJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " Customer Invoices " + suffix, "code": "Z" + suffix[len(suffix)-4:],
@@ -109,11 +109,11 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Account Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 
@@ -250,16 +250,16 @@ func TestSaleInvoiceDifferential(t *testing.T) {
 		t.Errorf("reference payment-term line carries product %d, want none", pid)
 	}
 	// The product line credits the income account; the payment-term line
-	// debits the receivable account. godo's internal_type now carries the
+	// debits the receivable account. godo's account_type now carries the
 	// reference's Odoo 18 account_type names directly (APP-ACC-001q).
 	if got := h.godoAccountRole(t, gLines[0]["account_id"]); got != "income" {
-		t.Errorf("godo product line account internal_type = %q, want income", got)
+		t.Errorf("godo product line account account_type = %q, want income", got)
 	}
 	if got := h.odooAccountRole(t, oLines[0]["account_id"]); got != "income" {
 		t.Errorf("reference product line account_type = %q, want income", got)
 	}
 	if got := h.godoAccountRole(t, gLines[1]["account_id"]); got != "asset_receivable" {
-		t.Errorf("godo payment-term line account internal_type = %q, want receivable", got)
+		t.Errorf("godo payment-term line account account_type = %q, want receivable", got)
 	}
 	if got := h.odooAccountRole(t, oLines[1]["account_id"]); got != "asset_receivable" {
 		t.Errorf("reference payment-term line account_type = %q, want asset_receivable", got)
@@ -871,7 +871,7 @@ func TestSaleLockedOrderWriteDifferential(t *testing.T) {
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7" + suffix[len(suffix)-6:], "name": seedPrefix + " Locked Sales " + suffix,
-			"internal_type": "income",
+			"account_type": "income",
 		})
 		gJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " Locked Invoices " + suffix, "code": "Z" + suffix[len(suffix)-4:],
@@ -879,11 +879,11 @@ func TestSaleLockedOrderWriteDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Locked Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 
@@ -1074,15 +1074,16 @@ func (h *diffHarness) odooInvoiceLineIDs(t *testing.T, moveID int64, productOnly
 
 // godoAccountRole reads the account a move line points at. Accounting
 // migration 000022 moved godo's stored internal_type onto the reference's own
-// account_type vocabulary (APP-ACC-001q), so no normalisation is needed and
-// this reads the raw value, matching odooAccountRole.
+// account_type vocabulary and APP-ACC-001t renamed the field account_type, so
+// no normalisation is needed and this reads the raw value, matching
+// odooAccountRole.
 func (h *diffHarness) godoAccountRole(t *testing.T, accountCell interface{}) string {
 	t.Helper()
 	id := m2oIDOrZero(accountCell)
 	if id == 0 {
 		return ""
 	}
-	value, _ := h.godoRecordField(t, "account.account", id, "internal_type").(string)
+	value, _ := h.godoRecordField(t, "account.account", id, "account_type").(string)
 	return value
 }
 

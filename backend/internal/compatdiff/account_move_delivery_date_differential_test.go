@@ -184,11 +184,11 @@ func TestAccountMoveDeliveryDateDifferential(t *testing.T) {
 	gAccount := h.godoIncomeAccountOrCreate(t, suffix, &gSeededAccount)
 	gSaleJournal := h.godoSaleJournalOrCreate(t, suffix, gAccount, &gSeededJournal)
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeededReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZR" + suffix[len(suffix)-6:], "name": seedPrefix + " Delivery Date Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 

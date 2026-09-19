@@ -7,19 +7,23 @@ import (
 	"time"
 )
 
-// TestAccountAccountTypeSurfaceDifferential covers APP-ACC-001q. The reference
-// declares account.account.account_type as a stored selection of eighteen
-// values and types all of its seeded accounts; godo declared internal_type as a
-// selection with an empty value list and stored four invented spellings
-// (current_assets, receivable, payable, liquidity) on only five of its
-// accounts. This test does two things: it pins the reference's selection list
-// and requires godo's surface to match it, and it drives one sale invoice and
-// one registered payment on each system and compares the account type each
-// side assigns to the lines those flows produce.
+// TestAccountAccountTypeSurfaceDifferential covers APP-ACC-001q and
+// APP-ACC-001t. The reference declares account.account.account_type as a stored
+// selection of eighteen values and types all of its seeded accounts; godo
+// originally declared internal_type as a selection with an empty value list and
+// stored four invented spellings (current_assets, receivable, payable,
+// liquidity) on only five of its accounts. APP-ACC-001q moved godo onto the
+// reference vocabulary and APP-ACC-001t removed the dead Odoo 15/16 surface
+// entirely: account.account no longer offers user_type_id or internal_type, and
+// the account.account.type model is gone. This test does two things: it pins
+// the reference's selection list and requires godo's served field set to match
+// it, and it drives one sale invoice and one registered payment on each system
+// and compares the account type each side assigns to the lines those flows
+// produce.
 //
 // It does NOT compare account codes or names: godo's dev chart is not the
 // reference's and Odoo 18 computes account.code from code_store. Only the
-// account ROLE (godo internal_type vs reference account_type) is compared.
+// account ROLE (godo account_type vs reference account_type) is compared.
 func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	h := setupAppsRecordAPIHarness(t)
 	for _, model := range []string{
@@ -66,7 +70,34 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	}
 
 	refDef := accountDef("reference", "account_type")
-	godoDef := accountDef("godo", "internal_type")
+	godoDef := accountDef("godo", "account_type")
+
+	// APP-ACC-001t: the Odoo 15/16 surface is dead on godo. fields_get must not
+	// offer user_type_id or internal_type any more, and the account.account.type
+	// model must not exist at all.
+	deadRaw, deadClass, deadErr := h.godoExecuteKW(t, "account.account", "fields_get",
+		[]interface{}{
+			[]interface{}{"user_type_id", "internal_type", "account_type"},
+			[]interface{}{"type"},
+		}, nil)
+	if deadErr != nil || deadClass != nil {
+		t.Fatalf("godo account.account.fields_get: %v %+v", deadErr, deadClass)
+	}
+	deadDefs, ok := deadRaw.(map[string]interface{})
+	if !ok {
+		t.Fatalf("godo account.account.fields_get returned %T, want an object keyed by field name", deadRaw)
+	}
+	for _, dead := range []string{"user_type_id", "internal_type"} {
+		if _, ok := deadDefs[dead]; ok {
+			t.Errorf("godo account.account still serves removed Odoo 15/16 field %q", dead)
+		}
+	}
+	if _, ok := deadDefs["account_type"]; !ok {
+		t.Error("godo account.account no longer serves account_type")
+	}
+	if h.godoHasModel(t, "account.account.type") {
+		t.Error("godo still exposes the removed account.account.type model")
+	}
 
 	// Pin the reference definition this test was written against so a change
 	// in the shared pinned database is reported as drift rather than absorbed.
@@ -100,7 +131,7 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	}
 	godoSelection := selectionPairs(godoDef)
 	if !reflect.DeepEqual(godoSelection, refSelection) {
-		t.Errorf("account.account type selection diverges:\n godo internal_type      = %v\n reference account_type = %v",
+		t.Errorf("account.account type selection diverges:\n godo account_type      = %v\n reference account_type = %v",
 			godoSelection, refSelection)
 	}
 	if godoDef["type"] != refDef["type"] || godoDef["store"] != refDef["store"] {
@@ -204,7 +235,7 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeedAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7T" + suffix[len(suffix)-6:], "name": seedPrefix + " AccountType Product Sales " + suffix,
-			"internal_type": "income",
+			"account_type": "income",
 		})
 		gSeedJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " AccountType Invoices " + suffix, "code": "ZT" + suffix[len(suffix)-5:],
@@ -212,11 +243,11 @@ func TestAccountAccountTypeSurfaceDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7U" + suffix[len(suffix)-5:], "name": seedPrefix + " AccountType Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 

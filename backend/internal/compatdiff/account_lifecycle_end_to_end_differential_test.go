@@ -147,7 +147,7 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	if len(h.godoSearchRecords(t, "account.journal", []interface{}{[]interface{}{"type", "=", "sale"}}, []interface{}{"id"}, 1, "id asc")) == 0 {
 		gSeedAccount = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7P" + suffix[len(suffix)-6:], "name": seedPrefix + " Lifecycle Product Sales " + suffix,
-			"internal_type": "income",
+			"account_type": "income",
 		})
 		gSeedJournal = h.godoCreateModel(t, "account.journal", map[string]interface{}{
 			"name": seedPrefix + " Lifecycle Invoices " + suffix, "code": "ZL" + suffix[len(suffix)-5:],
@@ -155,11 +155,11 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 		})
 	}
 	if len(h.godoSearchRecords(t, "account.account",
-		[]interface{}{[]interface{}{"internal_type", "=", "asset_receivable"}},
+		[]interface{}{[]interface{}{"account_type", "=", "asset_receivable"}},
 		[]interface{}{"id"}, 1, "id asc")) == 0 {
 		gReceivable = h.godoCreateModel(t, "account.account", map[string]interface{}{
 			"code": "ZQ7R" + suffix[len(suffix)-5:], "name": seedPrefix + " Lifecycle Receivable " + suffix,
-			"internal_type": "asset_receivable",
+			"account_type": "asset_receivable",
 		})
 	}
 
@@ -201,9 +201,10 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 
 	// lineRole resolves one line row's account to that side's ROLE name through
 	// the shared helpers. Accounting migration 000022 moved godo's stored
-	// internal_type onto the reference's account_type vocabulary (APP-ACC-001q),
-	// so godoAccountRole reads the raw value with no normalisation and
-	// odooAccountRole reads the reference's Odoo 18 account_type.
+	// internal_type onto the reference's account_type vocabulary and
+	// APP-ACC-001t renamed the field account_type, so godoAccountRole reads the
+	// raw value with no normalisation and odooAccountRole reads the reference's
+	// Odoo 18 account_type.
 	lineRole := func(side string, row map[string]interface{}) string {
 		t.Helper()
 		if side == "godo" {
@@ -493,8 +494,9 @@ func TestAccountLifecycleEndToEndDifferential(t *testing.T) {
 	// payment the liquidity side debits the outstanding-receipts account and
 	// the counterpart credits the receivable account. Compare the ROLES, not
 	// the codes: accounting migration 000022 moved godo's stored internal_type
-	// onto the reference's own account_type vocabulary (APP-ACC-001q), so both
-	// sides must now agree on the outstanding-receipts role too.
+	// onto the reference's own account_type vocabulary and APP-ACC-001t renamed
+	// the field, so both sides must now agree on the outstanding-receipts role
+	// too.
 	paymentEntryRoles := func(side string, payment int64) (liquidity, receivable string) {
 		t.Helper()
 		rows := moveLineRows(side, h.accountPaymentMoveID(t, side, payment))

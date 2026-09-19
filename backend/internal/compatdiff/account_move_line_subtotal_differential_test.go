@@ -217,15 +217,15 @@ func (h *diffHarness) subtotalProductLines(t *testing.T, side string, move int64
 // ZQ7-prefixed one (recorded for cleanup) when the database has none.
 func (h *diffHarness) godoIncomeAccountOrCreate(t *testing.T, suffix string, seeded *int64) int64 {
 	t.Helper()
-	domain := []interface{}{[]interface{}{"internal_type", "=", "income"}}
+	domain := []interface{}{[]interface{}{"account_type", "=", "income"}}
 	records := h.godoSearchRecords(t, "account.account", domain, []interface{}{"id"}, 1, "id asc")
 	if len(records) > 0 {
 		return asInt64(records[0]["id"])
 	}
 	*seeded = h.createModelRPC(t, "godo", "account.account", map[string]interface{}{
-		"code":          "ZQ7" + suffix[len(suffix)-6:],
-		"name":          seedPrefix + " Product Sales " + suffix,
-		"internal_type": "income",
+		"code":         "ZQ7" + suffix[len(suffix)-6:],
+		"name":         seedPrefix + " Product Sales " + suffix,
+		"account_type": "income",
 	})
 	return *seeded
 }

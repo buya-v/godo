@@ -16,7 +16,6 @@ func TestAccountingModelsRegistration(t *testing.T) {
 		model string
 		table string
 	}{
-		{"account.account.type", "account_account_type"},
 		{"account.account", "account_account"},
 		{"account.journal", "account_journal"},
 		{"account.move", "account_move"},
@@ -115,6 +114,48 @@ func TestAccountingRequiredFields(t *testing.T) {
 		}
 		if f.Type() != "many2one" {
 			t.Errorf("account.move.line field %q should be many2one, got %q", field, f.Type())
+		}
+	}
+}
+
+// TestAccountAccountTypeSurface pins APP-ACC-001t: Odoo 18 replaced
+// account.account's user_type_id/internal_type and the account.account.type
+// model with the account_type stored selection, so godo must offer exactly that
+// surface and nothing else.
+func TestAccountAccountTypeSurface(t *testing.T) {
+	reg := registry.GetRegistry()
+
+	if _, ok := reg.Get("account.account.type"); ok {
+		t.Error("account.account.type is still registered; Odoo 18 removed it")
+	}
+
+	account, ok := reg.Get("account.account")
+	if !ok {
+		t.Fatal("account.account not registered")
+	}
+	for _, dead := range []string{"user_type_id", "internal_type"} {
+		if _, ok := account.Fields()[dead]; ok {
+			t.Errorf("account.account still declares removed field %q", dead)
+		}
+	}
+	field, ok := account.Fields()["account_type"]
+	if !ok {
+		t.Fatal("account.account missing account_type")
+	}
+	if field.Type() != "selection" {
+		t.Errorf("account.account.account_type should be selection, got %q", field.Type())
+	}
+	if got := len(field.Selection()); got != 18 {
+		t.Errorf("account.account.account_type has %d values, want the reference's 18", got)
+	}
+	for _, value := range []string{"asset_receivable", "liability_payable", "income", "off_balance"} {
+		if !field.IsValidSelectionValue(value) {
+			t.Errorf("account.account.account_type is missing reference value %q", value)
+		}
+	}
+	for _, gone := range []string{"current_assets", "receivable", "payable", "liquidity"} {
+		if field.IsValidSelectionValue(gone) {
+			t.Errorf("account.account.account_type still accepts godo's old %q", gone)
 		}
 	}
 }
