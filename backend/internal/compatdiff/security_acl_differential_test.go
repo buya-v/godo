@@ -257,6 +257,16 @@ func TestSecurityACLDifferential(t *testing.T) {
 					compareProjectAccess(t, role.key+"/"+spec.model+"/unlink", g, o, want.unlink)
 				})
 			}
+
+			// SEC-001b: TECH-001a found that over JSON-RPC godo refuses a
+			// restricted salesman's search_read on ir.attachment where the
+			// reference allows it. Generalise that measurement to the shared
+			// models whose ir.model.access seeding differs, reusing the
+			// salesman the CRUD matrix above already built.
+			if role.key == "salesman" {
+				probeSharedModelReads(t, godoAdminCall, odooAdminCall, godoUserCall, odooUserCall,
+					createAs, gRecords, oRecords, suffix)
+			}
 		})
 	}
 
@@ -616,7 +626,7 @@ func securityACLModels() []aclModelSpec {
 // and leads before partners, users before their partners.
 func unlinkRecordSet(t *testing.T, call accessCall, records map[string][]int64) {
 	t.Helper()
-	order := []string{"sale.order", "crm.lead", "product.product", "res.users", "res.partner"}
+	order := []string{"account.journal", "account.payment.term", "account.incoterms", "account.tax", "sale.order", "crm.lead", "product.product", "res.users", "res.partner"}
 	for _, model := range order {
 		if ids := records[model]; len(ids) > 0 {
 			call(t, model, "unlink", []interface{}{int64IDs(ids)}, nil)
@@ -1122,4 +1132,145 @@ func TestSecurityACLMailTemplateDifferential(t *testing.T) {
 			t.Errorf("godo editor create reported success but no %s template is readable", securityACLPrefix)
 		}
 	})
+}
+
+// SEC-001b: shared ir.model.access differential
+//
+// TECH-001a found that over JSON-RPC godo REFUSES a restricted salesman's
+// search_read on ir.attachment in cases where the reference ALLOWS it, because
+// godo's JSON-RPC dispatcher requires the caller's read ACL on the model itself
+// (backend/internal/api/jsonrpc/model_service.go) while the reference delegates
+// to the owning record. SEC-001b asks whether that is systemic: godo seeds far
+// fewer ir.model.access rows than the reference on many shared models. This leg
+// reuses the salesman TestSecurityACLDifferential already builds and asks it to
+// read one admin-owned record of each shared model below; the two measured
+// outcomes are compared with the harness equivalence helper. A difference is
+// RECORDED, not asserted equal. A case where godo exposes a record the reference
+// hides is reported as a security finding because that is the dangerous
+// direction.
+
+// sharedModelReadSpec is one shared model probed by SEC-001b. values builds the
+// admin-owned record the restricted user reads. The payload uses only fields
+// both systems require, so the create succeeds on each side.
+type sharedModelReadSpec struct {
+	model  string
+	values func(name, suffix string) map[string]interface{}
+}
+
+// sharedModelReadSpecs returns the models probed by SEC-001b, drawn from the
+// shared models where godo seeds fewer ir.model.access rows than the reference.
+// account.journal, account.payment.term and account.incoterms are readable by
+// the reference's salesman groups (base.group_user and
+// sales_team.group_sale_salesman) and not by godo's equivalent groups, so they
+// should reproduce the ir.attachment mechanism. account.tax is readable by the
+// Internal User group on both sides and acts as the control: it shows the
+// divergence is not universal.
+func sharedModelReadSpecs() []sharedModelReadSpec {
+	return []sharedModelReadSpec{
+		{
+			model: "account.journal",
+			values: func(name, suffix string) map[string]interface{} {
+				return map[string]interface{}{"name": name, "code": "Z" + suffix[len(suffix)-4:], "type": "general"}
+			},
+		},
+		{
+			model: "account.payment.term",
+			values: func(name, _ string) map[string]interface{} {
+				return map[string]interface{}{"name": name}
+			},
+		},
+		{
+			model: "account.incoterms",
+			values: func(name, suffix string) map[string]interface{} {
+				return map[string]interface{}{"name": name, "code": "Z" + suffix[len(suffix)-2:]}
+			},
+		},
+		{
+			model: "account.tax",
+			values: func(name, _ string) map[string]interface{} {
+				return map[string]interface{}{
+					"name": name, "amount": 10.0, "amount_type": "percent", "type_tax_use": "sale",
+				}
+			},
+		},
+	}
+}
+
+// sharedModelReadObservation reads one record by id through search_read as the
+// restricted caller and projects what is observable: whether the record was
+// exposed, and the mechanism by which it was decided -- "allowed" (returned to
+// the caller), "filtered" (the call succeeded but returned nothing) or
+// "refused" (an AccessError). search_read is the same gated RPC TECH-001a used.
+func sharedModelReadObservation(t *testing.T, call accessCall, model string, id int64) map[string]interface{} {
+	t.Helper()
+	result, class := call(t, model, "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "=", id}},
+		[]interface{}{"id"},
+	}, nil)
+	if class != nil {
+		name := class.Name
+		if name == "" {
+			name = class.Message
+		}
+		return map[string]interface{}{"exposed": false, "mechanism": "refused", "error": name}
+	}
+	visible := false
+	for _, row := range asMapList(result) {
+		if asInt64(row["id"]) == id {
+			visible = true
+		}
+	}
+	mechanism := "filtered"
+	if visible {
+		mechanism = "allowed"
+	}
+	return map[string]interface{}{"exposed": visible, "mechanism": mechanism}
+}
+
+// sharedModelReadVisible reports whether the restricted caller could see the
+// record, the dimension the security question is about.
+func sharedModelReadVisible(observation map[string]interface{}) bool {
+	visible, _ := observation["exposed"].(bool)
+	return visible
+}
+
+// probeSharedModelReads is SEC-001b. It runs inside TestSecurityACLDifferential's
+// salesman subtest so it reuses the restricted user the SEC-001 matrix already
+// built, and for each shared model it compares the restricted user's
+// search_read against the reference through Compare. Divergences are recorded
+// with both measurements; a godo exposure the reference refused fails the test
+// because that is the security-relevant direction.
+func probeSharedModelReads(t *testing.T, godoAdminCall, odooAdminCall, godoUserCall, odooUserCall accessCall,
+	createAs func(*testing.T, accessCall, string, map[string]interface{}) int64,
+	gRecords, oRecords map[string][]int64, suffix string) {
+	t.Helper()
+	for _, spec := range sharedModelReadSpecs() {
+		spec := spec
+		t.Run("shared-read/"+spec.model, func(t *testing.T) {
+			name := securityACLPrefix + " " + spec.model + " " + suffix
+			gTarget := createAs(t, godoAdminCall, spec.model, spec.values(name, suffix))
+			oTarget := createAs(t, odooAdminCall, spec.model, spec.values(name, suffix))
+			gRecords[spec.model] = append(gRecords[spec.model], gTarget)
+			oRecords[spec.model] = append(oRecords[spec.model], oTarget)
+
+			gOut := sharedModelReadObservation(t, godoUserCall, spec.model, gTarget)
+			oOut := sharedModelReadObservation(t, odooUserCall, spec.model, oTarget)
+			t.Logf("SEC-001b shared-model read: model=%s godo=%v reference=%v", spec.model, gOut, oOut)
+
+			if sharedModelReadVisible(gOut) && !sharedModelReadVisible(oOut) {
+				t.Errorf("POSSIBLE ACCESS-CONTROL FINDING (SEC-001b): godo is MORE PERMISSIVE than the reference on %s: godo exposed the admin-owned record while the reference did not; godo=%v reference=%v",
+					spec.model, gOut, oOut)
+			}
+
+			scenario := "restricted-salesman/" + spec.model + "/search_read"
+			reference := Observation{Scenario: scenario, Capability: "SEC-001", Operation: "execute_kw", Result: oOut}
+			candidate := Observation{Scenario: scenario, Capability: "SEC-001", Operation: "execute_kw", Result: gOut}
+			if err := Compare(reference, candidate, Options{IgnoreErrorMessage: true}); err != nil {
+				t.Logf("RECORDED DIVERGENCE (SEC-001b shared-model read): %s; mechanism godo=%v reference=%v; godo=%v reference=%v\n%v",
+					scenario, gOut["mechanism"], oOut["mechanism"], gOut, oOut, err)
+				return
+			}
+			t.Logf("equivalent (SEC-001b shared-model read): godo matches the reference for %s (godo=%v reference=%v)", scenario, gOut, oOut)
+		})
+	}
 }
