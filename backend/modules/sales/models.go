@@ -106,14 +106,17 @@ func init() {
 		// These three are stored computed monetaries in the reference
 		// (_compute_amount), all readonly to clients for the same reason.
 		// price_tax is "Total Tax" there and sums the line's taxes; it now
-		// reads the tax_ids below (ACC-TAX-003).
-		"price_tax":      registry.NewField("price_tax", "float", "Total Tax", false, true, true, "", "", "", "_compute_amount", []string{"tax_ids"}),
+		// reads the tax_id below (ACC-TAX-003).
+		"price_tax":      registry.NewField("price_tax", "float", "Total Tax", false, true, true, "", "", "", "_compute_amount", []string{"tax_id"}),
 		"price_total":    registry.NewField("price_total", "float", "Total", false, true, true, "", "", "", "_compute_amount", []string{"price_subtotal", "price_tax"}),
 		"price_subtotal": registry.NewField("price_subtotal", "float", "Subtotal", false, true, true, "", "", "", "_compute_amount", []string{"product_uom_qty", "price_unit", "discount"}),
-		// tax_ids is the reference's Taxes many2many (named tax_id there) onto
-		// account.tax. godo names it tax_ids as account.move.line does and
-		// computes price_tax from the linked percent taxes (ACC-TAX-003).
-		"tax_ids": registry.NewField("tax_ids", "many2many", "Taxes", false, false, true, "account.tax", "", "", "", []string{}).
+		// tax_id is the reference's Taxes many2many onto account.tax, under the
+		// reference's own name for this model. The reference is deliberately
+		// inconsistent: sale.order.line names the link tax_id, while
+		// account.move.line names its own link tax_ids, so godo matches that
+		// naming rather than unifying the two. price_tax is computed from the
+		// linked percent taxes (ACC-TAX-003).
+		"tax_id": registry.NewField("tax_id", "many2many", "Taxes", false, false, true, "account.tax", "", "", "", []string{}).
 			SetRelationTable("sale_order_line_account_tax_rel", "sale_order_line_id", "account_tax_id"),
 		// qty_delivered is sale_stock's stored quantity: the quantity the line's
 		// done stock moves actually delivered, minus returned quantities. The

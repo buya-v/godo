@@ -93,7 +93,7 @@ func computeOrderLineSubtotal(ctx context.Context, recordID int64, record map[st
 
 // computeOrderLineTax is the sum of the line's percent taxes, applied to the
 // discounted subtotal and rounded to two decimals the way ACC-TAX-001 computes
-// an account.move.line's tax. tax_ids links the account.tax rows (ACC-TAX-003);
+// an account.move.line's tax. tax_id links the account.tax rows (ACC-TAX-003);
 // a line with no percent taxes still reads 0.
 func computeOrderLineTax(ctx context.Context, recordID int64, record map[string]interface{}) (interface{}, error) {
 	percent, err := orderLineTaxPercent(ctx, recordID)

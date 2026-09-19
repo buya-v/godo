@@ -482,7 +482,9 @@ func taxRound2(value float64) float64 {
 // line's price_subtotal/price_tax/price_total and the order's
 // amount_untaxed/amount_tax/amount_total are compared, then the draft invoice
 // the order's wizard creates is compared on its product line's tax_ids and its
-// amounts. The sale invoice lifecycle differential clears the reference line's
+// amounts. It also pins the reference's split taxes field naming on both sides
+// (APP-SALE-001e): sale.order.line serves tax_id and account.move.line serves
+// tax_ids. The sale invoice lifecycle differential clears the reference line's
 // taxes to keep its tax-free scenario comparable; this is its taxed
 // counterpart, and it leaves that scenario untouched.
 func TestDifferentialSaleOrderLineTax(t *testing.T) {
@@ -600,14 +602,54 @@ func TestDifferentialSaleOrderLineTax(t *testing.T) {
 	oOrder = h.createModelRPC(t, "reference", "sale.order", map[string]interface{}{"partner_id": oPartner})
 	gLine = h.createModelRPC(t, "godo", "sale.order.line", map[string]interface{}{
 		"order_id": gOrder, "product_id": gProduct, "product_uom_qty": 3.0, "price_unit": 10.5,
-		"tax_ids": []interface{}{[]interface{}{6, 0, []interface{}{gTax}}},
+		"tax_id": []interface{}{[]interface{}{6, 0, []interface{}{gTax}}},
 	})
-	// The reference names the order-line taxes tax_id; godo names them tax_ids
-	// as account.move.line does.
+	// Both sides name the order-line taxes tax_id; the invoice line's own link
+	// is tax_ids on both sides (APP-SALE-001e).
 	oLine = h.createModelRPC(t, "reference", "sale.order.line", map[string]interface{}{
 		"order_id": oOrder, "product_id": oProduct, "product_uom_qty": 3.0, "price_unit": 10.5,
 		"tax_id": []interface{}{[]interface{}{6, 0, []interface{}{oTax}}},
 	})
+
+	// APP-SALE-001e: the reference is deliberately inconsistent about the
+	// taxes field name -- sale.order.line exposes tax_id while
+	// account.move.line exposes tax_ids -- and godo must match that split
+	// rather than unify the two. Both sides must serve exactly one of the
+	// two names per model, as a many2many onto account.tax.
+	for _, surface := range []struct {
+		model  string
+		want   string
+		absent string
+	}{
+		{"sale.order.line", "tax_id", "tax_ids"},
+		{"account.move.line", "tax_ids", "tax_id"},
+	} {
+		for _, side := range []string{"godo", "reference"} {
+			result := h.callModelRPC(t, side, surface.model, "fields_get", []interface{}{
+				[]interface{}{surface.want, surface.absent},
+				[]interface{}{"type", "string", "relation", "store"},
+			})
+			defs, ok := result.(map[string]interface{})
+			if !ok {
+				t.Fatalf("%s %s.fields_get returned %T, want an object keyed by field name", side, surface.model, result)
+			}
+			def, ok := defs[surface.want].(map[string]interface{})
+			if !ok {
+				t.Errorf("%s %s does not serve %s: %v", side, surface.model, surface.want, defs)
+				continue
+			}
+			if gotType, _ := def["type"].(string); gotType != "many2many" {
+				t.Errorf("%s %s.%s type = %q, want many2many", side, surface.model, surface.want, gotType)
+			}
+			if gotRelation, _ := def["relation"].(string); gotRelation != "account.tax" {
+				t.Errorf("%s %s.%s relation = %q, want account.tax", side, surface.model, surface.want, gotRelation)
+			}
+			if _, present := defs[surface.absent]; present {
+				t.Errorf("%s %s serves %s as well as %s; the reference names only one", side, surface.model, surface.absent, surface.want)
+			}
+		}
+	}
+
 	h.runPickingMethod(t, "sale.order", "action_confirm", gOrder, oOrder)
 
 	// 3 x 10.5 = 31.5 untaxed; 15% of it is 4.725, which rounds to 4.73, so the

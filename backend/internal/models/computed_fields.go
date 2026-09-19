@@ -558,7 +558,8 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 	//   price_subtotal = qty * price_unit * (1 - discount/100)
 	//   price_tax      = sum of the line's percent taxes
 	//   price_total    = price_subtotal + price_tax
-	// ACC-TAX-003 links taxes to the line (tax_ids) and computes price_tax and
+	// ACC-TAX-003 links taxes to the line (tax_id; the reference's name for
+	// this model specifically) and computes price_tax and
 	// price_total from them, exactly as ACC-TAX-001 computes an
 	// account.move.line's tax and total. A line with no taxes still reads
 	// price_tax 0 and price_total = price_subtotal.
@@ -607,7 +608,7 @@ func RegisterComputedFields(dbPool *db.Pool, reg *registry.Registry) error {
 			}
 			depends := field.Depends()
 			if len(depends) == 0 {
-				depends = []string{"tax_ids"}
+				depends = []string{"tax_id"}
 			}
 			err := computed.RegisterComputedField(saleLineModel, "price_tax", "_compute_amount", depends, computeFunc)
 			if err != nil {

@@ -16,11 +16,11 @@ func init() {
 
 // saleOrderLineProtectedFields is the godo-name subset of the reference's
 // sale.order.line._get_protected_fields(). The reference also protects
-// product_uom and analytic_distribution, which godo does not model, and it
-// names the taxes field tax_id where godo registers tax_ids, so that is the
-// name a client writes here.
+// product_uom and analytic_distribution, which godo does not model; the
+// taxes field is tax_id on both sides, so this list matches the reference's
+// protected names exactly.
 var saleOrderLineProtectedFields = []string{
-	"product_id", "name", "price_unit", "product_uom_qty", "tax_ids",
+	"product_id", "name", "price_unit", "product_uom_qty", "tax_id",
 }
 
 // guardSaleOrderLineWrite reproduces the locked-order branch of
