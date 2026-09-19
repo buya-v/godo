@@ -16,11 +16,13 @@ func init() {
 		"partner_id":   registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
 		"user_id":      registry.NewField("user_id", "many2one", "Project Manager", false, false, true, "res.users", "", "", "", []string{}),
 		"date_start":   registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
-		"date_end":     registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
-		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"description":  registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
-		"color":        registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		// APP-PROJ-001e: the reference's project.project end date is `date`
+		// ('Expiration Date', DATE), not date_end.
+		"date":        registry.NewField("date", "date", "Expiration Date", false, false, true, "", "", "", "", []string{}),
+		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
+		"description": registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
+		"color":       registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
+		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 		// privacy_visibility is the reference's required selection with string
 		// "Visibility"; values, labels and the 'portal' column default are read
 		// from the pinned reference's fields_get/default_get by
@@ -55,12 +57,15 @@ func init() {
 		// res.users named "Assignees"; the link table is shared with the
 		// reference's per-user personal stages, but only the task<->user link
 		// is modelled here (APP-PROJ-001d).
-		"user_ids":        registry.NewField("user_ids", "many2many", "Assignees", false, false, true, "res.users", "", "", "", []string{}).SetRelationTable("project_task_user_rel", "task_id", "user_id"),
-		"partner_id":      registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
-		"date_start":      registry.NewField("date_start", "date", "Start Date", false, false, true, "", "", "", "", []string{}),
-		"date_end":        registry.NewField("date_end", "date", "End Date", false, false, true, "", "", "", "", []string{}),
+		"user_ids":   registry.NewField("user_ids", "many2many", "Assignees", false, false, true, "res.users", "", "", "", []string{}).SetRelationTable("project_task_user_rel", "task_id", "user_id"),
+		"partner_id": registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", []string{}),
+		// APP-PROJ-001e: the reference has no project.task.date_start (its
+		// nearest field, date_assign, is a readonly assignment timestamp, not a
+		// user-entered start date -- recorded divergence) and no progress
+		// column, so both are dropped. date_end is the reference's 'Ending
+		// Date' DATETIME, not the DATE godo declared.
+		"date_end":        registry.NewField("date_end", "datetime", "Ending Date", false, false, true, "", "", "", "", []string{}),
 		"date_deadline":   registry.NewField("date_deadline", "datetime", "Deadline", false, false, true, "", "", "", "", []string{}),
-		"progress":        registry.NewField("progress", "integer", "Progress (%)", false, false, true, "", "", "", "", []string{}),
 		"allocated_hours": registry.NewField("allocated_hours", "float", "Allocated Hours", false, false, true, "", "", "", "", []string{}),
 		"priority":        registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", []string{}),
 		"sequence":        registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", []string{}),

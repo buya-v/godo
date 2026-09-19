@@ -63,11 +63,14 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
   const [startDate, setStartDate] = useState<Date>(() => startOfMonth(new Date()));
   const [zoomLevel, setZoomLevel] = useState<ZoomLevel>('week');
 
-  // Field configuration from context
+  // Field configuration from context. APP-PROJ-001e: project.task no longer
+  // declares date_start or progress (the pinned reference has neither), so the
+  // godo-only gantt maps its start bar to create_date and only shows progress
+  // when a context names a field that still exists.
   const titleField = context.title_field || 'name';
-  const startDateField = context.start_date_field || 'date_start';
+  const startDateField = context.start_date_field || 'create_date';
   const endDateField = context.end_date_field || 'date_end';
-  const progressField = context.progress_field || 'progress';
+  const progressField = context.progress_field || '';
   const colorField = context.color_field || 'color';
   const dependencyField = context.dependency_field || 'depend_on_ids';
   const showDependencies = context.show_dependencies !== false; // Default true
@@ -128,7 +131,10 @@ const GanttView: React.FC<GanttViewProps> = ({ model, domain = [], context = {} 
       setLoading(true);
       setError(null);
 
-      const fields = ['id', titleField, startDateField, endDateField, progressField, colorField];
+      const fields = ['id', titleField, startDateField, endDateField, colorField];
+      if (progressField) {
+        fields.push(progressField);
+      }
       if (showDependencies) {
         fields.push(dependencyField);
       }

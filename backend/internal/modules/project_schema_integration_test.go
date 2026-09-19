@@ -15,10 +15,11 @@ import (
 	_ "github.com/buya-v/godo/modules/project"
 )
 
-// TestProjectInstall_CreatesTaskColumns guards the project.task schema against
-// regressions where model-declared scalar fields (date_start, date_end,
-// progress) are missing from the module migration. This was the root cause of
-// the project.task create flow failing at read-back time.
+// TestProjectInstall_CreatesTaskColumns guards the project.task / project.project
+// schema against the pinned Odoo 18 reference. APP-PROJ-001e: project.task's end
+// field is a DATETIME ('Ending Date'), the reference has no project.task
+// date_start or progress at all, and project.project's end field is `date`
+// ('Expiration Date'), not date_end.
 func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
 	ctx := context.Background()
 	pool := testutil.SharedTestDB(t)
@@ -44,7 +45,22 @@ func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
 	}
 	assertInstalled(t, sm, "project")
 
-	for _, col := range []string{"date_start", "date_end", "progress"} {
+	// The reference's project.task.date_end is a datetime.
+	var endType string
+	if err := pool.QueryRow(ctx, `
+		SELECT data_type FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name = 'project_task'
+		  AND column_name = 'date_end'
+	`).Scan(&endType); err != nil {
+		t.Fatalf("read project_task.date_end data type: %v", err)
+	}
+	if endType != "timestamp without time zone" {
+		t.Errorf("project_task.date_end data type = %q, want timestamp without time zone (reference project.task.date_end is a datetime)", endType)
+	}
+
+	// migration 000011 drops the two godo-only columns.
+	for _, col := range []string{"date_start", "progress"} {
 		var exists bool
 		if err := pool.QueryRow(ctx, `
 			SELECT EXISTS (
@@ -56,9 +72,37 @@ func TestProjectInstall_CreatesTaskColumns(t *testing.T) {
 		`, col).Scan(&exists); err != nil {
 			t.Fatalf("check column %s: %v", col, err)
 		}
-		if !exists {
-			t.Errorf("project_task column %q was not created by the project module migration", col)
+		if exists {
+			t.Errorf("project_task column %q must not exist: the pinned reference declares no such field", col)
 		}
+	}
+
+	// project.project's end field is `date`, and date_end must be gone.
+	var projectDateType string
+	if err := pool.QueryRow(ctx, `
+		SELECT data_type FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name = 'project_project'
+		  AND column_name = 'date'
+	`).Scan(&projectDateType); err != nil {
+		t.Fatalf("read project_project.date data type: %v", err)
+	}
+	if projectDateType != "date" {
+		t.Errorf("project_project.date data type = %q, want date (reference project.project.date is a DATE)", projectDateType)
+	}
+	var projectDateEndExists bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public'
+			  AND table_name = 'project_project'
+			  AND column_name = 'date_end'
+		)
+	`).Scan(&projectDateEndExists); err != nil {
+		t.Fatalf("check project_project.date_end: %v", err)
+	}
+	if projectDateEndExists {
+		t.Error("project_project.date_end must not exist: the pinned reference's end field is `date`")
 	}
 
 	// Same-named reference fields whose shape must match: Odoo 18 declares

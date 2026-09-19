@@ -140,7 +140,9 @@ export interface Project extends BaseRecord {
   partner_id?: number | null;
   user_id?: number | null;
   date_start?: string | null;
-  date_end?: string | null;
+  // APP-PROJ-001e: the reference's project end date is `date` ('Expiration
+  // Date'), not `date_end`.
+  date?: string | null;
   description?: string | null;
 }
 

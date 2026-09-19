@@ -21,13 +21,13 @@ import (
 // tag_ids/sale_line_id, ...) or that the reference itself statically hides are
 // recorded as reference-only and are REF-001/other-capability work, not a
 // VIEW-001 gap; fields godo serves that the reference arch does not declare
-// (account.move amount_total/journal_id/partner_id, project.project date_end)
-// are recorded as godo-only extensions. Nothing is created on either side.
+// (account.move amount_total/journal_id/partner_id) are recorded as godo-only
+// extensions. Nothing is created on either side.
 //
 // The gaps this fixture closes -- account.move's missing invoice_date/
 // move_type/invoice_origin/amount_residual and search arch, res.users' missing
 // lang/name and search arch, res.company's missing form/search arches and its
-// email/phone default columns, project.project's name/date_start/date_end/
+// email/phone default columns, project.project's name/date_start/date/
 // active default columns and search arch -- are fixed in migration 000056 and
 // the accounting/project module view XML.
 //
@@ -295,15 +295,15 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"name", "partner_id", "sale_line_id", "sequence", "tag_ids", "user_id",
 		},
 		registeredHidden: []string{
-			"active", "company_id", "message_needaction", "name",
+			"active", "company_id", "date", "message_needaction", "name",
 		},
 		godo: []string{
-			"active", "date_end", "date_start", "display_name", "name", "partner_id", "user_id",
+			"active", "date", "date_start", "display_name", "name", "partner_id", "user_id",
 		},
 		referenceOnly: []string{
-			"allow_billable", "allow_milestones", "company_id", "date", "is_favorite", "is_milestone_exceeded", "last_update_color", "last_update_status", "message_needaction", "sale_line_id", "sequence", "tag_ids",
+			"allow_billable", "allow_milestones", "company_id", "is_favorite", "is_milestone_exceeded", "last_update_color", "last_update_status", "message_needaction", "sale_line_id", "sequence", "tag_ids",
 		},
-		godoOnly: []string{"date_end"},
+		godoOnly: []string{},
 		defaultVisible: []string{
 			"display_name", "partner_id", "user_id",
 		},
@@ -325,16 +325,16 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"task_completion_percentage", "task_count", "update_count", "user_id",
 		},
 		registeredHidden: []string{
-			"active", "company_id", "privacy_visibility",
+			"active", "company_id", "date", "privacy_visibility",
 		},
 		godo: []string{
-			"active", "company_id", "date_end", "date_start", "description",
+			"active", "company_id", "date", "date_start", "description",
 			"name", "partner_id", "user_id",
 		},
 		referenceOnly: []string{
 			"access_instruction_message", "alias_contact", "alias_domain_id",
 			"alias_email", "alias_id", "alias_name", "allow_billable",
-			"closed_task_count", "date", "display_sales_stat_buttons",
+			"closed_task_count", "display_sales_stat_buttons",
 			"has_any_so_to_invoice", "has_any_so_with_nothing_to_invoice",
 			"is_favorite", "label_tasks", "last_update_color",
 			"last_update_status", "privacy_visibility",
@@ -342,7 +342,7 @@ var view001AccountUsersCompanyProjectArches = []view001ArchPin{
 			"sale_line_id", "sale_order_count", "sale_order_state", "tag_ids",
 			"task_completion_percentage", "task_count", "update_count",
 		},
-		godoOnly: []string{"date_end"},
+		godoOnly: []string{},
 	},
 
 	{

@@ -31,6 +31,17 @@ import (
 // godo. The literal stage names are test-chosen, so only name equality within
 // each system is asserted, never Odoo's stock stage labels.
 //
+// APP-PROJ-001e reconciles the remaining field divergences this fixture now
+// pins: project.project's end field is the reference's `date` (DATE), not
+// date_end; project.task.date_end is a DATETIME on both; and neither system
+// declares project.task.date_start or progress. godo's godo-only start date was
+// DROPPED rather than renamed: the reference's nearest field, date_assign, is
+// an automatic DATETIME with no godo counterpart. The test measures that it is
+// unset on creation and stays unset after a direct user_ids write on an
+// existing task, and is only written when a task is created with an assignee,
+// so godo's user-entered date_start was not renamed into it; the divergence is
+// recorded instead.
+//
 // The project module lives in the reference database named by
 // ODOO_REFERENCE_APPS_DB (default godo_ref_apps), not the default
 // ODOO_REFERENCE_DB (godo_ref), so the test skips with a clear message when
@@ -67,11 +78,16 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 			"set ODOO_REFERENCE_APPS_DB to a database with the project module installed", refDB, err)
 	}
 
+	// APP-PROJ-001e: compare the field names and TYPES the reconciliation
+	// touched, on both systems, before creating any records.
+	h.assertLifecycleFieldParity(t)
+
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	projectName := "ZQ7Life-Project-" + suffix
 	taskName := "ZQ7Life-Task-" + suffix
 	freshTaskName := "ZQ7Life-Fresh-" + suffix
 	movedTaskName := "ZQ7Life-Moved-" + suffix
+	assignedTaskName := "ZQ7Life-Assigned-" + suffix
 	stageOneName := "ZQ7Life-New-" + suffix
 	stageTwoName := "ZQ7Life-Done-" + suffix
 	const deadline = "2030-01-15 12:00:00"
@@ -82,6 +98,7 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 		gTask, oTask                       int64
 		gFresh, oFresh                     int64
 		gMoved, oMoved                     int64
+		oAssigned                          int64
 	)
 	t.Cleanup(func() {
 		// The test context is canceled by the time cleanups run, so use a fresh
@@ -109,6 +126,7 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 			id    int64
 		}{
 			{"project.task", oTask}, {"project.task", oFresh}, {"project.task", oMoved},
+			{"project.task", oAssigned},
 			{"project.task.type", oStage1}, {"project.task.type", oStage2},
 			{"project.project", oProj},
 		} {
@@ -150,6 +168,12 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 		"name": taskName, "project_id": oProj, "stage_id": oStage1,
 	})
 	h.compareTaskCreate(t, "create", gTask, oTask, stageOneName, deadline)
+
+	// APP-PROJ-001e: the reference's date_assign is unset on creation, so it is
+	// not a user-entered start date like godo's dropped date_start.
+	if assigned := h.measureReferenceDateAssign(t, "create (unassigned)", oTask); assigned != "" {
+		t.Errorf("reference project.task.date_assign = %q right after creation, want unset", assigned)
+	}
 
 	// Step 4: unlink is allowed at creation time on both systems.
 	gFresh = h.godoCreateModel(t, "project.task", map[string]interface{}{
@@ -209,6 +233,29 @@ func TestProjectLifecycleDifferential(t *testing.T) {
 		"date_deadline": deadline,
 	})
 	h.compareTaskAssignment(t, "assign + deadline", gTask, oTask, deadline)
+
+	// APP-PROJ-001e measured semantics: a direct user_ids write on an existing
+	// task does NOT write the reference's date_assign (measured here and logged),
+	// so it is not a plain assignment timestamp. It is written only when a task
+	// is created with an assignee, as measured next; godo has neither date_assign
+	// nor (now) date_start, so this is recorded as a divergence, not asserted
+	// away by a rename.
+	h.measureReferenceDateAssign(t, "user_ids write on existing task", oTask)
+
+	oAssigned = h.odooCreateModel(t, "project.task", map[string]interface{}{
+		"name": assignedTaskName, "project_id": oProj, "stage_id": oStage1,
+		"user_ids": []interface{}{[]interface{}{6, 0, []interface{}{odooUID}}},
+	})
+	if assigned := h.measureReferenceDateAssign(t, "create with assignee", oAssigned); assigned == "" {
+		t.Errorf("reference project.task.date_assign is unset on a task created with an assignee; the recorded date_start divergence no longer holds")
+	} else {
+		h.logf("recorded divergence: reference project.task.date_assign is auto-written when a task is created with an assignee (%q); godo declares neither date_assign nor date_start", assigned)
+	}
+	if allowed, err := h.tryOdooUnlink(t, "project.task", oAssigned); !allowed {
+		t.Errorf("reference project.task.unlink of the ZQ7 assigned task was refused (%s)", err)
+	} else {
+		oAssigned = 0
+	}
 
 	// Step 8: mark the task done the way each system models it.
 	h.requireGodoWrite(t, "project.task", gTask, map[string]interface{}{"state": "1_done"})
@@ -453,4 +500,110 @@ func (h *diffHarness) requireOdooWrite(t *testing.T, model string, id int64, val
 		[]interface{}{[]interface{}{id}, values}, nil, &result); err != nil {
 		t.Fatalf("reference %s.write(%d, %v) failed: %v", model, id, values, err)
 	}
+}
+
+// lifecycleFieldPin is a (model, field, type) expectation applied to both
+// systems. An empty typ means the field must be absent.
+type lifecycleFieldPin struct {
+	model string
+	field string
+	typ   string
+}
+
+// assertLifecycleFieldParity compares, from fields_get on both systems, the
+// project.project / project.task field names and types APP-PROJ-001e
+// reconciled. Same-named fields must carry the same type; godo-only fields must
+// be gone. date_assign is checked separately because it is reference-only.
+func (h *diffHarness) assertLifecycleFieldParity(t *testing.T) {
+	t.Helper()
+	pins := []lifecycleFieldPin{
+		{"project.project", "date", "date"},
+		{"project.project", "date_start", "date"},
+		{"project.project", "date_end", ""},
+		{"project.task", "date_end", "datetime"},
+		{"project.task", "date_start", ""},
+		{"project.task", "progress", ""},
+	}
+	for _, pin := range pins {
+		for _, side := range []struct {
+			name string
+			godo bool
+		}{{"godo", true}, {"reference", false}} {
+			typ, present := h.fieldType(t, side.godo, pin.model, pin.field)
+			if pin.typ == "" {
+				if present {
+					t.Errorf("%s %s.%s is declared (%q); APP-PROJ-001e requires it absent like the reference", side.name, pin.model, pin.field, typ)
+				}
+				continue
+			}
+			if !present {
+				t.Errorf("%s %s.%s is missing, want type %q", side.name, pin.model, pin.field, pin.typ)
+				continue
+			}
+			if typ != pin.typ {
+				t.Errorf("%s %s.%s type = %q, want %q like the reference", side.name, pin.model, pin.field, typ, pin.typ)
+			}
+		}
+	}
+
+	// The reference's nearest-to-date_start field is date_assign, an automatic
+	// DATETIME written when a task is created with an assignee (a direct
+	// user_ids write on an existing task does not write it); godo drops
+	// date_start instead of renaming into it.
+	typ, present := h.fieldType(t, false, "project.task", "date_assign")
+	if !present {
+		t.Fatalf("reference project.task.date_assign is missing; the recorded date_start divergence no longer holds")
+	}
+	if typ != "datetime" {
+		t.Errorf("reference project.task.date_assign type = %q, want datetime", typ)
+	}
+	for _, field := range []string{"date_start", "date_assign"} {
+		if typ, present := h.fieldType(t, true, "project.task", field); present {
+			t.Errorf("godo project.task.%s is declared (%q); the reference has no date_start and date_assign is a reference-only automatic timestamp", field, typ)
+		}
+	}
+	h.logf("equivalent: project.project date/date_start and project.task date_end types match the reference; godo declares neither date_start nor progress")
+}
+
+// fieldType returns a field's declared type from fields_get, and whether the
+// model declares it at all.
+func (h *diffHarness) fieldType(t *testing.T, godo bool, model, field string) (string, bool) {
+	t.Helper()
+	args := []interface{}{[]interface{}{field}, []interface{}{"type"}}
+	var (
+		result interface{}
+		class  *rpcErrorClass
+		err    error
+	)
+	if godo {
+		result, class, err = h.godoExecuteKW(t, model, "fields_get", args, nil)
+	} else {
+		result, class, err = h.odooExecuteKW(t, model, "fields_get", args, nil)
+	}
+	if err != nil {
+		t.Fatalf("%s.fields_get(%s) transport failed: %v", model, field, err)
+	}
+	if class != nil {
+		t.Fatalf("%s.fields_get(%s) raised %s: %s", model, field, class.Name, class.Message)
+	}
+	all, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s.fields_get returned %T, want an object keyed by field name", model, result)
+	}
+	def, ok := all[field].(map[string]interface{})
+	if !ok {
+		return "", false
+	}
+	typ, _ := def["type"].(string)
+	return typ, true
+}
+
+// measureReferenceDateAssign reads the reference's project.task.date_assign at
+// a lifecycle step so the test establishes when it is written.
+func (h *diffHarness) measureReferenceDateAssign(t *testing.T, label string, id int64) string {
+	t.Helper()
+	record := h.rpcReadFields(t, false, "project.task", id, "date_assign")
+	value, _ := record["date_assign"].(string)
+	h.logf("measured: reference project.task.date_assign after %s = %q", label, value)
+	return value
 }
