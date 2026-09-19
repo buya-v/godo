@@ -107,6 +107,22 @@ func TestSecurityACLDifferential(t *testing.T) {
 			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
 	})
 
+	// SEC-001a: res.users.is_superuser is a deliberate, recorded godo
+	// divergence. The pinned Odoo 18 reference declares no such field -- it
+	// derives superuser from the user id (SUPERUSER_ID = 1) -- while godo
+	// sources the request context's superuser flag from a stored boolean
+	// column. Pin the reference half here so the divergence cannot drift
+	// unnoticed; this call only reads fields_get and creates no record.
+	odooUsersFields, class := odooAdminCall(t, "res.users", "fields_get",
+		[]interface{}{[]interface{}{"is_superuser"}}, nil)
+	if class != nil {
+		t.Errorf("reference res.users.fields_get(is_superuser): %s %s", class.Name, class.Message)
+	} else if fields, ok := odooUsersFields.(map[string]interface{}); !ok {
+		t.Errorf("reference res.users.fields_get returned %T, want an object keyed by field name", odooUsersFields)
+	} else if _, present := fields["is_superuser"]; present {
+		t.Errorf("pinned reference res.users now declares is_superuser; SEC-001a records that the reference derives superuser from SUPERUSER_ID = 1 and declares no such field, so this divergence has drifted")
+	}
+
 	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
 	if err != nil {
 		t.Fatalf("resolve ACL groups: %v", err)
