@@ -690,8 +690,8 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	h.compareReceiptState(t, "partly received receipt button_validate", gR1, oR1, "assigned")
 	h.compareMovePickedByID(t, "partly received receipt button_validate", gM1, oM1, true)
 
-	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR1})
-	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR1}}})
+	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(gR1))
+	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(oR1))
 	h.runBackorderChoice(t, "process", gWizard, oWizard, gR1, oR1)
 	h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard)
 
@@ -717,8 +717,8 @@ func TestStockReceiptBackorderDifferential(t *testing.T) {
 	h.compareMovePickedByID(t, "partly received receipt cancel write quantity", gM2, oM2, false)
 	h.compareButtonValidateBackorderAction(t, "partly received receipt cancel button_validate", gR2, oR2)
 	h.compareMovePickedByID(t, "partly received receipt cancel button_validate", gM2, oM2, true)
-	gWizard2 := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gR2})
-	oWizard2 := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oR2}}})
+	gWizard2 := h.godoCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(gR2))
+	oWizard2 := h.odooCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(oR2))
 	h.runBackorderChoice(t, "process_cancel_backorder", gWizard2, oWizard2, gR2, oR2)
 	h.godoDeleteModel(t, "stock.backorder.confirmation", gWizard2)
 	h.compareReceiptState(t, "partly received receipt process_cancel_backorder", gR2, oR2, "done")
@@ -781,6 +781,7 @@ func (h *diffHarness) compareReceiptBackorder(t *testing.T, step string, gBackor
 // button_validate action carries, and fails on either side's error.
 func (h *diffHarness) runBackorderChoice(t *testing.T, method string, gWizard, oWizard, gPicking, oPicking int64) {
 	t.Helper()
+	h.compareWizardPickIDs(t, method+" wizard", gWizard, oWizard, gPicking, oPicking)
 	kwargs := func(id int64) map[string]interface{} {
 		return map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{id}}}
 	}

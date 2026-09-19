@@ -636,8 +636,9 @@ func TestSaleDeliveryDifferential(t *testing.T) {
 
 	// The wizard's process choice completes the reserved 2 and leaves a 3-unit
 	// backorder holding the rest, with nothing on hand.
-	gWizard3 = h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gPicking3})
-	oWizard3 = h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oPicking3}}})
+	gWizard3 = h.godoCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(gPicking3))
+	oWizard3 = h.odooCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(oPicking3))
+	h.compareWizardPickIDs(t, "sale partial order process wizard", gWizard3, oWizard3, gPicking3, oPicking3)
 	gProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{gPicking3}}}
 	oProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{oPicking3}}}
 	if _, gClass, err := h.godoExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{gWizard3}}, gProcessKwargs); err != nil || gClass != nil {

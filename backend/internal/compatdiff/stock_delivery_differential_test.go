@@ -2,6 +2,7 @@ package compatdiff
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -437,15 +438,18 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareOnHand(t, "over-delivery button_validate", gProduct, oProduct, 2.0)
 	h.compareReserved(t, "over-delivery button_validate", gProduct, oProduct, 2.0)
 
-	// Step 9: the wizard's "Create Backorder?" choice. The reference client
-	// creates the wizard with pick_ids and its process validates again with
-	// skip_backorder; godo's single-transfer wizard takes picking_id and its
-	// process reads it. Both complete the transfer with the 2 reserved and leave
-	// a confirmed backorder holding the remaining 8, so nothing is on hand. The
+	// Step 9: the wizard's "Create Backorder?" choice. Both systems model the
+	// reference's pick_ids many2many, so a client creates the wizard with the
+	// same payload on each: an Odoo command 4 linking the transfer, exactly the
+	// default_pick_ids the button_validate action context carries. The reference
+	// process validates again with skip_backorder; godo performs the split
+	// directly. Both complete the transfer with the 2 reserved and leave a
+	// confirmed backorder holding the remaining 8, so nothing is on hand. The
 	// wizard records are transient; the backorder transfer is located through
 	// its backorder_id link.
-	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gOver})
-	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oOver}}})
+	gWizard := h.godoCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(gOver))
+	oWizard := h.odooCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(oOver))
+	h.compareWizardPickIDs(t, "process wizard", gWizard, oWizard, gOver, oOver)
 	gProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{gOver}}}
 	oProcessKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{oOver}}}
 	if _, gClass, err = h.godoExecuteKW(t, "stock.backorder.confirmation", "process", []interface{}{[]interface{}{gWizard}}, gProcessKwargs); err != nil || gClass != nil {
@@ -525,8 +529,9 @@ func TestStockDeliveryDifferential(t *testing.T) {
 	h.compareReceiptState(t, "no-backorder over-delivery button_validate", gCancelOver, oCancelOver, "assigned")
 	h.compareMoveStates(t, "no-backorder over-delivery button_validate", gCancelOver, oCancelOver, []string{"partially_available"})
 
-	gCancelWizard := h.godoCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"picking_id": gCancelOver})
-	oCancelWizard := h.odooCreateModel(t, "stock.backorder.confirmation", map[string]interface{}{"pick_ids": []interface{}{[]interface{}{4, oCancelOver}}})
+	gCancelWizard := h.godoCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(gCancelOver))
+	oCancelWizard := h.odooCreateModel(t, "stock.backorder.confirmation", backorderWizardValues(oCancelOver))
+	h.compareWizardPickIDs(t, "process_cancel_backorder wizard", gCancelWizard, oCancelWizard, gCancelOver, oCancelOver)
 	gCancelKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{gCancelOver}}}
 	oCancelKwargs := map[string]interface{}{"context": map[string]interface{}{"button_validate_picking_ids": []interface{}{oCancelOver}}}
 	if _, gClass, err = h.godoExecuteKW(t, "stock.backorder.confirmation", "process_cancel_backorder", []interface{}{[]interface{}{gCancelWizard}}, gCancelKwargs); err != nil || gClass != nil {
@@ -879,5 +884,105 @@ func (h *diffHarness) compareButtonValidateBackorderAction(t *testing.T, step st
 	if oAction["res_model"] != "stock.backorder.confirmation" {
 		t.Fatalf("reference button_validate on %s opened %v, want stock.backorder.confirmation", step, oAction["res_model"])
 	}
-	t.Logf("equivalent: button_validate of a draft transfer that reserved only part of its demand returns the %v action on both systems", oAction["res_model"])
+	gDefault := wizardDefaultPickIDs(gAction["context"])
+	oDefault := wizardDefaultPickIDs(oAction["context"])
+	if len(gDefault) != 1 || gDefault[0] != gID {
+		t.Fatalf("godo button_validate on %s action context default_pick_ids = %v, want [%d]", step, gDefault, gID)
+	}
+	if len(oDefault) != 1 || oDefault[0] != oID {
+		t.Fatalf("reference button_validate on %s action context default_pick_ids = %v, want [%d]", step, oDefault, oID)
+	}
+	t.Logf("equivalent: button_validate of a draft transfer that reserved only part of its demand returns the %v action with default_pick_ids [[4, %d]] on both systems", oAction["res_model"], oID)
+}
+
+// wizardDefaultPickIDs reads the Odoo command-4 ids from an action context's
+// default_pick_ids, the payload the button_validate action seeds the backorder
+// wizard with ([(4, p.id) for p in self] on the reference).
+func wizardDefaultPickIDs(context interface{}) []int64 {
+	ctx, ok := context.(map[string]interface{})
+	if !ok {
+		return nil
+	}
+	items, ok := ctx["default_pick_ids"].([]interface{})
+	if !ok {
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		command, ok := item.([]interface{})
+		if !ok || len(command) < 2 {
+			continue
+		}
+		op, ok := numericID(command[0])
+		if !ok || op != 4 {
+			continue
+		}
+		if id, ok := numericID(command[1]); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// backorderWizardValues is the payload a client that follows button_validate's
+// action writes to open the stock.backorder.confirmation wizard: its
+// default_pick_ids [(4, id)] links the transfer through the pick_ids
+// many2many, which both systems model now; godo used a picking_id many2one
+// until APP-STOCK-001d. Keeping the shape in one helper means every stock
+// differential creates the wizard the same way.
+func backorderWizardValues(pickingID int64) map[string]interface{} {
+	return map[string]interface{}{
+		"pick_ids": []interface{}{[]interface{}{4, pickingID}},
+	}
+}
+
+// compareWizardPickIDs asserts the backorder wizard links its transfer through
+// the pick_ids many2many on both systems -- the relation a client receives in
+// the record and writes back from the action context.
+func (h *diffHarness) compareWizardPickIDs(t *testing.T, step string, gWizard, oWizard, gPicking, oPicking int64) {
+	t.Helper()
+	gValue := h.godoReadFields(t, "stock.backorder.confirmation", gWizard, []interface{}{"pick_ids"})["pick_ids"]
+	oValue := h.odooReadFields(t, "stock.backorder.confirmation", oWizard, []interface{}{"pick_ids"})["pick_ids"]
+	gIDs := m2mIDs(gValue)
+	oIDs := m2mIDs(oValue)
+	if len(gIDs) != 1 || gIDs[0] != gPicking {
+		t.Fatalf("godo %s wizard pick_ids = %v, want [%d]", step, gIDs, gPicking)
+	}
+	if len(oIDs) != 1 || oIDs[0] != oPicking {
+		t.Fatalf("reference %s wizard pick_ids = %v, want [%d]", step, oIDs, oPicking)
+	}
+	t.Logf("equivalent: %s wizard pick_ids links its transfer on both systems", step)
+}
+
+// m2mIDs normalises a many2many field value read over JSON-RPC into record ids.
+// The decoder yields json.Number; the integer and float forms are accepted too.
+func m2mIDs(value interface{}) []int64 {
+	items, ok := value.([]interface{})
+	if !ok {
+		return nil
+	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		if id, ok := numericID(item); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// numericID reads an integer from the JSON decoder's numeric shapes.
+func numericID(value interface{}) (int64, bool) {
+	switch v := value.(type) {
+	case json.Number:
+		id, err := v.Int64()
+		return id, err == nil
+	case float64:
+		return int64(v), true
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	default:
+		return 0, false
+	}
 }

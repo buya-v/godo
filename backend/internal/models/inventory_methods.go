@@ -37,9 +37,10 @@ import (
 // a linked return transfer (createReturnPicking) that validates back into stock
 // like any other.
 //
-// godo models the single-transfer backorder wizard: the reference's
-// multi-picking pick_ids many2many and its per-line to_backorder flag are
-// collapsed to one picking_id. Both wizard choices are modelled: process
+// godo models the reference's pick_ids many2many on the backorder wizard (its
+// junction is stock_picking_backorder_rel) and reads every transfer a wizard
+// names; the reference's per-line to_backorder flag and the wizard-line model
+// it lives on remain unmodelled. Both wizard choices are modelled: process
 // creates the backorder for the remainder, while process_cancel_backorder
 // validates the transfer with what it reserved and creates none, leaving the
 // original move's demand untouched. The return wizard's UI is not modelled.
@@ -917,22 +918,43 @@ func returnPickingAction(returnID int64, kwargs map[string]interface{}) map[stri
 	}
 }
 
-// backorderWizardPickingID loads the transfer a backorder confirmation wizard
-// was opened for. godo's wizard stores the picking directly; the reference
-// carries it in a pick_ids many2many.
-func backorderWizardPickingID(ctx context.Context, pool *db.Pool, wizardID int64) (int64, error) {
-	var pickingID interface{}
-	err := pool.QueryRow(ctx, `SELECT picking_id FROM stock_backorder_confirmation WHERE id = $1`, wizardID).Scan(&pickingID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, &operations.ClassifiedError{
+// backorderWizardPickingIDs loads the transfers a backorder confirmation
+// wizard was opened for. The reference carries them in its pick_ids many2many
+// (junction stock_picking_backorder_rel) and one wizard may name several, so
+// godo reads all of them rather than a single picking_id. The reference's
+// process reaches the transfers through the wizard's
+// backorder_confirmation_line_ids or the button_validate_picking_ids the action
+// context carries; godo models no wizard lines, so it reads pick_ids directly.
+// A wizard that exists but names no transfer yields an empty list and the
+// caller falls back to the call context; a missing wizard is a UserError.
+func backorderWizardPickingIDs(ctx context.Context, pool *db.Pool, wizardID int64) ([]int64, error) {
+	var exists bool
+	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM stock_backorder_confirmation WHERE id = $1)`, wizardID).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("load backorder wizard %d: %w", wizardID, err)
+	}
+	if !exists {
+		return nil, &operations.ClassifiedError{
 			Class:   operations.OdooUserError,
 			Message: fmt.Sprintf("Backorder confirmation wizard %d does not exist.", wizardID),
 		}
 	}
+	rows, err := pool.Query(ctx, `SELECT stock_picking_id FROM stock_picking_backorder_rel WHERE stock_backorder_confirmation_id = $1 ORDER BY stock_picking_id`, wizardID)
 	if err != nil {
-		return 0, fmt.Errorf("load backorder wizard %d: %w", wizardID, err)
+		return nil, fmt.Errorf("load backorder wizard %d pick_ids: %w", wizardID, err)
 	}
-	return refIDOrZero(pickingID), nil
+	defer rows.Close()
+	pickingIDs := []int64{}
+	for rows.Next() {
+		var pickingID int64
+		if err := rows.Scan(&pickingID); err != nil {
+			return nil, fmt.Errorf("scan backorder wizard %d pick_ids: %w", wizardID, err)
+		}
+		pickingIDs = append(pickingIDs, pickingID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("load backorder wizard %d pick_ids: %w", wizardID, err)
+	}
+	return pickingIDs, nil
 }
 
 // processBackorderConfirmation is the wizard's "Create Backorder?" choice: it
@@ -941,16 +963,15 @@ func backorderWizardPickingID(ctx context.Context, pool *db.Pool, wizardID int64
 // reference's stock.backorder.confirmation.process. The reference validates
 // again with skip_backorder set; godo performs the same split directly.
 func processBackorderConfirmation(ctx context.Context, pool *db.Pool, wizardID int64, contextPickings []int64) (interface{}, error) {
-	pickingID, err := backorderWizardPickingID(ctx, pool, wizardID)
+	pickingIDs, err := backorderWizardPickingIDs(ctx, pool, wizardID)
 	if err != nil {
 		return nil, err
 	}
-	pickingIDs := []int64{pickingID}
-	if pickingID == 0 {
+	if len(pickingIDs) == 0 {
 		// A client that follows the action button_validate returned creates the
-		// wizard from its context (default_pick_ids), not godo's picking_id. The
-		// reference's process reads the transfers from button_validate_picking_ids
-		// in the call context, so godo falls back to that list.
+		// wizard from its context (default_pick_ids); a wizard created without
+		// pick_ids falls back to the transfers that action carried as
+		// button_validate_picking_ids, which the reference's process also honours.
 		pickingIDs = contextPickings
 	}
 	for _, id := range pickingIDs {
@@ -1009,16 +1030,13 @@ func processBackorderPicking(ctx context.Context, pool *db.Pool, pickingID int64
 // unlike process, the original move keeps its full demand even though only the
 // reserved quantity moved.
 func processCancelBackorderConfirmation(ctx context.Context, pool *db.Pool, wizardID int64, contextPickings []int64) (interface{}, error) {
-	pickingID, err := backorderWizardPickingID(ctx, pool, wizardID)
+	pickingIDs, err := backorderWizardPickingIDs(ctx, pool, wizardID)
 	if err != nil {
 		return nil, err
 	}
-	pickingIDs := []int64{pickingID}
-	if pickingID == 0 {
-		// As with process, a client that follows the action button_validate
-		// returned creates the wizard from its context (default_pick_ids) rather
-		// than godo's picking_id; the reference reads the same list from
-		// button_validate_picking_ids.
+	if len(pickingIDs) == 0 {
+		// As with process, a wizard created without pick_ids falls back to the
+		// transfers button_validate carried as button_validate_picking_ids.
 		pickingIDs = contextPickings
 	}
 	for _, id := range pickingIDs {
