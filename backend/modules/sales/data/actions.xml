@@ -8,7 +8,6 @@
             <field name="view_mode">list,form,kanban,calendar,pivot,graph</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
             <field name="domain">[["active", "=", true]]</field>
         </record>
 
@@ -19,7 +18,6 @@
             <field name="view_mode">list,form,kanban,calendar,pivot,graph</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
             <field name="domain">[["state", "in", ["draft", "sent"]]]</field>
         </record>
     </data>

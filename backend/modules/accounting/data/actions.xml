@@ -8,7 +8,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Journals Window Action -->
@@ -18,7 +17,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Journal Entries Window Action -->
@@ -28,7 +26,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Journal Items Window Action -->
@@ -38,7 +35,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
     </data>

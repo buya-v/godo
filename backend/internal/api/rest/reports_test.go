@@ -31,7 +31,7 @@ func TestReportEndpoints(t *testing.T) {
 		print_report_name VARCHAR(255),
 		multi BOOLEAN DEFAULT FALSE,
 		attachment VARCHAR(255),
-		binding_model VARCHAR(255),
+		binding_model_id INTEGER,
 		binding_type VARCHAR(32) DEFAULT 'report',
 		active BOOLEAN DEFAULT TRUE,
 		create_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -39,6 +39,12 @@ func TestReportEndpoints(t *testing.T) {
 	);`
 	if _, err := pool.Exec(ctx, createTableSQL); err != nil {
 		t.Fatalf("failed to create ir_actions_report table: %v", err)
+	}
+	// The shared test database already holds the legacy core-migration table
+	// (binding_model, no binding_model_id), so CREATE TABLE IF NOT EXISTS is a
+	// no-op there and the renamed FK column must be added explicitly.
+	if _, err := pool.Exec(ctx, `ALTER TABLE ir_actions_report ADD COLUMN IF NOT EXISTS binding_model_id INTEGER`); err != nil {
+		t.Fatalf("failed to add ir_actions_report.binding_model_id: %v", err)
 	}
 
 	// Initialize report engine

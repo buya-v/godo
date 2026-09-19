@@ -400,7 +400,6 @@
         <field name="res_model">crm.lead</field>
         <field name="view_mode">list,form</field>
         <field name="domain">[("type", "=", "lead")]</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_lead_action_pipeline" model="ir.actions.act_window">
@@ -414,49 +413,42 @@
              assigned_to_me in crm.lead's search view; godo's search view has
              only fields, so it is deliberately left out. -->
         <field name="context">{'default_type': 'opportunity'}</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_stage_action" model="ir.actions.act_window">
         <field name="name">Stages</field>
         <field name="res_model">crm.stage</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_team_action" model="ir.actions.act_window">
         <field name="name">Sales Teams</field>
         <field name="res_model">crm.team</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_activity_action" model="ir.actions.act_window">
         <field name="name">Activities</field>
         <field name="res_model">crm.activity</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_activity_type_action" model="ir.actions.act_window">
         <field name="name">Activity Types</field>
         <field name="res_model">crm.activity.type</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_tag_action" model="ir.actions.act_window">
         <field name="name">Tags</field>
         <field name="res_model">crm.tag</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <record id="crm_lost_reason_action" model="ir.actions.act_window">
         <field name="name">Lost Reasons</field>
         <field name="res_model">crm.lost.reason</field>
         <field name="view_mode">list,form</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Menu Items (come after Actions so refs can be resolved) -->

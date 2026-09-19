@@ -545,3 +545,187 @@ func compactActWindowValue(value interface{}) string {
 	}
 	return text
 }
+
+// ---------------------------------------------------------------------------
+// ACT-001a: ir.actions.* field-surface differential.
+//
+// These three action models were generated against Odoo 15/16's surface. The
+// pinned Odoo 18 reference declares no active on any of them, no auto_refresh
+// on act_window, no condition on server, and its report.binding_model_id is a
+// many2one to ir.model. godo carried those leftovers plus a report.binding_model
+// char *name*, which cannot be compared field-for-field with the reference. This
+// suite pins the aligned surface on both sides and records the one field that
+// deliberately stays godo-only. It is read-only on both systems.
+// ---------------------------------------------------------------------------
+
+type actionFieldExpectation struct {
+	field string
+	// refPresent/godoPresent pin whether each side declares the field.
+	refPresent  bool
+	godoPresent bool
+	// wantType/wantRelation are checked only on a side that declares the field.
+	wantType     string
+	wantRelation string
+}
+
+// actionSurfaceCases maps each action model to the fields ACT-001a aligns.
+func actionSurfaceCases() map[string][]actionFieldExpectation {
+	return map[string][]actionFieldExpectation{
+		"ir.actions.act_window": {
+			{field: "active", refPresent: false, godoPresent: false},
+			{field: "auto_refresh", refPresent: false, godoPresent: false},
+		},
+		"ir.actions.server": {
+			{field: "active", refPresent: false, godoPresent: false},
+			{field: "condition", refPresent: false, godoPresent: false},
+		},
+		"ir.actions.report": {
+			{field: "active", refPresent: false, godoPresent: false},
+			// The reference replaced the legacy model-name string with a
+			// many2one to ir.model; godo's binding_model char is gone.
+			{field: "binding_model", refPresent: false, godoPresent: false},
+			{field: "binding_model_id", refPresent: true, godoPresent: true, wantType: "many2one", wantRelation: "ir.model"},
+			{field: "report_name", refPresent: true, godoPresent: true, wantType: "char"},
+			// godo keeps its report body in template (TECH-004) and its report
+			// identifier in report_name; the reference has no template field at
+			// all, so this stays a recorded divergence rather than being folded
+			// into report_name.
+			{field: "template", refPresent: false, godoPresent: true, wantType: "text"},
+		},
+	}
+}
+
+// TestDifferentialActionFieldSurface classifies the aligned and the recorded
+// fields of the three ir.actions models against the pinned reference.
+func TestDifferentialActionFieldSurface(t *testing.T) {
+	h := setupWindowActionXmlidHarness(t)
+
+	for model, expectations := range actionSurfaceCases() {
+		model, expectations := model, expectations
+		t.Run(model, func(t *testing.T) {
+			if !h.referenceHasModel(t, model) {
+				t.Skipf("reference database has no %s model", model)
+			}
+			refFields := actionFieldSurface(t, h, "reference", model)
+			godoFields := actionFieldSurface(t, h, "godo", model)
+
+			for _, exp := range expectations {
+				refField, refOK := refFields[exp.field]
+				godoField, godoOK := godoFields[exp.field]
+
+				if refOK != exp.refPresent {
+					t.Errorf("%s.%s declared on reference = %v, want %v", model, exp.field, refOK, exp.refPresent)
+				}
+				if godoOK != exp.godoPresent {
+					t.Errorf("%s.%s declared on godo = %v, want %v", model, exp.field, godoOK, exp.godoPresent)
+				}
+				if refOK && exp.wantType != "" {
+					if got := actionFieldType(refField); got != exp.wantType {
+						t.Errorf("reference %s.%s type = %q, want %q", model, exp.field, got, exp.wantType)
+					}
+				}
+				if refOK && exp.wantRelation != "" {
+					if got := actionFieldRelation(refField); got != exp.wantRelation {
+						t.Errorf("reference %s.%s relation = %q, want %q", model, exp.field, got, exp.wantRelation)
+					}
+				}
+				if godoOK && exp.wantType != "" {
+					if got := actionFieldType(godoField); got != exp.wantType {
+						t.Errorf("godo %s.%s type = %q, want %q", model, exp.field, got, exp.wantType)
+					}
+				}
+				if godoOK && exp.wantRelation != "" {
+					if got := actionFieldRelation(godoField); got != exp.wantRelation {
+						t.Errorf("godo %s.%s relation = %q, want %q", model, exp.field, got, exp.wantRelation)
+					}
+				}
+
+				switch {
+				case refOK && godoOK:
+					t.Logf("equivalent %s.%s", model, exp.field)
+				case godoOK && !refOK:
+					t.Logf("divergent (godo-only) %s.%s: the reference declares no such field", model, exp.field)
+				default:
+					t.Logf("equivalent absent %s.%s on both sides", model, exp.field)
+				}
+			}
+
+			assertActionBindingModelTargets(t, h, model)
+		})
+	}
+}
+
+// actionFieldSurface runs fields_get on one action model for one side.
+func actionFieldSurface(t *testing.T, h *diffHarness, side, model string) map[string]interface{} {
+	t.Helper()
+	result := h.callModelRPC(t, side, model, "fields_get", []interface{}{})
+	fields, ok := result.(map[string]interface{})
+	if !ok {
+		t.Fatalf("%s %s fields_get returned %#v, want an object", side, model, result)
+	}
+	return fields
+}
+
+// actionFieldType reads the type out of one fields_get entry.
+func actionFieldType(field interface{}) string {
+	entry, ok := field.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	value, _ := entry["type"].(string)
+	return value
+}
+
+// actionFieldRelation reads the comodel out of one fields_get entry.
+func actionFieldRelation(field interface{}) string {
+	entry, ok := field.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	value, _ := entry["relation"].(string)
+	return value
+}
+
+// assertActionBindingModelTargets confirms, on both sides, that a report's
+// binding_model_id is an ir.model id whose model matches the report's own model
+// rather than a bare model-name string. The leg is recorded as not comparable
+// when a side genuinely has no bound report.
+func assertActionBindingModelTargets(t *testing.T, h *diffHarness, model string) {
+	t.Helper()
+	if model != "ir.actions.report" {
+		return
+	}
+	for _, side := range []string{"godo", "reference"} {
+		records := asRecordList(t, side+" bound report search_read",
+			h.callModelRPC(t, side, model, "search_read",
+				[]interface{}{
+					[]interface{}{[]interface{}{"binding_model_id", "!=", false}},
+					[]interface{}{"id", "model", "binding_model_id"},
+				}))
+		if len(records) == 0 {
+			t.Logf("%s: no report action sets binding_model_id; target leg not comparable", side)
+			continue
+		}
+		record := records[0]
+		pair, ok := record["binding_model_id"].([]interface{})
+		if !ok || len(pair) < 2 {
+			t.Errorf("%s: report %v binding_model_id = %#v, want an [id, name] pair", side, record["id"], record["binding_model_id"])
+			continue
+		}
+		modelID := asInt64(pair[0])
+		targets := asRecordList(t, side+" ir.model read",
+			h.callModelRPC(t, side, "ir.model", "read",
+				[]interface{}{[]interface{}{modelID}, []interface{}{"model"}}))
+		if len(targets) != 1 {
+			t.Errorf("%s: binding_model_id %v resolved to %d ir.model rows, want 1", side, modelID, len(targets))
+			continue
+		}
+		got := fmt.Sprint(targets[0]["model"])
+		want := fmt.Sprint(record["model"])
+		if got != want {
+			t.Errorf("%s: report %v binds model %q but binding_model_id points at ir.model %q", side, record["id"], want, got)
+			continue
+		}
+		t.Logf("equivalent %s: report %v binding_model_id %v -> ir.model %q", side, record["id"], modelID, got)
+	}
+}

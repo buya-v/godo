@@ -54,9 +54,10 @@ interface Report {
   report_type: string;
   report_name: string;
   multi: boolean;
-  binding_model: string;
+  // ir.actions.report.binding_model_id is a many2one to ir.model; a JSON-RPC
+  // read answers it as an [id, display_name] pair, or false when unset.
+  binding_model_id: [number, string] | false;
   binding_type: string;
-  active: boolean;
 }
 
 const getReportTypeIcon = (type: string) => {
@@ -99,7 +100,7 @@ const Reports: React.FC = () => {
       setError(null);
       const response = await apiClient.searchRead<Report>('ir.actions.report', {
         domain: [],
-        fields: ['id', 'name', 'model', 'report_type', 'report_name', 'multi', 'binding_model', 'binding_type', 'active'],
+        fields: ['id', 'name', 'model', 'report_type', 'report_name', 'multi', 'binding_model_id', 'binding_type'],
         limit: 100,
       });
       setReports(response.records || []);
@@ -231,14 +232,13 @@ const Reports: React.FC = () => {
                     <TableCell>Type</TableCell>
                     <TableCell>Multi</TableCell>
                     <TableCell>Binding</TableCell>
-                    <TableCell>Status</TableCell>
                     <TableCell align="right">Actions</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {filteredReports.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={7} align="center">
+                      <TableCell colSpan={6} align="center">
                         No reports match your search
                       </TableCell>
                     </TableRow>
@@ -270,18 +270,11 @@ const Reports: React.FC = () => {
                           />
                         </TableCell>
                         <TableCell>
-                          {report.binding_model ? (
-                            <Typography variant="body2">{report.binding_model}</Typography>
+                          {Array.isArray(report.binding_model_id) ? (
+                            <Typography variant="body2">{report.binding_model_id[1]}</Typography>
                           ) : (
                             <Typography variant="body2" color="text.secondary">-</Typography>
                           )}
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            label={report.active ? 'Active' : 'Inactive'}
-                            size="small"
-                            color={report.active ? 'success' : 'default'}
-                          />
                         </TableCell>
                         <TableCell align="right">
                           <Tooltip title="View Details">
@@ -323,20 +316,14 @@ const Reports: React.FC = () => {
               <Typography variant="subtitle2" gutterBottom sx={{ mt: 2 }}>Multi-Record</Typography>
               <Typography>{selectedReport.multi ? 'Yes - can print multiple records' : 'No - single record only'}</Typography>
 
-              {selectedReport.binding_model && (
+              {Array.isArray(selectedReport.binding_model_id) && (
                 <>
                   <Typography variant="subtitle2" gutterBottom sx={{ mt: 2 }}>Binding</Typography>
                   <Typography>
-                    Model: {selectedReport.binding_model} | Type: {selectedReport.binding_type}
+                    Model: {selectedReport.binding_model_id[1]} | Type: {selectedReport.binding_type}
                   </Typography>
                 </>
               )}
-
-              <Typography variant="subtitle2" gutterBottom sx={{ mt: 2 }}>Status</Typography>
-              <Chip
-                label={selectedReport.active ? 'Active' : 'Inactive'}
-                color={selectedReport.active ? 'success' : 'default'}
-              />
             </Box>
           )}
         </DialogContent>

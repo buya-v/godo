@@ -1,6 +1,7 @@
 package rest
 
 import (
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -38,31 +39,40 @@ func (r *Router) GetReportInfo(c *gin.Context) {
 		}
 	}
 
-	// Get report from database
-	var name, model, reportType, reportName, bindingModel, bindingType string
-	var multi, active bool
+	// Get report from database. binding_model_id is the reference's many2one
+	// to ir.model; the model name is resolved through the join.
+	var name, model, reportType, reportName, bindingType string
+	var multi bool
+	var bindingModelID sql.NullInt64
+	var bindingModelName sql.NullString
 	err = r.dbPool.QueryRow(ctx, `
-		SELECT name, model, COALESCE(report_type, 'pdf'), COALESCE(report_name, ''),
-		       COALESCE(multi, FALSE), COALESCE(binding_model, ''), COALESCE(binding_type, ''),
-		       COALESCE(active, TRUE)
-		FROM ir_actions_report
-		WHERE id = $1
-	`, id).Scan(&name, &model, &reportType, &reportName, &multi, &bindingModel, &bindingType, &active)
+		SELECT r.name, r.model, COALESCE(r.report_type, 'pdf'), COALESCE(r.report_name, ''),
+		       COALESCE(r.multi, FALSE), r.binding_model_id, m.name, COALESCE(r.binding_type, '')
+		FROM ir_actions_report r
+		LEFT JOIN ir_model m ON m.id = r.binding_model_id
+		WHERE r.id = $1
+	`, id).Scan(&name, &model, &reportType, &reportName, &multi, &bindingModelID, &bindingModelName, &bindingType)
 	if err != nil {
 		r.respondWithError(c, 404, fmt.Errorf("report not found"))
 		return
 	}
 
+	var bindingModel interface{}
+	if bindingModelID.Valid {
+		bindingModel = []interface{}{bindingModelID.Int64, bindingModelName.String}
+	} else {
+		bindingModel = false
+	}
+
 	c.JSON(200, gin.H{
-		"id":            id,
-		"name":          name,
-		"model":         model,
-		"report_type":   reportType,
-		"report_name":   reportName,
-		"multi":         multi,
-		"binding_model": bindingModel,
-		"binding_type":  bindingType,
-		"active":        active,
+		"id":               id,
+		"name":             name,
+		"model":            model,
+		"report_type":      reportType,
+		"report_name":      reportName,
+		"multi":            multi,
+		"binding_model_id": bindingModel,
+		"binding_type":     bindingType,
 	})
 }
 

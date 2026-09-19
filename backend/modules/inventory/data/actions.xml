@@ -8,7 +8,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Stock Warehouses Window Action -->
@@ -18,7 +17,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Stock Moves Window Action -->
@@ -28,7 +26,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Stock Quants Window Action -->
@@ -38,7 +35,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
 
         <!-- Transfers Window Action (reference stock.action_picking_tree_all) -->
@@ -48,7 +44,6 @@
             <field name="view_mode">list,kanban,form,calendar</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
     </data>
 </odoo>

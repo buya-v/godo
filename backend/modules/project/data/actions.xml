@@ -13,7 +13,6 @@
             <field name="view_mode">kanban,list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
             <field name="domain">[]</field>
         </record>
 
@@ -24,7 +23,6 @@
             <field name="view_mode">kanban,list,form,calendar,gantt,pivot,graph</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
             <field name="domain">[["active", "=", true]]</field>
         </record>
 
@@ -35,7 +33,6 @@
             <field name="view_mode">kanban,list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
             <field name="domain">[["user_ids", "in", [uid]], ["active", "=", true]]</field>
         </record>
 
@@ -46,7 +43,6 @@
             <field name="view_mode">list,form</field>
             <field name="target">current</field>
             <field name="limit" eval="80"/>
-            <field name="active" eval="True"/>
         </record>
     </data>
 </odoo>

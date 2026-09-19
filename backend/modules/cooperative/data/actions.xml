@@ -12,7 +12,6 @@
         <field name="view_mode">list,form,kanban</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Primary Cooperatives -->
@@ -22,7 +21,6 @@
         <field name="view_mode">list,form,kanban</field>
         <field name="domain">[["type", "=", "primary"]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Joint Cooperatives -->
@@ -32,7 +30,6 @@
         <field name="view_mode">list,form,kanban</field>
         <field name="domain">[["type", "=", "joint"]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -46,7 +43,6 @@
         <field name="view_mode">list,form,kanban</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Pending Applications -->
@@ -56,7 +52,6 @@
         <field name="view_mode">kanban,list,form</field>
         <field name="domain">[["state", "in", ["draft", "pending"]]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Active Members (Directory) -->
@@ -66,7 +61,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[["state", "=", "active"]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -80,7 +74,6 @@
         <field name="view_mode">list,form,calendar</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Upcoming Meetings -->
@@ -90,7 +83,6 @@
         <field name="view_mode">calendar,list,form</field>
         <field name="domain">[["state", "in", ["draft", "scheduled"]], ["date", ">=", "today"]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Past Meetings -->
@@ -100,7 +92,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[["state", "=", "completed"]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -114,7 +105,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -128,7 +118,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -142,7 +131,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- ==========================================================================
@@ -156,7 +144,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     <!-- Bylaws & Policies -->
@@ -166,7 +153,6 @@
         <field name="view_mode">list,form</field>
         <field name="domain">[["document_type", "in", ["bylaw", "policy"]]]</field>
         <field name="limit">80</field>
-        <field name="active">true</field>
     </record>
 
     </data>
