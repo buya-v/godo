@@ -3,6 +3,7 @@ package compatdiff
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -488,6 +489,16 @@ func TestSecurityACLDifferential(t *testing.T) {
 		compareProjectAccess(t, "salesman/sale.order/unassigned/create",
 			createOutcome("godo", gRecords, "sale.order", gRes, gClass),
 			createOutcome("reference", oRecords, "sale.order", oRes, oClass), true)
+
+		// SEC-002e: compose the rules each side ALREADY carries. Odoo composes
+		// ir.rule as (AND of globals) AND (OR of the group rules the user is in);
+		// the reference's sale.order set is a GLOBAL company rule plus the
+		// 'User: Own Documents Only' group rule (and rules for groups this
+		// salesman is not in), while godo has only the group rule. Seed one order
+		// per decisive case and compare the SET of seeded ids the restricted
+		// salesman can see, so pre-existing orders cannot pollute the result.
+		probeSaleOrderRuleComposition(t, godoAdminCall, odooAdminCall, godoReaderCall, odooReaderCall,
+			createAs, gRecords, oRecords, gPartner, oPartner, gReader, oReader, gOwner, oOwner, suffix)
 	})
 }
 
@@ -1273,4 +1284,120 @@ func probeSharedModelReads(t *testing.T, godoAdminCall, odooAdminCall, godoUserC
 			t.Logf("equivalent (SEC-001b shared-model read): godo matches the reference for %s (godo=%v reference=%v)", scenario, gOut, oOut)
 		})
 	}
+}
+
+// saleOrderCompositionCases are the decisive seeded orders, in a fixed order so
+// the per-case observation is deterministic.
+var saleOrderCompositionCases = []string{"own", "other", "unassigned"}
+
+// saleOrderVisibleSet search_reads sale.order as the restricted caller with an
+// id-in domain over exactly the seeded ids and reports, per case, whether that
+// seeded order came back. Restricting the domain to the seeded ids is what makes
+// the result a SET of seeded records rather than a raw count that pre-existing
+// orders on either system would move.
+func saleOrderVisibleSet(t *testing.T, side string, call accessCall, seeded map[string]int64) map[string]interface{} {
+	t.Helper()
+	all := make([]int64, 0, len(saleOrderCompositionCases))
+	for _, name := range saleOrderCompositionCases {
+		all = append(all, seeded[name])
+	}
+	result, class := call(t, "sale.order", "search_read", []interface{}{
+		[]interface{}{[]interface{}{"id", "in", int64IDs(all)}},
+		[]interface{}{"id"},
+	}, nil)
+	visible := make(map[string]interface{}, len(saleOrderCompositionCases))
+	if class != nil {
+		t.Logf("%s: sale.order rule-composition search_read refused: %s", side, accessClassString(class))
+		for _, name := range saleOrderCompositionCases {
+			visible[name] = false
+		}
+		return visible
+	}
+	returned := map[int64]bool{}
+	for _, row := range asMapList(result) {
+		returned[asInt64(row["id"])] = true
+	}
+	for _, name := range saleOrderCompositionCases {
+		visible[name] = returned[seeded[name]]
+	}
+	return visible
+}
+
+// probeSaleOrderRuleComposition is SEC-002e. It seeds, as ADMIN on each side,
+// three ZQ7 sale.order records -- one owned by the restricted salesman, one owned
+// by a different user, and one with user_id unset -- then search_reads sale.order
+// AS the restricted salesman and compares the SET of seeded ids that come back,
+// through the harness equivalence helper. The rules are the ones both sides
+// ALREADY carry (this probe changes no ir.rule): the reference composes a GLOBAL
+// company rule AND the group 'User: Own Documents Only' rule, godo only the group
+// rule. On agreement the equivalence is asserted; a difference is RECORDED as a
+// divergence and, separately, a case where godo exposes an order the reference
+// hides is failed as the security-relevant direction.
+func probeSaleOrderRuleComposition(t *testing.T,
+	godoAdminCall, odooAdminCall, godoUserCall, odooUserCall accessCall,
+	createAs func(*testing.T, accessCall, string, map[string]interface{}) int64,
+	gRecords, oRecords map[string][]int64,
+	gPartner, oPartner, gReader, oReader, gOwner, oOwner int64,
+	suffix string) {
+	t.Helper()
+	t.Run("sale_order_rule_composition", func(t *testing.T) {
+		seed := func(call accessCall, partner int64, label string, userID interface{}) int64 {
+			return createAs(t, call, "sale.order", map[string]interface{}{
+				"partner_id": partner,
+				"user_id":    userID,
+				"origin":     securityACLPrefix + " RuleComposition " + label + " " + suffix,
+			})
+		}
+		gSeeded := map[string]int64{
+			"own":        seed(godoAdminCall, gPartner, "own", gReader),
+			"other":      seed(godoAdminCall, gPartner, "other", gOwner),
+			"unassigned": seed(godoAdminCall, gPartner, "unassigned", false),
+		}
+		oSeeded := map[string]int64{
+			"own":        seed(odooAdminCall, oPartner, "own", oReader),
+			"other":      seed(odooAdminCall, oPartner, "other", oOwner),
+			"unassigned": seed(odooAdminCall, oPartner, "unassigned", false),
+		}
+		for _, name := range saleOrderCompositionCases {
+			if id := gSeeded[name]; id > 0 {
+				gRecords["sale.order"] = append(gRecords["sale.order"], id)
+			}
+			if id := oSeeded[name]; id > 0 {
+				oRecords["sale.order"] = append(oRecords["sale.order"], id)
+			}
+		}
+		t.Logf("SEC-002e seeded cases: godo own=%d other=%d unassigned=%d; reference own=%d other=%d unassigned=%d",
+			gSeeded["own"], gSeeded["other"], gSeeded["unassigned"],
+			oSeeded["own"], oSeeded["other"], oSeeded["unassigned"])
+
+		gVis := saleOrderVisibleSet(t, "godo", godoUserCall, gSeeded)
+		oVis := saleOrderVisibleSet(t, "reference", odooUserCall, oSeeded)
+		t.Logf("SEC-002e salesman visible set: godo=%v reference=%v", gVis, oVis)
+
+		// The reference outcome is pinned from the rules both sides already have:
+		// the own order passes ('user_id' = user.id) and the unassigned one passes
+		// ('user_id' = False), while another user's order passes neither branch.
+		wantReference := map[string]interface{}{"own": true, "other": false, "unassigned": true}
+		if !reflect.DeepEqual(oVis, wantReference) {
+			t.Errorf("SEC-002e pinned reference outcome changed: visible=%v, want %v", oVis, wantReference)
+		}
+
+		scenario := "salesman/sale.order/rule-composition/search_read"
+		reference := Observation{Scenario: scenario, Capability: "SEC-002", Operation: "execute_kw", Result: oVis}
+		candidate := Observation{Scenario: scenario, Capability: "SEC-002", Operation: "execute_kw", Result: gVis}
+		if err := Compare(reference, candidate, Options{IgnoreErrorMessage: true}); err != nil {
+			t.Logf("RECORDED DIVERGENCE (SEC-002e sale.order rule composition): %s; godo visible=%v reference visible=%v; the reference additionally ANDs the GLOBAL rule [('company_id','in',company_ids)] that godo has no counterpart for (SEC-004 records godo's narrower default company scope); godo composes (AND of globals) AND (OR of group rules) like the reference, but on this probe the engines disagree\n%v",
+				scenario, gVis, oVis, err)
+			for _, name := range saleOrderCompositionCases {
+				if visible, _ := gVis[name].(bool); visible {
+					if refVisible, _ := oVis[name].(bool); !refVisible {
+						t.Errorf("POSSIBLE ACCESS-CONTROL FINDING (SEC-002e): godo is MORE PERMISSIVE than the reference on the sale.order %q case: godo exposed the seeded order while the reference hid it; godo=%v reference=%v",
+							name, gVis, oVis)
+					}
+				}
+			}
+			return
+		}
+		t.Logf("equivalent (SEC-002e sale.order rule composition): godo visible set matches the reference for the cases probed (godo=%v reference=%v)", gVis, oVis)
+	})
 }
