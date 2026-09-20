@@ -111,7 +111,8 @@ func init() {
 	journalFields := map[string]*registry.Field{
 		"name":               registry.NewField("name", "char", "Journal Name", true, false, true, "", "", "", "", []string{}),
 		"code":               registry.NewField("code", "char", "Short Code", true, false, true, "", "", "", "", []string{}),
-		"type":               registry.NewField("type", "selection", "Type", true, false, true, "", "", "", "", []string{}),
+		"type": registry.NewField("type", "selection", "Type", true, false, true, "", "", "", "", []string{}).
+			SetSelection("sale", "Sales", "purchase", "Purchase", "cash", "Cash", "bank", "Bank", "credit", "Credit Card", "general", "Miscellaneous"),
 		"default_account_id": registry.NewField("default_account_id", "many2one", "Default Account", false, false, true, "account.account", "", "", "", []string{}),
 		"company_id":         registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 		"active":             registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
@@ -126,7 +127,8 @@ func init() {
 		"ref":  registry.NewField("ref", "char", "Reference", false, false, true, "", "", "", "", []string{}),
 		"state": registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}).
 			SetSelection("draft", "Draft", "posted", "Posted", "cancel", "Cancelled"),
-		"move_type":    registry.NewField("move_type", "selection", "Type", false, false, true, "", "", "", "", []string{}),
+		"move_type": registry.NewField("move_type", "selection", "Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection("entry", "Journal Entry", "out_invoice", "Customer Invoice", "out_refund", "Customer Credit Note", "in_invoice", "Vendor Bill", "in_refund", "Vendor Credit Note", "out_receipt", "Sales Receipt", "in_receipt", "Purchase Receipt"),
 		"journal_id":   registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
 		"partner_id":   registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
 		"amount_total": registry.NewField("amount_total", "float", "Total", false, true, true, "", "", "", "_compute_amounts", []string{}),

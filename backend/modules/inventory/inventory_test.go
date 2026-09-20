@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 
 	// Import the inventory package to ensure its init() registers models.
 	_ "github.com/buya-v/godo/modules/inventory"
@@ -72,4 +73,28 @@ func TestInventoryRequiredFields(t *testing.T) {
 			t.Errorf("stock.quant field %q should be many2one, got %q", field, f.Type())
 		}
 	}
+}
+
+// TestAnnotatedSelectionFields pins the shared inventory selection fields to
+// the pinned reference's own fields_get options and proves each now rejects a
+// value outside that list, while still accepting every value inside it.
+func TestAnnotatedSelectionFields(t *testing.T) {
+	testutil.AssertSelectionValues(t, "stock.location", "usage", []testutil.SelectionOption{
+		{Value: "supplier", Label: "Vendor Location"},
+		{Value: "view", Label: "View"},
+		{Value: "internal", Label: "Internal Location"},
+		{Value: "customer", Label: "Customer Location"},
+		{Value: "inventory", Label: "Inventory Loss"},
+		{Value: "production", Label: "Production"},
+		{Value: "transit", Label: "Transit Location"},
+	})
+	testutil.AssertSelectionValues(t, "stock.move", "state", []testutil.SelectionOption{
+		{Value: "draft", Label: "New"},
+		{Value: "waiting", Label: "Waiting Another Move"},
+		{Value: "confirmed", Label: "Waiting Availability"},
+		{Value: "partially_available", Label: "Partially Available"},
+		{Value: "assigned", Label: "Available"},
+		{Value: "done", Label: "Done"},
+		{Value: "cancel", Label: "Cancelled"},
+	})
 }

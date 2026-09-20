@@ -4,10 +4,34 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 
 	// Import the accounting package to ensure its init() registers models.
 	_ "github.com/buya-v/godo/modules/accounting"
 )
+
+// TestAnnotatedSelectionFields pins the shared accounting selection fields to
+// the pinned reference's own fields_get options and proves each now rejects a
+// value outside that list, while still accepting every value inside it.
+func TestAnnotatedSelectionFields(t *testing.T) {
+	testutil.AssertSelectionValues(t, "account.journal", "type", []testutil.SelectionOption{
+		{Value: "sale", Label: "Sales"},
+		{Value: "purchase", Label: "Purchase"},
+		{Value: "cash", Label: "Cash"},
+		{Value: "bank", Label: "Bank"},
+		{Value: "credit", Label: "Credit Card"},
+		{Value: "general", Label: "Miscellaneous"},
+	})
+	testutil.AssertSelectionValues(t, "account.move", "move_type", []testutil.SelectionOption{
+		{Value: "entry", Label: "Journal Entry"},
+		{Value: "out_invoice", Label: "Customer Invoice"},
+		{Value: "out_refund", Label: "Customer Credit Note"},
+		{Value: "in_invoice", Label: "Vendor Bill"},
+		{Value: "in_refund", Label: "Vendor Credit Note"},
+		{Value: "out_receipt", Label: "Sales Receipt"},
+		{Value: "in_receipt", Label: "Purchase Receipt"},
+	})
+}
 
 func TestAccountingModelsRegistration(t *testing.T) {
 	reg := registry.GetRegistry()

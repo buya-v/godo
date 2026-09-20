@@ -22,7 +22,8 @@ func init() {
 		// migration 000003.
 		"opportunity_id": registry.NewField("opportunity_id", "many2one", "Opportunity", false, false, true, "crm.lead", "", "", "", []string{}),
 		"date_order":     registry.NewField("date_order", "datetime", "Order Date", false, false, true, "", "", "", "", []string{}),
-		"state":          registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}), // draft, sent, sale, done, cancel
+		"state": registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}).
+			SetSelection("draft", "Quotation", "sent", "Quotation Sent", "sale", "Sales Order", "cancel", "Cancelled"),
 		// Core sale's stored lock flag (copy=False, as the reference declares
 		// it). action_lock/action_unlock write it
 		// and action_cancel refuses to cancel a locked order. The reference

@@ -12,7 +12,8 @@ func init() {
 		"expected_revenue": registry.NewField("expected_revenue", "float", "Expected Revenue", false, false, true, "", "", "", "", nil),
 		"date_deadline":    registry.NewField("date_deadline", "date", "Expected Closing", false, false, true, "", "", "", "", nil),
 		"date_closed":      registry.NewField("date_closed", "datetime", "Closed Date", false, true, true, "", "", "", "", nil),
-		"priority":         registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", nil),
+		"priority": registry.NewField("priority", "selection", "Priority", false, false, true, "", "", "", "", nil).
+			SetSelection("0", "Low", "1", "Medium", "2", "High", "3", "Very High"),
 		"stage_id":         registry.NewField("stage_id", "many2one", "Stage", false, false, true, "crm.stage", "", "", "", nil),
 		"team_id":          registry.NewField("team_id", "many2one", "Sales Team", false, false, true, "crm.team", "", "", "", nil),
 		"user_id":          registry.NewField("user_id", "many2one", "Salesperson", false, false, true, "res.users", "", "", "", nil),

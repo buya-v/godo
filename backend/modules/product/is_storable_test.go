@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 )
 
 // TestIsStorableFieldMetadata pins the registry declaration of
@@ -35,4 +36,15 @@ func TestIsStorableFieldMetadata(t *testing.T) {
 	if field.Required() || field.Readonly() {
 		t.Errorf("is_storable required=%v readonly=%v, want false/false", field.Required(), field.Readonly())
 	}
+}
+
+// TestProductTypeSelection pins product.product.type to the pinned reference's
+// product.template.type options and proves the annotation rejects a value
+// outside the list while accepting every declared one.
+func TestProductTypeSelection(t *testing.T) {
+	testutil.AssertSelectionValues(t, "product.product", "type", []testutil.SelectionOption{
+		{Value: "consu", Label: "Goods"},
+		{Value: "service", Label: "Service"},
+		{Value: "combo", Label: "Combo"},
+	})
 }

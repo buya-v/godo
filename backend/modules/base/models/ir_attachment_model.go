@@ -6,7 +6,8 @@ func init() {
 	irAttachmentFields := map[string]*registry.Field{
 		"id":           registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
 		"name":         registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
-		"type":         registry.NewField("type", "selection", "Type", false, false, true, "", "", "", "", nil),
+		"type": registry.NewField("type", "selection", "Type", false, false, true, "", "", "", "", nil).
+			SetSelection("url", "URL", "binary", "File"),
 		"res_model":    registry.NewField("res_model", "char", "Resource Model", false, false, true, "", "", "", "", nil),
 		"res_id":       registry.NewField("res_id", "integer", "Resource ID", false, false, true, "", "", "", "", nil),
 		"res_field":    registry.NewField("res_field", "char", "Resource Field", false, false, true, "", "", "", "", nil),

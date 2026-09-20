@@ -13,7 +13,8 @@ func init() {
 		"complete_name": registry.NewField("complete_name", "char", "Full Location Name", false, true, true, "", "", "", "", []string{}),
 		// The reference calls the parent link location_id, not parent_id.
 		"location_id": registry.NewField("location_id", "many2one", "Parent Location", false, false, true, "stock.location", "", "", "", []string{}),
-		"usage":       registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}),
+		"usage": registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}).
+			SetSelection("supplier", "Vendor Location", "view", "View", "internal", "Internal Location", "customer", "Customer Location", "inventory", "Inventory Loss", "production", "Production", "transit", "Transit Location"),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 	}
@@ -39,8 +40,9 @@ func init() {
 		"quantity":         registry.NewField("quantity", "float", "Quantity Done", false, false, true, "", "", "", "", []string{}),
 		"location_id":      registry.NewField("location_id", "many2one", "Source Location", true, false, true, "stock.location", "", "", "", []string{}),
 		"location_dest_id": registry.NewField("location_dest_id", "many2one", "Destination Location", true, false, true, "stock.location", "", "", "", []string{}),
-		"date":             registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", []string{}),
-		"state":            registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}),
+		"date": registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", []string{}),
+		"state": registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}).
+			SetSelection("draft", "New", "waiting", "Waiting Another Move", "confirmed", "Waiting Availability", "partially_available", "Partially Available", "assigned", "Available", "done", "Done", "cancel", "Cancelled"),
 		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
 		"reference":        registry.NewField("reference", "char", "Reference", false, false, true, "", "", "", "", []string{}),
 		// The transfer this move belongs to; move_ids on stock.picking is its

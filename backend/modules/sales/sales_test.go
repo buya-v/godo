@@ -325,3 +325,15 @@ func TestQtyDeliveredIsStored(t *testing.T) {
 		t.Errorf("qty_delivered has compute %q; a computed read is not searchable", field.Compute())
 	}
 }
+
+// TestSaleOrderStateSelection pins sale.order.state to the pinned reference's
+// own fields_get options and proves it now rejects a value outside that list
+// while accepting every declared one.
+func TestSaleOrderStateSelection(t *testing.T) {
+	testutil.AssertSelectionValues(t, "sale.order", "state", []testutil.SelectionOption{
+		{Value: "draft", Label: "Quotation"},
+		{Value: "sent", Label: "Quotation Sent"},
+		{Value: "sale", Label: "Sales Order"},
+		{Value: "cancel", Label: "Cancelled"},
+	})
+}

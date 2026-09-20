@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/buya-v/godo/internal/orm/registry"
+	"github.com/buya-v/godo/internal/testutil"
 
 	// Import the models package from the base module to ensure its init() functions are run
 	_ "github.com/buya-v/godo/modules/base/models"
@@ -44,4 +45,18 @@ func TestBaseModelsRegistration(t *testing.T) {
 	if reg.Count() < len(expectedModels) {
 		t.Errorf("Expected at least %d models to be registered, but found %d", len(expectedModels), reg.Count())
 	}
+}
+
+// TestAnnotatedSelectionFields pins the shared base selection fields to the
+// pinned reference's own fields_get options and proves each now rejects a value
+// outside that list, while still accepting every value inside it.
+func TestAnnotatedSelectionFields(t *testing.T) {
+	testutil.AssertSelectionValues(t, "ir.attachment", "type", []testutil.SelectionOption{
+		{Value: "url", Label: "URL"},
+		{Value: "binary", Label: "File"},
+	})
+	testutil.AssertSelectionValues(t, "ir.actions.report", "binding_type", []testutil.SelectionOption{
+		{Value: "action", Label: "Action"},
+		{Value: "report", Label: "Report"},
+	})
 }
