@@ -1245,6 +1245,65 @@ func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
 	} else {
 		t.Logf("godo emitted a matching relation_field for %d shared one2many fields", inverseEmitted)
 	}
+
+	// ORM-001c: the field-level `domain` leg. The reference advertises a
+	// `domain` attribute on fields_get naming the record filter a relational
+	// field applies; godo's fields_get case emits no `domain` key at all, so a
+	// client that never receives the restriction cannot enforce it -- this is
+	// user-visible behaviour, not metadata bookkeeping. of ORM-001a's seven
+	// unemitted attributes (compute, depends, digits, domain, context, default
+	// and the reference's inverse method) only `depends` (pinned by ORM-001b
+	// above, not duplicated here) and `domain` are declared on shared fields at
+	// all; compute, digits, context and default are declared on NO shared field
+	// of these five models, so godo's silence there hides nothing and they are
+	// deliberately NOT pinned. This leg records the exact per-model set of
+	// shared fields the reference restricts and asserts godo conveys none. The
+	// pins are exact sets, not counts, so a newly restricted field on either
+	// side is named when it appears.
+	domainModels := []string{"res.partner", "sale.order", "crm.lead", "product.product", "account.move"}
+	recordedDomainFields := map[string][]string{
+		"res.partner":     {"state_id"},
+		"sale.order":      {"opportunity_id", "partner_id", "user_id"},
+		"crm.lead":        {"partner_id", "stage_id", "state_id", "team_id", "user_id"},
+		"product.product": {},
+		"account.move":    {"journal_id", "partner_id"},
+	}
+	godoDomainEmitted := 0
+	for _, model := range domainModels {
+		ref, err := referenceFieldAttrs(ctx, h.odoo, model, []interface{}{"domain"})
+		if err != nil {
+			t.Fatalf("reference fields_get(%s, domain) failed: %v", model, err)
+		}
+		godo, err := godoFieldAttrs(ctx, h, t, model, []interface{}{"domain"})
+		if err != nil {
+			t.Fatalf("godo fields_get(%s, domain) failed: %v", model, err)
+		}
+		var observed []string
+		for name, gAttrs := range godo {
+			if domain := stringAttr(gAttrs["domain"]); domain != "" {
+				godoDomainEmitted++
+				t.Errorf("fields_get(%s).%s.domain = %q, but godo is not expected to convey field-level domains at all", model, name, domain)
+			}
+			rAttrs, shared := ref[name]
+			if !shared {
+				continue
+			}
+			if refDomain := stringAttr(rAttrs["domain"]); refDomain != "" {
+				observed = append(observed, name)
+			}
+		}
+		sort.Strings(observed)
+		want := append([]string(nil), recordedDomainFields[model]...)
+		sort.Strings(want)
+		if !equalStrings(observed, want) {
+			t.Errorf("fields_get(%s) reference-domain shared fields = %v, want recorded baseline %v; the field-level domain metadata moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedDomainFields in the same commit", model, observed, want)
+		} else {
+			t.Logf("recorded baseline: reference declares a domain on %d shared %s fields: %v", len(observed), model, observed)
+		}
+	}
+	if godoDomainEmitted == 0 {
+		t.Logf("godo conveys no field-level `domain` on any field of %v, matching the recorded gap", domainModels)
+	}
 }
 
 // referenceFieldAttrs reads fields_get(attributes=...) from the reference and
