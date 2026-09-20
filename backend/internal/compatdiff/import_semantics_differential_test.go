@@ -25,16 +25,20 @@ import (
 // record it creates carries the "ZQ7IMP" prefix and is deleted by the cleanup
 // registered below.
 //
-// The expected outcomes were measured live on the pinned reference and on the
-// godo dev server before this test was written (2026-09-20):
+// The expected outcomes were re-measured live on the pinned reference and on the
+// godo dev server after E2E-IMPORT-001c fixed the import data-loss defect
+// (2026-09-20):
 //   - all valid rows: both sides create every row and report no error.
-//   - one bad row among good ones: the reference rolls the whole load back and
-//     creates nothing; godo commits the good rows AND creates the bad row with
-//     its unparseable country_id silently dropped.
+//   - one bad row among good ones: BOTH sides roll the whole load back and
+//     create nothing, and both report the failure. Before E2E-IMPORT-001c godo
+//     committed the good rows and created the bad row with its unparseable
+//     country_id silently dropped; an unparseable field now fails its row and
+//     feeds the existing all-or-nothing rollback.
 //   - all rows bad (no field survives): the reference commits nothing and
 //     returns structured per-row messages; godo commits nothing and answers
 //     HTTP 400 with the flat "line N, field 'X'" errors joined into one string
-//     and truncated to the first five.
+//     and truncated to the first five. The error SHAPE still diverges and is
+//     recorded, not fixed, by E2E-IMPORT-001c.
 //
 // godo's import is multipart-only and cannot travel through
 // GodoAdapter.ModelRequest (which sends JSON), so godoImportCSV posts the
@@ -75,60 +79,57 @@ func TestDifferentialImportResultSemantics(t *testing.T) {
 		godoOutcome := h.importOutcome(t, "godo", names, godoResult.errorsReported())
 		t.Logf("mixed_one_bad_row: godo HTTP %d imported=%d failed=%d parse_errors=%v",
 			godoResult.StatusCode, godoResult.Imported, godoResult.Failed, godoResult.ParseErrors)
-		recordImportDivergence(t, "mixed_one_bad_row", godoOutcome, refOutcome,
-			importOutcome{Created: sortedImportNames(names), ErrorsReported: true},
-			importOutcome{Created: []string{}, ErrorsReported: true},
-			"godo commits the two valid rows and even creates the bad row with its "+
-				"unparseable country_id silently dropped, while the reference rolls the "+
-				"whole load back and commits nothing")
+		// E2E-IMPORT-001a recorded this as a data-integrity divergence: godo
+		// committed the two valid rows and even created the bad row with its
+		// unparseable country_id dropped, while the reference rolled the whole
+		// load back. E2E-IMPORT-001c made an unparseable field fail its row and
+		// feed the existing all-or-nothing rollback, so godo now creates nothing
+		// and reports the failure: re-measured against the pinned reference, this
+		// is an EQUIVALENCE (both create nothing, both report an error).
+		assertImportEquivalence(t, "mixed_one_bad_row", godoOutcome, refOutcome, godoResult)
+		if !reflect.DeepEqual(godoOutcome, refOutcome) {
+			t.Logf("mixed_one_bad_row shapes: godo body=%q reference messages=%v", godoResult.Raw, refResult.Messages)
+		}
 	})
 
-	// E2E-IMPORT-001b: godo's import path is more lenient than godo's own ORM.
-	// The SAME unparseable many2one value the import handler accepts-and-drops
-	// (its per-field parse loop appends to parse_errors and continues) is
-	// rejected by res.partner.create over godo's own JSON-RPC, which leaves no
-	// row behind. This subtest pins the godo-internal contrast, not an Odoo
-	// differential: the reference's whole-load rollback for this field value is
-	// already pinned by mixed_one_bad_row above.
+	// E2E-IMPORT-001b wrote this as "the import path is more lenient than the
+	// ORM": the import handler accepted-and-dropped the unparseable many2one
+	// while res.partner.create over godo's own JSON-RPC rejected it. E2E-IMPORT-001c
+	// closed that gap, so the historical subtest name now reads the other way:
+	// a single unparseable country_id is rejected by BOTH godo paths, and the
+	// import outcome matches the reference's whole-load rollback. Kept
+	// comparing against the pinned reference.
 	t.Run("import_accepts_what_orm_rejects", func(t *testing.T) {
 		badValue := "ZZZIMPNOPE"
 		importName := prefix + "-C1"
 		createName := prefix + "-C2"
 
-		// Half one: the import path. The bad country_id is caught by the
-		// handler's per-field parse loop, appended to parse_errors, dropped from
-		// the record, and the row is created anyway while failed stays 0.
+		// Half one: the import path. The bad country_id fails its row, so the
+		// row is never created, the existing all-or-nothing rollback leaves
+		// nothing behind, and the response reports the failure.
+		refResult := h.odooLoadPartners(t, [][]interface{}{{importName, badValue}})
 		godoResult := h.godoImportCSV(t, partnerModel, buildImportCSV([][]string{{importName, badValue}}))
-		if godoResult.StatusCode != http.StatusOK {
-			t.Errorf("import_accepts_what_orm_rejects: import status = %d, want 200", godoResult.StatusCode)
+		if !godoResult.errorsReported() {
+			t.Errorf("import_accepts_what_orm_rejects: import reported no error for unparseable country_id %q (HTTP %d, failed %d, parse_errors %v)",
+				badValue, godoResult.StatusCode, godoResult.Failed, godoResult.ParseErrors)
 		}
-		if godoResult.Failed != 0 {
-			t.Errorf("import_accepts_what_orm_rejects: import failed = %d, want 0", godoResult.Failed)
+		if godoResult.Imported != 0 || len(godoResult.CreatedIDs) != 0 {
+			t.Errorf("import_accepts_what_orm_rejects: import imported %d (created_ids %v), want 0: the unparseable row must not be created",
+				godoResult.Imported, godoResult.CreatedIDs)
 		}
-		if godoResult.Imported != 1 {
-			t.Errorf("import_accepts_what_orm_rejects: import imported = %d, want 1", godoResult.Imported)
-		}
-		if len(godoResult.ParseErrors) == 0 {
-			t.Errorf("import_accepts_what_orm_rejects: import reported no parse_errors for the unparseable country_id")
-		}
-		namedField := false
-		for _, parseError := range godoResult.ParseErrors {
-			if strings.Contains(parseError, "country_id") {
-				namedField = true
-			}
-		}
-		if !namedField {
-			t.Errorf("import_accepts_what_orm_rejects: parse_errors %v do not name country_id", godoResult.ParseErrors)
-		}
-		if observed := h.godoObservedNames(t, []string{importName}); !reflect.DeepEqual(observed, []string{importName}) {
-			t.Errorf("import_accepts_what_orm_rejects: import created %v, want exactly [%s]", observed, importName)
-		}
-		if countryID, present := h.godoSingleRowField(t, importName, "country_id"); !present || countryID != nil {
-			t.Errorf("import_accepts_what_orm_rejects: imported row country_id = %#v (present %t), want empty", countryID, present)
+		if observed := h.godoObservedNames(t, []string{importName}); len(observed) != 0 {
+			t.Errorf("import_accepts_what_orm_rejects: import created %v from an unparseable country_id", observed)
 		}
 
-		// Half two: godo's own ORM. The same value is rejected by create, which
-		// raises the reference-like SQLSTATE 22P02 error and persists nothing.
+		// The import outcome is now the reference's: nothing created, an error
+		// reported.
+		refOutcome := h.importOutcome(t, "reference", []string{importName}, refResult.errorsReported())
+		godoOutcome := h.importOutcome(t, "godo", []string{importName}, godoResult.errorsReported())
+		assertImportEquivalence(t, "import_accepts_what_orm_rejects (single unparseable country_id)", godoOutcome, refOutcome, godoResult)
+
+		// Half two: godo's own ORM still rejects the same value with the
+		// reference-like SQLSTATE 22P02 error and persists nothing. Import and
+		// ORM now agree.
 		_, class, err := h.godoExecuteKW(t, partnerModel, "create",
 			[]interface{}{map[string]interface{}{"name": createName, "country_id": badValue}}, nil)
 		if err != nil {
@@ -150,7 +151,7 @@ func TestDifferentialImportResultSemantics(t *testing.T) {
 			t.Errorf("import_accepts_what_orm_rejects: godo ORM create rejected the value but %v survived", surviving)
 		}
 
-		t.Logf("E2E-IMPORT-001b godo-internal contrast: unparseable country_id %q is DROPPED by the import path (HTTP %d, imported %d, failed %d, parse_errors %v, row present with country_id empty) but REJECTED by res.partner.create over JSON-RPC (%q) with zero rows left behind; the reference's whole-load rollback for this value is pinned by mixed_one_bad_row",
+		t.Logf("E2E-IMPORT-001c re-measured the godo-internal contrast: unparseable country_id %q is now REJECTED by the import path (HTTP %d, imported %d, failed %d, parse_errors %v, zero rows) as well as by res.partner.create over JSON-RPC (%q, zero rows), matching the reference's whole-load rollback; the subtest name is historical (E2E-IMPORT-001b)",
 			badValue, godoResult.StatusCode, godoResult.Imported, godoResult.Failed, godoResult.ParseErrors, errText)
 	})
 

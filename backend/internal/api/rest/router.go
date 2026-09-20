@@ -952,10 +952,16 @@ func (r *Router) Import(c *gin.Context) {
 		fieldTypes[f.Name()] = f.Type()
 	}
 
-	// Read all rows
+	// Read all rows. base_import.load() is all-or-nothing, so a field that will
+	// not convert fails its whole ROW: the row is never handed to the create
+	// loop and its error is carried into the row-error list below. Skipping only
+	// the field would create the row without it and silently discard a value the
+	// caller supplied.
 	var records []map[string]interface{}
 	lineNum := 1 // Start after header
 	var errors []string
+	totalRows := 0
+	var rowParseErrors []string
 
 	for {
 		lineNum++
@@ -964,12 +970,16 @@ func (r *Router) Import(c *gin.Context) {
 			if err.Error() == "EOF" {
 				break
 			}
-			errors = append(errors, fmt.Sprintf("line %d: %v", lineNum, err))
+			errText := fmt.Sprintf("line %d: %v", lineNum, err)
+			errors = append(errors, errText)
+			rowParseErrors = append(rowParseErrors, errText)
 			continue
 		}
+		totalRows++
 
 		// Build record from row
 		record := make(map[string]interface{})
+		rowError := ""
 		for i, value := range row {
 			if i >= len(cleanHeaders) {
 				break
@@ -991,10 +1001,21 @@ func (r *Router) Import(c *gin.Context) {
 			fieldType := fieldTypes[fieldName]
 			convertedValue, err := r.convertCSVValue(value, fieldType)
 			if err != nil {
-				errors = append(errors, fmt.Sprintf("line %d, field '%s': %v", lineNum, fieldName, err))
+				errText := fmt.Sprintf("line %d, field '%s': %v", lineNum, fieldName, err)
+				errors = append(errors, errText)
+				if rowError == "" {
+					rowError = errText
+				}
 				continue
 			}
 			record[fieldName] = convertedValue
+		}
+
+		// A row with an unparseable field is a failed row, not a row with one
+		// missing field.
+		if rowError != "" {
+			rowParseErrors = append(rowParseErrors, rowError)
+			continue
 		}
 
 		// Only add records with at least one field
@@ -1023,7 +1044,11 @@ func (r *Router) Import(c *gin.Context) {
 	// violation) cannot abort the transaction before the later rows are
 	// checked. If any row failed, the outer transaction is rolled back.
 	var createdIDs []int64
-	var importErrors []string
+	// Field parse failures are row failures. Seed the same row-error list the
+	// transaction treats as fatal so the outer transaction is rolled back
+	// exactly as base_import.load() does, and so a response can no longer report
+	// failed: 0 while parse_errors is non-empty.
+	importErrors := append([]string{}, rowParseErrors...)
 
 	txErr := r.runInTransaction(ctx, func(txCtx context.Context, txPool *db.Pool) error {
 		for i, record := range records {
@@ -1063,7 +1088,7 @@ func (r *Router) Import(c *gin.Context) {
 	// Return result
 	result := gin.H{
 		"model":       modelName,
-		"total_rows":  len(records),
+		"total_rows":  totalRows,
 		"imported":    len(createdIDs),
 		"failed":      len(importErrors),
 		"created_ids": createdIDs,

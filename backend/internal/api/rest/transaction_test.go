@@ -29,23 +29,34 @@ import (
 // failure has to happen *after* the parent row is written: res.users carries a
 // declared groups_id junction, so a create can insert the user and only then
 // fail on the many2many link.
-func newTransactionTestRouter(t *testing.T) (*Router, *db.Pool, *registry.Registry) {
+func newTransactionTestRouter(t *testing.T, extraUserFields ...map[string]*registry.Field) (*Router, *db.Pool, *registry.Registry) {
 	t.Helper()
 	pool := testutil.SharedTestDB(t)
+
+	userFields := map[string]*registry.Field{
+		"name":     registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
+		"login":    registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
+		"password": registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil),
+		"active":   registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
+		"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
+			SetRelationTable("res_groups_users_rel", "uid", "gid"),
+	}
+	// A test that needs the import handler's parse loop to hit a typed field
+	// adds it here rather than editing the shared registry: a declared field
+	// with no matching column makes ReadOne select a column that does not
+	// exist, which is not what the create tests are exercising.
+	for _, extra := range extraUserFields {
+		for name, field := range extra {
+			userFields[name] = field
+		}
+	}
 
 	reg := registry.NewRegistry()
 	for _, model := range []*registry.Model{
 		registry.NewModel("res.groups", "res_groups", "Groups", "", map[string]*registry.Field{
 			"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
 		}),
-		registry.NewModel("res.users", "res_users", "Users", "", map[string]*registry.Field{
-			"name":     registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-			"login":    registry.NewField("login", "char", "Login", true, false, false, "", "", "", "", nil),
-			"password": registry.NewField("password", "char", "Password", false, false, false, "", "", "", "", nil),
-			"active":   registry.NewField("active", "boolean", "Active", false, false, false, "", "", "", "", nil),
-			"groups_id": registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).
-				SetRelationTable("res_groups_users_rel", "uid", "gid"),
-		}),
+		registry.NewModel("res.users", "res_users", "Users", "", userFields),
 	} {
 		if err := reg.Register(model); err != nil {
 			t.Fatalf("register %s: %v", model.Name(), err)
@@ -217,12 +228,13 @@ func importRequest(t *testing.T, model, csvData string) *http.Request {
 }
 
 type importResult struct {
-	Model      string   `json:"model"`
-	TotalRows  int      `json:"total_rows"`
-	Imported   int      `json:"imported"`
-	Failed     int      `json:"failed"`
-	CreatedIDs []int64  `json:"created_ids"`
-	Errors     []string `json:"errors"`
+	Model       string   `json:"model"`
+	TotalRows   int      `json:"total_rows"`
+	Imported    int      `json:"imported"`
+	Failed      int      `json:"failed"`
+	CreatedIDs  []int64  `json:"created_ids"`
+	Errors      []string `json:"errors"`
+	ParseErrors []string `json:"parse_errors"`
 }
 
 func decodeImportResult(t *testing.T, w *httptest.ResponseRecorder) importResult {
@@ -373,4 +385,112 @@ func TestIntegration_RESTImportCommitsWhenAllRowsSucceed(t *testing.T) {
 	if rows != 2 {
 		t.Fatalf("the successful import committed %d rows, want 2", rows)
 	}
+}
+
+// E2E-IMPORT-001c: a CSV value the handler cannot convert to its field type
+// fails its whole ROW, exactly as base_import.load() treats an unusable cell.
+// Before the fix the per-field loop appended the error to parse_errors, skipped
+// the field and created the row without it, so two good rows plus one bad
+// country_id answered HTTP 200 with imported=3 failed=0 and persisted all
+// three rows. The first subtest FAILS without the fix (imported would be 3 and
+// the good logins would exist); the second pins that all-valid input is
+// unchanged.
+func TestIntegration_RESTImportParseErrorFailsItsRow(t *testing.T) {
+	// An integer-typed (many2one) field the CSV can name, without a matching
+	// res_users column: neither valid row supplies a value, so the import's
+	// INSERT never references it, and no read of the created rows happens.
+	router, pool, _ := newTransactionTestRouter(t, map[string]*registry.Field{
+		"country_id": registry.NewField("country_id", "many2one", "Country", false, false, false, "res.country", "", "", "", nil),
+	})
+	ctx := context.Background()
+
+	t.Run("mixed_one_unparseable_field_rolls_back", func(t *testing.T) {
+		stamp := time.Now().UnixNano()
+		firstLogin := fmt.Sprintf("orm010_import_parse_first_%d", stamp)
+		badLogin := fmt.Sprintf("orm010_import_parse_bad_%d", stamp)
+		lastLogin := fmt.Sprintf("orm010_import_parse_last_%d", stamp)
+		logins := []string{firstLogin, badLogin, lastLogin}
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE login = ANY($1)", logins)
+		})
+
+		csvData := "name,login,password,country_id\n" +
+			"ORM010 Parse First," + firstLogin + ",s3cret,\n" +
+			"ORM010 Parse Bad," + badLogin + ",s3cret,ZZZIMPNOPE\n" +
+			"ORM010 Parse Last," + lastLogin + ",s3cret,\n"
+
+		w := httptest.NewRecorder()
+		router.engine.ServeHTTP(w, importRequest(t, "res.users", csvData))
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200 (a rolled-back import is not an HTTP error), got %d: %s", w.Code, w.Body.String())
+		}
+		result := decodeImportResult(t, w)
+		if result.TotalRows != 3 {
+			t.Fatalf("total_rows = %d, want 3", result.TotalRows)
+		}
+		if result.Imported != 0 {
+			t.Fatalf("imported = %d, want 0: an unparseable field must fail its row and roll the import back: %v",
+				result.Imported, result.Errors)
+		}
+		if result.Failed != 1 {
+			t.Fatalf("failed = %d, want 1 for the single unparseable row: %v", result.Failed, result.Errors)
+		}
+		if len(result.CreatedIDs) != 0 {
+			t.Fatalf("created_ids = %v, want none after rollback", result.CreatedIDs)
+		}
+		if len(result.ParseErrors) == 0 {
+			t.Fatalf("no parse_errors reported for the unparseable country_id")
+		}
+		if !strings.Contains(strings.Join(result.ParseErrors, " "), "country_id") {
+			t.Fatalf("parse_errors %v do not name country_id", result.ParseErrors)
+		}
+		if result.Failed == 0 {
+			t.Fatalf("response reported failed=0 with parse_errors %v", result.ParseErrors)
+		}
+
+		var rows int
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = ANY($1)", logins).Scan(&rows); err != nil {
+			t.Fatalf("count imported users: %v", err)
+		}
+		if rows != 0 {
+			t.Fatalf("the rejected import committed %d of the three rows", rows)
+		}
+	})
+
+	t.Run("all_valid_still_imports_every_row", func(t *testing.T) {
+		stamp := time.Now().UnixNano()
+		loginA := fmt.Sprintf("orm010_import_parse_ok_a_%d", stamp)
+		loginB := fmt.Sprintf("orm010_import_parse_ok_b_%d", stamp)
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), "DELETE FROM res_users WHERE login = ANY($1)", []string{loginA, loginB})
+		})
+
+		csvData := "name,login,password,country_id\n" +
+			"ORM010 Parse Ok A," + loginA + ",s3cret,\n" +
+			"ORM010 Parse Ok B," + loginB + ",s3cret,\n"
+
+		w := httptest.NewRecorder()
+		router.engine.ServeHTTP(w, importRequest(t, "res.users", csvData))
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		result := decodeImportResult(t, w)
+		if result.Imported != 2 || result.Failed != 0 || len(result.CreatedIDs) != 2 {
+			t.Fatalf("all-valid import changed: imported=%d failed=%d created_ids=%v errors=%v",
+				result.Imported, result.Failed, result.CreatedIDs, result.Errors)
+		}
+		if result.TotalRows != 2 {
+			t.Fatalf("total_rows = %d, want 2", result.TotalRows)
+		}
+		var rows int
+		if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM res_users WHERE login = ANY($1)",
+			[]string{loginA, loginB}).Scan(&rows); err != nil {
+			t.Fatalf("count imported users: %v", err)
+		}
+		if rows != 2 {
+			t.Fatalf("the successful import committed %d rows, want 2", rows)
+		}
+	})
 }
