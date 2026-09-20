@@ -83,6 +83,77 @@ func TestDifferentialImportResultSemantics(t *testing.T) {
 				"whole load back and commits nothing")
 	})
 
+	// E2E-IMPORT-001b: godo's import path is more lenient than godo's own ORM.
+	// The SAME unparseable many2one value the import handler accepts-and-drops
+	// (its per-field parse loop appends to parse_errors and continues) is
+	// rejected by res.partner.create over godo's own JSON-RPC, which leaves no
+	// row behind. This subtest pins the godo-internal contrast, not an Odoo
+	// differential: the reference's whole-load rollback for this field value is
+	// already pinned by mixed_one_bad_row above.
+	t.Run("import_accepts_what_orm_rejects", func(t *testing.T) {
+		badValue := "ZZZIMPNOPE"
+		importName := prefix + "-C1"
+		createName := prefix + "-C2"
+
+		// Half one: the import path. The bad country_id is caught by the
+		// handler's per-field parse loop, appended to parse_errors, dropped from
+		// the record, and the row is created anyway while failed stays 0.
+		godoResult := h.godoImportCSV(t, partnerModel, buildImportCSV([][]string{{importName, badValue}}))
+		if godoResult.StatusCode != http.StatusOK {
+			t.Errorf("import_accepts_what_orm_rejects: import status = %d, want 200", godoResult.StatusCode)
+		}
+		if godoResult.Failed != 0 {
+			t.Errorf("import_accepts_what_orm_rejects: import failed = %d, want 0", godoResult.Failed)
+		}
+		if godoResult.Imported != 1 {
+			t.Errorf("import_accepts_what_orm_rejects: import imported = %d, want 1", godoResult.Imported)
+		}
+		if len(godoResult.ParseErrors) == 0 {
+			t.Errorf("import_accepts_what_orm_rejects: import reported no parse_errors for the unparseable country_id")
+		}
+		namedField := false
+		for _, parseError := range godoResult.ParseErrors {
+			if strings.Contains(parseError, "country_id") {
+				namedField = true
+			}
+		}
+		if !namedField {
+			t.Errorf("import_accepts_what_orm_rejects: parse_errors %v do not name country_id", godoResult.ParseErrors)
+		}
+		if observed := h.godoObservedNames(t, []string{importName}); !reflect.DeepEqual(observed, []string{importName}) {
+			t.Errorf("import_accepts_what_orm_rejects: import created %v, want exactly [%s]", observed, importName)
+		}
+		if countryID, present := h.godoSingleRowField(t, importName, "country_id"); !present || countryID != nil {
+			t.Errorf("import_accepts_what_orm_rejects: imported row country_id = %#v (present %t), want empty", countryID, present)
+		}
+
+		// Half two: godo's own ORM. The same value is rejected by create, which
+		// raises the reference-like SQLSTATE 22P02 error and persists nothing.
+		_, class, err := h.godoExecuteKW(t, partnerModel, "create",
+			[]interface{}{map[string]interface{}{"name": createName, "country_id": badValue}}, nil)
+		if err != nil {
+			t.Fatalf("import_accepts_what_orm_rejects: godo create transport failure: %v", err)
+		}
+		errText := "(no error)"
+		if class == nil {
+			t.Errorf("import_accepts_what_orm_rejects: godo ORM create accepted country_id %q; want an error", badValue)
+		} else {
+			errText = class.Message
+			if !strings.Contains(class.Message, "SQLSTATE 22P02") {
+				t.Errorf("import_accepts_what_orm_rejects: godo create error %q lacks SQLSTATE 22P02", class.Message)
+			}
+			if !strings.Contains(class.Message, "invalid input syntax for type integer") {
+				t.Errorf("import_accepts_what_orm_rejects: godo create error %q does not name the integer parse failure", class.Message)
+			}
+		}
+		if surviving := h.godoObservedNames(t, []string{createName}); len(surviving) != 0 {
+			t.Errorf("import_accepts_what_orm_rejects: godo ORM create rejected the value but %v survived", surviving)
+		}
+
+		t.Logf("E2E-IMPORT-001b godo-internal contrast: unparseable country_id %q is DROPPED by the import path (HTTP %d, imported %d, failed %d, parse_errors %v, row present with country_id empty) but REJECTED by res.partner.create over JSON-RPC (%q) with zero rows left behind; the reference's whole-load rollback for this value is pinned by mixed_one_bad_row",
+			badValue, godoResult.StatusCode, godoResult.Imported, godoResult.Failed, godoResult.ParseErrors, errText)
+	})
+
 	t.Run("all_bad", func(t *testing.T) {
 		var godoRows [][]string
 		var refRows [][]interface{}
@@ -269,6 +340,29 @@ func (h *diffHarness) godoObservedNames(t *testing.T, names []string) []string {
 		t.Fatalf("godo search_read after import failed: %v", err)
 	}
 	return sortedRecordNames(envelope.Records)
+}
+
+// godoSingleRowField returns the value of field on the single godo res.partner
+// whose name is exactly name. The boolean reports whether the field was present
+// in the response; the value is nil when the field is empty.
+func (h *diffHarness) godoSingleRowField(t *testing.T, name, field string) (interface{}, bool) {
+	t.Helper()
+	var envelope struct {
+		Records []map[string]interface{} `json:"records"`
+	}
+	body := map[string]interface{}{
+		"domain": []interface{}{[]interface{}{"name", "=", name}},
+		"fields": []string{"name", field},
+		"limit":  2,
+	}
+	if err := h.godo.ModelRequest(h.ctx, http.MethodPost, "/api/v1/"+partnerModel+"/search_read", body, &envelope); err != nil {
+		t.Fatalf("godo search_read for %q failed: %v", name, err)
+	}
+	if len(envelope.Records) != 1 {
+		t.Fatalf("godo search_read for %q returned %d records, want exactly 1", name, len(envelope.Records))
+	}
+	value, present := envelope.Records[0][field]
+	return value, present
 }
 
 func (h *diffHarness) odooObservedNames(t *testing.T, names []string) []string {
