@@ -1075,9 +1075,11 @@ func godoFieldStore(ctx context.Context, h *diffHarness, t *testing.T, model str
 // `inverse`). This compares those keys on the models both systems share: a
 // reference-only key is a recorded gap because godo stores the field itself
 // and must not fake a related path, while a godo value the reference does not
-// declare, or contradicts, fails. It also counts the reference-only `depends`
-// and the `readonly` mismatches without asserting them, since this slice only
-// closes the related/inverse metadata.
+// declare, or contradicts, fails. ORM-001b pins the reference-only `depends`
+// and `readonly` mismatch counts -- and the per-model related/relation_field gap
+// totals -- as recorded baselines that fail when they move. The values were
+// re-measured on 2026-09-20; before that they were only counted and logged, so
+// those legs could not fail however far the two sides diverged.
 //
 // Read-only on both systems: it creates no records, so there is no ZQ7 cleanup.
 func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
@@ -1110,7 +1112,42 @@ func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
 	}
 	attributes := []interface{}{"related", "inverse", "relation_field", "depends", "readonly"}
 
+	// ORM-001b recorded baselines. Until this change the quantities below were
+	// counted and logged but never asserted, so the legs could not fail however
+	// far the two sides diverged. They are pinned as EXACT values, not as
+	// not-worse-than inequalities: an inequality would let a silent improvement
+	// (godo closing a gap) pass unnoticed, which is exactly how these legs
+	// became inert, while an exact pin forces every movement -- improvement or
+	// regression -- to be looked at. related/relation_field gaps are pinned per
+	// model as well as in total because the measured drift is model-local
+	// (product.product alone holds 10 of the 22 related gaps), so a model-level
+	// map localises a failure to the model that moved instead of showing only a
+	// shifted total. A failure means: re-measure against the pinned reference
+	// and the isolated server, confirm the change is intended, and update the
+	// baseline in the same commit.
+	type metadataGapBaseline struct {
+		relatedGaps  int
+		relationGaps int
+	}
+	recordedGaps := map[string]metadataGapBaseline{
+		"res.partner":       {relatedGaps: 0, relationGaps: 0},
+		"product.product":   {relatedGaps: 10, relationGaps: 0},
+		"account.move.line": {relatedGaps: 2, relationGaps: 0},
+		"res.users":         {relatedGaps: 3, relationGaps: 0},
+		"res.company":       {relatedGaps: 7, relationGaps: 0},
+		"sale.order":        {relatedGaps: 0, relationGaps: 0},
+		"account.move":      {relatedGaps: 0, relationGaps: 0},
+		"product.category":  {relatedGaps: 0, relationGaps: 0},
+	}
+	const (
+		recordedRelatedGapsTotal   = 22
+		recordedRelationGapsTotal  = 0
+		recordedDependsGapsTotal   = 58
+		recordedReadonlyMismatches = 9
+	)
+
 	var relatedGaps, relationGaps, dependsGaps, readonlyMismatches, inverseEmitted int
+	observedGaps := map[string]metadataGapBaseline{}
 	for _, model := range models {
 		ref, err := referenceFieldAttrs(ctx, h.odoo, model, attributes)
 		if err != nil {
@@ -1172,10 +1209,37 @@ func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
 				}
 			}
 		}
+		observedGaps[model] = metadataGapBaseline{relatedGaps: modelRelated, relationGaps: modelRelation}
 		t.Logf("fields_get(%s): related gaps %d, relation_field gaps %d", model, modelRelated, modelRelation)
 	}
-	t.Logf("reference-only metadata gaps recorded: related=%d relation_field=%d depends=%d; readonly mismatches=%d (counted, not asserted)",
+	t.Logf("reference-only metadata gaps recorded: related=%d relation_field=%d depends=%d; readonly mismatches=%d (recorded baseline, asserted below)",
 		relatedGaps, relationGaps, dependsGaps, readonlyMismatches)
+
+	// ORM-001b: these assertions are the whole point of this change -- the
+	// quantities used to be logged and never asserted, so they could not fail.
+	// Pin them exactly.
+	for _, model := range models {
+		want := recordedGaps[model]
+		got := observedGaps[model]
+		if got.relatedGaps != want.relatedGaps {
+			t.Errorf("fields_get(%s) reference-only `related` gaps = %d, want recorded baseline %d; the related metadata moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedGaps in the same commit", model, got.relatedGaps, want.relatedGaps)
+		}
+		if got.relationGaps != want.relationGaps {
+			t.Errorf("fields_get(%s) reference-only `relation_field` gaps = %d, want recorded baseline %d; the inverse metadata moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedGaps in the same commit", model, got.relationGaps, want.relationGaps)
+		}
+	}
+	if relatedGaps != recordedRelatedGapsTotal {
+		t.Errorf("reference-only `related` gaps total = %d, want recorded baseline %d; re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedRelatedGapsTotal in the same commit", relatedGaps, recordedRelatedGapsTotal)
+	}
+	if relationGaps != recordedRelationGapsTotal {
+		t.Errorf("reference-only `relation_field` gaps total = %d, want recorded baseline %d; re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedRelationGapsTotal in the same commit", relationGaps, recordedRelationGapsTotal)
+	}
+	if dependsGaps != recordedDependsGapsTotal {
+		t.Errorf("reference-only `depends` gaps = %d, want recorded baseline %d; the dependency metadata moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedDependsGapsTotal in the same commit", dependsGaps, recordedDependsGapsTotal)
+	}
+	if readonlyMismatches != recordedReadonlyMismatches {
+		t.Errorf("`readonly` mismatches = %d, want recorded baseline %d; the readonly metadata moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedReadonlyMismatches in the same commit", readonlyMismatches, recordedReadonlyMismatches)
+	}
 	if inverseEmitted == 0 {
 		t.Errorf("godo emitted no relation_field for any shared one2many field; the reference declares inverses for these models, so the registry's declared relation field is not reaching fields_get")
 	} else {
