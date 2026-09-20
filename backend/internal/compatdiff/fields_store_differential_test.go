@@ -230,6 +230,16 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 // the restricted users resolveACLRoles already builds (reused unchanged from
 // SEC-001b, no new fixture) and pins godo's response; every ZQ7SecAcl user it
 // creates is deleted before the test returns.
+//
+// SEC-003b (2026-09-20) scopes the divergence across seven major shared models
+// (res.partner, crm.lead, product.product, sale.order, res.users, project.task
+// and account.move) instead of only res.partner and sale.order: it re-derives
+// the exposed set -- every reference-gated field godo also declares -- and pins
+// the full list in exposedGates, so a later exposure fails the test. The
+// behavioural half then reads each exposed field as every resolveACLRoles role
+// and records which of them godo reaches. No production code, no new fixture
+// and no new file; the product and crm.lead probe records are ZQ7SecAcl-named
+// and removed by the existing deferred cleanupSecurityACLRecords.
 func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL, refDB string) {
 	t.Helper()
 
@@ -240,10 +250,17 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 	defer func() { h.ctx = prevCtx }()
 
 	// --- metadata half: fields_get(attributes=["groups"]) ------------------
-	// Recorded SEC-003a divergence per model. refGatedTotal is every field the
-	// reference gates; refGatedShared is the subset of those godo also declares
-	// (the only fields a shared-field comparison can see). godo advertises no
-	// gating at all, so godoGatedAny must stay 0.
+	// SEC-003b scopes the divergence SEC-003a found. It re-derives, across the
+	// seven major shared models below, every field the reference gates by group
+	// and godo serves ungated. refGatedTotal is every field the reference
+	// gates; refGatedShared is the subset of those godo also declares (the only
+	// fields a shared-field comparison can see, i.e. the exposed set). godo
+	// advertises no gating at all, so godoGatedAny must stay 0 for every model.
+	// exposedGates is the recorded divergence: the full exposed list with each
+	// field's reference gate. A new exposure -- a shared field the reference
+	// starts gating, or a gated reference field godo starts declaring -- lands
+	// in the computed set and no longer matches exposedGates, so the test fails
+	// instead of passing unnoticed.
 	type gateRecord struct {
 		refGatedTotal  int
 		sharedFields   int
@@ -251,6 +268,7 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 		examples       map[string]string // reference-gated field -> group xmlid the reference names
 	}
 	records := map[string]gateRecord{
+		// res.partner and sale.order keep SEC-003a's measured values.
 		"res.partner": {
 			refGatedTotal:  26,
 			sharedFields:   28,
@@ -258,6 +276,27 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 			examples: map[string]string{
 				"opportunity_count":    "sales_team.group_sale_salesman",
 				"message_follower_ids": "base.group_user",
+			},
+		},
+		// SEC-003b added the five models below. The reference gates 17, 13, 26,
+		// 19 and 16 fields on them respectively, but all but one are
+		// reference-only (godo declares no such field), so the shared gated set
+		// is empty on sale.order, res.users, project.task and account.move:
+		// the exposure is narrow, not pervasive.
+		"crm.lead": {
+			refGatedTotal:  17,
+			sharedFields:   42,
+			refGatedShared: []string{"activity_ids"},
+			examples: map[string]string{
+				"activity_ids": "base.group_user",
+			},
+		},
+		"product.product": {
+			refGatedTotal:  13,
+			sharedFields:   20,
+			refGatedShared: []string{"standard_price"},
+			examples: map[string]string{
+				"standard_price": "base.group_user",
 			},
 		},
 		"sale.order": {
@@ -269,8 +308,36 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 				"activity_state": "base.group_user",
 			},
 		},
+		"res.users": {
+			refGatedTotal:  26,
+			sharedFields:   14,
+			refGatedShared: nil,
+			examples:       map[string]string{},
+		},
+		"project.task": {
+			refGatedTotal:  19,
+			sharedFields:   18,
+			refGatedShared: nil,
+			examples:       map[string]string{},
+		},
+		"account.move": {
+			refGatedTotal:  16,
+			sharedFields:   20,
+			refGatedShared: nil,
+			examples:       map[string]string{},
+		},
 	}
-	for _, model := range []string{"res.partner", "sale.order"} {
+	// exposedGates is the SEC-003b recorded divergence: every shared field the
+	// reference gates and godo serves ungated, with the reference's gate.
+	exposedGates := map[string]string{
+		"res.partner.opportunity_count":  "sales_team.group_sale_salesman",
+		"crm.lead.activity_ids":          "base.group_user",
+		"product.product.standard_price": "base.group_user",
+	}
+	modelOrder := []string{"res.partner", "crm.lead", "product.product", "sale.order", "res.users", "project.task", "account.move"}
+	observedExposed := map[string]string{}
+	sharedTotal := 0
+	for _, model := range modelOrder {
 		want := records[model]
 		ref, err := referenceFieldAttrs(ctx, h.odoo, model, []interface{}{"groups"})
 		if err != nil {
@@ -301,18 +368,20 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 			shared++
 			if _, ok := refMeta["groups"]; ok {
 				refGatedShared = append(refGatedShared, field)
+				observedExposed[model+"."+field] = stringAttr(refMeta["groups"])
 			}
 		}
 		sort.Strings(refGatedShared)
+		sharedTotal += shared
 
 		if godoGatedAny != 0 {
 			t.Errorf("godo fields_get(%s, groups) reports a groups gate on %d fields; godo advertises no field-level gating (ir.model.fields.access holds no rows)", model, godoGatedAny)
 		}
 		if refGatedTotal != want.refGatedTotal {
-			t.Errorf("reference %s reference-gated field count = %d, want recorded %d; re-measure and update SEC-003a", model, refGatedTotal, want.refGatedTotal)
+			t.Errorf("reference %s reference-gated field count = %d, want recorded %d; re-measure and update SEC-003b", model, refGatedTotal, want.refGatedTotal)
 		}
 		if shared != want.sharedFields {
-			t.Errorf("shared fields on %s = %d, want recorded %d; re-measure SEC-003a", model, shared, want.sharedFields)
+			t.Errorf("shared fields on %s = %d, want recorded %d; re-measure SEC-003b", model, shared, want.sharedFields)
 		}
 		if fmt.Sprint(refGatedShared) != fmt.Sprint(want.refGatedShared) {
 			t.Errorf("reference-gated shared fields on %s = %v, want recorded %v", model, refGatedShared, want.refGatedShared)
@@ -325,17 +394,35 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 		for _, field := range exampleFields {
 			meta, ok := ref[field]
 			if !ok {
-				t.Errorf("reference no longer declares %s.%s; SEC-003a named it as a reference-gated example", model, field)
+				t.Errorf("reference no longer declares %s.%s; SEC-003a/SEC-003b named it as a reference-gated example", model, field)
 				continue
 			}
 			if got := stringAttr(meta["groups"]); got != want.examples[field] {
 				t.Errorf("reference %s.%s groups=%q, want recorded %q", model, field, got, want.examples[field])
 			}
-			t.Logf("SEC-003a example: reference %s.%s gated to %s; godo reports no groups key for it", model, field, want.examples[field])
+			t.Logf("SEC-003a/SEC-003b example: reference %s.%s gated to %s; godo reports no groups key for it", model, field, want.examples[field])
 		}
-		t.Logf("SEC-003a recorded divergence: %s reference reports groups on %d fields (%d of %d shared fields reference-gated: %v); godo reports groups on %d fields",
+		t.Logf("SEC-003b recorded divergence: %s reference reports groups on %d fields (%d of %d shared fields reference-gated: %v); godo reports groups on %d fields",
 			model, refGatedTotal, len(refGatedShared), shared, refGatedShared, godoGatedAny)
 	}
+	for key, gate := range exposedGates {
+		got, ok := observedExposed[key]
+		if !ok {
+			t.Errorf("SEC-003b recorded exposed field %s is no longer reference-gated (observed exposed set %v)", key, observedExposed)
+			continue
+		}
+		if got != gate {
+			t.Errorf("SEC-003b exposed field %s reference gate = %q, want recorded %q", key, got, gate)
+		}
+		t.Logf("SEC-003b exposed: reference gates %s to %s; godo reports no groups key and serves it ungated", key, gate)
+	}
+	for key, gate := range observedExposed {
+		if _, ok := exposedGates[key]; !ok {
+			t.Errorf("SEC-003b NEW EXPOSURE: %s is reference-gated (%q) and godo declares it, but it is not in the recorded exposed list; re-measure and extend SEC-003b", key, gate)
+		}
+	}
+	t.Logf("SEC-003b: %d shared fields examined across %d models; %d exposed (reference-gated, godo-ungated): %v",
+		sharedTotal, len(modelOrder), len(observedExposed), observedExposed)
 
 	// --- behavioural half --------------------------------------------------
 	adminLogin, err := h.godo.Login(ctx, "admin", "admin")
@@ -394,6 +481,7 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 	type roleSession struct {
 		godo, odoo               accessCall
 		godoPartner, odooPartner int64
+		godoUID, odooUID         int64
 	}
 	sessions := map[string]*roleSession{}
 	for _, role := range roles {
@@ -430,6 +518,8 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 			}),
 			godoPartner: roleGodoPartner,
 			odooPartner: roleOdooPartner,
+			godoUID:     gUser,
+			odooUID:     oUser,
 		}
 	}
 
@@ -497,6 +587,162 @@ func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL,
 				probe.field, probe.role, accessClassString(gClass))
 		}
 	}
+
+	// --- SEC-003b: reach every exposed field as each role ------------------
+	// The three exposed fields live on three models. res.partner is read from
+	// the role's own partner; product.product and crm.lead need their own probe
+	// records, created as admin and named with the ZQ7SecAcl prefix so the
+	// deferred cleanupSecurityACLRecords removes them on both sides.
+	//
+	// product.product.standard_price is the commercially sensitive one: it is
+	// the product COST price and the reference gates it to base.group_user so
+	// portal and public users cannot see it. crm.lead.activity_ids is gated to
+	// base.group_user too. resolveACLRoles builds only internal roles -- all
+	// three carry base.group_user -- and godo has no portal/public/share group
+	// (searching res.groups for those names returns none), so no fixture role
+	// exercises a base.group_user gate. godo therefore returns standard_price to
+	// every role, and advertisement aside it does not return activity_ids to any
+	// role, so the base.group_user gate is an exposure only if godo later gains
+	// a portal/public user. That is stated rather than implied.
+	probeProductName := securityACLPrefix + " Product " + suffix
+	gProduct := createAs(godoAdminCall, "product.product", map[string]interface{}{
+		"name": probeProductName, "standard_price": 7.25,
+	})
+	oProduct := createAs(odooAdminCall, "product.product", map[string]interface{}{
+		"name": probeProductName, "standard_price": 7.25,
+	})
+	leadOf := func(call accessCall, uid int64) int64 {
+		t.Helper()
+		return createAs(call, "crm.lead", map[string]interface{}{
+			"name": securityACLPrefix + " Lead " + suffix, "user_id": uid,
+		})
+	}
+	roleLeads := map[string][2]int64{}
+	for _, role := range roles {
+		roleLeads[role.key] = [2]int64{
+			leadOf(godoAdminCall, sessions[role.key].godoUID),
+			leadOf(odooAdminCall, sessions[role.key].odooUID),
+		}
+	}
+
+	// reaches pins, per exposed field and per role, whether the field comes
+	// back. The only godo-vs-reference divergence that hands data to a less
+	// privileged role is res.partner.opportunity_count for the base.group_user-
+	// only user: godo returns it, the reference refuses with AccessError.
+	// product.product.standard_price comes back on both sides to every internal
+	// role (the base.group_user gate is not exercised). crm.lead is refused to
+	// the "user" role at the MODEL level by ACL on both sides; for the roles
+	// that can read a lead godo returns the row with activity_ids DROPPED while
+	// the reference returns it, so godo is stricter there: it advertises
+	// activity_ids in fields_get but never serves the value. The least
+	// privileged role that actually reads the value on the reference is
+	// "salesman".
+	type gateReach struct {
+		model, field, refGate string
+		leastRole             string
+		ref, godo             map[string]bool
+	}
+	reaches := []gateReach{
+		{
+			model: "res.partner", field: "opportunity_count", refGate: "sales_team.group_sale_salesman", leastRole: "user",
+			ref:  map[string]bool{"user": false, "salesman": true, "manager": true},
+			godo: map[string]bool{"user": true, "salesman": true, "manager": true},
+		},
+		{
+			model: "product.product", field: "standard_price", refGate: "base.group_user", leastRole: "user",
+			ref:  map[string]bool{"user": true, "salesman": true, "manager": true},
+			godo: map[string]bool{"user": true, "salesman": true, "manager": true},
+		},
+		{
+			// godo declares activity_ids without a groups key (the metadata
+			// half pins that) but drops it from every readable row, so no role
+			// receives the value from godo.
+			model: "crm.lead", field: "activity_ids", refGate: "base.group_user", leastRole: "salesman",
+			ref:  map[string]bool{"user": false, "salesman": true, "manager": true},
+			godo: map[string]bool{"user": false, "salesman": false, "manager": false},
+		},
+	}
+	recordFor := func(model, role string, gProduct, oProduct int64) (int64, int64) {
+		switch model {
+		case "res.partner":
+			return sessions[role].godoPartner, sessions[role].odooPartner
+		case "product.product":
+			return gProduct, oProduct
+		case "crm.lead":
+			return roleLeads[role][0], roleLeads[role][1]
+		}
+		t.Fatalf("SEC-003b has no probe record for model %q", model)
+		return 0, 0
+	}
+	// readState separates "the row was refused" (rows == 0) from "the row came
+	// back but the field was dropped" (rows > 0, has == false), so a godo role
+	// that cannot reach a field is described accurately: a model-level ACL
+	// refusal is not the same as godo advertising a field it never returns.
+	readState := func(result interface{}, class *rpcErrorClass, field string) (rows int, has bool) {
+		if class != nil {
+			return 0, false
+		}
+		list := asMapList(result)
+		if len(list) == 0 {
+			return 0, false
+		}
+		_, has = list[0][field]
+		return len(list), has
+	}
+	for _, probe := range reaches {
+		for _, role := range []string{"user", "salesman", "manager"} {
+			session := sessions[role]
+			if session == nil {
+				t.Fatalf("role %q was not resolved by resolveACLRoles", role)
+			}
+			wantGodo, ok := probe.godo[role]
+			if !ok {
+				t.Fatalf("SEC-003b has no recorded godo expectation for %s.%s / %s", probe.model, probe.field, role)
+			}
+			wantRef, ok := probe.ref[role]
+			if !ok {
+				t.Fatalf("SEC-003b has no recorded reference expectation for %s.%s / %s", probe.model, probe.field, role)
+			}
+			gID, oID := recordFor(probe.model, role, gProduct, oProduct)
+			gRes, gClass := session.godo(t, probe.model, "read",
+				[]interface{}{int64IDs([]int64{gID}), []interface{}{probe.field}}, nil)
+			oRes, oClass := session.odoo(t, probe.model, "read",
+				[]interface{}{int64IDs([]int64{oID}), []interface{}{probe.field}}, nil)
+			gRows, gHas := readState(gRes, gClass, probe.field)
+			oRows, oHas := readState(oRes, oClass, probe.field)
+			gReturns := gRows > 0 && gHas
+			oReturns := oRows > 0 && oHas
+
+			if gReturns != wantGodo {
+				t.Errorf("SEC-003b drift: godo %s.%s returned to the %s role = %t, want recorded %t (class=%s)",
+					probe.model, probe.field, role, gReturns, wantGodo, accessClassString(gClass))
+			}
+			if oReturns != wantRef {
+				t.Errorf("SEC-003b drift: reference %s.%s returned to the %s role = %t, want recorded %t (class=%s)",
+					probe.model, probe.field, role, oReturns, wantRef, accessClassString(oClass))
+			}
+			if role == probe.leastRole {
+				if !gReturns && gClass != nil && gClass.Name != accessErrorClass {
+					t.Errorf("SEC-003b godo %s.%s refusal for the least privileged role %s is %q, want %s",
+						probe.model, probe.field, role, gClass.Name, accessErrorClass)
+				}
+				switch {
+				case gReturns && !oReturns:
+					t.Logf("SECURITY-RELEVANT DIVERGENCE (SEC-003b): godo returns %s.%s to the least privileged role %s (reference gate %s) while the reference WITHHOLDS it (godo class=%s, reference class=%s)",
+						probe.model, probe.field, role, probe.refGate, accessClassString(gClass), accessClassString(oClass))
+				case gReturns == oReturns:
+					t.Logf("SEC-003b equivalent (least privileged role %s): %s.%s returned=%t on both sides; reference gate %s is not exercised by this internal role",
+						role, probe.model, probe.field, gReturns, probe.refGate)
+				default:
+					t.Logf("SEC-003b godo stricter (not security-relevant): godo withholds %s.%s from the least privileged role %s (godo class=%s) while the reference returns it",
+						probe.model, probe.field, role, accessClassString(gClass))
+				}
+			}
+			t.Logf("SEC-003b reach: %s.%s (reference gate %s) role %s -> godo rows=%d hasField=%t (returned=%t, class=%s); reference rows=%d hasField=%t (returned=%t, class=%s)",
+				probe.model, probe.field, probe.refGate, role, gRows, gHas, gReturns, accessClassString(gClass), oRows, oHas, oReturns, accessClassString(oClass))
+		}
+	}
+	t.Logf("SEC-003b note: every fixture role carries base.group_user and godo has no portal/public/share group, so no godo role exercises the base.group_user gate on product.product.standard_price or crm.lead.activity_ids. godo returns standard_price to all three roles, so that exposure is real only for a portal/public user godo cannot currently represent; godo drops activity_ids from every readable crm.lead row (godo stricter than the reference), so its ungated fields_get advertisement is a fields_get/read inconsistency rather than a data exposure. res.partner.opportunity_count is the one field godo actually returns over the reference's AccessError refusal")
 }
 
 // REF-001i: resolve ir.module.module's godo-only `version` column and pin the
