@@ -8,6 +8,10 @@ import (
 
 	// Import the models package from the base module to ensure its init() functions are run
 	_ "github.com/buya-v/godo/modules/base/models"
+
+	// Register the project models too, so the blocked project.task fields below
+	// can be fetched from the registry.
+	_ "github.com/buya-v/godo/modules/project"
 )
 
 func TestBaseModelsRegistration(t *testing.T) {
@@ -59,4 +63,88 @@ func TestAnnotatedSelectionFields(t *testing.T) {
 		{Value: "action", Label: "Action"},
 		{Value: "report", Label: "Report"},
 	})
+}
+
+// TestBlockedSelectionFieldsStayUnannotated pins the three selection fields
+// ORM-006e deliberately left without options: each has a reference counterpart
+// that declares a selection, but godo already stores rows whose value the
+// reference does not declare, so annotating the field would make every one of
+// those rows unwritable. ORM-006f pins the metadata state -- the reference
+// declares a selection and godo declares none -- rather than godo's stored
+// values, because the stored data moves with each database while "godo declares
+// no options here" is stable and is exactly the condition that must not change
+// silently. Annotating any of these is a data migration, not an annotation:
+// migrate the out-of-list stored values to the reference's vocabulary FIRST, in
+// a separate owner-approved slice, then annotate the field and delete the pin.
+//
+// testutil.AssertSelectionValues does not fit here: it asserts that godo
+// declares exactly the expected options, and these fields must declare none.
+// The reference options below were measured with fields_get on the pinned
+// reference (godo_ref_apps) on 2026-09-20 and godo declares none of them; the
+// storedOutside text records the godo values outside that list, so a reader can
+// see the data the migration has to move.
+func TestBlockedSelectionFieldsStayUnannotated(t *testing.T) {
+	cases := []struct {
+		model     string
+		field     string
+		reference []testutil.SelectionOption
+		// storedOutside names the godo values the reference does not declare.
+		storedOutside string
+	}{
+		{
+			model: "ir.actions.report",
+			field: "report_type",
+			reference: []testutil.SelectionOption{
+				{Value: "qweb-html", Label: "HTML"},
+				{Value: "qweb-pdf", Label: "PDF"},
+				{Value: "qweb-text", Label: "Text"},
+			},
+			storedOutside: "NULL, csv, html, pdf, text and xlsx rows",
+		},
+		{
+			model: "project.task",
+			field: "priority",
+			reference: []testutil.SelectionOption{
+				{Value: "0", Label: "Low"},
+				{Value: "1", Label: "High"},
+			},
+			storedOutside: "rows storing 'normal'",
+		},
+		{
+			model: "project.task",
+			field: "state",
+			reference: []testutil.SelectionOption{
+				{Value: "01_in_progress", Label: "In Progress"},
+				{Value: "02_changes_requested", Label: "Changes Requested"},
+				{Value: "03_approved", Label: "Approved"},
+				{Value: "1_done", Label: "Done"},
+				{Value: "1_canceled", Label: "Cancelled"},
+				{Value: "04_waiting_normal", Label: "Waiting"},
+			},
+			storedOutside: "rows storing 'normal'",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.model+"."+tc.field, func(t *testing.T) {
+			// The reference declares a selection; an empty recorded list would
+			// mean this pin had lost the reference's side of the fact.
+			if len(tc.reference) == 0 {
+				t.Fatalf("%s.%s: the pinned reference declares a selection, but none was recorded", tc.model, tc.field)
+			}
+
+			field, err := testutil.FieldForModel(tc.model, tc.field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := field.Selection(); len(got) != 0 {
+				t.Fatalf("%s.%s now declares %d options (%v); it must stay unannotated. "+
+					"The pinned reference declares %v, but godo already stores values outside that list "+
+					"(%s), so declaring the reference's options would make every one of those rows unwritable. "+
+					"Migrate the out-of-list stored values to the reference's vocabulary FIRST, in a separate "+
+					"owner-approved slice, and only then annotate the field and delete this pin.",
+					tc.model, tc.field, len(got), got, tc.reference, tc.storedOutside)
+			}
+		})
+	}
 }
