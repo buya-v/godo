@@ -25,8 +25,11 @@ import (
 // The reference values were measured live on the pinned reference (2026-09-14)
 // before the map below was written.
 //
-// This is read-only on both systems: it creates no records, so there is no ZQ7
-// cleanup to do.
+// SEC-003a extends this differential with a `field_level_gating` subtest: the
+// same fields_get call now also asks for the reference's `groups` attribute.
+// The metadata half is read-only; the behavioural half creates short-lived
+// ZQ7SecAcl users through resolveACLRoles (reused unchanged from SEC-001b) and
+// deletes them, so the store comparison itself still creates nothing.
 func TestDifferentialFieldsGetStore(t *testing.T) {
 	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
 	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
@@ -205,6 +208,294 @@ func TestDifferentialFieldsGetStore(t *testing.T) {
 			t.Logf("equivalent: %s store compared for %d shared fields, %d recorded divergences",
 				tc.model, shared, recorded)
 		})
+	}
+
+	t.Run("field_level_gating", func(t *testing.T) {
+		fieldLevelGatingDifferential(t, h, refURL, godoURL, refDB)
+	})
+}
+
+// SEC-003a: record the field-level access divergence. The reference advertises
+// a `groups` attribute on fields_get naming the group that gates a field; godo
+// emits no `groups` key at all (model_service.go's fields_get case) and models
+// field access with ir.model.fields.access, a godo-only model the reference
+// does not declare, which currently holds zero rows, so no field-level gating
+// is configured on godo either. The mechanism and the advertisement both
+// differ, and this subtest records both.
+//
+// The metadata half compares, for the fields BOTH sides declare on res.partner
+// and sale.order, whether the reference reports a gate and whether godo does,
+// and pins the reference's model-wide gated-field counts plus the
+// reference-gated shared fields. The behavioural half reads the same fields as
+// the restricted users resolveACLRoles already builds (reused unchanged from
+// SEC-001b, no new fixture) and pins godo's response; every ZQ7SecAcl user it
+// creates is deleted before the test returns.
+func fieldLevelGatingDifferential(t *testing.T, h *diffHarness, refURL, godoURL, refDB string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	prevCtx := h.ctx
+	h.ctx = ctx
+	defer func() { h.ctx = prevCtx }()
+
+	// --- metadata half: fields_get(attributes=["groups"]) ------------------
+	// Recorded SEC-003a divergence per model. refGatedTotal is every field the
+	// reference gates; refGatedShared is the subset of those godo also declares
+	// (the only fields a shared-field comparison can see). godo advertises no
+	// gating at all, so godoGatedAny must stay 0.
+	type gateRecord struct {
+		refGatedTotal  int
+		sharedFields   int
+		refGatedShared []string
+		examples       map[string]string // reference-gated field -> group xmlid the reference names
+	}
+	records := map[string]gateRecord{
+		"res.partner": {
+			refGatedTotal:  26,
+			sharedFields:   28,
+			refGatedShared: []string{"opportunity_count"},
+			examples: map[string]string{
+				"opportunity_count":    "sales_team.group_sale_salesman",
+				"message_follower_ids": "base.group_user",
+			},
+		},
+		"sale.order": {
+			refGatedTotal:  18,
+			sharedFields:   22,
+			refGatedShared: nil,
+			examples: map[string]string{
+				"activity_ids":   "base.group_user",
+				"activity_state": "base.group_user",
+			},
+		},
+	}
+	for _, model := range []string{"res.partner", "sale.order"} {
+		want := records[model]
+		ref, err := referenceFieldAttrs(ctx, h.odoo, model, []interface{}{"groups"})
+		if err != nil {
+			t.Fatalf("reference fields_get(%s, groups): %v", model, err)
+		}
+		godo, err := godoFieldAttrs(ctx, h, t, model, []interface{}{"groups"})
+		if err != nil {
+			t.Fatalf("godo fields_get(%s, groups): %v", model, err)
+		}
+
+		refGatedTotal, godoGatedAny := 0, 0
+		for _, meta := range ref {
+			if _, ok := meta["groups"]; ok {
+				refGatedTotal++
+			}
+		}
+		for _, meta := range godo {
+			if _, ok := meta["groups"]; ok {
+				godoGatedAny++
+			}
+		}
+		shared := 0
+		var refGatedShared []string
+		for field, refMeta := range ref {
+			if _, ok := godo[field]; !ok {
+				continue
+			}
+			shared++
+			if _, ok := refMeta["groups"]; ok {
+				refGatedShared = append(refGatedShared, field)
+			}
+		}
+		sort.Strings(refGatedShared)
+
+		if godoGatedAny != 0 {
+			t.Errorf("godo fields_get(%s, groups) reports a groups gate on %d fields; godo advertises no field-level gating (ir.model.fields.access holds no rows)", model, godoGatedAny)
+		}
+		if refGatedTotal != want.refGatedTotal {
+			t.Errorf("reference %s reference-gated field count = %d, want recorded %d; re-measure and update SEC-003a", model, refGatedTotal, want.refGatedTotal)
+		}
+		if shared != want.sharedFields {
+			t.Errorf("shared fields on %s = %d, want recorded %d; re-measure SEC-003a", model, shared, want.sharedFields)
+		}
+		if fmt.Sprint(refGatedShared) != fmt.Sprint(want.refGatedShared) {
+			t.Errorf("reference-gated shared fields on %s = %v, want recorded %v", model, refGatedShared, want.refGatedShared)
+		}
+		exampleFields := make([]string, 0, len(want.examples))
+		for field := range want.examples {
+			exampleFields = append(exampleFields, field)
+		}
+		sort.Strings(exampleFields)
+		for _, field := range exampleFields {
+			meta, ok := ref[field]
+			if !ok {
+				t.Errorf("reference no longer declares %s.%s; SEC-003a named it as a reference-gated example", model, field)
+				continue
+			}
+			if got := stringAttr(meta["groups"]); got != want.examples[field] {
+				t.Errorf("reference %s.%s groups=%q, want recorded %q", model, field, got, want.examples[field])
+			}
+			t.Logf("SEC-003a example: reference %s.%s gated to %s; godo reports no groups key for it", model, field, want.examples[field])
+		}
+		t.Logf("SEC-003a recorded divergence: %s reference reports groups on %d fields (%d of %d shared fields reference-gated: %v); godo reports groups on %d fields",
+			model, refGatedTotal, len(refGatedShared), shared, refGatedShared, godoGatedAny)
+	}
+
+	// --- behavioural half --------------------------------------------------
+	adminLogin, err := h.godo.Login(ctx, "admin", "admin")
+	if err != nil {
+		t.Fatalf("godo admin login for the field-gating probe: %v", err)
+	}
+	godoAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+			[]interface{}{"godo", adminLogin.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolve ACL groups for the field-gating probe: %v", err)
+	}
+	cleanupSecurityACLRecords(t, godoAdminCall)
+	cleanupSecurityACLRecords(t, odooAdminCall)
+	defer func() {
+		cleanupSecurityACLRecords(t, godoAdminCall)
+		cleanupSecurityACLRecords(t, odooAdminCall)
+	}()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	const password = "ZQ7-Sec003a-pass-1"
+	createAs := func(call accessCall, model string, values map[string]interface{}) int64 {
+		t.Helper()
+		result, class := call(t, model, "create", []interface{}{values}, nil)
+		if class != nil {
+			t.Fatalf("%s.create as admin refused: %s %s", model, class.Name, class.Message)
+		}
+		return firstID(result)
+	}
+	partnerOf := func(call accessCall, uid int64) int64 {
+		t.Helper()
+		result, class := call(t, "res.users", "read", []interface{}{int64IDs([]int64{uid}), []interface{}{"partner_id"}}, nil)
+		if class != nil {
+			t.Fatalf("res.users.read(partner_id) as admin: %s %s", class.Name, class.Message)
+		}
+		rows := asMapList(result)
+		if len(rows) != 1 {
+			t.Fatalf("res.users.read(partner_id) returned %d rows, want 1", len(rows))
+		}
+		id, ok := relationID(rows[0]["partner_id"])
+		if !ok || id == 0 {
+			t.Fatalf("res.users partner_id is not a relation id: %v", rows[0]["partner_id"])
+		}
+		return id
+	}
+
+	type roleSession struct {
+		godo, odoo               accessCall
+		godoPartner, odooPartner int64
+	}
+	sessions := map[string]*roleSession{}
+	for _, role := range roles {
+		login := fmt.Sprintf("%s.%s.%s@example.test", securityACLPrefix, role.key, suffix)
+		gUser := createAs(godoAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " " + role.key, "login": login, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(role.godoGroups)}},
+		})
+		oUser := createAs(odooAdminCall, "res.users", map[string]interface{}{
+			"name": securityACLPrefix + " " + role.key, "login": login, "password": password, "active": true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(role.odooGroups)}},
+		})
+		godoSession := &GodoAdapter{BaseURL: godoURL}
+		godoLogin, err := godoSession.Login(ctx, login, password)
+		if err != nil {
+			t.Fatalf("godo login as %s: %v", role.key, err)
+		}
+		odooSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+		if _, err := odooSession.Authenticate(ctx, login, password); err != nil {
+			t.Fatalf("reference login as %s: %v", role.key, err)
+		}
+		roleGodoPartner := partnerOf(godoAdminCall, gUser)
+		roleOdooPartner := partnerOf(odooAdminCall, oUser)
+		sessions[role.key] = &roleSession{
+			godo: accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+				t.Helper()
+				return h.rawModelCall(t, godoURL+"/jsonrpc", godoSession.Token,
+					[]interface{}{"godo", godoLogin.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+			}),
+			odoo: accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+				t.Helper()
+				return h.rawModelCall(t, refURL+"/jsonrpc", "",
+					[]interface{}{refDB, odooSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+			}),
+			godoPartner: roleGodoPartner,
+			odooPartner: roleOdooPartner,
+		}
+	}
+
+	// Expectations measured live on the pinned reference (2026-09-20): the
+	// base.group_user-only user is refused opportunity_count (gated to
+	// sales_team.group_sale_salesman) and credit (gated to the account groups);
+	// the salesman, who holds base.group_user and group_sale_salesman, gets
+	// opportunity_count and message_follower_ids but is refused credit.
+	type gateProbe struct {
+		role, field string
+		refReturns  bool
+		godoReturns bool
+	}
+	probes := []gateProbe{
+		{"salesman", "opportunity_count", true, true},
+		{"salesman", "message_follower_ids", true, false},
+		{"salesman", "credit", false, false},
+		{"user", "opportunity_count", false, true},
+		{"user", "message_follower_ids", true, false},
+	}
+	returned := func(result interface{}, class *rpcErrorClass, field string) bool {
+		if class != nil {
+			return false
+		}
+		rows := asMapList(result)
+		if len(rows) == 0 {
+			return false
+		}
+		_, ok := rows[0][field]
+		return ok
+	}
+	for _, probe := range probes {
+		session := sessions[probe.role]
+		if session == nil {
+			t.Fatalf("role %q was not resolved by resolveACLRoles", probe.role)
+		}
+		gRes, gClass := session.godo(t, "res.partner", "read",
+			[]interface{}{int64IDs([]int64{session.godoPartner}), []interface{}{probe.field}}, nil)
+		oRes, oClass := session.odoo(t, "res.partner", "read",
+			[]interface{}{int64IDs([]int64{session.odooPartner}), []interface{}{probe.field}}, nil)
+		gReturns := returned(gRes, gClass, probe.field)
+		oReturns := returned(oRes, oClass, probe.field)
+
+		if oReturns != probe.refReturns {
+			t.Errorf("SEC-003a drift: reference res.partner.%s returned to the %s role = %t, want recorded %t (class=%s)",
+				probe.field, probe.role, oReturns, probe.refReturns, accessClassString(oClass))
+		}
+		if !probe.refReturns && oClass != nil && oClass.Name != accessErrorClass {
+			t.Errorf("reference res.partner.%s refusal for the %s role is %q, want %s",
+				probe.field, probe.role, oClass.Name, accessErrorClass)
+		}
+		if gReturns != probe.godoReturns {
+			t.Errorf("SEC-003a drift: godo res.partner.%s returned to the %s role = %t, want recorded %t (class=%s)",
+				probe.field, probe.role, gReturns, probe.godoReturns, accessClassString(gClass))
+		}
+		switch {
+		case gReturns && !oReturns:
+			t.Logf("SECURITY-RELEVANT DIVERGENCE (SEC-003a): godo returns res.partner.%s to the %s role while the reference WITHHOLDS it (godo class=%s, reference class=%s)",
+				probe.field, probe.role, accessClassString(gClass), accessClassString(oClass))
+		case gReturns == oReturns:
+			t.Logf("SEC-003a equivalent behaviour: res.partner.%s returned=%t to the %s role on both sides; the gate is not exercised by this user",
+				probe.field, gReturns, probe.role)
+		default:
+			t.Logf("SEC-003a godo stricter (not security-relevant): godo withholds res.partner.%s from the %s role (godo class=%s) while the reference returns it",
+				probe.field, probe.role, accessClassString(gClass))
+		}
 	}
 }
 
