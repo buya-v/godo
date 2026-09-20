@@ -157,7 +157,15 @@ func (sm *StateManager) UpdateLatestVersion(ctx context.Context, moduleName, ver
 	return err
 }
 
-// ListModulesNeedingUpgrade returns modules where latest_version > installed_version
+// ListModulesNeedingUpgrade returns modules where latest_version > installed_version.
+//
+// This is a pure SQL projection over ir_module_module and deliberately does
+// NOT consult the migration ledger: it has no access to module paths or the
+// schema manager, and detecting a migration-only change requires comparing
+// the on-disk migrations/ directory against ir_module_migration. That
+// decision lives in the Installer's CheckForUpgrades, which is what the
+// no-argument upgrade path (UpgradeAll) consumes. Callers that need
+// migration-aware discovery must use that path, not this query.
 func (sm *StateManager) ListModulesNeedingUpgrade(ctx context.Context) ([]ModuleUpgradeInfo, error) {
 	if err := sm.ensureTableExists(ctx); err != nil {
 		return nil, err

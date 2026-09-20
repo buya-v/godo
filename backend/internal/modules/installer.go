@@ -334,8 +334,16 @@ func (i *Installer) Upgrade(ctx context.Context, moduleName string) error {
 	})
 }
 
-// CheckForUpgrades checks all installed modules for available upgrades
-// Returns a list of modules that have new versions available
+// CheckForUpgrades checks all installed modules for available upgrades.
+// Returns a list of modules that have new versions available.
+//
+// A module is reported when its manifest version moved forward OR when its
+// migration ledger has an unrecorded migration even though the version did
+// not move. The second case must be included here because Upgrade applies
+// such a migration (a module can gain a migration file without a version
+// bump); filtering on version inequality alone would make the no-argument
+// upgrade path report nothing to do while the explicit-name path still
+// applied the migration.
 func (i *Installer) CheckForUpgrades(ctx context.Context) ([]ModuleUpgradeInfo, error) {
 	// Get all installed modules
 	installedModules, err := i.stateManager.ListInstalledModules(ctx)
@@ -365,8 +373,17 @@ func (i *Installer) CheckForUpgrades(ctx context.Context) ([]ModuleUpgradeInfo, 
 			continue
 		}
 
-		// Compare versions
-		if installedVersion != manifestVersion && CompareVersions(manifestVersion, installedVersion) > 0 {
+		// Consult the migration ledger exactly as Upgrade does: a migration
+		// recorded on disk but absent from ir_module_migration means the
+		// module has work to do even when the version did not move.
+		pendingMigrations, err := i.schemaManager.PendingMigrations(ctx, module)
+		if err != nil {
+			continue
+		}
+
+		versionUpgrade := installedVersion != manifestVersion && CompareVersions(manifestVersion, installedVersion) > 0
+		migrationOnly := installedVersion == manifestVersion && len(pendingMigrations) > 0
+		if versionUpgrade || migrationOnly {
 			upgrades = append(upgrades, ModuleUpgradeInfo{
 				Name:             moduleName,
 				InstalledVersion: installedVersion,
