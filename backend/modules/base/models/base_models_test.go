@@ -65,6 +65,23 @@ func TestAnnotatedSelectionFields(t *testing.T) {
 	})
 }
 
+// TestResCompanyOrganisationTypeSelection pins res.company.organisation_type,
+// a deliberate godo-only classification (REF-001j): the pinned reference
+// declares no field that classifies the organisation, so its four options are
+// godo's own. They are annotated from day one so validateSelectionValues
+// rejects an out-of-range value on create and write; an un-annotated selection
+// field would accept any value. AssertSelectionValues asserts both the declared
+// options and that rejection with the same predicate the create/write paths
+// use, without weakening either.
+func TestResCompanyOrganisationTypeSelection(t *testing.T) {
+	testutil.AssertSelectionValues(t, "res.company", "organisation_type", []testutil.SelectionOption{
+		{Value: "company", Label: "Company"},
+		{Value: "government", Label: "Government"},
+		{Value: "ngo", Label: "Non-Governmental"},
+		{Value: "other", Label: "Other"},
+	})
+}
+
 // TestBlockedSelectionFieldsStayUnannotated pins the three selection fields
 // ORM-006e deliberately left without options: each has a reference counterpart
 // that declares a selection, but godo already stores rows whose value the

@@ -12,7 +12,22 @@ func init() {
 		"logo":             registry.NewField("logo", "char", "Logo URL", false, false, true, "", "", "", "", nil),
 		"vat":              registry.NewField("vat", "char", "Tax ID", false, false, true, "", "", "", "", nil),
 		"company_registry": registry.NewField("company_registry", "char", "Organisation Registry", false, false, true, "", "", "", "", nil),
-		"active":           registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
+		// REF-001j: a deliberate godo-only classification -- the scoping entity
+		// may be a company, a government body or a non-governmental
+		// institution, and the pinned reference declares no field that records
+		// which, so there is no reference vocabulary to copy. The options are
+		// declared from day one so validateSelectionValues rejects anything
+		// else on create and write; an un-annotated selection field would
+		// accept any value. The column is backfilled to 'company' first (see
+		// base migration 000017). Label matches ORM-001e's "Organisation".
+		"organisation_type": registry.NewField("organisation_type", "selection", "Organisation Type", false, false, true, "", "", "", "", nil).
+			SetSelection(
+				"company", "Company",
+				"government", "Government",
+				"ngo", "Non-Governmental",
+				"other", "Other",
+			),
+		"active": registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		// The column has existed since the initial schema and the company views
 		// already render it, but the field was never registered and res.currency
 		// did not exist, so it resolved to nothing. Left optional where the
