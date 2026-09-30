@@ -57,7 +57,7 @@ const menuItems: MenuItem[] = [
     label: 'Settings',
     icon: <SettingsIcon />,
     submenu: [
-      { label: 'Companies', icon: <BusinessIcon />, path: '/companies' },
+      { label: 'Organisations', icon: <BusinessIcon />, path: '/companies' },
       { label: 'Users', icon: <PersonIcon />, path: '/users' },
       { label: 'Groups', icon: <PeopleIcon />, path: '/groups' },
       { label: 'Access Rights', icon: <SecurityIcon />, path: '/access-rights' },

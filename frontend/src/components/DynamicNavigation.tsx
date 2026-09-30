@@ -64,7 +64,7 @@ const iconMap: { [key: string]: React.ReactNode } = {
   'Products': <InventoryIcon />,
   'Apps': <AppsIcon />,
   'Settings': <SettingsIcon />,
-  'Companies': <BusinessIcon />,
+  'Organisations': <BusinessIcon />,
   'Users': <PersonIcon />,
   'Groups': <PeopleIcon />,
   'Access Rights': <SecurityIcon />,

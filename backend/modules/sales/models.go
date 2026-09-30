@@ -40,7 +40,7 @@ func init() {
 		// (data/views.xml) and the table already has the columns. Without a
 		// registry entry the view parser cannot resolve either field's type,
 		// so they were rendered as untyped placeholders in the UI.
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		// The reference computes and stores validity_date from the company's
 		// quotation_validity_days, but leaves it writable (readonly=False) so
 		// a user can override the computed expiration. The compute falls back

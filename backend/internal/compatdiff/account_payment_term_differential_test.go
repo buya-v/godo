@@ -85,7 +85,16 @@ func TestAccountPaymentTermDifferential(t *testing.T) {
 			if gType != oType {
 				t.Errorf("%s.%s type diverges: godo %q != reference %q", m.model, name, gType, oType)
 			}
-			if gString, oString := bankStatementFieldString(gField), bankStatementFieldString(oField); gString != oString {
+			// company_id carries the owner-approved ORM-001e display rename, so
+			// its label is the one intentionally recorded pair rather than an
+			// equality leg: godo says "Organisation", the reference keeps
+			// "Company". Both sides are pinned exactly, which is stricter than
+			// the former equality leg rather than a loosening of it.
+			if m.model == "account.payment.term" && name == "company_id" {
+				if gString, oString := bankStatementFieldString(gField), bankStatementFieldString(oField); gString != "Organisation" || oString != "Company" {
+					t.Errorf("%s.%s label pair moved: godo %q reference %q, want godo \"Organisation\" reference \"Company\"", m.model, name, gString, oString)
+				}
+			} else if gString, oString := bankStatementFieldString(gField), bankStatementFieldString(oField); gString != oString {
 				t.Errorf("%s.%s label diverges: godo %q reference %q", m.model, name, gString, oString)
 			}
 			// A selection's values are part of the surface: the reference's

@@ -468,9 +468,14 @@ func TestAccountAccountCompanyIdsDifferential(t *testing.T) {
 	if !ok {
 		t.Fatalf("godo account.account does not serve company_ids: %#v", godoFields)
 	}
+	// The label leg is an intentionally recorded pair, not an equality leg:
+	// the owner-approved ORM-001e rename makes godo's display term
+	// "Organisations" where the reference keeps Odoo's "Companies" (the
+	// reference side is pinned to "Companies" above). Both values stay
+	// asserted, so a silent move on either side still fails.
 	if godoCompanyIDs["type"] != "many2many" || godoCompanyIDs["relation"] != "res.company" ||
-		godoCompanyIDs["string"] != "Companies" {
-		t.Errorf("account.account.company_ids surface diverges from the reference: godo %#v", godoCompanyIDs)
+		godoCompanyIDs["string"] != "Organisations" {
+		t.Errorf("account.account.company_ids surface diverges from the recorded pair: godo %#v, want type=many2many relation=res.company string=Organisations", godoCompanyIDs)
 	}
 	// Recorded, not hidden: godo declares the junction-backed many2many stored
 	// (store=true, matching the reference's stored relation table) but does not

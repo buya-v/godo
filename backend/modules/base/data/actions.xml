@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
     <data noupdate="0">
-        <!-- Companies Action -->
+        <!-- Organisations Action -->
         <record id="action_companies" model="ir.actions.act_window">
-            <field name="name">Companies</field>
+            <field name="name">Organisations</field>
             <field name="res_model">res.company</field>
             <field name="view_mode">list,form</field>
         </record>

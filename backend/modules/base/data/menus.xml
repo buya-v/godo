@@ -8,9 +8,9 @@
             <field name="active">true</field>
         </record>
 
-        <!-- Companies Sub-menu -->
+        <!-- Organisations Sub-menu -->
         <record id="menu_companies" model="ir.ui.menu">
-            <field name="name">Companies</field>
+            <field name="name">Organisations</field>
             <field name="parent_id" ref="base.menu_settings"/>
             <field name="action" ref="base.action_companies"/>
             <field name="sequence">10</field>

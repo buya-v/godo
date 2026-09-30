@@ -13,7 +13,7 @@ func init() {
 		"padding":          registry.NewField("padding", "integer", "Padding", false, false, true, "", "", "", "", nil),
 		"number_next":      registry.NewField("number_next", "integer", "Next Number", false, false, true, "", "", "", "", nil),
 		"number_increment": registry.NewField("number_increment", "integer", "Increment", false, false, true, "", "", "", "", nil),
-		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id":       registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		"use_date_range":   registry.NewField("use_date_range", "boolean", "Use Date Range", false, false, true, "", "", "", "", nil),
 		"active":           registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		"create_date":      registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),

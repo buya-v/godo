@@ -19,7 +19,7 @@ func init() {
 		// not carry the source's credential and the copy cannot authenticate
 		// with it.
 		"password":   registry.NewField("password", "char", "Password", false, false, true, "", "", "", "", nil).SetCopy(false),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		// The reference's res.users _inherits res.partner, so partner_id is a
 		// stored many2one to res.partner and the user's name/email live on that
 		// partner. The column and the users' partners are created by core

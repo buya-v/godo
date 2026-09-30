@@ -77,7 +77,7 @@ describe('Navigation', () => {
     fireEvent.click(settingsButton);
 
     await waitFor(() => {
-      expect(screen.getByText('Companies')).toBeInTheDocument();
+      expect(screen.getByText('Organisations')).toBeInTheDocument();
       expect(screen.getByText('Users')).toBeInTheDocument();
       expect(screen.getByText('Groups')).toBeInTheDocument();
       expect(screen.getByText('Access Rights')).toBeInTheDocument();
@@ -90,7 +90,7 @@ describe('Navigation', () => {
     renderWithRouter(['/users']);
 
     // Settings submenu should be expanded and visible
-    expect(screen.getByText('Companies')).toBeInTheDocument();
+    expect(screen.getByText('Organisations')).toBeInTheDocument();
     expect(screen.getByText('Users')).toBeInTheDocument();
     expect(screen.getByText('Groups')).toBeInTheDocument();
     expect(screen.getByText('Access Rights')).toBeInTheDocument();
@@ -157,11 +157,11 @@ describe('Navigation', () => {
     expect(groupsButton).toHaveClass('Mui-selected');
   });
 
-  it('should highlight active companies submenu item', () => {
+  it('should highlight active organisations submenu item', () => {
     renderWithRouter(['/companies']);
 
-    expect(screen.getByText('Companies')).toBeInTheDocument();
-    const companiesButton = screen.getByRole('button', { name: /companies/i });
+    expect(screen.getByText('Organisations')).toBeInTheDocument();
+    const companiesButton = screen.getByRole('button', { name: /organisations/i });
     expect(companiesButton).toHaveClass('Mui-selected');
   });
 

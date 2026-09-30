@@ -111,7 +111,7 @@ const Companies: React.FC = () => {
       setCompanies(response.records);
       setTotalCount(response.count || response.records.length);
     } catch (err: any) {
-      const errorMessage = err?.message || 'Failed to load companies';
+      const errorMessage = err?.message || 'Failed to load organisations';
       // Handle expected errors silently (module not installed, table doesn't exist, etc.)
       const isExpected = isExpectedError(errorMessage);
       
@@ -149,7 +149,7 @@ const Companies: React.FC = () => {
         await apiClient.delete('res.company', company.id);
         loadCompanies();
       } catch (err: any) {
-        setError(err?.message || 'Failed to delete company');
+        setError(err?.message || 'Failed to delete organisation');
       }
     }
   };
@@ -175,7 +175,7 @@ const Companies: React.FC = () => {
   // All available columns
   const allColumns: Column[] = [
     { id: 'id', label: 'ID', minWidth: 50 },
-    { id: 'name', label: 'Company Name', minWidth: 200 },
+    { id: 'name', label: 'Organisation Name', minWidth: 200 },
     { id: 'email', label: 'Email', minWidth: 200 },
     { id: 'phone', label: 'Phone', minWidth: 150 },
     { id: 'website', label: 'Website', minWidth: 200 },
@@ -219,7 +219,7 @@ const Companies: React.FC = () => {
       <AppBar position="static">
         <Toolbar>
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-            Companies Management
+            Organisations Management
           </Typography>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mr: 2 }}>
             <CompanySwitcher size="small" />
@@ -272,18 +272,18 @@ const Companies: React.FC = () => {
         <Paper sx={{ p: 3 }}>
           <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
             <Typography variant="h6">
-              Companies
+              Organisations
             </Typography>
             <Button
               variant="contained"
               startIcon={<Add />}
               onClick={() => navigate('/companies/new')}
             >
-              Create Company
+              Create Organisation
             </Button>
           </Box>
           <SearchBar
-            placeholder="Search companies by name, email, or website..."
+            placeholder="Search organisations by name, email, or website..."
             onSearch={handleSearch}
           />
           <ListView
@@ -302,7 +302,7 @@ const Companies: React.FC = () => {
             onEdit={handleEdit}
             onDelete={handleDelete}
             onView={handleView}
-            emptyMessage="No companies found"
+            emptyMessage="No organisations found"
             model="res.company"
             viewFields={viewFields}
             onColumnsChange={handleColumnsChange}

@@ -52,7 +52,7 @@ func init() {
 		// because every godo many2many is optional and its create path has no
 		// per-model default that would supply the current company -- a recorded
 		// divergence, not a silent behaviour change.
-		"company_ids": registry.NewField("company_ids", "many2many", "Companies", false, false, true, "res.company", "", "", "", []string{}).
+		"company_ids": registry.NewField("company_ids", "many2many", "Organisations", false, false, true, "res.company", "", "", "", []string{}).
 			SetRelationTable("account_account_res_company_rel", "account_account_id", "res_company_id"),
 	}
 	accountModel := registry.NewModel("account.account", "account_account", "Account", "accounting", accountFields)
@@ -101,7 +101,7 @@ func init() {
 		"include_base_amount": registry.NewField("include_base_amount", "boolean", "Affect Base of Subsequent Taxes", false, false, true, "", "", "", "", []string{}),
 		"is_base_affected":    registry.NewField("is_base_affected", "boolean", "Base Affected by Previous Taxes", false, false, true, "", "", "", "", []string{}),
 		"active":              registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"company_id":          registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":          registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"country_id":          registry.NewField("country_id", "many2one", "Country", false, false, true, "res.country", "", "", "", []string{}),
 	}
 	taxModel := registry.NewModel("account.tax", "account_tax", "Tax", "accounting", taxFields)
@@ -114,7 +114,7 @@ func init() {
 		"type": registry.NewField("type", "selection", "Type", true, false, true, "", "", "", "", []string{}).
 			SetSelection("sale", "Sales", "purchase", "Purchase", "cash", "Cash", "bank", "Bank", "credit", "Credit Card", "general", "Miscellaneous"),
 		"default_account_id": registry.NewField("default_account_id", "many2one", "Default Account", false, false, true, "account.account", "", "", "", []string{}),
-		"company_id":         registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":         registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"active":             registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 	}
 	journalModel := registry.NewModel("account.journal", "account_journal", "Journal", "accounting", journalFields)
@@ -152,7 +152,7 @@ func init() {
 				"paid", "Paid",
 			),
 		"amount_residual": registry.NewField("amount_residual", "float", "Amount Due", false, true, true, "", "", "", "", []string{}),
-		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":      registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		// invoice_incoterm_id and incoterm_location are the reference
 		// account.move fields that carry an invoice's Incoterms selection and
 		// the named place it applies to (APP-ACC-001g). account.incoterms is
@@ -227,7 +227,7 @@ func init() {
 				"tax", "Tax",
 				"rounding", "Rounding",
 			),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		// sale_line_ids is the reference's many2many link from an invoice line
 		// to the sale.order.line(s) it invoices (relation
 		// sale_order_line_invoice_rel, invoice line first, order line second).
@@ -265,7 +265,7 @@ func init() {
 	paymentFields := map[string]*registry.Field{
 		"move_id":    registry.NewField("move_id", "many2one", "Journal Entry", false, true, true, "account.move", "", "", "", []string{}),
 		"journal_id": registry.NewField("journal_id", "many2one", "Journal", true, false, true, "account.journal", "", "", "", []string{}),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"partner_id": registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
 		"partner_type": registry.NewField("partner_type", "selection", "Partner Type", true, false, true, "", "", "", "", []string{}).
 			SetSelection(
@@ -324,7 +324,7 @@ func init() {
 		"amount":                 registry.NewField("amount", "float", "Amount", true, false, true, "", "", "", "", []string{}),
 		"debit_amount_currency":  registry.NewField("debit_amount_currency", "float", "Debit Amount Currency", false, false, true, "", "", "", "", []string{}),
 		"credit_amount_currency": registry.NewField("credit_amount_currency", "float", "Credit Amount Currency", false, false, true, "", "", "", "", []string{}),
-		"company_id":             registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":             registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewModel("account.partial.reconcile", "account_partial_reconcile", "Partial Reconcile", "accounting", partialFields))
 
@@ -344,7 +344,7 @@ func init() {
 			SetSelection("customer", "Customer", "supplier", "Vendor"),
 		"partner_id":    registry.NewField("partner_id", "many2one", "Partner", false, false, true, "res.partner", "", "", "", []string{}),
 		"communication": registry.NewField("communication", "char", "Memo", false, false, true, "", "", "", "", []string{}),
-		"company_id":    registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":    registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	reg.Register(registry.NewTransientModel("account.payment.register", "account_payment_register", "Pay", registerFields))
 
@@ -405,7 +405,7 @@ func init() {
 	paymentTermFields := map[string]*registry.Field{
 		"name":       registry.NewField("name", "char", "Payment Terms", true, false, true, "", "", "", "", []string{}),
 		"note":       registry.NewField("note", "html", "Description on the Invoice", false, false, true, "", "", "", "", []string{}),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"line_ids":   registry.NewField("line_ids", "one2many", "Terms", false, false, false, "account.payment.term.line", "", "", "", []string{}).SetRelationField("payment_id"),
 	}
 	reg.Register(registry.NewModel("account.payment.term", "account_payment_term", "Payment Terms", "accounting", paymentTermFields))

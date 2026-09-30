@@ -9,14 +9,14 @@ interface PaletteResult { id: string; label: string; description: string; path: 
 const navigationResults: PaletteResult[] = [
   { id: 'nav-partners', label: 'Partners', description: 'Open partners', path: '/partners' },
   { id: 'nav-products', label: 'Products', description: 'Open products', path: '/products' },
-  { id: 'nav-companies', label: 'Companies', description: 'Open companies', path: '/companies' },
+  { id: 'nav-companies', label: 'Organisations', description: 'Open organisations', path: '/companies' },
   { id: 'nav-users', label: 'Users', description: 'Open users', path: '/users' },
   { id: 'nav-apps', label: 'Apps', description: 'Open installed apps', path: '/apps' },
 ];
 const recordSources = [
   { model: 'res.partner', label: 'Partner', path: '/partners' },
   { model: 'product.product', label: 'Product', path: '/products' },
-  { model: 'res.company', label: 'Company', path: '/companies' },
+  { model: 'res.company', label: 'Organisation', path: '/companies' },
 ];
 
 const CommandPalette: React.FC = () => {

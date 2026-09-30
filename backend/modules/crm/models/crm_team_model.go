@@ -8,7 +8,7 @@ func init() {
 		"name":            registry.NewField("name", "char", "Team Name", true, false, true, "", "", "", "", nil).SetTranslate(true),
 		"sequence":        registry.NewField("sequence", "integer", "Sequence", false, false, true, "", "", "", "", nil),
 		"active":          registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
-		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id":      registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		"user_id":         registry.NewField("user_id", "many2one", "Team Leader", false, false, true, "res.users", "", "", "", nil),
 		"member_ids":      registry.NewField("member_ids", "many2many", "Team Members", false, false, false, "res.users", "", "", "", nil).SetRelationTable("crm_team_member_rel", "team_id", "user_id"),
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", nil),

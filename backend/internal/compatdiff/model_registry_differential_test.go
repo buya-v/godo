@@ -35,7 +35,7 @@ type registeredModelLabels struct {
 //
 //  2. The ir.model.name LABEL MAP for exactly those shared models is pinned,
 //     godo label and reference label separately, as a RECORDED DIVERGENCE MAP
-//     -- NOT an equality assertion between the two sides. 32 of the 73 shared
+//     -- NOT an equality assertion between the two sides. 33 of the 73 shared
 //     models carry different labels (mostly singular/plural or a naming
 //     convention), and aligning godo's labels with Odoo's is an owner-level
 //     decision and explicitly out of scope. A label that moves on either side
@@ -49,6 +49,12 @@ type registeredModelLabels struct {
 // Measured 2026-09-20 against the pinned reference (godo_ref_apps) and the
 // isolated godo server: godo 143 models, reference 483, shared 73, of which 41
 // agree on ir.model.name and 32 differ.
+//
+// ORM-001e (2026-09-20) re-measured after the owner-approved display rename of
+// godo's tenant entity from "Company" to "Organisation": godo 143, reference
+// 483, shared 73, of which 40 agree and 33 differ. res.company moved from the
+// agreeing set to the differing set (godo "Organisations", reference
+// "Companies"); no model entered or left the shared set.
 //
 // A failure names the model that moved. Re-measure against the pinned
 // reference (read-only JSON-RPC) and the isolated server, confirm the change is
@@ -128,7 +134,7 @@ func TestDifferentialRegisteredModelMetadata(t *testing.T) {
 		"product.product":              {godo: "Products", reference: "Product Variant"},
 		"project.project":              {godo: "Project", reference: "Project"},
 		"project.task":                 {godo: "Task", reference: "Task"},
-		"res.company":                  {godo: "Companies", reference: "Companies"},
+		"res.company":                  {godo: "Organisations", reference: "Companies"},
 		"res.country":                  {godo: "Countries", reference: "Country"},
 		"res.country.state":            {godo: "Country States", reference: "Country state"},
 		"res.currency":                 {godo: "Currency", reference: "Currency"},

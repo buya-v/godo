@@ -290,7 +290,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
       'Journal**',
       'Reference',
       'Partner',
-      'Company',
+      'Organisation',
       'Incoterm',
       'IncotermLocation',
       'DeliveryDate',
@@ -317,7 +317,7 @@ test.describe('VIEW-001 view/form arch semantics', () => {
     for (const required of ['Number', 'Date', 'Journal']) {
       expect(byLabel.get(required)).toMatch(/\*\*$/);
     }
-    for (const optional of ['Reference', 'Partner', 'Company', 'Total']) {
+    for (const optional of ['Reference', 'Partner', 'Organisation', 'Total']) {
       expect(byLabel.get(optional)).not.toMatch(/\*\*$/);
     }
   });

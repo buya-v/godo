@@ -139,7 +139,7 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
       <Box display="flex" alignItems="center" gap={1}>
         <CircularProgress size={16} />
         <Typography variant="body2" color="text.secondary">
-          Loading companies...
+          Loading organisations...
         </Typography>
       </Box>
     );
@@ -148,20 +148,20 @@ const CompanySwitcher: React.FC<CompanySwitcherProps> = ({
   if (companies.length === 0) {
     return (
       <Typography variant="body2" color="text.secondary">
-        No companies available
+        No organisations available
       </Typography>
     );
   }
 
   return (
     <FormControl variant={variant} size={size} fullWidth={fullWidth}>
-      <InputLabel id="company-switcher-label">Company</InputLabel>
+      <InputLabel id="company-switcher-label">Organisation</InputLabel>
       <Select
         labelId="company-switcher-label"
         id="company-switcher"
         value={selectedCompanyId}
         onChange={handleChange}
-        label="Company"
+        label="Organisation"
         startAdornment={<BusinessIcon sx={{ mr: 1, fontSize: 18 }} />}
         sx={{
           minWidth: fullWidth ? '100%' : 180,

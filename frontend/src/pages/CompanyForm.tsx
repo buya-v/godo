@@ -37,7 +37,7 @@ const CompanyForm: React.FC = () => {
       const response = await apiClient.read<Company>('res.company', companyId);
       setInitialValues(response.record);
     } catch (err: any) {
-      setError(err?.message || 'Failed to load company');
+      setError(err?.message || 'Failed to load organisation');
     } finally {
       setLoading(false);
     }
@@ -56,7 +56,7 @@ const CompanyForm: React.FC = () => {
       
       navigate('/companies');
     } catch (err: any) {
-      setError(err?.message || `Failed to ${isEdit ? 'update' : 'create'} company`);
+      setError(err?.message || `Failed to ${isEdit ? 'update' : 'create'} organisation`);
     } finally {
       setLoading(false);
     }
@@ -69,7 +69,7 @@ const CompanyForm: React.FC = () => {
   const fields: Field[] = [
     {
       name: 'name',
-      label: 'Company Name',
+      label: 'Organisation Name',
       type: 'text',
       required: true,
     },
@@ -128,7 +128,7 @@ const CompanyForm: React.FC = () => {
       )}
       
       <FormView
-        title={isEdit ? 'Edit Company' : 'Create Company'}
+        title={isEdit ? 'Edit Organisation' : 'Create Organisation'}
         fields={fields}
         initialValues={initialValues}
         onSubmit={handleSubmit}

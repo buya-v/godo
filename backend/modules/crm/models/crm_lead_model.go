@@ -18,7 +18,7 @@ func init() {
 		"team_id":          registry.NewField("team_id", "many2one", "Sales Team", false, false, true, "crm.team", "", "", "", nil),
 		"user_id":          registry.NewField("user_id", "many2one", "Salesperson", false, false, true, "res.users", "", "", "", nil),
 		"partner_id":       registry.NewField("partner_id", "many2one", "Customer", false, false, true, "res.partner", "", "", "", nil),
-		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id":       registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		"contact_name":     registry.NewField("contact_name", "char", "Contact Name", false, false, true, "", "", "", "", nil),
 		"email_from":       registry.NewField("email_from", "char", "Email", false, false, true, "", "", "", "", nil),
 		"phone":            registry.NewField("phone", "char", "Phone", false, false, true, "", "", "", "", nil),

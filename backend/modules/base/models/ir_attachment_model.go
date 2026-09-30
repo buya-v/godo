@@ -18,7 +18,7 @@ func init() {
 		"mimetype":     registry.NewField("mimetype", "char", "Mime Type", false, false, true, "", "", "", "", nil),
 		"checksum":     registry.NewField("checksum", "char", "Checksum", false, false, true, "", "", "", "", nil),
 		"description":  registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", nil),
-		"company_id":   registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id":   registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		"public":       registry.NewField("public", "boolean", "Is Public", false, false, true, "", "", "", "", nil),
 		"access_token": registry.NewField("access_token", "char", "Access Token", false, false, true, "", "", "", "", nil),
 		"create_date":  registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),

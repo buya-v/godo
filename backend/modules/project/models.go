@@ -22,7 +22,7 @@ func init() {
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"description": registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
 		"color":       registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
-		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":  registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		// privacy_visibility is the reference's required selection with string
 		// "Visibility"; values, labels and the 'portal' column default are read
 		// from the pinned reference's fields_get/default_get by
@@ -73,7 +73,7 @@ func init() {
 		"description":     registry.NewField("description", "text", "Description", false, false, true, "", "", "", "", []string{}),
 		"active":          registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		"color":           registry.NewField("color", "integer", "Color Index", false, false, true, "", "", "", "", []string{}),
-		"company_id":      registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":      registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"depend_on_ids":   registry.NewField("depend_on_ids", "many2many", "Dependencies", false, false, true, "project.task", "", "", "", []string{}).SetRelationTable("project_task_dependency_rel", "task_id", "depend_on_id"),
 	}
 	taskModel := registry.NewModel("project.task", "project_task", "Task", "project", taskFields)

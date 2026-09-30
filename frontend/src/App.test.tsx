@@ -37,7 +37,7 @@ const { mockApiClient } = vi.hoisted(() => {
           name: 'Settings',
           children: [
             { id: 4, name: 'Users', action: { id: 4, res_model: 'res.users', name: 'Users' } },
-            { id: 5, name: 'Companies', action: { id: 5, res_model: 'res.company', name: 'Companies' } },
+            { id: 5, name: 'Organisations', action: { id: 5, res_model: 'res.company', name: 'Organisations' } },
           ],
         },
       ],
@@ -215,14 +215,14 @@ describe('App Shell & Navigation', () => {
       fireEvent.click(settingsButton);
 
       await waitFor(() => {
-        expect(screen.getByText('Companies')).toBeInTheDocument();
+        expect(screen.getByText('Organisations')).toBeInTheDocument();
         expect(screen.getAllByText('Users').length).toBeGreaterThan(1);
       });
 
       // Collapse submenu
       fireEvent.click(settingsButton);
       await waitFor(() => {
-        expect(screen.queryByText('Companies')).not.toBeInTheDocument();
+        expect(screen.queryByText('Organisations')).not.toBeInTheDocument();
         expect(screen.getAllByText('Users').length).toBe(1);
       });
     });

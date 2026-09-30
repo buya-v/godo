@@ -37,7 +37,7 @@ describe('CommandPalette', () => {
     const input = screen.getByRole('textbox'); fireEvent.keyDown(input, { key: 'ArrowDown' }); fireEvent.keyDown(input, { key: 'Enter' });
     expect(screen.getByLabelText('location')).toHaveTextContent('/products');
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-    fireEvent.click(screen.getByRole('option', { name: /Companies/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Organisations/ }));
     expect(screen.getByLabelText('location')).toHaveTextContent('/companies');
   });
 

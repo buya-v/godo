@@ -33,10 +33,10 @@ func init() {
 		// commercial partner); godo models them as plain columns on the partner.
 		"ref":              registry.NewField("ref", "char", "Reference", false, false, true, "", "", "", "", nil),
 		"vat":              registry.NewField("vat", "char", "Tax ID", false, false, true, "", "", "", "", nil),
-		"company_registry": registry.NewField("company_registry", "char", "Company Registry", false, false, true, "", "", "", "", nil),
+		"company_registry": registry.NewField("company_registry", "char", "Organisation Registry", false, false, true, "", "", "", "", nil),
 		"industry_id":      registry.NewField("industry_id", "many2one", "Industry", false, false, true, "res.partner.industry", "", "", "", nil),
 		"is_company":       registry.NewField("is_company", "boolean", "Is Company", false, false, true, "", "", "", "", nil),
-		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", nil),
+		"company_id":       registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", nil),
 		// The address type _get_complete_name reads: a nameless partner of a
 		// displayed type (invoice/delivery/other) is named after the type. The
 		// reference defaults it to 'contact'.
@@ -44,10 +44,10 @@ func init() {
 			SetSelection("contact", "Contact", "invoice", "Invoice Address", "delivery", "Delivery Address", "other", "Other Address"),
 		// company_name is a plain stored char in the reference; it joins
 		// parent_id in _get_complete_name's prefix guard.
-		"company_name": registry.NewField("company_name", "char", "Company Name", false, false, true, "", "", "", "", nil),
+		"company_name": registry.NewField("company_name", "char", "Organisation Name", false, false, true, "", "", "", "", nil),
 		// Partner hierarchy, as in Odoo: a many2one to res.partner. The domain
 		// parser's child_of/parent_of CTEs resolve through this column.
-		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Company", false, false, true, "res.partner", "", "", "", nil),
+		"parent_id":    registry.NewField("parent_id", "many2one", "Parent Organisation", false, false, true, "res.partner", "", "", "", nil),
 		"active":       registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", nil),
 		"display_name": registry.NewField("display_name", "char", "Display Name", false, true, false, "", "", "", "_compute_display_name", []string{"name", "parent_id"}),
 		// Odoo stores complete_name; display_name returns it without a DB

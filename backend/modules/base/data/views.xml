@@ -101,13 +101,13 @@
             </field>
         </record>
 
-        <!-- Company Views -->
+        <!-- Organisation Views -->
         <record id="res_company_view_list" model="ir.ui.view">
             <field name="name">res.company.list</field>
             <field name="model">res.company</field>
             <field name="type">list</field>
             <field name="arch" type="xml">
-                <list string="Companies" default_order="name">
+                <list string="Organisations" default_order="name">
                     <field name="name"/>
                     <field name="email" optional="show"/>
                     <field name="phone" optional="show"/>
@@ -123,10 +123,10 @@
             <field name="model">res.company</field>
             <field name="type">form</field>
             <field name="arch" type="xml">
-                <form string="Company">
+                <form string="Organisation">
                     <sheet>
                         <group>
-                            <group string="Company Information">
+                            <group string="Organisation Information">
                                 <field name="name"/>
                                 <field name="email"/>
                                 <field name="phone"/>

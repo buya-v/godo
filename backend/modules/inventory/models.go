@@ -16,7 +16,7 @@ func init() {
 		"usage": registry.NewField("usage", "selection", "Location Type", false, false, true, "", "", "", "", []string{}).
 			SetSelection("supplier", "Vendor Location", "view", "View", "internal", "Internal Location", "customer", "Customer Location", "inventory", "Inventory Loss", "production", "Production", "transit", "Transit Location"),
 		"active":      registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
-		"company_id":  registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":  registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	locationModel := registry.NewModel("stock.location", "stock_location", "Stock Location", "inventory", locationFields)
 	reg.Register(locationModel)
@@ -25,7 +25,7 @@ func init() {
 	warehouseFields := map[string]*registry.Field{
 		"name":       registry.NewField("name", "char", "Warehouse Name", true, false, true, "", "", "", "", []string{}),
 		"code":       registry.NewField("code", "char", "Short Name", true, false, true, "", "", "", "", []string{}),
-		"company_id": registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id": registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"partner_id": registry.NewField("partner_id", "many2one", "Address", false, false, true, "res.partner", "", "", "", []string{}),
 		"active":     registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 	}
@@ -43,7 +43,7 @@ func init() {
 		"date": registry.NewField("date", "datetime", "Date", false, false, true, "", "", "", "", []string{}),
 		"state": registry.NewField("state", "selection", "Status", false, false, true, "", "", "", "", []string{}).
 			SetSelection("draft", "New", "waiting", "Waiting Another Move", "confirmed", "Waiting Availability", "partially_available", "Partially Available", "assigned", "Available", "done", "Done", "cancel", "Cancelled"),
-		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":       registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"reference":        registry.NewField("reference", "char", "Reference", false, false, true, "", "", "", "", []string{}),
 		// The transfer this move belongs to; move_ids on stock.picking is its
 		// inverse. Optional: a move can still exist on its own, as every move in
@@ -79,7 +79,7 @@ func init() {
 		"location_id":       registry.NewField("location_id", "many2one", "Location", true, false, true, "stock.location", "", "", "", []string{}),
 		"quantity":          registry.NewField("quantity", "float", "Quantity", false, false, true, "", "", "", "", []string{}),
 		"reserved_quantity": registry.NewField("reserved_quantity", "float", "Reserved Quantity", false, false, true, "", "", "", "", []string{}),
-		"company_id":        registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":        registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 	}
 	quantModel := registry.NewModel("stock.quant", "stock_quant", "Stock Quant", "inventory", quantFields)
 	reg.Register(quantModel)
@@ -100,7 +100,7 @@ func init() {
 		"warehouse_id":             registry.NewField("warehouse_id", "many2one", "Warehouse", false, false, true, "stock.warehouse", "", "", "", []string{}),
 		"default_location_src_id":  registry.NewField("default_location_src_id", "many2one", "Default Source Location", false, false, true, "stock.location", "", "", "", []string{}),
 		"default_location_dest_id": registry.NewField("default_location_dest_id", "many2one", "Default Destination Location", false, false, true, "stock.location", "", "", "", []string{}),
-		"company_id":               registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":               registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"active":                   registry.NewField("active", "boolean", "Active", false, false, true, "", "", "", "", []string{}),
 		// The type a picking of this type returns to (delivery -> receipt).
 		"return_picking_type_id": registry.NewField("return_picking_type_id", "many2one", "Return Type", false, false, true, "stock.picking.type", "", "", "", []string{}),
@@ -134,7 +134,7 @@ func init() {
 		"location_dest_id": registry.NewField("location_dest_id", "many2one", "Destination Location", true, false, true, "stock.location", "", "", "", []string{}),
 		"backorder_id":     registry.NewField("backorder_id", "many2one", "Back Order of", false, false, true, "stock.picking", "", "", "", []string{}),
 		"user_id":          registry.NewField("user_id", "many2one", "Responsible", false, false, true, "res.users", "", "", "", []string{}),
-		"company_id":       registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":       registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"scheduled_date":   registry.NewField("scheduled_date", "datetime", "Scheduled Date", false, false, true, "", "", "", "", []string{}),
 		"date_deadline":    registry.NewField("date_deadline", "datetime", "Deadline", false, false, true, "", "", "", "", []string{}),
 		"date_done":        registry.NewField("date_done", "datetime", "Effective Date", false, false, true, "", "", "", "", []string{}),
@@ -177,7 +177,7 @@ func init() {
 	// per returnable move, then action_create_returns builds the return.
 	returnFields := map[string]*registry.Field{
 		"picking_id":           registry.NewField("picking_id", "many2one", "Transfer", false, false, true, "stock.picking", "", "", "", []string{}),
-		"company_id":           registry.NewField("company_id", "many2one", "Company", false, false, true, "res.company", "", "", "", []string{}),
+		"company_id":           registry.NewField("company_id", "many2one", "Organisation", false, false, true, "res.company", "", "", "", []string{}),
 		"product_return_moves": registry.NewField("product_return_moves", "one2many", "Moves", false, false, false, "stock.return.picking.line", "", "", "", []string{}).SetRelationField("wizard_id"),
 	}
 	reg.Register(registry.NewModel("stock.return.picking", "stock_return_picking", "Return Picking", "inventory", returnFields))
