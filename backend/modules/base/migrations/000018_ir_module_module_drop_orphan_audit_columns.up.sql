@@ -1,0 +1,30 @@
+-- ORM-001g: drop ir_module_module's orphaned created_at / updated_at columns.
+--
+-- Core migration 000034_odoo18_audit_columns renamed created_at -> create_date
+-- and updated_at -> write_date across every table, but its loop carries
+-- `AND NOT EXISTS (... column_name = 'create_date')` so it correctly declined
+-- to rename any table that ALREADY had the Odoo-named column, because the
+-- rename would have collided. ir.module.module was such a table: the module
+-- state manager (internal/modules/state.go) adds create_date/write_date when it
+-- bootstraps ir_module_module, so 000034 left the table carrying BOTH pairs
+-- and nothing cleaned up the leftovers.
+--
+-- The leftovers are not redundant copies of the real history. 000034's rename
+-- declined the table, so created_at/updated_at kept whatever the creating
+-- migration had stamped; measured on the dev database 17 of the 18 rows carry
+-- the identical value 2026-09-10 10:55:56.031598, while create_date/write_date
+-- hold the real per-module history. They are misleading, not duplicated, and a
+-- reader or a future query could mistake created_at for a genuine creation time.
+--
+-- Deliberately out of scope: security_audit_log and test_module_table still
+-- carry created_at/updated_at by 000034's own documented design (godo-only
+-- security infrastructure written through a Go struct, and a module-installer
+-- test fixture), so this migration names ir_module_module only.
+--
+-- SAFETY: the registered ir.module.module model declares only
+-- create_date/create_uid/write_date/write_uid, and no Go code or raw SQL in the
+-- tree reads the orphan pair. IF EXISTS makes the drop idempotent and a no-op
+-- on a fresh database, where 000034 already renamed the pair and the columns
+-- are absent.
+ALTER TABLE ir_module_module DROP COLUMN IF EXISTS created_at;
+ALTER TABLE ir_module_module DROP COLUMN IF EXISTS updated_at;
