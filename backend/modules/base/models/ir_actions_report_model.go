@@ -16,11 +16,11 @@ func init() {
 		"binding_model_id":  registry.NewField("binding_model_id", "many2one", "Binding Model", false, false, true, "ir.model", "", "", "", nil),
 		"binding_type": registry.NewField("binding_type", "selection", "Binding Type", false, false, true, "", "", "", "", nil).
 			SetSelection("action", "Action", "report", "Report"),
-		"groups_id":         registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("ir_actions_report_groups_rel", "report_id", "group_id"),
-		"create_date":       registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
-		"write_date":        registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
-		"create_uid":        registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
-		"write_uid":         registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
+		"groups_id":   registry.NewField("groups_id", "many2many", "Groups", false, false, false, "res.groups", "", "", "", nil).SetRelationTable("ir_actions_report_groups_rel", "report_id", "group_id"),
+		"create_date": registry.NewField("create_date", "datetime", "Created on", false, true, true, "", "", "", "", nil),
+		"write_date":  registry.NewField("write_date", "datetime", "Last Updated on", false, true, true, "", "", "", "", nil),
+		"create_uid":  registry.NewField("create_uid", "many2one", "Created by", false, true, true, "res.users", "", "", "", nil),
+		"write_uid":   registry.NewField("write_uid", "many2one", "Last Updated by", false, true, true, "res.users", "", "", "", nil),
 	}
 	if err := registry.GetRegistry().Register(
 		registry.NewModel("ir.actions.report", "ir_actions_report", "Report Action", "", irActionsReportFields),

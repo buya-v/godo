@@ -109,8 +109,8 @@ func init() {
 
 	// Journal model
 	journalFields := map[string]*registry.Field{
-		"name":               registry.NewField("name", "char", "Journal Name", true, false, true, "", "", "", "", []string{}),
-		"code":               registry.NewField("code", "char", "Short Code", true, false, true, "", "", "", "", []string{}),
+		"name": registry.NewField("name", "char", "Journal Name", true, false, true, "", "", "", "", []string{}),
+		"code": registry.NewField("code", "char", "Short Code", true, false, true, "", "", "", "", []string{}),
 		"type": registry.NewField("type", "selection", "Type", true, false, true, "", "", "", "", []string{}).
 			SetSelection("sale", "Sales", "purchase", "Purchase", "cash", "Cash", "bank", "Bank", "credit", "Credit Card", "general", "Miscellaneous"),
 		"default_account_id": registry.NewField("default_account_id", "many2one", "Default Account", false, false, true, "account.account", "", "", "", []string{}),
