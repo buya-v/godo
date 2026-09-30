@@ -119,6 +119,6 @@ func cronTriggerActionContext(ctx context.Context) *actions.ActionContext {
 		return actionCtx
 	}
 	actionCtx.UserID = envObj.UID()
-	actionCtx.CompanyID = envObj.Company()
+	actionCtx.OrganisationID = envObj.Organisation()
 	return actionCtx
 }

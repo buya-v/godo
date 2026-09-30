@@ -36,7 +36,7 @@ func validateRelationTargetCompanyAccess(ctx context.Context, dbPool *db.Pool, r
 	if companyID <= 0 {
 		return nil
 	}
-	allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+	allowed, err := securityService.CanAccessOrganisation(ctx, userID, companyID)
 	if err != nil {
 		return fmt.Errorf("failed to check company access: %w", err)
 	}

@@ -57,7 +57,7 @@ func validateTargetRecordsCompanyMembership(ctx context.Context, dbPool *db.Pool
 	}
 
 	for _, companyID := range companies {
-		allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+		allowed, err := securityService.CanAccessOrganisation(ctx, userID, companyID)
 		if err != nil {
 			return fmt.Errorf("failed to check company access: %w", err)
 		}
@@ -78,7 +78,7 @@ func validateTargetRecordsCompanyMembership(ctx context.Context, dbPool *db.Pool
 // the reference's AccessError wording. An empty list leaves the context
 // unchanged so the single-company fallback still applies; malformed entries are
 // ignored, as the caller's context is free-form.
-func ApplyAllowedCompanyScope(ctx context.Context, companyIDs []int64) (context.Context, error) {
+func ApplyAllowedOrganisationScope(ctx context.Context, companyIDs []int64) (context.Context, error) {
 	if len(companyIDs) == 0 {
 		return ctx, nil
 	}
@@ -88,10 +88,10 @@ func ApplyAllowedCompanyScope(ctx context.Context, companyIDs []int64) (context.
 	}
 	if !envObj.IsSuperuser() {
 		for _, id := range companyIDs {
-			if !envObj.HasCompany(id) {
+			if !envObj.HasOrganisation(id) {
 				return ctx, accessDenied("Access to unauthorized or invalid companies.")
 			}
 		}
 	}
-	return env.WithEnv(ctx, envObj.WithCompanyScope(companyIDs)), nil
+	return env.WithEnv(ctx, envObj.WithOrganisationScope(companyIDs)), nil
 }

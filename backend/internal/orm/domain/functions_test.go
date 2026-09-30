@@ -16,8 +16,8 @@ func TestNewFunctionContext(t *testing.T) {
 	if fc.UserID != 0 {
 		t.Errorf("expected UserID 0, got %d", fc.UserID)
 	}
-	if fc.CompanyID != 0 {
-		t.Errorf("expected CompanyID 0, got %d", fc.CompanyID)
+	if fc.OrganisationID != 0 {
+		t.Errorf("expected CompanyID 0, got %d", fc.OrganisationID)
 	}
 	if fc.Now.IsZero() {
 		t.Error("expected Now to be set")
@@ -49,11 +49,11 @@ func TestNewFunctionContextWithStringUID(t *testing.T) {
 
 func TestNewFunctionContextWithCompanyID(t *testing.T) {
 	// Test with ContextKeyCompanyID
-	ctx := context.WithValue(context.Background(), ContextKeyCompanyID, int64(5))
+	ctx := context.WithValue(context.Background(), ContextKeyOrganisationID, int64(5))
 	fc := NewFunctionContext(ctx)
 
-	if fc.CompanyID != 5 {
-		t.Errorf("expected CompanyID 5, got %d", fc.CompanyID)
+	if fc.OrganisationID != 5 {
+		t.Errorf("expected CompanyID 5, got %d", fc.OrganisationID)
 	}
 }
 
@@ -62,8 +62,8 @@ func TestNewFunctionContextWithStringCompanyID(t *testing.T) {
 	ctx := context.WithValue(context.Background(), "company_id", int64(10))
 	fc := NewFunctionContext(ctx)
 
-	if fc.CompanyID != 10 {
-		t.Errorf("expected CompanyID 10, got %d", fc.CompanyID)
+	if fc.OrganisationID != 10 {
+		t.Errorf("expected CompanyID 10, got %d", fc.OrganisationID)
 	}
 }
 
@@ -179,13 +179,13 @@ func TestEvaluateDomainValue_NonFunction(t *testing.T) {
 }
 
 func TestEvaluateContextExpression_UserID(t *testing.T) {
-	fc := &FunctionContext{UserID: 100, CompanyID: 5}
+	fc := &FunctionContext{UserID: 100, OrganisationID: 5}
 	ctx := context.Background()
 	_ = fc
 
 	// Test user.id
 	ctxWithUID := context.WithValue(ctx, ContextKeyUserID, int64(100))
-	ctxWithCID := context.WithValue(ctxWithUID, ContextKeyCompanyID, int64(5))
+	ctxWithCID := context.WithValue(ctxWithUID, ContextKeyOrganisationID, int64(5))
 	result := EvaluateDomainValue(ctxWithCID, "user.id")
 	if result != int64(100) {
 		t.Errorf("expected 100, got %v", result)
@@ -193,7 +193,7 @@ func TestEvaluateContextExpression_UserID(t *testing.T) {
 }
 
 func TestEvaluateContextExpression_UserCompanyID(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ContextKeyCompanyID, int64(7))
+	ctx := context.WithValue(context.Background(), ContextKeyOrganisationID, int64(7))
 	result := EvaluateDomainValue(ctx, "user.company_id")
 	if result != int64(7) {
 		t.Errorf("expected 7, got %v", result)
@@ -226,7 +226,7 @@ func TestEvaluateContextExpression_ContextUID(t *testing.T) {
 }
 
 func TestEvaluateContextExpression_ContextCompanyID(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ContextKeyCompanyID, int64(3))
+	ctx := context.WithValue(context.Background(), ContextKeyOrganisationID, int64(3))
 	result := EvaluateDomainValue(ctx, "context.company_id")
 	if result != int64(3) {
 		t.Errorf("expected 3, got %v", result)
@@ -609,7 +609,7 @@ func TestEvaluateDateExpression_MoreArithmetic(t *testing.T) {
 
 func TestEvaluateDomain_ComplexMixedExpressions(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(777))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(888))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(888))
 
 	domain := Domain{
 		[]interface{}{"create_uid", "=", "user.id"},
@@ -665,7 +665,7 @@ func TestEvaluateDomain_ComplexMixedExpressions(t *testing.T) {
 
 func TestParseWithContext_AdvancedScenarios(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(55))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(12))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(12))
 
 	// Test 1: Nil context handling / empty domain
 	sql, args, err := ParseWithContext(context.Background(), Domain{}, "")
@@ -737,7 +737,7 @@ func TestParseWithContext_AdvancedScenarios(t *testing.T) {
 
 func TestParseSimpleWithContext_AdvancedScenarios(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(33))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(44))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(44))
 
 	// Test empty domain
 	sql, args, err := ParseSimpleWithContext(ctx, Domain{}, "")
@@ -779,7 +779,7 @@ func TestParseSimpleWithContext_AdvancedScenarios(t *testing.T) {
 }
 
 func TestEvaluateDomainValue_CompanyFunctions(t *testing.T) {
-	ctx := context.WithValue(context.Background(), ContextKeyCompanyID, int64(99))
+	ctx := context.WithValue(context.Background(), ContextKeyOrganisationID, int64(99))
 
 	// Test company_id()
 	res := EvaluateDomainValue(ctx, "company_id()")
@@ -808,7 +808,7 @@ func TestEvaluateDomainValue_CompanyFunctions(t *testing.T) {
 
 func TestEvaluateDomain_SliceValueEvaluation(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(42))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(84))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(84))
 
 	domain := Domain{
 		[]interface{}{"user_id", "in", []interface{}{"user.id", "uid()"}},
@@ -877,15 +877,15 @@ func TestNewFunctionContextReadsEnvironmentLocale(t *testing.T) {
 
 func TestNewFunctionContextReadsEnvironmentIdentity(t *testing.T) {
 	e := env.New(context.Background(), nil, 0)
-	e = e.WithUser(42).WithCompany(5)
+	e = e.WithUser(42).WithOrganisation(5)
 	ctx := env.WithEnv(context.Background(), e)
 
 	fc := NewFunctionContext(ctx)
 	if fc.UserID != 42 {
 		t.Errorf("expected UserID 42 from env, got %d", fc.UserID)
 	}
-	if fc.CompanyID != 5 {
-		t.Errorf("expected CompanyID 5 from env, got %d", fc.CompanyID)
+	if fc.OrganisationID != 5 {
+		t.Errorf("expected CompanyID 5 from env, got %d", fc.OrganisationID)
 	}
 }
 
@@ -902,7 +902,7 @@ func TestEvaluateDomainValue_UidFromEnv(t *testing.T) {
 }
 
 func TestEvaluateDomainValue_CompanyFromEnv(t *testing.T) {
-	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	e := env.New(context.Background(), nil, 0).WithOrganisation(5)
 	ctx := env.WithEnv(context.Background(), e)
 
 	if got := EvaluateDomainValue(ctx, "company_id()"); got != int64(5) {
@@ -923,7 +923,7 @@ func TestEvaluateDomainValue_ContextUidFromEnv(t *testing.T) {
 }
 
 func TestEvaluateDomainValue_ContextCompanyIDFromEnv(t *testing.T) {
-	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	e := env.New(context.Background(), nil, 0).WithOrganisation(5)
 	ctx := env.WithEnv(context.Background(), e)
 
 	if got := EvaluateDomainValue(ctx, "context.company_id"); got != int64(5) {
@@ -932,7 +932,7 @@ func TestEvaluateDomainValue_ContextCompanyIDFromEnv(t *testing.T) {
 }
 
 func TestEvaluateDomainValue_UserCompanyIDFromEnv(t *testing.T) {
-	e := env.New(context.Background(), nil, 0).WithCompany(5)
+	e := env.New(context.Background(), nil, 0).WithOrganisation(5)
 	ctx := env.WithEnv(context.Background(), e)
 
 	if got := EvaluateDomainValue(ctx, "user.company_id"); got != int64(5) {

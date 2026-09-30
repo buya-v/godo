@@ -296,10 +296,10 @@ type UserFixture struct {
 
 // PartnerFixture represents a partner fixture
 type PartnerFixture struct {
-	ID        int64
-	Name      string
-	Email     string
-	IsCompany bool
+	ID             int64
+	Name           string
+	Email          string
+	IsOrganisation bool
 }
 
 // CreateAdminUser creates an admin user fixture
@@ -348,7 +348,7 @@ func (fm *FixtureManager) CreateRegularUser(ctx context.Context) (*UserFixture, 
 }
 
 // CreateCompanyPartner creates a company partner fixture
-func (fm *FixtureManager) CreateCompanyPartner(ctx context.Context, name string) (*PartnerFixture, error) {
+func (fm *FixtureManager) CreateOrganisationPartner(ctx context.Context, name string) (*PartnerFixture, error) {
 	id, err := fm.Create(ctx, "res.partner", map[string]interface{}{
 		"name":       name,
 		"email":      fmt.Sprintf("%s@test.com", name),
@@ -359,10 +359,10 @@ func (fm *FixtureManager) CreateCompanyPartner(ctx context.Context, name string)
 	}
 
 	return &PartnerFixture{
-		ID:        id,
-		Name:      name,
-		Email:     fmt.Sprintf("%s@test.com", name),
-		IsCompany: true,
+		ID:             id,
+		Name:           name,
+		Email:          fmt.Sprintf("%s@test.com", name),
+		IsOrganisation: true,
 	}, nil
 }
 
@@ -378,10 +378,10 @@ func (fm *FixtureManager) CreateContactPartner(ctx context.Context, name string)
 	}
 
 	return &PartnerFixture{
-		ID:        id,
-		Name:      name,
-		Email:     fmt.Sprintf("%s@test.com", name),
-		IsCompany: false,
+		ID:             id,
+		Name:           name,
+		Email:          fmt.Sprintf("%s@test.com", name),
+		IsOrganisation: false,
 	}, nil
 }
 

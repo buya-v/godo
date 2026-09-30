@@ -126,7 +126,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 				return fmt.Errorf("invalid company_id value")
 			}
 			userID, _ := security.GetUserID(ctx)
-			allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+			allowed, err := securityService.CanAccessOrganisation(ctx, userID, companyID)
 			if err != nil {
 				return fmt.Errorf("failed to check company access: %w", err)
 			}
@@ -330,7 +330,7 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	if reg != nil {
 		if modelDef, ok := reg.Get(model); ok {
 			for fieldName, value := range regularValues {
-				if field, ok := modelDef.Fields()[fieldName]; ok && field.CompanyDependent() {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.OrganisationDependent() {
 					companyDependentValues[fieldName] = value
 					delete(regularValues, fieldName)
 				}

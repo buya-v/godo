@@ -328,7 +328,7 @@ func (f *Field) SetCopy(copy bool) *Field {
 
 // CompanyDependent reports whether the field stores a per-company value in a
 // JSONB map keyed by company ID (Odoo's `company_dependent=True`).
-func (f *Field) CompanyDependent() bool { return f.companyDependent }
+func (f *Field) OrganisationDependent() bool { return f.companyDependent }
 
 // Selection returns the legal values of a selection field, or nil when none
 // have been declared. A selection field with no declared options is not
@@ -422,7 +422,7 @@ func (f *Field) IsValidSelectionValue(value string) bool {
 }
 
 // SetCompanyDependent marks the field as company-dependent.
-func (f *Field) SetCompanyDependent() *Field {
+func (f *Field) SetOrganisationDependent() *Field {
 	f.companyDependent = true
 	return f
 }

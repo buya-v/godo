@@ -49,7 +49,7 @@ func setupCompanyIsolationTest(t *testing.T) (ctx context.Context, pool *db.Pool
 		"CI User", "ci_user_"+suffix, "x", companyA).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetUserCompanies(base, userID, []int64{companyA}); err != nil {
+	if err := service.SetUserOrganisations(base, userID, []int64{companyA}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +136,7 @@ func setupCompanyIsolationTest(t *testing.T) (ctx context.Context, pool *db.Pool
 
 	ctx = security.WithSecurityService(base, service)
 	ctx = security.WithUserID(ctx, userID)
-	ctx = env.WithEnv(ctx, env.New(ctx, pool, userID).WithCompany(companyA))
+	ctx = env.WithEnv(ctx, env.New(ctx, pool, userID).WithOrganisation(companyA))
 	return ctx, pool, service, reg, orderModel, orderTable, partnerModel, partnerTable, companyA, companyB, userID, partnerA, partnerB
 }
 

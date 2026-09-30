@@ -29,23 +29,23 @@ const (
 
 // Field represents a field definition
 type Field struct {
-	Name             string
-	Type             Type
-	Description      string
-	Required         bool
-	Readonly         bool
-	Store            bool
-	Index            string
-	Default          interface{}
-	Help             string
-	Relation         string
-	Selection        []SelectionItem
-	Compute          string
-	Inverse          string
-	Depends          []string
-	Translate        bool
-	CompanyDependent bool
-	Context          map[string]interface{}
+	Name                  string
+	Type                  Type
+	Description           string
+	Required              bool
+	Readonly              bool
+	Store                 bool
+	Index                 string
+	Default               interface{}
+	Help                  string
+	Relation              string
+	Selection             []SelectionItem
+	Compute               string
+	Inverse               string
+	Depends               []string
+	Translate             bool
+	OrganisationDependent bool
+	Context               map[string]interface{}
 }
 
 // SelectionItem represents a selection option
@@ -156,8 +156,8 @@ func (f *Field) Translated() *Field {
 }
 
 // SetCompanyDependent sets the field as company-dependent
-func (f *Field) SetCompanyDependent() *Field {
-	f.CompanyDependent = true
+func (f *Field) SetOrganisationDependent() *Field {
+	f.OrganisationDependent = true
 	return f
 }
 
@@ -221,7 +221,7 @@ func (f *Field) Validate() error {
 // GetSQLType returns the SQL type for the field
 func (f *Field) GetSQLType() string {
 	// Company-dependent fields store a per-company map in a single JSONB column.
-	if f.CompanyDependent {
+	if f.OrganisationDependent {
 		return "JSONB"
 	}
 	switch f.Type {

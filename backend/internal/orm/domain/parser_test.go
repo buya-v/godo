@@ -857,7 +857,7 @@ func TestParseSimpleSingleElement(t *testing.T) {
 // Test ParseWithContext with various domain expression functions and context variables
 func TestParseDomainWithFunctionsAndContext(t *testing.T) {
 	ctx := context.WithValue(context.Background(), ContextKeyUserID, int64(101))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(202))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(202))
 
 	tests := []struct {
 		name         string

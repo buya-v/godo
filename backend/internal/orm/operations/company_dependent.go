@@ -76,11 +76,11 @@ func resolveCompanyDependentReads(ctx context.Context, modelDef *registry.Model,
 	}
 	companyID := int64(0)
 	if envObj, ok := env.FromContext(ctx); ok {
-		companyID = envObj.Company()
+		companyID = envObj.Organisation()
 	}
 	for _, record := range results {
 		for fieldName, field := range modelDef.Fields() {
-			if !field.CompanyDependent() {
+			if !field.OrganisationDependent() {
 				continue
 			}
 			if raw, ok := record[fieldName]; ok {
@@ -110,7 +110,7 @@ func writeCompanyDependentFields(ctx context.Context, dbPool *db.Pool, table str
 	}
 	companyID := int64(0)
 	if envObj, ok := env.FromContext(ctx); ok {
-		companyID = envObj.Company()
+		companyID = envObj.Organisation()
 	}
 
 	placeholders := make([]string, len(ids))

@@ -64,21 +64,21 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 					if parsedID, parseErr := strconv.ParseInt(companyIDStr, 10, 64); parseErr == nil {
 						companyID = parsedID
 						if !userInfo.IsSuperuser {
-							allowed, membershipErr := securityService.CanAccessCompany(ctx, userID, companyID)
+							allowed, membershipErr := securityService.CanAccessOrganisation(ctx, userID, companyID)
 							if membershipErr != nil || !allowed {
-								log.Warn().Err(membershipErr).Int64("user_id", userID).Int64("requested_company", companyID).Int64("default_company", userInfo.CompanyID).Msg("Rejected unauthorized company context override")
-								companyID = userInfo.CompanyID
+								log.Warn().Err(membershipErr).Int64("user_id", userID).Int64("requested_company", companyID).Int64("default_company", userInfo.OrganisationID).Msg("Rejected unauthorized company context override")
+								companyID = userInfo.OrganisationID
 							}
 						}
 					} else {
 						// A malformed override is not a reason to drop the
 						// company scope. Fall back to the caller's default
 						// company instead of leaving the environment unscoped.
-						log.Warn().Err(parseErr).Int64("user_id", userID).Str("requested_company", companyIDStr).Int64("default_company", userInfo.CompanyID).Msg("Ignoring malformed company context override")
-						companyID = userInfo.CompanyID
+						log.Warn().Err(parseErr).Int64("user_id", userID).Str("requested_company", companyIDStr).Int64("default_company", userInfo.OrganisationID).Msg("Ignoring malformed company context override")
+						companyID = userInfo.OrganisationID
 					}
 				} else {
-					companyID = userInfo.CompanyID
+					companyID = userInfo.OrganisationID
 				}
 
 				// Get language - check query parameter override first
@@ -101,7 +101,7 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 					"uid": userID, "user_id": userID, "lang": lang, "tz": tz,
 				}).WithLang(lang).WithTz(tz)
 				if companyID > 0 {
-					envObj = envObj.WithCompany(companyID).WithContext("company_id", companyID)
+					envObj = envObj.WithOrganisation(companyID).WithContext("company_id", companyID)
 					log.Debug().Int64("user_id", userID).Int64("company_id", companyID).Str("lang", lang).Str("tz", tz).Msg("Company, language, and timezone context set")
 				} else {
 					log.Debug().Int64("user_id", userID).Str("lang", lang).Str("tz", tz).Msg("Language and timezone context set")
@@ -114,8 +114,8 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 
 				// Seed the allowed-company set so company-scoped reads can
 				// evaluate access directly from the environment.
-				if companies, err := securityService.ListUserCompanies(ctx, userID); err == nil {
-					envObj = envObj.WithCompanies(companies)
+				if companies, err := securityService.ListUserOrganisations(ctx, userID); err == nil {
+					envObj = envObj.WithOrganisations(companies)
 				} else {
 					log.Warn().Err(err).Int64("user_id", userID).Msg("Failed to list user companies")
 				}

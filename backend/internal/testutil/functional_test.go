@@ -17,16 +17,16 @@ import (
 
 // FunctionalTestContext provides context for functional tests
 type FunctionalTestContext struct {
-	DBPool     *db.Pool
-	Registry   *registry.Registry
-	Server     *httptest.Server
-	LogCapture *LogCapture
-	ServerLogs *ServerLogCapture
-	HTTPClient *http.Client
-	BaseURL    string
-	AuthToken  string
-	UserID     int64
-	CompanyID  int64
+	DBPool         *db.Pool
+	Registry       *registry.Registry
+	Server         *httptest.Server
+	LogCapture     *LogCapture
+	ServerLogs     *ServerLogCapture
+	HTTPClient     *http.Client
+	BaseURL        string
+	AuthToken      string
+	UserID         int64
+	OrganisationID int64
 }
 
 // SetupFunctionalTest sets up a complete functional test environment
@@ -79,7 +79,7 @@ func SetupFunctionalTest(t *testing.T) *FunctionalTestContext {
 	if err != nil {
 		t.Fatalf("Failed to create test company: %v", err)
 	}
-	testCtx.CompanyID = companyID
+	testCtx.OrganisationID = companyID
 
 	return testCtx
 }
@@ -170,8 +170,8 @@ func (ftc *FunctionalTestContext) MakeRequest(method, endpoint string, body inte
 		req.Header.Set("Authorization", "Bearer "+ftc.AuthToken)
 	}
 
-	if ftc.CompanyID > 0 {
-		req.URL.Query().Add("company_id", fmt.Sprintf("%d", ftc.CompanyID))
+	if ftc.OrganisationID > 0 {
+		req.URL.Query().Add("company_id", fmt.Sprintf("%d", ftc.OrganisationID))
 	}
 
 	return ftc.HTTPClient.Do(req)

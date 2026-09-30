@@ -10,7 +10,7 @@ import (
 
 // ListUserCompaniesAPI returns the companies allowed for a user. Only
 // superusers may inspect or mutate another user's memberships.
-func (r *Router) ListUserCompaniesAPI(c *gin.Context) {
+func (r *Router) ListUserOrganisationsAPI(c *gin.Context) {
 	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || targetID <= 0 {
 		r.respondWithError(c, http.StatusBadRequest, nil)
@@ -24,7 +24,7 @@ func (r *Router) ListUserCompaniesAPI(c *gin.Context) {
 	if !r.isSuperuser(c, service) {
 		return
 	}
-	companies, err := service.ListUserCompanies(c.Request.Context(), targetID)
+	companies, err := service.ListUserOrganisations(c.Request.Context(), targetID)
 	if err != nil {
 		r.respondWithError(c, http.StatusInternalServerError, err)
 		return
@@ -32,7 +32,7 @@ func (r *Router) ListUserCompaniesAPI(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"user_id": targetID, "company_ids": companies})
 }
 
-func (r *Router) SetUserCompaniesAPI(c *gin.Context) {
+func (r *Router) SetUserOrganisationsAPI(c *gin.Context) {
 	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || targetID <= 0 {
 		r.respondWithError(c, http.StatusBadRequest, nil)
@@ -47,17 +47,17 @@ func (r *Router) SetUserCompaniesAPI(c *gin.Context) {
 		return
 	}
 	var request struct {
-		CompanyIDs []int64 `json:"company_ids"`
+		OrganisationIDs []int64 `json:"company_ids"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		r.respondWithError(c, http.StatusBadRequest, err)
 		return
 	}
-	if err := service.SetUserCompanies(c.Request.Context(), targetID, request.CompanyIDs); err != nil {
+	if err := service.SetUserOrganisations(c.Request.Context(), targetID, request.OrganisationIDs); err != nil {
 		r.respondWithError(c, http.StatusBadRequest, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"user_id": targetID, "company_ids": request.CompanyIDs})
+	c.JSON(http.StatusOK, gin.H{"user_id": targetID, "company_ids": request.OrganisationIDs})
 }
 
 // isSuperuser reports whether the request caller is a superuser, writing an

@@ -596,7 +596,7 @@ func TestIntegration_CreateWithCompany(t *testing.T) {
 		Padding:         4,
 		NumberNext:      1,
 		NumberIncrement: 1,
-		CompanyID:       &companyID,
+		OrganisationID:  &companyID,
 		Active:          true,
 	}
 
@@ -612,8 +612,8 @@ func TestIntegration_CreateWithCompany(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSequence() error = %v", err)
 	}
-	if got.CompanyID == nil || *got.CompanyID != companyID {
-		t.Errorf("CompanyID = %v, want %d", got.CompanyID, companyID)
+	if got.OrganisationID == nil || *got.OrganisationID != companyID {
+		t.Errorf("CompanyID = %v, want %d", got.OrganisationID, companyID)
 	}
 }
 
@@ -693,7 +693,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 		Padding:         4,
 		NumberNext:      100,
 		NumberIncrement: 1,
-		CompanyID:       nil,
+		OrganisationID:  nil,
 		Active:          true,
 	}
 	gID, err := svc.CreateSequence(ctx, globalSeq)
@@ -710,7 +710,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 		Padding:         4,
 		NumberNext:      1,
 		NumberIncrement: 1,
-		CompanyID:       &company1ID,
+		OrganisationID:  &company1ID,
 		Active:          true,
 	}
 	c1ID, err := svc.CreateSequence(ctx, co1Seq)
@@ -720,7 +720,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	defer func() { _, _ = pool.Exec(ctx, "DELETE FROM ir_sequence WHERE id = $1", c1ID) }()
 
 	// Test 1: Request with company 1 -> must pick Company 1 sequence
-	num1, err := svc.NextByCodeForCompany(ctx, code, &company1ID)
+	num1, err := svc.NextByCodeForOrganisation(ctx, code, &company1ID)
 	if err != nil {
 		t.Fatalf("NextByCodeForCompany(co1) error = %v", err)
 	}
@@ -729,7 +729,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	}
 
 	// Test 2: Request with company 2 -> must fallback to Global sequence (since no co2 sequence exists)
-	num2, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+	num2, err := svc.NextByCodeForOrganisation(ctx, code, &company2ID)
 	if err != nil {
 		t.Fatalf("NextByCodeForCompany(co2) error = %v", err)
 	}
@@ -738,7 +738,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	}
 
 	// Test 3: Request with company 2 again -> increments Global sequence
-	num3, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+	num3, err := svc.NextByCodeForOrganisation(ctx, code, &company2ID)
 	if err != nil {
 		t.Fatalf("NextByCodeForCompany(co2) error = %v", err)
 	}
@@ -772,7 +772,7 @@ func TestIntegration_NextByCodeForCompany(t *testing.T) {
 	}
 
 	// NextByCodeForCompany with company 1 on global-only code -> falls back to global
-	gNum2, err := svc.NextByCodeForCompany(ctx, globalOnlyCode, &company1ID)
+	gNum2, err := svc.NextByCodeForOrganisation(ctx, globalOnlyCode, &company1ID)
 	if err != nil {
 		t.Fatalf("NextByCodeForCompany error = %v", err)
 	}
@@ -922,7 +922,7 @@ func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
 		Padding:         4,
 		NumberNext:      1,
 		NumberIncrement: 1,
-		CompanyID:       &company1ID,
+		OrganisationID:  &company1ID,
 		Active:          true,
 	})
 	if err != nil {
@@ -944,7 +944,7 @@ func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
-				num, err := svc.NextByCodeForCompany(ctx, code, &company2ID)
+				num, err := svc.NextByCodeForOrganisation(ctx, code, &company2ID)
 				if err != nil {
 					t.Errorf("Fallback NextByCodeForCompany error: %v", err)
 					return
@@ -959,7 +959,7 @@ func TestIntegration_ConcurrentNextByCodeForCompany(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < iterations; j++ {
-				num, err := svc.NextByCodeForCompany(ctx, code, &company1ID)
+				num, err := svc.NextByCodeForOrganisation(ctx, code, &company1ID)
 				if err != nil {
 					t.Errorf("Company 1 NextByCodeForCompany error: %v", err)
 					return
@@ -1301,7 +1301,7 @@ func TestIntegration_PackageLevelFunctions(t *testing.T) {
 		t.Errorf("NextByCode() helper returned %q, want %q", num, "PKG-0001")
 	}
 
-	numComp, err := NextByCodeForCompany(ctx, code, nil)
+	numComp, err := NextByCodeForOrganisation(ctx, code, nil)
 	if err != nil {
 		t.Fatalf("NextByCodeForCompany() helper error = %v", err)
 	}

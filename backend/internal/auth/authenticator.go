@@ -13,14 +13,14 @@ var (
 
 // User represents a user
 type User struct {
-	ID        int64
-	Login     string
-	Password  string
-	Name      string
-	Email     string
-	Active    bool
-	CompanyID int64
-	Lang      string
+	ID             int64
+	Login          string
+	Password       string
+	Name           string
+	Email          string
+	Active         bool
+	OrganisationID int64
+	Lang           string
 }
 
 // Authenticator handles authentication

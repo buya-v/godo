@@ -105,7 +105,7 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 				return 0, fmt.Errorf("invalid company_id value")
 			}
 			userID, _ := security.GetUserID(ctx)
-			allowed, err := securityService.CanAccessCompany(ctx, userID, companyID)
+			allowed, err := securityService.CanAccessOrganisation(ctx, userID, companyID)
 			if err != nil {
 				return 0, fmt.Errorf("failed to check company access: %w", err)
 			}
@@ -156,13 +156,13 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	}
 
 	// Auto-assign company_id if model has company_id field and it's not set
-	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Company() > 0 {
+	if envObj, hasEnv := env.FromContext(ctx); hasEnv && envObj.Organisation() > 0 {
 		if _, exists := values["company_id"]; !exists {
 			// Check if model has company_id field
 			if reg != nil {
 				if modelDef, ok := reg.Get(model); ok {
 					if _, hasCompanyField := modelDef.Fields()["company_id"]; hasCompanyField {
-						values["company_id"] = envObj.Company()
+						values["company_id"] = envObj.Organisation()
 					}
 				}
 			}
@@ -210,10 +210,10 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 		if modelDef, ok := reg.Get(model); ok {
 			companyID := int64(0)
 			if envObj, hasEnv := env.FromContext(ctx); hasEnv {
-				companyID = envObj.Company()
+				companyID = envObj.Organisation()
 			}
 			for fieldName, value := range values {
-				if field, ok := modelDef.Fields()[fieldName]; ok && field.CompanyDependent() {
+				if field, ok := modelDef.Fields()[fieldName]; ok && field.OrganisationDependent() {
 					patch, err := encodeCompanyDependentPatch(companyID, value)
 					if err != nil {
 						return 0, fmt.Errorf("company-dependent field %s: %w", fieldName, err)

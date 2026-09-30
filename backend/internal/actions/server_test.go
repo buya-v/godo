@@ -55,11 +55,11 @@ func TestExecuteCodeAction_WithHandler(t *testing.T) {
 		"name":  "Test Action",
 	}
 	activeCtx := &ActionContext{
-		ActiveID:    42,
-		ActiveIDs:   []int64{42, 43},
-		ActiveModel: "sale.order",
-		UserID:      1,
-		CompanyID:   1,
+		ActiveID:       42,
+		ActiveIDs:      []int64{42, 43},
+		ActiveModel:    "sale.order",
+		UserID:         1,
+		OrganisationID: 1,
 	}
 
 	result, err := executor.executeCodeAction(ctx, action, activeCtx)
@@ -633,11 +633,11 @@ func TestExecuteCodeAction_AllContextFields(t *testing.T) {
 		"code": "full_ctx",
 	}
 	activeCtx := &ActionContext{
-		ActiveID:    10,
-		ActiveIDs:   []int64{10, 20, 30},
-		ActiveModel: "res.partner",
-		UserID:      5,
-		CompanyID:   3,
+		ActiveID:       10,
+		ActiveIDs:      []int64{10, 20, 30},
+		ActiveModel:    "res.partner",
+		UserID:         5,
+		OrganisationID: 3,
 	}
 
 	_, err := executor.executeCodeAction(ctx, action, activeCtx)

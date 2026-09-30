@@ -130,8 +130,8 @@ func (r *Router) SetupRoutes() {
 
 		// Multi-company membership administration. Kept on a dedicated static
 		// prefix so it cannot shadow generic /:model/:id routes.
-		api.GET("/user-memberships/user/:id", r.ListUserCompaniesAPI)
-		api.PUT("/user-memberships/user/:id", r.SetUserCompaniesAPI)
+		api.GET("/user-memberships/user/:id", r.ListUserOrganisationsAPI)
+		api.PUT("/user-memberships/user/:id", r.SetUserOrganisationsAPI)
 
 		// Actions API
 		api.GET("/actions/:type/:id", r.ExecuteAction)

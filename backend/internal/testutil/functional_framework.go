@@ -34,21 +34,21 @@ var SecurityServiceFactory func(pool *db.Pool) SecurityService
 
 // TestSuite represents a functional test suite
 type TestSuite struct {
-	T          *testing.T
-	DBPool     *db.Pool
-	Registry   *registry.Registry
-	Security   SecurityService
-	Server     *httptest.Server
-	Router     *gin.Engine
-	HTTPClient *http.Client
-	BaseURL    string
-	AuthToken  string
-	UserID     int64
-	CompanyID  int64
-	Fixtures   *FixtureManager
-	Assertions *AssertionHelper
-	cleanup    []func()
-	mu         sync.Mutex
+	T              *testing.T
+	DBPool         *db.Pool
+	Registry       *registry.Registry
+	Security       SecurityService
+	Server         *httptest.Server
+	Router         *gin.Engine
+	HTTPClient     *http.Client
+	BaseURL        string
+	AuthToken      string
+	UserID         int64
+	OrganisationID int64
+	Fixtures       *FixtureManager
+	Assertions     *AssertionHelper
+	cleanup        []func()
+	mu             sync.Mutex
 
 	// RouterSetupFunc allows tests to inject router setup
 	RouterSetupFunc func(*gin.Engine, *db.Pool, *registry.Registry)

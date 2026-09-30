@@ -10,7 +10,7 @@ import (
 )
 
 // GetUserCompany gets the user's default company ID
-func GetUserCompany(ctx context.Context, dbPool *db.Pool, userID int64) (int64, error) {
+func GetUserOrganisation(ctx context.Context, dbPool *db.Pool, userID int64) (int64, error) {
 	var companyID sql.NullInt64
 	err := dbPool.QueryRow(ctx, `
 		SELECT company_id
@@ -32,11 +32,11 @@ func GetUserCompany(ctx context.Context, dbPool *db.Pool, userID int64) (int64, 
 
 // AddCompanyDomain adds company filtering for a single company to a domain.
 // If companyID is 0, no filtering is applied.
-func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) dom.Domain {
+func AddOrganisationDomain(domain dom.Domain, companyID int64, companyField string) dom.Domain {
 	if companyID == 0 {
 		return domain
 	}
-	return AddCompanyScopeDomain(domain, []int64{companyID}, companyField)
+	return AddOrganisationScopeDomain(domain, []int64{companyID}, companyField)
 }
 
 // CompanyScopeAdmitsShared reports whether a model's multi-company scope admits
@@ -53,7 +53,7 @@ func AddCompanyDomain(domain dom.Domain, companyID int64, companyField string) d
 // Every other company-aware model keeps the shared-admitting default, which is
 // the behaviour godo already had; only models whose reference rule omits False
 // need an entry here.
-func CompanyScopeAdmitsShared(model string) bool {
+func OrganisationScopeAdmitsShared(model string) bool {
 	switch model {
 	case "sale.order":
 		return false
@@ -72,7 +72,7 @@ func CompanyScopeAdmitsShared(model string) bool {
 // company's. Filtering on a single company_id alone hid them. One company keeps
 // the (field = X) leaf; several use (field in IDs), which is what the
 // reference's rule does with the list of allowed companies.
-func AddCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField string) dom.Domain {
+func AddOrganisationScopeDomain(domain dom.Domain, companyIDs []int64, companyField string) dom.Domain {
 	return addCompanyScopeDomain(domain, companyIDs, companyField, true)
 }
 
@@ -80,8 +80,8 @@ func AddCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField s
 // model's rule shape (CompanyScopeAdmitsShared). Read/search paths that know the
 // model use this; AddCompanyScopeDomain keeps the shared-admitting default for
 // callers that scope a bare company field without a model.
-func AddCompanyScopeDomainForModel(domain dom.Domain, companyIDs []int64, model string) dom.Domain {
-	return addCompanyScopeDomain(domain, companyIDs, "company_id", CompanyScopeAdmitsShared(model))
+func AddOrganisationScopeDomainForModel(domain dom.Domain, companyIDs []int64, model string) dom.Domain {
+	return addCompanyScopeDomain(domain, companyIDs, "company_id", OrganisationScopeAdmitsShared(model))
 }
 
 func addCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField string, admitsShared bool) dom.Domain {
@@ -129,7 +129,7 @@ func addCompanyScopeDomain(domain dom.Domain, companyIDs []int64, companyField s
 }
 
 // IsCompanyAware checks if a model has company_id field
-func IsCompanyAware(modelFields map[string]interface{}) bool {
+func IsOrganisationAware(modelFields map[string]interface{}) bool {
 	// Check if model has company_id field
 	// This is a simplified check - in production, check the registry
 	_, hasCompanyID := modelFields["company_id"]

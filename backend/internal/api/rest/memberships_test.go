@@ -58,7 +58,7 @@ func TestUserMembershipsAdminListAndSet(t *testing.T) {
 		t.Fatalf("admin set returned %d: %s", resp.Code, resp.Body.String())
 	}
 	info, err := service.GetUserInfo(context.Background(), adminID)
-	if err != nil || info.CompanyID != companyID {
+	if err != nil || info.OrganisationID != companyID {
 		t.Fatalf("user info cache was not invalidated: err=%v info=%+v", err, info)
 	}
 	invalid := strings.NewReader(`{"company_ids":[999999999]}`)
@@ -191,13 +191,13 @@ func TestCompanyMembershipIsolation(t *testing.T) {
 	}
 	defer pool.Exec(ctx, "DELETE FROM res_users WHERE id = $1", userID)
 	service := security.NewService(pool)
-	if err := service.SetUserCompanies(ctx, userID, []int64{companyA}); err != nil {
+	if err := service.SetUserOrganisations(ctx, userID, []int64{companyA}); err != nil {
 		t.Fatal(err)
 	}
-	if allowed, err := service.CanAccessCompany(ctx, userID, companyA); err != nil || !allowed {
+	if allowed, err := service.CanAccessOrganisation(ctx, userID, companyA); err != nil || !allowed {
 		t.Fatalf("expected allowed company access, allowed=%v err=%v", allowed, err)
 	}
-	if allowed, err := service.CanAccessCompany(ctx, userID, companyB); err != nil || allowed {
+	if allowed, err := service.CanAccessOrganisation(ctx, userID, companyB); err != nil || allowed {
 		t.Fatalf("expected denied company access, allowed=%v err=%v", allowed, err)
 	}
 }

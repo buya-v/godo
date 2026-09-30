@@ -35,12 +35,12 @@ type Environment struct {
 type ContextKey string
 
 const (
-	KeyUID     ContextKey = "uid"
-	KeyUserID  ContextKey = "user_id"
-	KeyCompany ContextKey = "company"
-	KeyLang    ContextKey = "lang"
-	KeyTZ      ContextKey = "tz"
-	KeySU      ContextKey = "su"
+	KeyUID          ContextKey = "uid"
+	KeyUserID       ContextKey = "user_id"
+	KeyOrganisation ContextKey = "company"
+	KeyLang         ContextKey = "lang"
+	KeyTZ           ContextKey = "tz"
+	KeySU           ContextKey = "su"
 )
 
 var (
@@ -59,12 +59,12 @@ func New(ctx context.Context, db interface{}, uid int64) *Environment {
 		lang:      "en_US",
 		tz:        "UTC",
 		context: map[string]interface{}{
-			string(KeyUID):     uid,
-			string(KeyUserID):  uid,
-			string(KeyCompany): int64(0),
-			string(KeyLang):    "en_US",
-			string(KeyTZ):      "UTC",
-			string(KeySU):      false,
+			string(KeyUID):          uid,
+			string(KeyUserID):       uid,
+			string(KeyOrganisation): int64(0),
+			string(KeyLang):         "en_US",
+			string(KeyTZ):           "UTC",
+			string(KeySU):           false,
 		},
 	}
 }
@@ -99,10 +99,10 @@ func (e *Environment) WithUser(uid int64) *Environment {
 }
 
 // WithCompany returns a new environment with a specific company
-func (e *Environment) WithCompany(companyID int64) *Environment {
+func (e *Environment) WithOrganisation(companyID int64) *Environment {
 	newEnv := e.clone()
 	newEnv.company = companyID
-	newEnv.context[string(KeyCompany)] = companyID
+	newEnv.context[string(KeyOrganisation)] = companyID
 	return newEnv
 }
 
@@ -152,7 +152,7 @@ func (e *Environment) Sudo(uid ...int64) *Environment {
 // WithCompanies returns a new environment whose allowed-company set is the
 // supplied list. The input slice is copied so later mutation of the caller's
 // slice cannot alter the environment.
-func (e *Environment) WithCompanies(companyIDs []int64) *Environment {
+func (e *Environment) WithOrganisations(companyIDs []int64) *Environment {
 	newEnv := e.clone()
 	cp := make([]int64, len(companyIDs))
 	copy(cp, companyIDs)
@@ -225,12 +225,12 @@ func (e *Environment) UID() int64 {
 }
 
 // Company returns the company ID
-func (e *Environment) Company() int64 {
+func (e *Environment) Organisation() int64 {
 	return e.company
 }
 
 // Companies returns a defensive copy of the allowed-company IDs.
-func (e *Environment) Companies() []int64 {
+func (e *Environment) Organisations() []int64 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	cp := make([]int64, len(e.companies))
@@ -239,7 +239,7 @@ func (e *Environment) Companies() []int64 {
 }
 
 // HasCompany reports whether the given company is in the allowed set.
-func (e *Environment) HasCompany(companyID int64) bool {
+func (e *Environment) HasOrganisation(companyID int64) bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	for _, id := range e.companies {
@@ -255,7 +255,7 @@ func (e *Environment) HasCompany(companyID int64) bool {
 // company the user may use -- the scope is the subset one call asked to read,
 // mirroring Odoo's context.allowed_company_ids. An empty list clears the
 // explicit scope so reads fall back to Company().
-func (e *Environment) WithCompanyScope(companyIDs []int64) *Environment {
+func (e *Environment) WithOrganisationScope(companyIDs []int64) *Environment {
 	newEnv := e.clone()
 	cp := make([]int64, len(companyIDs))
 	copy(cp, companyIDs)
@@ -265,7 +265,7 @@ func (e *Environment) WithCompanyScope(companyIDs []int64) *Environment {
 
 // CompanyScope returns a defensive copy of the explicit read scope, or nil
 // when no scope was set.
-func (e *Environment) CompanyScope() []int64 {
+func (e *Environment) OrganisationScope() []int64 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	if len(e.companyScope) == 0 {
@@ -300,11 +300,11 @@ func (e *Environment) ReadScope() []int64 {
 	if e.UnscopedRead() {
 		return nil
 	}
-	if scope := e.CompanyScope(); len(scope) > 0 {
+	if scope := e.OrganisationScope(); len(scope) > 0 {
 		return scope
 	}
-	if e.Company() > 0 {
-		return []int64{e.Company()}
+	if e.Organisation() > 0 {
+		return []int64{e.Organisation()}
 	}
 	return nil
 }

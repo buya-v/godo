@@ -37,11 +37,11 @@ type ActionHandler func(ctx context.Context, params map[string]interface{}) (int
 
 // ActionContext provides context for action execution
 type ActionContext struct {
-	ActiveID    int64
-	ActiveIDs   []int64
-	ActiveModel string
-	UserID      int64
-	CompanyID   int64
+	ActiveID       int64
+	ActiveIDs      []int64
+	ActiveModel    string
+	UserID         int64
+	OrganisationID int64
 }
 
 // coerceInt64 converts the numeric types returned by pgx (int32/int64) and by
@@ -145,7 +145,7 @@ func (e *ServerActionExecutor) executeCodeAction(ctx context.Context, action map
 		params["active_ids"] = activeCtx.ActiveIDs
 		params["active_model"] = activeCtx.ActiveModel
 		params["user_id"] = activeCtx.UserID
-		params["company_id"] = activeCtx.CompanyID
+		params["company_id"] = activeCtx.OrganisationID
 	}
 
 	return handler(ctx, params)

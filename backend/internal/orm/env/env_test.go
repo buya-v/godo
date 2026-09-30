@@ -44,8 +44,8 @@ func TestEnvironment_UID(t *testing.T) {
 
 func TestEnvironment_Company(t *testing.T) {
 	env := New(context.Background(), nil, 1)
-	if env.Company() != 0 {
-		t.Errorf("expected Company 0, got %d", env.Company())
+	if env.Organisation() != 0 {
+		t.Errorf("expected Company 0, got %d", env.Organisation())
 	}
 }
 
@@ -97,17 +97,17 @@ func TestEnvironment_WithUser(t *testing.T) {
 
 func TestEnvironment_WithCompany(t *testing.T) {
 	env := New(context.Background(), nil, 1)
-	newEnv := env.WithCompany(5)
+	newEnv := env.WithOrganisation(5)
 
 	// Original should be unchanged
-	if env.Company() != 0 {
+	if env.Organisation() != 0 {
 		t.Error("original environment should be unchanged")
 	}
 	// New should have new company
-	if newEnv.Company() != 5 {
-		t.Errorf("expected new Company 5, got %d", newEnv.Company())
+	if newEnv.Organisation() != 5 {
+		t.Errorf("expected new Company 5, got %d", newEnv.Organisation())
 	}
-	if got := newEnv.GetContextInt(string(KeyCompany)); got != 5 {
+	if got := newEnv.GetContextInt(string(KeyOrganisation)); got != 5 {
 		t.Errorf("expected context company 5, got %d", got)
 	}
 }
@@ -208,10 +208,10 @@ func TestEnvironment_WithUserDropsSuperuser(t *testing.T) {
 
 func TestEnvironment_CompaniesDefaultEmpty(t *testing.T) {
 	env := New(context.Background(), nil, 1)
-	if companies := env.Companies(); len(companies) != 0 {
+	if companies := env.Organisations(); len(companies) != 0 {
 		t.Fatalf("expected no allowed companies by default, got %v", companies)
 	}
-	if env.HasCompany(0) || env.HasCompany(1) {
+	if env.HasOrganisation(0) || env.HasOrganisation(1) {
 		t.Error("empty allowed-company set should not match any company")
 	}
 }
@@ -219,42 +219,42 @@ func TestEnvironment_CompaniesDefaultEmpty(t *testing.T) {
 func TestEnvironment_WithCompaniesDefensiveCopy(t *testing.T) {
 	env := New(context.Background(), nil, 1)
 	input := []int64{3, 5}
-	withCompanies := env.WithCompanies(input)
+	withCompanies := env.WithOrganisations(input)
 
 	input[0] = 99
 
-	got := withCompanies.Companies()
+	got := withCompanies.Organisations()
 	if len(got) != 2 || got[0] != 3 || got[1] != 5 {
 		t.Fatalf("allowed companies should be an isolated copy, got %v", got)
 	}
 	// Mutating the returned slice must not mutate the environment either.
 	got[0] = 100
-	if again := withCompanies.Companies(); again[0] != 3 {
+	if again := withCompanies.Organisations(); again[0] != 3 {
 		t.Fatalf("Companies() must return a defensive copy, got %v", again)
 	}
-	if !withCompanies.HasCompany(3) || !withCompanies.HasCompany(5) {
+	if !withCompanies.HasOrganisation(3) || !withCompanies.HasOrganisation(5) {
 		t.Error("HasCompany should report allowed companies")
 	}
-	if withCompanies.HasCompany(99) {
+	if withCompanies.HasOrganisation(99) {
 		t.Error("HasCompany should not report non-allowed companies")
 	}
 	// Original unchanged.
-	if len(env.Companies()) != 0 {
+	if len(env.Organisations()) != 0 {
 		t.Error("original environment should have no allowed companies")
 	}
 }
 
 func TestEnvironment_ChainingPreservesCompanies(t *testing.T) {
 	env := New(context.Background(), nil, 1).
-		WithCompanies([]int64{2, 4}).
-		WithCompany(2).
+		WithOrganisations([]int64{2, 4}).
+		WithOrganisation(2).
 		Sudo(2)
 
-	if !env.HasCompany(2) || !env.HasCompany(4) {
+	if !env.HasOrganisation(2) || !env.HasOrganisation(4) {
 		t.Error("chained env should retain allowed companies")
 	}
-	if env.Company() != 2 {
-		t.Errorf("chained env company should be 2, got %d", env.Company())
+	if env.Organisation() != 2 {
+		t.Errorf("chained env company should be 2, got %d", env.Organisation())
 	}
 	if !env.IsSuperuser() {
 		t.Error("chained env should be superuser")
@@ -474,8 +474,8 @@ func TestContextKey_Constants(t *testing.T) {
 	if KeyUserID != "user_id" {
 		t.Errorf("expected KeyUserID = 'user_id', got %s", KeyUserID)
 	}
-	if KeyCompany != "company" {
-		t.Errorf("expected KeyCompany = 'company', got %s", KeyCompany)
+	if KeyOrganisation != "company" {
+		t.Errorf("expected KeyCompany = 'company', got %s", KeyOrganisation)
 	}
 	if KeyLang != "lang" {
 		t.Errorf("expected KeyLang = 'lang', got %s", KeyLang)
@@ -491,7 +491,7 @@ func TestContextKey_Constants(t *testing.T) {
 func TestEnvironment_Chaining(t *testing.T) {
 	env := New(context.Background(), nil, 1).
 		WithUser(2).
-		WithCompany(3).
+		WithOrganisation(3).
 		WithLang("de_DE").
 		WithTz("Europe/Paris").
 		WithContext("key", "value").
@@ -500,8 +500,8 @@ func TestEnvironment_Chaining(t *testing.T) {
 	if env.UID() != 2 {
 		t.Errorf("expected UID 2, got %d", env.UID())
 	}
-	if env.Company() != 3 {
-		t.Errorf("expected Company 3, got %d", env.Company())
+	if env.Organisation() != 3 {
+		t.Errorf("expected Company 3, got %d", env.Organisation())
 	}
 	if env.Lang() != "de_DE" {
 		t.Errorf("expected Lang 'de_DE', got %s", env.Lang())
@@ -553,12 +553,12 @@ func TestEnvironment_ReadScope(t *testing.T) {
 		t.Errorf("ReadScope with no company and no scope = %v, want nil", got)
 	}
 
-	oneCompany := base.WithCompany(5)
+	oneCompany := base.WithOrganisation(5)
 	if got := oneCompany.ReadScope(); len(got) != 1 || got[0] != 5 {
 		t.Errorf("ReadScope with only a company = %v, want [5]", got)
 	}
 
-	explicit := oneCompany.WithCompanyScope([]int64{5, 9})
+	explicit := oneCompany.WithOrganisationScope([]int64{5, 9})
 	if got := explicit.ReadScope(); len(got) != 2 || got[0] != 5 || got[1] != 9 {
 		t.Errorf("ReadScope with allowed_company_ids = %v, want [5 9]", got)
 	}
@@ -566,12 +566,12 @@ func TestEnvironment_ReadScope(t *testing.T) {
 	// The explicit scope must win over the single environment company, and be
 	// independent of mutation of the caller's slice.
 	input := []int64{5, 9}
-	scoped := base.WithCompany(5).WithCompanyScope(input)
+	scoped := base.WithOrganisation(5).WithOrganisationScope(input)
 	input[0] = 99
-	if got := scoped.CompanyScope(); len(got) != 2 || got[0] != 5 {
+	if got := scoped.OrganisationScope(); len(got) != 2 || got[0] != 5 {
 		t.Errorf("WithCompanyScope must copy its input, got %v", got)
 	}
-	if got := scoped.CompanyScope(); got[0] == 99 {
+	if got := scoped.OrganisationScope(); got[0] == 99 {
 		t.Error("CompanyScope must return a defensive copy")
 	}
 }
@@ -579,14 +579,14 @@ func TestEnvironment_ReadScope(t *testing.T) {
 func TestEnvironment_ReadScopeFallsBackForEmptyScope(t *testing.T) {
 	// An empty explicit scope leaves the single-company fallback in place; this
 	// is the documented treatment of context.allowed_company_ids = [].
-	env := New(context.Background(), nil, 7).WithCompany(5).WithCompanyScope(nil)
+	env := New(context.Background(), nil, 7).WithOrganisation(5).WithOrganisationScope(nil)
 	if got := env.ReadScope(); len(got) != 1 || got[0] != 5 {
 		t.Errorf("ReadScope after clearing the scope = %v, want [5]", got)
 	}
 }
 
 func TestEnvironment_UnscopedReadSuspendsCompanyScope(t *testing.T) {
-	base := New(context.Background(), nil, 7).WithCompany(5).WithCompanyScope([]int64{5, 9})
+	base := New(context.Background(), nil, 7).WithOrganisation(5).WithOrganisationScope([]int64{5, 9})
 	if base.UnscopedRead() {
 		t.Fatal("a fresh environment must not be marked unscoped")
 	}
@@ -606,7 +606,7 @@ func TestEnvironment_UnscopedReadSuspendsCompanyScope(t *testing.T) {
 		t.Errorf("source ReadScope = %v, want the original [5 9]", got)
 	}
 	// A later clone carries the marker too.
-	if !unscoped.WithCompany(4).UnscopedRead() {
+	if !unscoped.WithOrganisation(4).UnscopedRead() {
 		t.Error("the marker must survive further clones")
 	}
 }

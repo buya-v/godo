@@ -61,7 +61,7 @@ func TestReadScopeFollowsEnvironmentCompanySwitch(t *testing.T) {
 
 	// Environment company B: the same user can now read partner B, and partner
 	// A falls out of scope.
-	ctxB := env.WithEnv(ctx, env.New(ctx, pool, userID).WithCompany(companyB))
+	ctxB := env.WithEnv(ctx, env.New(ctx, pool, userID).WithOrganisation(companyB))
 	if _, err := ReadOne(ctxB, pool, reg, partnerModel, partnerTable, partnerB, nil); err != nil {
 		t.Fatalf("read of company-B partner under company-B env should succeed: %v", err)
 	}
@@ -79,9 +79,9 @@ func TestReadScopeAllowsEveryCompanyInExplicitScope(t *testing.T) {
 	grantBothCompanies(t, ctx, userID, companyA, companyB)
 
 	scoped := env.WithEnv(ctx, env.New(ctx, pool, userID).
-		WithCompany(companyA).
-		WithCompanies([]int64{companyA, companyB}).
-		WithCompanyScope([]int64{companyA, companyB}))
+		WithOrganisation(companyA).
+		WithOrganisations([]int64{companyA, companyB}).
+		WithOrganisationScope([]int64{companyA, companyB}))
 
 	visible, err := Search(scoped, pool, partnerModel, partnerTable, dom.Domain{}, 0, 0, "")
 	if err != nil {

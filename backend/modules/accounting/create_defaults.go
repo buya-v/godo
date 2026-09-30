@@ -232,7 +232,7 @@ func companyDefaultIncotermID(ctx context.Context, dbPool *db.Pool) int64 {
 	if dbPool == nil {
 		return 0
 	}
-	companyID := operations.CurrentCompanyID(ctx, dbPool)
+	companyID := operations.CurrentOrganisationID(ctx, dbPool)
 	if companyID == 0 {
 		return 0
 	}

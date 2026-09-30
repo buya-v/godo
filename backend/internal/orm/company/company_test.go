@@ -11,7 +11,7 @@ import (
 func TestAddCompanyDomain_ZeroCompanyID(t *testing.T) {
 	domain := dom.Domain{[]interface{}{"name", "=", "test"}}
 
-	result := AddCompanyDomain(domain, 0, "")
+	result := AddOrganisationDomain(domain, 0, "")
 
 	// Should return original domain unchanged
 	if len(result) != 1 {
@@ -22,7 +22,7 @@ func TestAddCompanyDomain_ZeroCompanyID(t *testing.T) {
 func TestAddCompanyDomain_EmptyDomain(t *testing.T) {
 	domain := dom.Domain{}
 
-	result := AddCompanyDomain(domain, 5, "")
+	result := AddOrganisationDomain(domain, 5, "")
 
 	// Should return just the company filter
 	if len(result) != 1 {
@@ -46,7 +46,7 @@ func assertCompanyFilter(t *testing.T, item interface{}, field string, companyID
 // A record with no company is shared: the scoped SQL must match it, not only
 // the scoped company's records.
 func TestAddCompanyDomain_AdmitsSharedRecords(t *testing.T) {
-	sql, args := mustParse(t, AddCompanyDomain(dom.Domain{[]interface{}{"name", "=", "P"}}, 5, ""))
+	sql, args := mustParse(t, AddOrganisationDomain(dom.Domain{[]interface{}{"name", "=", "P"}}, 5, ""))
 	if !strings.Contains(sql, "t.company_id IS NULL") {
 		t.Errorf("shared (NULL company) records are excluded by %q", sql)
 	}
@@ -67,7 +67,7 @@ func TestAddCompanyDomain_AdmitsSharedRecords(t *testing.T) {
 func TestAddCompanyDomain_CustomCompanyField(t *testing.T) {
 	domain := dom.Domain{}
 
-	result := AddCompanyDomain(domain, 10, "custom_company_id")
+	result := AddOrganisationDomain(domain, 10, "custom_company_id")
 
 	assertCompanyFilter(t, result[0], "custom_company_id", 10)
 }
@@ -75,7 +75,7 @@ func TestAddCompanyDomain_CustomCompanyField(t *testing.T) {
 func TestAddCompanyDomain_WithExistingDomain(t *testing.T) {
 	domain := dom.Domain{[]interface{}{"active", "=", true}}
 
-	result := AddCompanyDomain(domain, 3, "")
+	result := AddOrganisationDomain(domain, 3, "")
 
 	// Should combine with AND
 	if len(result) != 1 {
@@ -90,7 +90,7 @@ func TestIsCompanyAware_HasCompanyID(t *testing.T) {
 		"company_id": "many2one",
 	}
 
-	if !IsCompanyAware(fields) {
+	if !IsOrganisationAware(fields) {
 		t.Error("expected model to be company aware")
 	}
 }
@@ -101,7 +101,7 @@ func TestIsCompanyAware_NoCompanyID(t *testing.T) {
 		"name": "char",
 	}
 
-	if IsCompanyAware(fields) {
+	if IsOrganisationAware(fields) {
 		t.Error("expected model to not be company aware")
 	}
 }
@@ -109,7 +109,7 @@ func TestIsCompanyAware_NoCompanyID(t *testing.T) {
 func TestIsCompanyAware_EmptyFields(t *testing.T) {
 	fields := map[string]interface{}{}
 
-	if IsCompanyAware(fields) {
+	if IsOrganisationAware(fields) {
 		t.Error("expected model with empty fields to not be company aware")
 	}
 }
@@ -118,7 +118,7 @@ func TestAddCompanyDomain_DefaultField(t *testing.T) {
 	domain := dom.Domain{}
 
 	// Empty string should default to "company_id"
-	result := AddCompanyDomain(domain, 7, "")
+	result := AddOrganisationDomain(domain, 7, "")
 
 	assertCompanyFilter(t, result[0], "company_id", 7)
 }
@@ -143,7 +143,7 @@ func mustParse(t *testing.T, d dom.Domain) (string, []interface{}) {
 }
 
 func TestAddCompanyDomain_PreservesSingleCallerLeaf(t *testing.T) {
-	scoped := AddCompanyDomain(dom.Domain{[]interface{}{"name", "=", "P-A2"}}, 59, "")
+	scoped := AddOrganisationDomain(dom.Domain{[]interface{}{"name", "=", "P-A2"}}, 59, "")
 
 	sql, args := mustParse(t, scoped)
 	if !strings.Contains(sql, "t.company_id") {
@@ -163,7 +163,7 @@ func TestAddCompanyDomain_PreservesMultipleCallerLeaves(t *testing.T) {
 		[]interface{}{"active", "=", true},
 	}
 
-	sql, args := mustParse(t, AddCompanyDomain(caller, 59, ""))
+	sql, args := mustParse(t, AddOrganisationDomain(caller, 59, ""))
 	for _, want := range []string{"t.company_id", "t.name", "t.active"} {
 		if !strings.Contains(sql, want) {
 			t.Errorf("%s missing from %q", want, sql)
@@ -180,7 +180,7 @@ func TestAddCompanyDomain_PreservesCallerOrGroup(t *testing.T) {
 		[]interface{}{"name", "=", "B"},
 	}}
 
-	sql, _ := mustParse(t, AddCompanyDomain(caller, 59, ""))
+	sql, _ := mustParse(t, AddOrganisationDomain(caller, 59, ""))
 	if !strings.Contains(sql, "t.company_id") {
 		t.Errorf("company filter missing from %q", sql)
 	}
@@ -199,7 +199,7 @@ func TestAddCompanyDomain_PreservesRecordRuleComposition(t *testing.T) {
 		[]interface{}{"user_id", "=", int64(7)},
 	}
 
-	sql, args := mustParse(t, AddCompanyDomain(ruleComposed, 59, ""))
+	sql, args := mustParse(t, AddOrganisationDomain(ruleComposed, 59, ""))
 	for _, want := range []string{"t.company_id", "t.name", "t.user_id"} {
 		if !strings.Contains(sql, want) {
 			t.Errorf("record rule composition lost %s: %q", want, sql)
@@ -215,7 +215,7 @@ func TestAddCompanyDomain_PreservesCallerNotGroup(t *testing.T) {
 		[]interface{}{"name", "=", "hidden"},
 	}}
 
-	sql, _ := mustParse(t, AddCompanyDomain(caller, 59, ""))
+	sql, _ := mustParse(t, AddOrganisationDomain(caller, 59, ""))
 	if !strings.Contains(sql, "t.company_id") {
 		t.Errorf("company filter missing from %q", sql)
 	}
@@ -227,7 +227,7 @@ func TestAddCompanyDomain_PreservesCallerNotGroup(t *testing.T) {
 func TestAddCompanyDomain_CompanylessCallerStaysUnscoped(t *testing.T) {
 	caller := dom.Domain{[]interface{}{"name", "=", "P-A2"}}
 
-	sql, args := mustParse(t, AddCompanyDomain(caller, 0, ""))
+	sql, args := mustParse(t, AddOrganisationDomain(caller, 0, ""))
 	if strings.Contains(sql, "company_id") {
 		t.Errorf("company 0 must not scope the query: %q", sql)
 	}
@@ -243,7 +243,7 @@ func TestAddCompanyDomain_CompanylessCallerStaysUnscoped(t *testing.T) {
 func TestAddCompanyScopeDomain_MultipleCompaniesUseInList(t *testing.T) {
 	caller := dom.Domain{[]interface{}{"name", "=", "P-A2"}}
 
-	scoped := AddCompanyScopeDomain(caller, []int64{59, 60}, "")
+	scoped := AddOrganisationScopeDomain(caller, []int64{59, 60}, "")
 
 	wantLeaf := []interface{}{"company_id", "in", []interface{}{int64(59), int64(60)}}
 	wantFilter := []interface{}{"|",
@@ -280,7 +280,7 @@ func TestAddCompanyScopeDomain_MultipleCompaniesUseInList(t *testing.T) {
 func TestAddCompanyScopeDomain_EmptySetStaysUnscoped(t *testing.T) {
 	caller := dom.Domain{[]interface{}{"name", "=", "P-A2"}}
 
-	scoped := AddCompanyScopeDomain(caller, nil, "")
+	scoped := AddOrganisationScopeDomain(caller, nil, "")
 	if !reflect.DeepEqual(scoped, caller) {
 		t.Errorf("empty company set must leave the domain unchanged, got %#v", scoped)
 	}
@@ -290,7 +290,7 @@ func TestAddCompanyScopeDomain_EmptySetStaysUnscoped(t *testing.T) {
 // no-explicit-scope fallback still use; the multi-company refactor must not
 // change its shape.
 func TestAddCompanyScopeDomain_SingleCompanyKeepsEqualityLeaf(t *testing.T) {
-	scoped := AddCompanyScopeDomain(dom.Domain{}, []int64{59}, "")
+	scoped := AddOrganisationScopeDomain(dom.Domain{}, []int64{59}, "")
 	want := []interface{}{"|",
 		[]interface{}{"company_id", "=", false},
 		[]interface{}{"company_id", "=", int64(59)},
@@ -303,11 +303,11 @@ func TestAddCompanyScopeDomain_SingleCompanyKeepsEqualityLeaf(t *testing.T) {
 // The reference's global company rules are not uniform: sale.order's omits the
 // False alternative the other models carry, so a company-less order is hidden.
 func TestCompanyScopeAdmitsSharedPerModel(t *testing.T) {
-	if CompanyScopeAdmitsShared("sale.order") {
+	if OrganisationScopeAdmitsShared("sale.order") {
 		t.Error("sale.order's reference rule is [('company_id','in',company_ids)] with no False; it must not admit shared records")
 	}
 	for _, model := range []string{"res.partner", "crm.lead", "project.project", "project.task", "res.users"} {
-		if !CompanyScopeAdmitsShared(model) {
+		if !OrganisationScopeAdmitsShared(model) {
 			t.Errorf("%s keeps the shared-admitting default", model)
 		}
 	}
@@ -316,7 +316,7 @@ func TestCompanyScopeAdmitsSharedPerModel(t *testing.T) {
 // AddCompanyScopeDomainForModel must compile sale.order's rule without the
 // IS NULL branch, and the other models with it.
 func TestAddCompanyScopeDomainForModelSaleOrderHidesShared(t *testing.T) {
-	sql, args := mustParse(t, AddCompanyScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, "sale.order"))
+	sql, args := mustParse(t, AddOrganisationScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, "sale.order"))
 	if strings.Contains(sql, "IS NULL") {
 		t.Errorf("sale.order scope still matches company-less rows: %q", sql)
 	}
@@ -330,7 +330,7 @@ func TestAddCompanyScopeDomainForModelSaleOrderHidesShared(t *testing.T) {
 
 func TestAddCompanyScopeDomainForModelAdmitsSharedElsewhere(t *testing.T) {
 	for _, model := range []string{"crm.lead", "project.project", "project.task", "res.partner"} {
-		sql, _ := mustParse(t, AddCompanyScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, model))
+		sql, _ := mustParse(t, AddOrganisationScopeDomainForModel(dom.Domain{[]interface{}{"name", "=", "P"}}, []int64{7}, model))
 		if !strings.Contains(sql, "t.company_id IS NULL") {
 			t.Errorf("%s must keep admitting company-less rows, got %q", model, sql)
 		}

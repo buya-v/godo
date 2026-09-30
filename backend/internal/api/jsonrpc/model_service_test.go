@@ -471,7 +471,7 @@ func TestOnchangeMany2oneSubfieldsObjectIntegration(t *testing.T) {
 }
 
 func TestApplyCallContext(t *testing.T) {
-	base := env.New(context.Background(), nil, 106).WithCompany(7)
+	base := env.New(context.Background(), nil, 106).WithOrganisation(7)
 
 	// A call with no context leaves the environment untouched.
 	if got := applyCallContext(base, map[string]interface{}{}); got != base {
@@ -511,8 +511,8 @@ func TestApplyCallContext(t *testing.T) {
 	if spoofed.UID() != 106 {
 		t.Errorf("UID() = %d, want the authenticated 106", spoofed.UID())
 	}
-	if spoofed.Company() != 7 {
-		t.Errorf("Company() = %d, want 7", spoofed.Company())
+	if spoofed.Organisation() != 7 {
+		t.Errorf("Company() = %d, want 7", spoofed.Organisation())
 	}
 	if spoofed.IsSuperuser() {
 		t.Error("client context granted superuser mode")

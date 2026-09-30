@@ -59,8 +59,8 @@ func (r *Router) ListSequences(c *gin.Context) {
 			"use_date_range":   seq.UseDateRange,
 			"active":           seq.Active,
 		}
-		if seq.CompanyID != nil {
-			record["company_id"] = *seq.CompanyID
+		if seq.OrganisationID != nil {
+			record["company_id"] = *seq.OrganisationID
 		}
 		records = append(records, record)
 	}
@@ -108,8 +108,8 @@ func (r *Router) GetSequence(c *gin.Context) {
 		"use_date_range":   seq.UseDateRange,
 		"active":           seq.Active,
 	}
-	if seq.CompanyID != nil {
-		record["company_id"] = *seq.CompanyID
+	if seq.OrganisationID != nil {
+		record["company_id"] = *seq.OrganisationID
 	}
 
 	c.JSON(200, record)
@@ -144,7 +144,7 @@ func (r *Router) NextSequence(c *gin.Context) {
 	var number string
 	var err error
 	if companyID != nil {
-		number, err = seqService.NextByCodeForCompany(ctx, code, companyID)
+		number, err = seqService.NextByCodeForOrganisation(ctx, code, companyID)
 	} else {
 		number, err = seqService.NextByCode(ctx, code)
 	}

@@ -109,9 +109,9 @@ func ContextActiveIDs(kwargs map[string]interface{}) []int64 {
 // environment's company when one is set, else godo's single company (lowest
 // id). It is the env.company stand-in crm_methods and the onchange first_call
 // already use.
-func CurrentCompanyID(ctx context.Context, dbPool *db.Pool) int64 {
+func CurrentOrganisationID(ctx context.Context, dbPool *db.Pool) int64 {
 	if environment, ok := env.FromContext(ctx); ok {
-		if companyID := environment.Company(); companyID > 0 {
+		if companyID := environment.Organisation(); companyID > 0 {
 			return companyID
 		}
 	}

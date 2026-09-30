@@ -159,9 +159,9 @@ func TestTranslated(t *testing.T) {
 }
 
 func TestSetCompanyDependent(t *testing.T) {
-	f := New("price", TypeFloat).SetCompanyDependent()
+	f := New("price", TypeFloat).SetOrganisationDependent()
 
-	if !f.CompanyDependent {
+	if !f.OrganisationDependent {
 		t.Error("expected CompanyDependent to be true")
 	}
 }
@@ -331,7 +331,7 @@ func TestGetSQLType(t *testing.T) {
 }
 
 func TestGetSQLTypeCompanyDependent(t *testing.T) {
-	f := New("note", TypeChar).SetCompanyDependent()
+	f := New("note", TypeChar).SetOrganisationDependent()
 	if got := f.GetSQLType(); got != "JSONB" {
 		t.Errorf("GetSQLType() for company-dependent char = %s, expected JSONB", got)
 	}

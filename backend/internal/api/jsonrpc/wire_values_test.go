@@ -361,7 +361,7 @@ func TestFormatRelationalFieldsLabelsCrossCompanyTarget(t *testing.T) {
 		t.Fatalf("insert cross-company parent: %v", err)
 	}
 
-	scopedCtx := env.WithEnv(ctx, env.New(ctx, pool, 1).WithCompany(currentCompany))
+	scopedCtx := env.WithEnv(ctx, env.New(ctx, pool, 1).WithOrganisation(currentCompany))
 	// A plain scoped read cannot see the other company's parent, which is why
 	// the label lookup must request the unscoped read.
 	visible, err := operations.Read(scopedCtx, pool, reg, "x.wire.rpc1parent", parentTable, []int64{parentID}, []string{"name"})

@@ -50,22 +50,22 @@ var comparedFields = []string{"name", "email", "phone", "city", "is_company"}
 
 // seedPartner is one record created identically on both sides.
 type seedPartner struct {
-	Name    string
-	Email   string
-	Phone   string
-	City    string
-	Company bool
+	Name         string
+	Email        string
+	Phone        string
+	City         string
+	Organisation bool
 }
 
 var seedSet = []seedPartner{
-	{Name: "ZQ7Diff-Alpha-Corp", Email: "alpha.corp@zq7.example.test", Phone: "+1-555-0101", City: "ZQ7City-Alpha", Company: true},
-	{Name: "ZQ7Diff-Beta-Labs", Email: "beta.labs@zq7.example.test", Phone: "+1-555-0102", City: "ZQ7City-Beta", Company: true},
-	{Name: "ZQ7Diff-Gamma-GmbH", Email: "gamma.gmbh@zq7.example.test", Phone: "+1-555-0103", City: "ZQ7City-Alpha", Company: false},
-	{Name: "ZQ7Diff-Delta-Co", Email: "delta.co@zq7.example.test", Phone: "+1-555-0104", City: "ZQ7City-Delta", Company: false},
-	{Name: "ZQ7Diff-Epsilon-LLC", Email: "epsilon.llc@zq7.example.test", Phone: "+1-555-0105", City: "ZQ7City-Epsilon", Company: false},
+	{Name: "ZQ7Diff-Alpha-Corp", Email: "alpha.corp@zq7.example.test", Phone: "+1-555-0101", City: "ZQ7City-Alpha", Organisation: true},
+	{Name: "ZQ7Diff-Beta-Labs", Email: "beta.labs@zq7.example.test", Phone: "+1-555-0102", City: "ZQ7City-Beta", Organisation: true},
+	{Name: "ZQ7Diff-Gamma-GmbH", Email: "gamma.gmbh@zq7.example.test", Phone: "+1-555-0103", City: "ZQ7City-Alpha", Organisation: false},
+	{Name: "ZQ7Diff-Delta-Co", Email: "delta.co@zq7.example.test", Phone: "+1-555-0104", City: "ZQ7City-Delta", Organisation: false},
+	{Name: "ZQ7Diff-Epsilon-LLC", Email: "epsilon.llc@zq7.example.test", Phone: "+1-555-0105", City: "ZQ7City-Epsilon", Organisation: false},
 	// No city: Odoo spells "this field is empty" as `field = False`, so the
 	// falsy scenarios below need a seeded row that actually is empty.
-	{Name: "ZQ7Diff-Zeta-NoCity", Email: "zeta.nocity@zq7.example.test", Phone: "+1-555-0106", City: "", Company: false},
+	{Name: "ZQ7Diff-Zeta-NoCity", Email: "zeta.nocity@zq7.example.test", Phone: "+1-555-0106", City: "", Organisation: false},
 }
 
 // diffScenario is one differential search/domain scenario.
@@ -245,7 +245,7 @@ func TestDifferential(t *testing.T) {
 	for _, seed := range seedSet {
 		values := map[string]interface{}{
 			"name": seed.Name, "email": seed.Email, "phone": seed.Phone,
-			"city": seed.City, "is_company": seed.Company,
+			"city": seed.City, "is_company": seed.Organisation,
 		}
 		godoID := h.godoCreate(t, values)
 		odooID := h.odooCreate(t, values)

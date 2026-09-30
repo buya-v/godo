@@ -16,10 +16,10 @@ import (
 
 // UserInfo contains cached user data to avoid multiple DB queries per request
 type UserInfo struct {
-	CompanyID   int64
-	Lang        string
-	Tz          string
-	IsSuperuser bool
+	OrganisationID int64
+	Lang           string
+	Tz             string
+	IsSuperuser    bool
 }
 
 // Service provides security checking functionality
@@ -663,7 +663,7 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 	}
 
 	if companyID.Valid {
-		info.CompanyID = companyID.Int64
+		info.OrganisationID = companyID.Int64
 	}
 	if lang.Valid && lang.String != "" {
 		info.Lang = lang.String
@@ -690,7 +690,7 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 // CanAccessCompany reports whether a user may operate in a company context.
 // Superusers bypass the membership relation; regular users must have an
 // explicit membership (the migration seeds each user's default company).
-func (s *Service) CanAccessCompany(ctx context.Context, userID, companyID int64) (bool, error) {
+func (s *Service) CanAccessOrganisation(ctx context.Context, userID, companyID int64) (bool, error) {
 	if userID <= 0 || companyID <= 0 {
 		return false, nil
 	}
@@ -715,7 +715,7 @@ func (s *Service) CanAccessCompany(ctx context.Context, userID, companyID int64)
 }
 
 // ListUserCompanies returns the companies explicitly allowed for a user.
-func (s *Service) ListUserCompanies(ctx context.Context, userID int64) ([]int64, error) {
+func (s *Service) ListUserOrganisations(ctx context.Context, userID int64) ([]int64, error) {
 	rows, err := s.dbPool.Query(ctx, `SELECT company_id FROM res_users_company_rel WHERE user_id = $1 ORDER BY company_id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list company memberships: %w", err)
@@ -738,7 +738,7 @@ func (s *Service) ListUserCompanies(ctx context.Context, userID int64) ([]int64,
 // SetUserCompanies atomically replaces a user's allowed-company set. The
 // default company is kept inside the set; if it is absent, the first supplied
 // company becomes the user's default. An empty set is rejected.
-func (s *Service) SetUserCompanies(ctx context.Context, userID int64, companyIDs []int64) error {
+func (s *Service) SetUserOrganisations(ctx context.Context, userID int64, companyIDs []int64) error {
 	if userID <= 0 || len(companyIDs) == 0 {
 		return fmt.Errorf("user and at least one company are required")
 	}

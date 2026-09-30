@@ -130,14 +130,14 @@ func TestCompanyDependentReadWriteRoundTrip(t *testing.T) {
 	fields := map[string]*registry.Field{
 		"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 		"name": registry.NewField("name", "char", "Name", true, false, false, "", "", "", "", nil),
-		"note": registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil).SetCompanyDependent(),
+		"note": registry.NewField("note", "char", "Note", false, false, true, "", "", "", "", nil).SetOrganisationDependent(),
 	}
 	if err := reg.Register(registry.NewModel("test.company_dep", table, "Company Dependent Test", "", fields)); err != nil {
 		t.Fatalf("failed to register test model: %v", err)
 	}
 
 	envFor := func(companyID int64) context.Context {
-		return env.WithEnv(ctx, env.New(ctx, pool, 1).WithCompany(companyID))
+		return env.WithEnv(ctx, env.New(ctx, pool, 1).WithOrganisation(companyID))
 	}
 
 	// Create under company 1.

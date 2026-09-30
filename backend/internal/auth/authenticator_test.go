@@ -194,14 +194,14 @@ func TestErrorVariables(t *testing.T) {
 
 func TestUserStruct(t *testing.T) {
 	user := User{
-		ID:        1,
-		Login:     "testuser",
-		Password:  "hashedpassword",
-		Name:      "Test User",
-		Email:     "test@example.com",
-		Active:    true,
-		CompanyID: 1,
-		Lang:      "en_US",
+		ID:             1,
+		Login:          "testuser",
+		Password:       "hashedpassword",
+		Name:           "Test User",
+		Email:          "test@example.com",
+		Active:         true,
+		OrganisationID: 1,
+		Lang:           "en_US",
 	}
 
 	if user.ID != 1 {
@@ -219,8 +219,8 @@ func TestUserStruct(t *testing.T) {
 	if !user.Active {
 		t.Error("expected Active to be true")
 	}
-	if user.CompanyID != 1 {
-		t.Errorf("expected CompanyID 1, got %d", user.CompanyID)
+	if user.OrganisationID != 1 {
+		t.Errorf("expected CompanyID 1, got %d", user.OrganisationID)
 	}
 	if user.Lang != "en_US" {
 		t.Errorf("expected Lang 'en_US', got '%s'", user.Lang)

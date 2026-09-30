@@ -81,10 +81,10 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 	}
 	defer pool.Exec(ctx, "DELETE FROM res_users WHERE id IN ($1,$2)", regularUser, superUser)
 
-	if err := service.SetUserCompanies(ctx, regularUser, []int64{companyA}); err != nil {
+	if err := service.SetUserOrganisations(ctx, regularUser, []int64{companyA}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetUserCompanies(ctx, superUser, []int64{companyA}); err != nil {
+	if err := service.SetUserOrganisations(ctx, superUser, []int64{companyA}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,8 +93,8 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 	if regularEnv.UID() != regularUser {
 		t.Errorf("regular uid = %d, want %d", regularEnv.UID(), regularUser)
 	}
-	if regularEnv.Company() != companyA {
-		t.Errorf("regular company = %d, want %d", regularEnv.Company(), companyA)
+	if regularEnv.Organisation() != companyA {
+		t.Errorf("regular company = %d, want %d", regularEnv.Organisation(), companyA)
 	}
 	if regularEnv.Lang() != "fr_FR" {
 		t.Errorf("regular lang = %s, want fr_FR", regularEnv.Lang())
@@ -105,21 +105,21 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 	if regularEnv.IsSuperuser() {
 		t.Error("regular user should not be superuser")
 	}
-	if companies := regularEnv.Companies(); len(companies) != 1 || companies[0] != companyA {
+	if companies := regularEnv.Organisations(); len(companies) != 1 || companies[0] != companyA {
 		t.Errorf("regular allowed companies = %v, want [%d]", companies, companyA)
 	}
 
 	// Regular user requesting a company they are not a member of is rejected.
 	deniedEnv := runSecurityMiddleware(t, service, pool, regularUser, fmt.Sprintf("company_id=%d", companyB))
-	if deniedEnv.Company() != companyA {
-		t.Errorf("unauthorized company override should fall back, got %d want %d", deniedEnv.Company(), companyA)
+	if deniedEnv.Organisation() != companyA {
+		t.Errorf("unauthorized company override should fall back, got %d want %d", deniedEnv.Organisation(), companyA)
 	}
 
 	// A malformed company_id must not drop the company scope: like a rejected
 	// override, it falls back to the caller's default company.
 	malformedEnv := runSecurityMiddleware(t, service, pool, regularUser, "company_id=not-a-number")
-	if malformedEnv.Company() != companyA {
-		t.Errorf("malformed company override should fall back to default, got %d want %d", malformedEnv.Company(), companyA)
+	if malformedEnv.Organisation() != companyA {
+		t.Errorf("malformed company override should fall back to default, got %d want %d", malformedEnv.Organisation(), companyA)
 	}
 
 	// Regular user timezone can be overridden via query parameter.
@@ -137,13 +137,13 @@ func TestSecurityMiddlewareSeedsEnvironmentIdentity(t *testing.T) {
 	if superEnv.Tz() != "America/New_York" {
 		t.Errorf("superuser tz = %s, want America/New_York", superEnv.Tz())
 	}
-	if companies := superEnv.Companies(); len(companies) != 1 || companies[0] != companyA {
+	if companies := superEnv.Organisations(); len(companies) != 1 || companies[0] != companyA {
 		t.Errorf("superuser allowed companies = %v, want [%d]", companies, companyA)
 	}
 
 	superOverrideEnv := runSecurityMiddleware(t, service, pool, superUser, fmt.Sprintf("company_id=%d", companyB))
-	if superOverrideEnv.Company() != companyB {
-		t.Errorf("superuser company override = %d, want %d", superOverrideEnv.Company(), companyB)
+	if superOverrideEnv.Organisation() != companyB {
+		t.Errorf("superuser company override = %d, want %d", superOverrideEnv.Organisation(), companyB)
 	}
 }
 

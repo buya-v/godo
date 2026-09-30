@@ -75,7 +75,7 @@ func init() {
 func resUsersDefaults(ctx context.Context, dbPool *db.Pool, requested []string) map[string]interface{} {
 	for _, name := range requested {
 		if name == "company_id" {
-			if companyID := operations.CurrentCompanyID(ctx, dbPool); companyID > 0 {
+			if companyID := operations.CurrentOrganisationID(ctx, dbPool); companyID > 0 {
 				return map[string]interface{}{"company_id": companyID}
 			}
 			break

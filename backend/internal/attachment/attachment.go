@@ -28,24 +28,24 @@ type AttachmentService struct {
 
 // Attachment represents a file attachment
 type Attachment struct {
-	ID          int64
-	Name        string
-	Type        string // "binary" or "url"
-	ResModel    string
-	ResID       int64
-	ResField    string
-	Datas       []byte
-	URL         string
-	StoreFname  string
-	FileSize    int64
-	Mimetype    string
-	Checksum    string
-	Description string
-	CompanyID   *int64
-	Public      bool
-	AccessToken string
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	ID             int64
+	Name           string
+	Type           string // "binary" or "url"
+	ResModel       string
+	ResID          int64
+	ResField       string
+	Datas          []byte
+	URL            string
+	StoreFname     string
+	FileSize       int64
+	Mimetype       string
+	Checksum       string
+	Description    string
+	OrganisationID *int64
+	Public         bool
+	AccessToken    string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // NewAttachmentService creates a new attachment service
@@ -127,7 +127,7 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 		att.Name, att.Type, nullString(att.ResModel), nullInt64(att.ResID), nullString(att.ResField),
 		att.Datas, nullString(att.URL), nullString(att.StoreFname), att.FileSize,
 		att.Mimetype, nullString(att.Checksum), nullString(att.Description),
-		att.CompanyID, att.Public, nullString(att.AccessToken),
+		att.OrganisationID, att.Public, nullString(att.AccessToken),
 	).Scan(&id)
 
 	if err != nil {
@@ -188,7 +188,7 @@ func (s *AttachmentService) GetByID(ctx context.Context, id int64) (*Attachment,
 		att.Description = *description
 	}
 	if companyID != nil {
-		att.CompanyID = companyID
+		att.OrganisationID = companyID
 	}
 	if accessToken != nil {
 		att.AccessToken = *accessToken

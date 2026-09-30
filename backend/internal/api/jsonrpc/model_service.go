@@ -197,7 +197,7 @@ func executeInTransactionAttempt(ctx context.Context, dbPool *db.Pool, reg *regi
 	// reference's context.allowed_company_ids; the ORM restricts matching reads
 	// to that set. A company outside the caller's memberships is refused here,
 	// before any statement runs.
-	scopedCtx, scopeErr := operations.ApplyAllowedCompanyScope(callCtx, contextAllowedCompanyIDs(call.Kwargs))
+	scopedCtx, scopeErr := operations.ApplyAllowedOrganisationScope(callCtx, contextAllowedCompanyIDs(call.Kwargs))
 	if scopeErr != nil {
 		return nil, scopeErr
 	}

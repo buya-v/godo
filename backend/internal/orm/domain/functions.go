@@ -17,16 +17,16 @@ const (
 	// ContextKeyUserID is the key for user ID in context
 	ContextKeyUserID contextKey = "uid"
 	// ContextKeyCompanyID is the key for company ID in context
-	ContextKeyCompanyID contextKey = "company_id"
+	ContextKeyOrganisationID contextKey = "company_id"
 )
 
 // FunctionContext holds context data for evaluating domain functions
 type FunctionContext struct {
-	UserID    int64
-	CompanyID int64
-	Now       time.Time
-	Timezone  *time.Location
-	Lang      string
+	UserID         int64
+	OrganisationID int64
+	Now            time.Time
+	Timezone       *time.Location
+	Lang           string
 	// Context is a snapshot of the ORM environment's arbitrary context keys
 	// (for example active_id, active_ids, active_model). It backs the
 	// `context.<key>` expression and the active_* builtin functions.
@@ -49,10 +49,10 @@ func NewFunctionContext(ctx context.Context) *FunctionContext {
 	}
 
 	// Get company ID from context (if available)
-	if companyID, ok := ctx.Value(ContextKeyCompanyID).(int64); ok {
-		fc.CompanyID = companyID
+	if companyID, ok := ctx.Value(ContextKeyOrganisationID).(int64); ok {
+		fc.OrganisationID = companyID
 	} else if companyID, ok := ctx.Value("company_id").(int64); ok {
-		fc.CompanyID = companyID
+		fc.OrganisationID = companyID
 	}
 
 	// Prefer the ORM environment's identity, language, and timezone when
@@ -63,7 +63,7 @@ func NewFunctionContext(ctx context.Context) *FunctionContext {
 	// a fallback for callers that construct a FunctionContext without an env.
 	if e, ok := env.FromContext(ctx); ok {
 		fc.UserID = e.UID()
-		fc.CompanyID = e.Company()
+		fc.OrganisationID = e.Organisation()
 		if lang := e.Lang(); lang != "" {
 			fc.Lang = lang
 		}
@@ -133,10 +133,10 @@ var builtinFunctions = map[string]func(*FunctionContext) interface{}{
 		return fc.UserID
 	},
 	"company_id": func(fc *FunctionContext) interface{} {
-		return fc.CompanyID
+		return fc.OrganisationID
 	},
 	"company": func(fc *FunctionContext) interface{} {
-		return fc.CompanyID
+		return fc.OrganisationID
 	},
 	"active_id": func(fc *FunctionContext) interface{} {
 		return fc.contextInt64("active_id")
@@ -244,7 +244,7 @@ func evaluateContextExpression(fc *FunctionContext, prefix, field string) interf
 		case "id", "uid":
 			return fc.UserID
 		case "company_id", "company":
-			return fc.CompanyID
+			return fc.OrganisationID
 		case "partner_id":
 			// Would require database lookup - return placeholder
 			return fc.UserID // Simplified: user's partner is often same ID
@@ -257,7 +257,7 @@ func evaluateContextExpression(fc *FunctionContext, prefix, field string) interf
 		case "uid", "user_id", "user":
 			return fc.UserID
 		case "company_id", "company":
-			return fc.CompanyID
+			return fc.OrganisationID
 		case "lang":
 			return fc.Lang
 		case "tz", "timezone":

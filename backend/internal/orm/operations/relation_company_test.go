@@ -47,7 +47,7 @@ func setupRelationCompanyTest(t *testing.T) (ctx context.Context, pool *db.Pool,
 		"RC User", "rc_user_"+suffix, "x", companyA).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetUserCompanies(base, userID, []int64{companyA}); err != nil {
+	if err := service.SetUserOrganisations(base, userID, []int64{companyA}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -167,7 +167,7 @@ func setupRelationCompanyTest(t *testing.T) (ctx context.Context, pool *db.Pool,
 
 	ctx = security.WithSecurityService(base, service)
 	ctx = security.WithUserID(ctx, userID)
-	ctx = env.WithEnv(ctx, env.New(ctx, pool, userID).WithCompany(companyA))
+	ctx = env.WithEnv(ctx, env.New(ctx, pool, userID).WithOrganisation(companyA))
 	return ctx, pool, reg, orderModel, orderTable, tagModel, tagTable, lineModel, lineTable, junctionTable, companyA, companyB, userID, orderID, tagA, tagB, lineA, lineB
 }
 
@@ -258,7 +258,7 @@ func grantBothCompanies(t *testing.T, ctx context.Context, userID, companyA, com
 	if !ok {
 		t.Fatal("security service missing from context")
 	}
-	if err := service.SetUserCompanies(context.Background(), userID, []int64{companyA, companyB}); err != nil {
+	if err := service.SetUserOrganisations(context.Background(), userID, []int64{companyA, companyB}); err != nil {
 		t.Fatal(err)
 	}
 }

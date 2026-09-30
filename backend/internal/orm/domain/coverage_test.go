@@ -115,7 +115,7 @@ func TestEvaluateDomainWithContext(t *testing.T) {
 	// Test EvaluateDomain with various context values
 	ctx := context.Background()
 	ctx = context.WithValue(ctx, ContextKeyUserID, int64(100))
-	ctx = context.WithValue(ctx, ContextKeyCompanyID, int64(5))
+	ctx = context.WithValue(ctx, ContextKeyOrganisationID, int64(5))
 
 	domain := Domain{
 		[]interface{}{"user_id", "=", "uid()"},

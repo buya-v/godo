@@ -30,7 +30,7 @@ type SequenceInfo struct {
 	NumberNext      int64  `json:"number_next"`
 	NumberIncrement int    `json:"number_increment"`
 	Implementation  string `json:"implementation,omitempty"`
-	CompanyID       *int64 `json:"company_id,omitempty"`
+	OrganisationID  *int64 `json:"company_id,omitempty"`
 	UseDateRange    bool   `json:"use_date_range"`
 	Active          bool   `json:"active"`
 }
@@ -77,7 +77,7 @@ func NewSequenceService(dbPool *db.Pool) *SequenceService {
 // NextByCode gets the next number for a sequence code and increments the counter
 // Thread-safe: uses database-level locking
 func (s *SequenceService) NextByCode(ctx context.Context, code string) (string, error) {
-	return s.NextByCodeForCompany(ctx, code, nil)
+	return s.NextByCodeForOrganisation(ctx, code, nil)
 }
 
 // NextByCodeForCompany gets the next number for a sequence code and specific company.
@@ -91,7 +91,7 @@ func (s *SequenceService) NextByCode(ctx context.Context, code string) (string, 
 // instead of waiting. standard therefore runs on its own committed transaction
 // behind the process mutex; no_gap joins the caller's transaction when the
 // context carries one.
-func (s *SequenceService) NextByCodeForCompany(ctx context.Context, code string, companyID *int64) (string, error) {
+func (s *SequenceService) NextByCodeForOrganisation(ctx context.Context, code string, companyID *int64) (string, error) {
 	noGap, err := s.codeUsesNoGap(ctx, code, companyID)
 	if err != nil {
 		return "", err
@@ -262,7 +262,7 @@ func lockSequenceByCode(tx *db.Transaction, code string, companyID *int64, noWai
 		}
 		return nil, fmt.Errorf("failed to get sequence %s: %w", code, err)
 	}
-	seq.CompanyID = compID
+	seq.OrganisationID = compID
 	return &seq, nil
 }
 
@@ -293,7 +293,7 @@ func lockSequenceByID(tx *db.Transaction, id int64, noWait bool) (*SequenceInfo,
 		}
 		return nil, fmt.Errorf("failed to get sequence %d: %w", id, err)
 	}
-	seq.CompanyID = compID
+	seq.OrganisationID = compID
 	return &seq, nil
 }
 
@@ -571,7 +571,7 @@ func (s *SequenceService) GetSequence(ctx context.Context, code string) (*Sequen
 		}
 		return nil, fmt.Errorf("failed to get sequence %s: %w", code, err)
 	}
-	seq.CompanyID = compID
+	seq.OrganisationID = compID
 
 	return &seq, nil
 }
@@ -599,7 +599,7 @@ func (s *SequenceService) GetSequenceByID(ctx context.Context, id int64) (*Seque
 		}
 		return nil, fmt.Errorf("failed to get sequence %d: %w", id, err)
 	}
-	seq.CompanyID = compID
+	seq.OrganisationID = compID
 
 	return &seq, nil
 }
@@ -611,7 +611,7 @@ func (s *SequenceService) CreateSequence(ctx context.Context, seq *SequenceInfo)
 		INSERT INTO ir_sequence (name, code, prefix, suffix, padding, number_next, number_increment, implementation, company_id, use_date_range, active, create_date, write_date)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE(NULLIF($8, ''), 'standard'), $9, $10, $11, NOW(), NOW())
 		RETURNING id
-	`, seq.Name, seq.Code, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberNext, seq.NumberIncrement, seq.Implementation, seq.CompanyID, seq.UseDateRange, seq.Active,
+	`, seq.Name, seq.Code, seq.Prefix, seq.Suffix, seq.Padding, seq.NumberNext, seq.NumberIncrement, seq.Implementation, seq.OrganisationID, seq.UseDateRange, seq.Active,
 	).Scan(&id)
 
 	if err != nil {
@@ -730,7 +730,7 @@ func (s *SequenceService) ListSequences(ctx context.Context) ([]SequenceInfo, er
 		); err != nil {
 			return nil, fmt.Errorf("failed to scan sequence: %w", err)
 		}
-		seq.CompanyID = compID
+		seq.OrganisationID = compID
 		sequences = append(sequences, seq)
 	}
 
@@ -775,8 +775,8 @@ func NextByCode(ctx context.Context, code string) (string, error) {
 }
 
 // NextByCodeForCompany generates the next formatted number for a sequence code and specific company using the global service
-func NextByCodeForCompany(ctx context.Context, code string, companyID *int64) (string, error) {
-	return GetSequenceService().NextByCodeForCompany(ctx, code, companyID)
+func NextByCodeForOrganisation(ctx context.Context, code string, companyID *int64) (string, error) {
+	return GetSequenceService().NextByCodeForOrganisation(ctx, code, companyID)
 }
 
 // NextByID generates the next formatted number for a sequence ID using the global service

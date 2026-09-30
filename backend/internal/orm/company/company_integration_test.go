@@ -60,7 +60,7 @@ func TestGetUserCompany_UserWithCompany(t *testing.T) {
 	}
 
 	// Get user company
-	result, err := company.GetUserCompany(ctx, pool, userID)
+	result, err := company.GetUserOrganisation(ctx, pool, userID)
 	if err != nil {
 		t.Fatalf("GetUserCompany failed: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestGetUserCompany_UserWithoutCompany(t *testing.T) {
 	}
 
 	// Get user company - should return 0 for null
-	result, err := company.GetUserCompany(ctx, pool, userID)
+	result, err := company.GetUserOrganisation(ctx, pool, userID)
 	if err != nil {
 		t.Fatalf("GetUserCompany failed: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestGetUserCompany_NonExistentUser(t *testing.T) {
 	}
 
 	// Try to get company for non-existent user
-	_, err := company.GetUserCompany(ctx, pool, 999999999)
+	_, err := company.GetUserOrganisation(ctx, pool, 999999999)
 	if err == nil {
 		t.Error("Expected error for non-existent user, got nil")
 	}
@@ -147,7 +147,7 @@ func TestGetUserCompany_AdminUser(t *testing.T) {
 	}
 
 	// Get admin's company - should work without error
-	companyID, err := company.GetUserCompany(ctx, pool, adminID)
+	companyID, err := company.GetUserOrganisation(ctx, pool, adminID)
 	if err != nil {
 		t.Fatalf("GetUserCompany failed for admin: %v", err)
 	}

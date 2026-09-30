@@ -166,7 +166,7 @@ func RegisterMethods(dbPool *db.Pool, reg *registry.Registry) error {
 					companyID = &id
 				}
 			}
-			number, err := seqService.NextByCodeForCompany(ctx, code, companyID)
+			number, err := seqService.NextByCodeForOrganisation(ctx, code, companyID)
 			if err != nil {
 				var notFound *sequence.SequenceNotFoundError
 				if errors.As(err, &notFound) {
