@@ -99,6 +99,29 @@ ensure_docker() {
 # than let a run die mid-flight with a half-finished slice in the worktree. At
 # roughly $0.40 a run that leaves a few runs of headroom to notice and top up.
 CREDIT_FLOOR="${OH_CREDIT_FLOOR:-2.00}"
+# Load floor. Added 2026-10-01 after a thrashing host produced three bad
+# results in a row: the pinned Odoo container was OOM-killed and sat dead for
+# hours, one gate process was killed outright after "go vet", and another gate
+# reported 18 failures across three packages that pass cleanly standalone and
+# together. None was a code defect; the host was at load 18.4 with 7.4GB of 8GB
+# swap consumed while sharing the machine with another project's pipeline.
+# Launching into that burns credit to produce results that cannot be trusted,
+# so this holds the same way the credit floor does. The default ceiling is
+# deliberately generous -- this is meant to catch thrashing, not ordinary busy.
+LOAD_CEILING="${OH_LOAD_CEILING:-12.0}"
+load_ok() {
+  local load
+  load="$(uptime | sed -E 's/.*load averages?: *//' | awk '{print $1}' | tr -d ',')"
+  if [[ -z "$load" ]]; then
+    say "could not read load average; continuing"
+    return 0
+  fi
+  if awk -v l="$load" -v c="$LOAD_CEILING" 'BEGIN{exit !(l > c)}'; then
+    say "load $load is above the $LOAD_CEILING ceiling; holding launch until the host is quieter"
+    return 1
+  fi
+  return 0
+}
 credit_ok() {
   local out bal
   out="$(./scripts/oh-pipeline.sh balance 2>/dev/null | tail -1)"
@@ -120,6 +143,8 @@ while true; do
     :
   elif oh_pid="$(run_pid)"; then
     say "run active (pid ${oh_pid}); holding launch"
+  elif ! load_ok; then
+    :
   elif ! credit_ok; then
     :
   elif pgrep -f "bash scripts/verify-run.sh" >/dev/null; then
