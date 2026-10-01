@@ -37,6 +37,39 @@ run_pid() {
 # containers. Other projects' containers are never started by name here -- any
 # that return do so through their own restart policy, which is Docker's call.
 GODO_CONTAINERS=(godo-postgres godo-postgres-test godo-redis godo-odoo-ref-db godo-odoo-ref)
+# A single container exiting is NOT the same failure as the daemon dying, and
+# until 2026-10-01 nothing caught it: godo-odoo-ref was OOM-killed ("Killed
+# python3 /mnt/odoo/odoo-bin", exit 127) and sat dead for hours while the daemon
+# stayed up, so the health check inside ensure_docker -- which only runs after a
+# daemon restart -- was never reached. Runs and gates kept going against a dead
+# reference, and because the differentials SKIP when it is unreachable a gate
+# reported pass=3856 skip=112 instead of failing loudly. This restarts any of
+# the five that is not running, on every cycle, and holds the launch if one
+# stays down. The containers also carry restart=unless-stopped now, so this is
+# the second line of defence rather than the first.
+containers_ok() {
+  local c down=() state
+  for c in "${GODO_CONTAINERS[@]}"; do
+    state="$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null || echo missing)"
+    [[ "$state" == "true" ]] || down+=("$c")
+  done
+  [[ ${#down[@]} -eq 0 ]] && return 0
+  say "godo container(s) not running: ${down[*]}; restarting"
+  for c in "${down[@]}"; do
+    docker start "$c" >/dev/null 2>&1 && say "  started $c" || say "  FAILED to start $c"
+  done
+  local i
+  for i in $(seq 1 24); do
+    [[ "$(docker ps --filter health=healthy --format '{{.Names}}' 2>/dev/null | grep -c '^godo-')" -ge 5 ]] && break
+    sleep 5
+  done
+  for c in "${GODO_CONTAINERS[@]}"; do
+    [[ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" == "true" ]] || {
+      say "$c is still down; holding launch"; return 1; }
+  done
+  say "all five godo containers running again"
+  return 0
+}
 ensure_docker() {
   docker info >/dev/null 2>&1 && return 0
   say "docker daemon is DOWN; starting Docker Desktop"
@@ -83,7 +116,7 @@ credit_ok() {
 }
 say "autolaunch started (interval ${INTERVAL}s, pid $$)"
 while true; do
-  if ! ensure_docker; then
+  if ! ensure_docker || ! containers_ok; then
     :
   elif oh_pid="$(run_pid)"; then
     say "run active (pid ${oh_pid}); holding launch"
