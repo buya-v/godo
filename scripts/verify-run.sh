@@ -85,6 +85,30 @@ fi
 
 cd "$repo_root" || exit 1
 
+echo "== reference residue"
+# The stock differentials validate the pickings they seed, and Odoo refuses to
+# unlink a 'done' picking, so they CANNOT clean up through the ORM: every gate
+# run leaves roughly 80 pickings behind on the shared reference. Now that the
+# fingerprint pins data-row counts exactly, that residue would fail the
+# reference-state leg of the NEXT gate and keep failing it, so the purge runs
+# here, before the fingerprint is checked. Without this the exact pin makes the
+# gate permanently red rather than catching anything.
+# CONFIRM=1 is deliberate: the script is safe by default and only reports. It
+# carries fourteen dependency guards -- including "non-marker move anywhere" --
+# and refuses with exit 2 rather than deleting if anything that is not test
+# residue points at the targets, so a guard trip is a signal for a human, not a
+# purge to retry.
+CONFIRM=1 "$repo_root/scripts/purge-reference-test-residue.sh" >"$out/residue.log" 2>&1
+purge_rc=$?
+purged=$(awk '/^== deleting/{d=1} d&&/^DELETE [0-9]+$/{n+=$2} END{print n+0}' "$out/residue.log")
+case $purge_rc in
+  0) record "reference residue" "ok (purged $purged row(s) of differential residue)" ;;
+  2) sed 's/^/  /' "$out/residue.log" >&2 || true
+     record "reference residue" "FAILED: guards tripped, nothing deleted (see $out/residue.log)" ;;
+  *) sed 's/^/  /' "$out/residue.log" >&2 || true
+     record "reference residue" "FAILED: purge error (see $out/residue.log)" ;;
+esac
+
 echo "== reference state"
 # REF-001: the pinned reference must serve the settings the committed
 # fingerprint records. A probe that switched on the Pricelists setting made six

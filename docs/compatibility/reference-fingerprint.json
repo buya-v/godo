@@ -1,5 +1,5 @@
 {
-  "comment": "Expected state of the pinned Odoo 18 reference (REF-001). Probes may create and delete ZQ7 records on the reference but must never change its settings, groups, companies, currencies, pricelists or installed modules. Update deliberately with `scripts/odoo-reference.sh fingerprint --update`.",
+  "comment": "Expected state of the pinned Odoo 18 reference (REF-001). Probes may create and delete ZQ7 records on the reference but must never change its settings, groups, companies, currencies, pricelists or installed modules, and must not leave differential-test residue: the counts of the tables godo's differentials write (stock_picking, stock_move, stock_move_line, stock_valuation_layer, stock_quant, account_move, sale_order, res_partner, product_product, product_template) are pinned EXACTLY, not as a delta, so a leak fails the check with a message naming the table and both counts until the residue is purged (scripts/purge-reference-test-residue.sh) and the baseline re-recorded. Update deliberately with `scripts/odoo-reference.sh fingerprint --update`.",
   "databases": {
     "godo_ref": {
       "admin_groups": [
@@ -16,9 +16,19 @@
         "base.group_no_one"
       ],
       "counts": {
-        "product.pricelist": null,
-        "res.company": 1,
-        "res.currency": 1
+        "account_move": null,
+        "product_pricelist": null,
+        "product_product": null,
+        "product_template": null,
+        "res_company": 1,
+        "res_currency": 1,
+        "res_partner": 6,
+        "sale_order": null,
+        "stock_move": null,
+        "stock_move_line": null,
+        "stock_picking": null,
+        "stock_quant": null,
+        "stock_valuation_layer": null
       },
       "installed_modules": {
         "auth_totp": "18.0.1.0",
@@ -65,9 +75,19 @@
         "base.group_no_one"
       ],
       "counts": {
-        "product.pricelist": 0,
-        "res.company": 1,
-        "res.currency": 2
+        "account_move": 0,
+        "product_pricelist": 0,
+        "product_product": 0,
+        "product_template": 0,
+        "res_company": 1,
+        "res_currency": 2,
+        "res_partner": 8,
+        "sale_order": 3,
+        "stock_move": 0,
+        "stock_move_line": 0,
+        "stock_picking": 0,
+        "stock_quant": 0,
+        "stock_valuation_layer": 0
       },
       "installed_modules": {
         "account": "18.0.1.3",

@@ -516,10 +516,16 @@ func (h *diffHarness) godoArchiveModel(t *testing.T, model string, id int64) {
 }
 
 // odooArchiveModel archives a reference product whose done move blocks unlink.
+// It reports a failure instead of swallowing it: archiving is the last cleanup
+// step and a row that survives it is a leak the next run should not have to
+// rediscover.
 func (h *diffHarness) odooArchiveModel(t *testing.T, model string, id int64) {
 	if err := h.odoo.ExecuteKW(h.ctx, model, "write",
 		[]interface{}{[]interface{}{id}, map[string]interface{}{"active": false}}, nil, nil); err != nil {
-		h.logf("reference archive %s id %d failed: %v", model, id, err)
+		if !h.odooRecordExists(model, id) {
+			return // already gone; the failure was a harmless double cleanup
+		}
+		h.reportReferenceCleanup(t, "reference archive %s id %d failed and the row remains: %v", model, id, err)
 	}
 }
 

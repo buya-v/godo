@@ -220,7 +220,19 @@ func (h *diffHarness) odooCreateModel(t *testing.T, model string, values map[str
 
 func (h *diffHarness) odooUnlinkModel(t *testing.T, model string, id int64) {
 	if err := h.odoo.ExecuteKW(h.ctx, model, "unlink", []interface{}{[]interface{}{id}}, nil, nil); err != nil {
-		h.logf("odoo unlink %s id %d failed: %v", model, id, err)
+		if !h.odooRecordExists(model, id) {
+			return // already gone; the failure was a harmless double cleanup
+		}
+		// A done transfer is the documented, immutable residue: Odoo refuses to
+		// unlink it, every stock run leaves one, and the MATRIX row records it.
+		// Report it as residue rather than letting it look cleaned up; any other
+		// surviving row is an unexpected leak and must fail at the point it
+		// happens instead of being logged and forgotten.
+		if model == "stock.picking" && h.odooPickingState(id) == "done" {
+			h.logf("reference unlink %s id %d refused because it is done; left as documented ZQ7 residue", model, id)
+			return
+		}
+		h.reportReferenceCleanup(t, "reference unlink %s id %d failed and the row remains: %v", model, id, err)
 	}
 }
 

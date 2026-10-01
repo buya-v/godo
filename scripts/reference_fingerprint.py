@@ -7,10 +7,12 @@ change its settings, groups, companies, currencies, pricelists or installed
 modules: on 2026-09-14 a probe switched on the Pricelists setting, which added
 product.group_product_pricelist to admin and created two 'Default'
 product.pricelist rows, and six unrelated view differentials failed an hour
-later. This module records a small fingerprint of the reference state that
-changes what it serves, so a deliberate change is recorded explicitly with
-`scripts/odoo-reference.sh fingerprint --update` and any accidental change
-fails `verify` with a precise diff.
+later. This module records a fingerprint of the reference state that changes what
+it serves -- the settings/groups/modules above, and the exact row counts of the
+tables godo's differentials write on it -- so a deliberate change is recorded
+explicitly with `scripts/odoo-reference.sh fingerprint --update` and any
+accidental change, including leaked stock rows, fails `verify` with a precise
+diff that names the table and both counts.
 
 Usage (normally through scripts/odoo-reference.sh):
     scripts/reference_fingerprint.py check
@@ -36,13 +38,51 @@ DEFAULT_PASSWORD = "admin"
 # The state the fingerprint covers. These are the settings that change what the
 # reference serves to a differential: admin's groups decide what it can see,
 # base.group_user's implied groups decide the default access every internal
-# user gets, the counts catch rows created by a probe, and the installed module
-# list catches a module installed to satisfy one probe.
+# user gets, and the installed module list catches a module installed to
+# satisfy one probe.
+#
+# The row counts are pinned EXACTLY, not recorded as a reported delta. An
+# inequality ("at least N rows") lets a silent drift pass, which is precisely
+# how the stock residue grew unnoticed: `fingerprint` covered no data rows at
+# all, so it reported "matches" while 90% of stock_picking was differential
+# residue, and again after 12,380 rows were purged. The stock differentials
+# validate the pickings they seed, Odoo refuses to unlink a 'done' picking, so
+# the harness cannot clean them up and the pinned reference grows by roughly 80
+# pickings per full gate run. Pinning the counts exactly turns every such leak
+# into an immediate, named failure ("counts.stock_picking: expected N,
+# reference now M") instead of a clean "matches"; a deliberate change is
+# recorded by purging the residue
+# (scripts/purge-reference-test-residue.sh) and running
+# `scripts/odoo-reference.sh fingerprint --update`.
 GROUP_USER_XMLID = ("base", "group_user")
+# (fingerprint label = PostgreSQL table name, Odoo model for search_count,
+# domain). The label is the table name the differentials write, so the failure
+# message names the table ("counts.stock_picking: expected N, reference now M");
+# the model is what JSON-RPC resolves. The row counts are read with
+# active_test=False so archived residue (every pinned ZQ7 product is archived
+# rather than deleted) still counts -- the reference hid its residue behind the
+# default active filter as well as behind a fingerprint that read no rows.
 COUNTED_MODELS = (
-    ("res.company", []),
-    ("product.pricelist", []),
-    ("res.currency", [["active", "=", True]]),
+    ("res_company", "res.company", []),
+    ("product_pricelist", "product.pricelist", []),
+    ("res_currency", "res.currency", [["active", "=", True]]),
+    # Tables godo's differentials write on the reference. Every run of the
+    # stock suites creates pickings, moves, move lines, valuation layers,
+    # products, partners and (sometimes) sale orders, and can only clean up the
+    # non-'done' residue through the ORM, so any unexpected change in these
+    # counts is a leak the fingerprint must fail on rather than pass silently.
+    # A model a database does not install is recorded as None (for example the
+    # base-only godo_ref has no stock, product or account models).
+    ("stock_picking", "stock.picking", []),
+    ("stock_move", "stock.move", []),
+    ("stock_move_line", "stock.move.line", []),
+    ("stock_valuation_layer", "stock.valuation.layer", []),
+    ("stock_quant", "stock.quant", []),
+    ("account_move", "account.move", []),
+    ("sale_order", "sale.order", []),
+    ("res_partner", "res.partner", []),
+    ("product_product", "product.product", []),
+    ("product_template", "product.template", []),
 )
 
 
@@ -110,9 +150,15 @@ class Reference:
         )
 
     def optional_count(self, model, domain):
-        """search_count, or None when the model does not exist in this database."""
+        """search_count, or None when the model does not exist in this database.
+
+        active_test is disabled so archived rows count: the reference archives a
+        product a done move pins instead of deleting it, and the default active
+        filter would hide exactly that residue.
+        """
         try:
-            return self.execute(model, "search_count", [domain])
+            return self.execute(model, "search_count", [domain],
+                                {"context": {"active_test": False}})
         except ReferenceError as exc:
             if "doesn't exist" in str(exc):
                 return None
@@ -175,7 +221,8 @@ def fetch_state(ref):
         implied = rows[0]["implied_ids"] if rows else []
     implied_xmlids = ref.group_xmlids(implied)
 
-    counts = {model: ref.optional_count(model, domain) for model, domain in COUNTED_MODELS}
+    counts = {label: ref.optional_count(model, domain)
+              for label, model, domain in COUNTED_MODELS}
     return build_state(admin_groups, implied_xmlids, counts, ref.installed_modules())
 
 
@@ -262,7 +309,14 @@ def _fingerprint_document(states):
             "Expected state of the pinned Odoo 18 reference (REF-001). Probes may "
             "create and delete ZQ7 records on the reference but must never change "
             "its settings, groups, companies, currencies, pricelists or installed "
-            "modules. Update deliberately with "
+            "modules, and must not leave differential-test residue: the counts of "
+            "the tables godo's differentials write (stock_picking, stock_move, "
+            "stock_move_line, stock_valuation_layer, stock_quant, account_move, "
+            "sale_order, res_partner, product_product, product_template) are pinned "
+            "EXACTLY, not as a delta, so a leak fails the check with a message "
+            "naming the table and both counts until the residue is purged "
+            "(scripts/purge-reference-test-residue.sh) and the baseline "
+            "re-recorded. Update deliberately with "
             "`scripts/odoo-reference.sh fingerprint --update`."
         ),
         "version": 1,

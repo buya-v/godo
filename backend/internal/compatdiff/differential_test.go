@@ -512,6 +512,37 @@ func (h *diffHarness) odooRecordExists(model string, id int64) bool {
 	return count > 0
 }
 
+// reportReferenceCleanup surfaces a reference-side cleanup failure. When the
+// harness has a *testing.T the failure fails the test, so a leak is visible at
+// the point it happens instead of being logged and forgotten; background sweeps
+// (t == nil) log it. The stock differentials validate the pickings they seed
+// and Odoo then refuses to unlink a 'done' transfer, so that one case is the
+// documented, immutable residue and is logged rather than reported -- every
+// other surviving row is an unexpected leak.
+func (h *diffHarness) reportReferenceCleanup(t *testing.T, format string, args ...interface{}) {
+	if t != nil {
+		t.Helper()
+		t.Errorf(format, args...)
+	} else {
+		h.logf(format, args...)
+	}
+}
+
+// odooPickingState reads a stock.picking state, returning "" when the stock
+// model is not installed or the pick is already gone.
+func (h *diffHarness) odooPickingState(id int64) string {
+	if !h.odooModelInstalled("stock.picking") {
+		return ""
+	}
+	var rows []map[string]interface{}
+	if err := h.odoo.ExecuteKW(h.ctx, "stock.picking", "read",
+		[]interface{}{[]interface{}{id}, []interface{}{"state"}}, nil, &rows); err != nil || len(rows) == 0 {
+		return ""
+	}
+	state, _ := rows[0]["state"].(string)
+	return state
+}
+
 // godoSearchIDs runs a search_read that only returns ids.
 func (h *diffHarness) godoSearchIDs(t *testing.T, domain []interface{}) []int64 {
 	t.Helper()
