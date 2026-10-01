@@ -5,6 +5,21 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"github.com/buya-v/godo/internal/orm/registry"
+
+	// MAIL-002g: import the production modules so registry.GetRegistry() holds
+	// the exact declared labels the server bootstraps into ir_model. This is
+	// the same import set as cmd/server/main.go.
+	_ "github.com/buya-v/godo/modules/accounting"
+	_ "github.com/buya-v/godo/modules/base"
+	_ "github.com/buya-v/godo/modules/cooperative"
+	_ "github.com/buya-v/godo/modules/crm"
+	_ "github.com/buya-v/godo/modules/inventory"
+	_ "github.com/buya-v/godo/modules/mail"
+	_ "github.com/buya-v/godo/modules/product"
+	_ "github.com/buya-v/godo/modules/project"
+	_ "github.com/buya-v/godo/modules/sales"
 )
 
 // registeredModelLabels is one shared model's recorded ir.model.name on each
@@ -262,4 +277,91 @@ func TestDifferentialRegisteredModelMetadata(t *testing.T) {
 	for _, model := range unpinned {
 		t.Errorf("model %q is now registered on BOTH sides but is not in the pinned shared-model set; the registered-model set moved. Re-measure against the pinned reference and the isolated server, confirm the change is intended, and update recordedSharedModels in the same commit", model)
 	}
+}
+
+// MAIL-002g: the label-drift guard.
+//
+// ir_model.name is UNIQUE (ir_model_name_key) and each row is written by
+// bootstrap from model.Description() with ON CONFLICT (model) DO NOTHING, so a
+// declared label that already belongs to another model's row -- or that differs
+// from a row seeded earlier by a migration -- can never take effect: the row
+// keeps its existing name and the code silently misstates what the system
+// serves. mail.activity/mail.activity.type were exactly that case: the code
+// said "Activities"/"Activity Types" while crm.activity/crm.activity.type
+// already held those names, so the served rows are "Activity"/"Activity Type".
+//
+// This guard makes the invariant enforceable: every registered model must have
+// an ir_model row whose name equals its declared label, and no two distinct
+// registered models may declare the same label. It reads ir.model over
+// JSON-RPC from the isolated godo server; the pinned reference is not needed.
+// A missing row and a differing name both fail and name the model. Perturbing
+// one declared label fails here, naming that model, with no database change --
+// which is the point: the code, not the data, is what must hold.
+func TestRegisteredModelLabelsMatchServedIRModel(t *testing.T) {
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	if _, err := h.godo.Login(ctx, "admin", "admin"); err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+
+	raw, err := h.godoRPC(t, "ir.model", "search_read",
+		[]interface{}{[]interface{}{}, []interface{}{"model", "name"}},
+		map[string]interface{}{"limit": 5000})
+	if err != nil {
+		t.Fatalf("godo ir.model.search_read failed: %v", err)
+	}
+	served := map[string]string{}
+	for _, record := range asRecordList(t, "godo ir.model.search_read", raw) {
+		model, _ := record["model"].(string)
+		if model == "" {
+			t.Fatalf("godo ir.model row %#v has no model technical name", record)
+		}
+		label, _ := record["name"].(string)
+		served[model] = label
+	}
+
+	reg := registry.GetRegistry()
+	models := reg.List() // non-abstract and sorted; includes transient models
+
+	// (1) No two distinct registered models may declare the same label: if they
+	// do, ir_model.name cannot equal both declarations.
+	byLabel := map[string][]string{}
+	for _, model := range models {
+		m, ok := reg.Get(model)
+		if !ok {
+			t.Fatalf("registry.List returned %q but Get does not know it", model)
+		}
+		byLabel[m.Description()] = append(byLabel[m.Description()], model)
+	}
+	collisions := 0
+	for label, ms := range byLabel {
+		if len(ms) > 1 {
+			collisions++
+			t.Errorf("declared ir_model.name %q is shared by %d distinct registered models %v; ir_model.name is UNIQUE, so at most one of them can be served under it. Give the models distinct labels (a module migration may seed the technical name to keep the unique index satisfiable)", label, len(ms), ms)
+		}
+	}
+
+	// (2) Every registered model must have an ir_model row whose name equals
+	// its declared label.
+	mismatches := 0
+	for _, model := range models {
+		m, _ := reg.Get(model)
+		want := m.Description()
+		got, ok := served[model]
+		if !ok {
+			mismatches++
+			t.Errorf("registered model %q has no ir_model row; bootstrap should create one. If the model was just added, register it for installation (mail migration 000006 is the pattern)", model)
+			continue
+		}
+		if got != want {
+			mismatches++
+			t.Errorf("ir_model.name for registered model %q = %q, but the registry declares %q. The declared label never reaches ir_model (ON CONFLICT (model) DO NOTHING keeps the existing row). Make the declared label match what the system serves", model, got, want)
+		}
+	}
+
+	t.Logf("model label drift guard: %d registered models, %d duplicate declared labels, %d mismatched ir_model rows", len(models), collisions, mismatches)
 }
