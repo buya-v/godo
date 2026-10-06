@@ -305,6 +305,15 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 	}
 	table := model.Table()
 
+	// name_get/name_search report the record's name; project it through the
+	// model's rec_name so a model without a name column (the reference falls
+	// back to the id) does not request an undeclared field, now that Read
+	// refuses one.
+	nameFields := []string{"id"}
+	if recName := recordNameField(model); recName != "" {
+		nameFields = []string{recName}
+	}
+
 	// The record-returning methods need the caller's read ACL on the model.
 	// REST handlers check this before calling the ORM, but the JSON-RPC
 	// dispatcher never did, so a non-superuser could read or search any model
@@ -416,7 +425,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
-		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, []string{"name"})
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, nameFields)
 		if err != nil {
 			return nil, err
 		}
@@ -442,7 +451,7 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
-		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, []string{"name"})
+		rows, err := operations.Read(ctx, dbPool, reg, call.Model, table, ids, nameFields)
 		if err != nil {
 			return nil, err
 		}

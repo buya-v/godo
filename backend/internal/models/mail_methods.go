@@ -1060,7 +1060,7 @@ func mailRecordDisplayName(ctx context.Context, pool *db.Pool, reg *registry.Reg
 	if !ok {
 		return "", nil
 	}
-	records, err := operations.Read(ctx, pool, reg, model, modelDef.Table(), []int64{id}, []string{"display_name", "name"})
+	records, err := operations.Read(ctx, pool, reg, model, modelDef.Table(), []int64{id}, operations.LabelReadFields(modelDef))
 	if err == nil && len(records) > 0 {
 		if name, _ := records[0]["display_name"].(string); name != "" {
 			return name, nil

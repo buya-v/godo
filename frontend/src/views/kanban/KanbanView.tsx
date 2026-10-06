@@ -57,7 +57,16 @@ const KanbanView: React.FC<KanbanViewProps> = ({ model, domain = [], context = {
   const [editValue, setEditValue] = useState<string>('');
 
   // Default state field - can be configured via context
-  const stateField = context.state_field || 'state';
+  // Every in-tree caller passes group_by_field (ModelView computes it from the
+  // list view's real columns, Partners sends is_company, Products sends type),
+  // and none passes state_field -- so reading state_field alone meant the board
+  // always asked for a 'state' field that most models do not declare. That went
+  // unnoticed while a read silently dropped an undeclared field: the column came
+  // back missing and every record fell into the default column, so the board
+  // looked like it worked and the parent's grouping field was dead. ORM-002d
+  // makes such a read an error, which surfaced it. Honour the prop the callers
+  // actually send, keeping state_field as a fallback for any external caller.
+  const stateField = context.group_by_field || context.state_field || 'state';
   const titleField = context.title_field || 'name';
 
   // Memoize defaultStates to prevent re-renders

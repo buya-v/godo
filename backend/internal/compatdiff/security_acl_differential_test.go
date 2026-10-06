@@ -904,11 +904,15 @@ func TestSecurityACLMailTemplateDifferential(t *testing.T) {
 
 	// The reference group the slice mirrors: same name, and no implied groups,
 	// so membership is exactly what the ACL rows above grant. godo seeds the
-	// group with no implied groups either.
-	assertTemplateEditorGroup := func(t *testing.T, side string, call accessCall, groupID int64) {
+	// group with no implied groups either -- its registry declares no
+	// implied-groups relation, so implied_ids is NOT a field godo can read (a
+	// read naming an undeclared field is a caller error, not an empty result).
+	// Read name on both sides; read and assert implied_ids on the reference
+	// only, where the field is declared.
+	assertTemplateEditorGroup := func(t *testing.T, side string, call accessCall, groupID int64, fields []interface{}, assertImplied bool) {
 		t.Helper()
 		result, class := call(t, "res.groups", "read",
-			[]interface{}{[]interface{}{groupID}, []interface{}{"name", "implied_ids"}}, nil)
+			[]interface{}{[]interface{}{groupID}, fields}, nil)
 		if class != nil {
 			t.Fatalf("%s: res.groups.read %d: %s %s", side, groupID, class.Name, class.Message)
 		}
@@ -919,12 +923,15 @@ func TestSecurityACLMailTemplateDifferential(t *testing.T) {
 		if name := fmt.Sprint(rows[0]["name"]); name != "Mail Template Editor" {
 			t.Errorf("%s: template-editor group %d name = %q, want %q", side, groupID, name, "Mail Template Editor")
 		}
+		if !assertImplied {
+			return
+		}
 		if implied := toInt64Slice(rows[0]["implied_ids"]); len(implied) != 0 {
 			t.Errorf("%s: template-editor group %d implied_ids = %v, want none (the reference's group implies nothing)", side, groupID, implied)
 		}
 	}
-	assertTemplateEditorGroup(t, "godo", godoAdminCall, godoEditorGroup)
-	assertTemplateEditorGroup(t, "reference", odooAdminCall, odooEditorGroup)
+	assertTemplateEditorGroup(t, "godo", godoAdminCall, godoEditorGroup, []interface{}{"name"}, false)
+	assertTemplateEditorGroup(t, "reference", odooAdminCall, odooEditorGroup, []interface{}{"name", "implied_ids"}, true)
 
 	cleanupMailTemplateProbes(t, godoAdminCall)
 	cleanupMailTemplateProbes(t, odooAdminCall)

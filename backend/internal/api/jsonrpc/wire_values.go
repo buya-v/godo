@@ -111,7 +111,7 @@ func relationLabels(ctx context.Context, dbPool *db.Pool, reg *registry.Registry
 	if envObj, ok := env.FromContext(readCtx); ok && envObj != nil {
 		readCtx = env.WithEnv(readCtx, envObj.WithUnscopedRead())
 	}
-	related, err := operations.Read(readCtx, dbPool, reg, relation, modelDef.Table(), uniqueIDs(ids), []string{"display_name", "name"})
+	related, err := operations.Read(readCtx, dbPool, reg, relation, modelDef.Table(), uniqueIDs(ids), operations.LabelReadFields(modelDef))
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve %s display names: %w", relation, err)
 	}

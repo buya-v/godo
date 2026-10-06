@@ -25,6 +25,32 @@ import (
 // threshold in the domain parser.
 const inlineIDListLimit = 100
 
+// implicitReadFields is every field a caller may name in a read projection
+// even though the registry does not declare it. id is the primary key Read
+// always selects; display_name is Odoo's magic name field, present on every
+// model (its fallback is the record id) though godo only registers a compute
+// for some of them. Any other name must be declared by the model, or the
+// caller has mistyped it.
+var implicitReadFields = map[string]bool{
+	"id":           true,
+	"display_name": true,
+}
+
+// LabelReadFields is the projection the ORM's own relation-label lookups use:
+// display_name, plus name only when the model declares it. It exists because a
+// read now refuses an undeclared field, and a relation's target need not have a
+// name column (the reference labels it with display_name alone).
+func LabelReadFields(modelDef *registry.Model) []string {
+	if modelDef == nil {
+		return nil
+	}
+	fields := []string{"display_name"}
+	if _, ok := modelDef.Fields()["name"]; ok {
+		fields = append(fields, "name")
+	}
+	return fields
+}
+
 // numericJSONValue converts a pgtype.Numeric scan value to float64 so float and
 // monetary fields marshal as JSON numbers, matching Odoo. pgtype.Numeric
 // implements driver.Valuer, whose Value() renders decimal text; without this
@@ -94,6 +120,27 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 		}
 	} else {
 		allFields = fields
+	}
+
+	// A field the model does not declare is a caller error, not an empty
+	// result. The reference raises ValueError("Invalid field '<f>' on model
+	// '<model>'") instead of dropping the name; refusing it here keeps a
+	// mistyped projection from looking byte-identical to a read of the fields
+	// that do exist, so a client can tell "does not exist" from "is empty".
+	// display_name and id are implicit on every model. Field-level access
+	// (SEC-003) is a separate concern applied below: a declared field the
+	// caller may not see stays in the projection and is filtered by
+	// accessibleSet, never refused as unknown.
+	if modelDefFound && len(fields) > 0 {
+		for _, f := range fields {
+			if _, declared := modelDef.Fields()[f]; declared || implicitReadFields[f] {
+				continue
+			}
+			return nil, &ClassifiedError{
+				Class:   OdooValueError,
+				Message: "Invalid field '" + f + "' on model '" + model + "'",
+			}
+		}
 	}
 
 	// Evaluate field-level security permissions
@@ -1275,7 +1322,7 @@ func labelMany2oneGroupKeys(ctx context.Context, dbPool *db.Pool, model string, 
 		if len(ids) == 0 {
 			continue
 		}
-		related, err := Read(ctx, dbPool, reg, fieldDef.Relation(), relation.Table(), ids, []string{"display_name", "name"})
+		related, err := Read(ctx, dbPool, reg, fieldDef.Relation(), relation.Table(), ids, LabelReadFields(relation))
 		if err != nil {
 			return fmt.Errorf("failed to label %s group keys: %w", field, err)
 		}
