@@ -1,0 +1,8 @@
+{
+  "pipeline_version": "2.8",
+  "pinned_at": "2026-10-09",
+  "project": "godo",
+  "isolation": "shared-sequential",
+  "isolation_reason": "Concurrent test suites against the single test database deadlock with SQLSTATE 40P01, and each parallel worker would additionally need its own reviewer port and reference-facing dev server. Measured, not assumed.",
+  "notes": "Adopted after retiring the OpenHands pipeline at 324 harvested runs."
+}

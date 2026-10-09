@@ -1,0 +1,26 @@
+# godo protected paths. A task touching any of these is security-or-contract
+# sensitive: it may not be routed to haiku, gets a security review in STEP 5,
+# and counts as security for metrics.
+#
+# Security enforcement: access rights, record rules, field access.
+backend/internal/security/
+# Authentication and identity.
+backend/internal/auth/
+# Applied schema. Never edited, only added to -- and a wrong migration is not
+# revertible once it has run against a real database.
+backend/migrations/
+backend/modules/base/migrations/
+backend/modules/*/migrations/
+# The compatibility ledger. Evidence is append-only; status and criterion cells
+# are protected and the gate enforces it.
+docs/compatibility/MATRIX.md
+# The gate itself. A change here changes what "verified" means for every row.
+scripts/verify-run.sh
+# The shared reference's fingerprint and the purge that keeps it meaningful.
+docs/compatibility/reference-fingerprint.json
+scripts/purge-reference-test-residue.sh
+scripts/reference_fingerprint.py
+# The ORM read/write paths every differential depends on.
+backend/internal/orm/operations/read.go
+backend/internal/orm/operations/write.go
+backend/internal/orm/operations/create.go
