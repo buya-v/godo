@@ -443,11 +443,30 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		if err != nil {
 			return nil, err
 		}
+		// Resolve the display-name field through the same recordNameField the
+		// name_create case and the nameFields projection use, instead of
+		// hardcoding "name". A model whose registry declares neither name nor
+		// x_name has no column to filter or order by, so querying it leaked
+		// "column \"name\" does not exist (SQLSTATE 42703)" to the RPC client.
+		recName := recordNameField(model)
 		if name != "" {
-			domain = append(domain, []interface{}{"name", "ilike", name})
+			if recName == "" {
+				// The caller asked for records whose display name matches name,
+				// but this model has no display-name field, so nothing can
+				// match. Answer an empty list rather than dropping the filter
+				// and returning every row (which would silently ignore the
+				// caller's query); the reference likewise answers [] for a
+				// non-matching name on this model.
+				return [][]interface{}{}, nil
+			}
+			domain = append(domain, []interface{}{recName, "ilike", name})
+		}
+		order := ""
+		if recName != "" {
+			order = recName + " ASC"
 		}
 		limit := intKeyword(call.Kwargs, "limit")
-		ids, err := operations.Search(ctx, dbPool, call.Model, table, domain, limit, 0, "name ASC")
+		ids, err := operations.Search(ctx, dbPool, call.Model, table, domain, limit, 0, order)
 		if err != nil {
 			return nil, err
 		}
@@ -457,7 +476,14 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 		}
 		result := make([][]interface{}, 0, len(rows))
 		for _, row := range rows {
-			result = append(result, []interface{}{rowID(row), fmt.Sprint(row["name"])})
+			// A model with no display-name field labels every pair false, as
+			// the reference's name_get does, instead of the "<nil>" that
+			// fmt.Sprint(row["name"]) produced for the absent column.
+			var label interface{} = false
+			if recName != "" {
+				label = fmt.Sprint(row[recName])
+			}
+			result = append(result, []interface{}{rowID(row), label})
 		}
 		return result, nil
 	case "name_create":

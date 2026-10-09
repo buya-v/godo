@@ -71,6 +71,33 @@ func decodeNameSearchResult(t *testing.T, side string, raw interface{}) []nameSe
 	return pairs
 }
 
+// assertFalseLabelPairs asserts the no-name-model envelope: a list whose every
+// element is a two-element [id, false] pair, the shape the reference answers
+// when the model has no display-name field (name_get yields false). It returns
+// the number of pairs. An empty list satisfies the shape; the caller decides
+// whether it expected rows.
+func assertFalseLabelPairs(t *testing.T, side string, raw interface{}) int {
+	t.Helper()
+	items, ok := raw.([]interface{})
+	if !ok {
+		t.Fatalf("%s name_search result is not a list: %#v", side, raw)
+	}
+	for _, item := range items {
+		pair, ok := item.([]interface{})
+		if !ok || len(pair) != 2 {
+			t.Fatalf("%s name_search element is not a two-element [id, label] pair: %#v", side, item)
+		}
+		if _, ok := nameSearchInteger(pair[0]); !ok {
+			t.Fatalf("%s name_search id is not an integer: %#v", side, pair[0])
+		}
+		label, isBool := pair[1].(bool)
+		if !isBool || label {
+			t.Fatalf("%s name_search label is not false on a model with no name field: %#v", side, pair[1])
+		}
+	}
+	return len(items)
+}
+
 // nameSearchLabels renders the labels in server order, the part of a
 // name_search answer that must agree across two unrelated id sequences.
 func nameSearchLabels(pairs []nameSearchPair) []interface{} {
@@ -270,30 +297,102 @@ func TestDifferentialNameSearch(t *testing.T) {
 		t.Logf("equivalent: godo matches the pinned Odoo reference for the name_search seeded population order")
 	})
 
-	// godo's computed_name_search_test.go exists because a model with no name
-	// field is special. This subtest measures that case rather than asserting
-	// agreement: a divergence is recorded, and production code is deliberately
-	// left alone.
+	// This subtest used to RECORD a divergence: on a model whose registry
+	// declares no name field godo leaked "column \"name\" does not exist
+	// (SQLSTATE 42703)" while the reference answered [id, false] pairs. godo's
+	// name_search now resolves its display-name field through recordNameField
+	// (name, then x_name, then "") like name_create does, so the gap closed and
+	// the subtest asserts equivalence instead. The name is kept so the subtest
+	// that used to record the divergence is the one that now proves the fix.
+	//
+	// The reference's mail.message unlink is refused (AccessError), so nothing
+	// is seeded there; its own message population already carries
+	// false-labelled rows. godo's table can be empty, so one ZQ7 row is created
+	// to make the [id, false] shape non-vacuous and is unlinked before the
+	// subtest ends.
 	t.Run("a model with no name field is reported, not forced equal", func(t *testing.T) {
 		const model = "mail.message"
 		if !h.referenceHasModel(t, model) {
 			t.Logf("NOTE: reference %s does not install %s, so the no-name case is not measurable here", refDB, model)
 			return
 		}
-		godoResult, godoErr, gErr := godoExec(model, "name_search", []interface{}{""}, map[string]interface{}{"limit": 3})
+
+		marker := fmt.Sprintf("%s-NSMSG-%d", seedPrefix, time.Now().UnixNano())
+		created, rpcErr, err := godoExec(model, "create", []interface{}{map[string]interface{}{
+			"message_type": "comment",
+			"subject":      marker,
+		}}, nil)
+		if err != nil {
+			t.Fatalf("godo create %s: %v", model, err)
+		}
+		if rpcErr != nil {
+			t.Fatalf("godo create %s: %+v", model, rpcErr)
+		}
+		createdID, ok := nameSearchInteger(created)
+		if !ok || createdID == 0 {
+			t.Fatalf("godo create %s returned no id: %#v", model, created)
+		}
+		t.Cleanup(func() {
+			if _, cleanupErr, cleanupTransportErr := godoExec(model, "unlink", []interface{}{[]interface{}{createdID}}, nil); cleanupTransportErr != nil {
+				t.Logf("cleanup: godo unlink %s %d: %v", model, createdID, cleanupTransportErr)
+			} else if cleanupErr != nil {
+				t.Logf("cleanup: godo unlink %s %d: %+v", model, createdID, cleanupErr)
+			}
+		})
+
+		// godo is scoped to the seeded row so its answer is non-vacuous; the
+		// reference answers its own population, which is what the divergence
+		// was originally measured against.
+		godoResult, godoErr, gErr := godoExec(model, "name_search",
+			[]interface{}{"", []interface{}{[]interface{}{"subject", "ilike", marker}}},
+			map[string]interface{}{"limit": 5})
 		odooResult, odooErr, oErr := odooExec(model, "name_search", []interface{}{""}, map[string]interface{}{"limit": 3})
 		if gErr != nil || oErr != nil {
 			t.Fatalf("name_search transport failure: godo=%v reference=%v", gErr, oErr)
 		}
-		switch {
-		case godoErr != nil && odooErr == nil:
-			t.Logf("RECORDED DIVERGENCE: on %s, whose registry declares no name field, the reference answers a list (%#v) while godo errors (%q)", model, odooResult, godoErr.Message)
-		case godoErr == nil && odooErr == nil:
-			t.Logf("NOTE: both sides now answer %s name_search: reference=%#v godo=%#v", model, odooResult, godoResult)
-		case odooErr != nil && godoErr == nil:
-			t.Logf("RECORDED DIVERGENCE: on %s, godo answers (%#v) while the reference errors (%q)", model, godoResult, odooErr.Message)
-		default:
-			t.Logf("NOTE: both sides error on %s: godo=%q reference=%q", model, godoErr.Message, odooErr.Message)
+		if godoErr != nil {
+			t.Fatalf("godo name_search on %s still answers an error instead of [id, false] pairs: %+v", model, godoErr)
 		}
+		if odooErr != nil {
+			t.Fatalf("reference name_search on %s errors: %+v", model, odooErr)
+		}
+
+		godoPairs := assertFalseLabelPairs(t, "godo", godoResult)
+		if godoPairs != 1 {
+			t.Fatalf("godo: scoped name_search returned %d [id, false] pairs, want exactly the 1 seeded row", godoPairs)
+		}
+		odooPairs := assertFalseLabelPairs(t, "reference", odooResult)
+		if odooPairs == 0 {
+			t.Fatalf("reference: name_search on %s returned no rows, so the [id, false] shape is not exercised", model)
+		}
+
+		// A non-empty fragment on a model with no display-name field cannot be
+		// applied; godo answers [] rather than dropping the filter and
+		// returning every row. This pins the chosen domain behaviour.
+		godoFiltered, godoFilteredErr, filterTransportErr := godoExec(model, "name_search",
+			[]interface{}{marker, []interface{}{[]interface{}{"subject", "ilike", marker}}},
+			map[string]interface{}{"limit": 5})
+		if filterTransportErr != nil {
+			t.Fatalf("godo name_search transport failure: %v", filterTransportErr)
+		}
+		if godoFilteredErr != nil {
+			t.Fatalf("godo name_search with a non-empty name on a no-name model errored: %+v", godoFilteredErr)
+		}
+		if filteredPairs := assertFalseLabelPairs(t, "godo (named filter)", godoFiltered); filteredPairs != 0 {
+			t.Fatalf("godo: a non-empty name on a model with no name field returned %d rows, want 0", filteredPairs)
+		}
+
+		godoShape := "[]"
+		if godoPairs > 0 {
+			godoShape = "[integer, false]"
+		}
+		odooShape := "[]"
+		if odooPairs > 0 {
+			odooShape = "[integer, false]"
+		}
+		if godoShape != odooShape {
+			t.Fatalf("name_search on %s no longer agrees on shape: godo=%s reference=%s", model, godoShape, odooShape)
+		}
+		t.Logf("equivalent: both sides answer name_search on %s (no name field) with [integer, false] pairs: godo=%d reference=%d rows; godo answers [] for a non-empty name", model, godoPairs, odooPairs)
 	})
 }
