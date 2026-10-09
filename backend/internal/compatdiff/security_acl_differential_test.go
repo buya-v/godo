@@ -2,8 +2,10 @@ package compatdiff
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -1407,4 +1409,364 @@ func probeSaleOrderRuleComposition(t *testing.T,
 		}
 		t.Logf("equivalent (SEC-002e sale.order rule composition): godo visible set matches the reference for the cases probed (godo=%v reference=%v)", gVis, oVis)
 	})
+}
+
+// ruleComposePrefix names every record TestSecurityACLRuleCompositionDifferential
+// creates. The pinned reference is shared by every run, so all of them are
+// deleted before the test returns; the rules go before their groups.
+const ruleComposePrefix = "ZQ7RuleCompose"
+
+// cleanupRuleCompose removes the ZQ7RuleCompose fixtures on one side in
+// dependency order. The ir.rule rows go FIRST: a rule whose group binding is
+// dropped becomes group-less, and a group-less rule applies to every user of
+// the shared reference, so removing groups before rules would alter concurrent
+// differentials. Then the user and its partner, then the groups, then the
+// product records.
+func cleanupRuleCompose(t *testing.T, call accessCall) {
+	t.Helper()
+	if ids := securityACLSearchIDs(t, call, "ir.rule", [][]interface{}{
+		{"name", "ilike", ruleComposePrefix},
+	}); len(ids) > 0 {
+		call(t, "ir.rule", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	users := securityACLSearchIDs(t, call, "res.users", [][]interface{}{
+		{"login", "ilike", ruleComposePrefix},
+	})
+	var partners []int64
+	for _, userID := range users {
+		rows, class := call(t, "res.users", "read", []interface{}{int64IDs([]int64{userID}), []interface{}{"partner_id"}}, nil)
+		if class != nil {
+			continue
+		}
+		for _, row := range asMapList(rows) {
+			if id, ok := relationID(row["partner_id"]); ok && id != 0 {
+				partners = append(partners, id)
+			}
+		}
+	}
+	if len(users) > 0 {
+		call(t, "res.users", "unlink", []interface{}{int64IDs(users)}, nil)
+	}
+	if ids := securityACLSearchIDs(t, call, "res.groups", [][]interface{}{
+		{"name", "ilike", ruleComposePrefix},
+	}); len(ids) > 0 {
+		call(t, "res.groups", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	for _, model := range []string{"product.product", "product.template"} {
+		if ids := securityACLSearchIDs(t, call, model, [][]interface{}{
+			{"name", "ilike", ruleComposePrefix},
+		}); len(ids) > 0 {
+			call(t, model, "unlink", []interface{}{int64IDs(ids)}, nil)
+		}
+	}
+	if ids := uniqueIDs(partners); len(ids) > 0 {
+		call(t, "res.partner", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+	if ids := securityACLSearchIDs(t, call, "res.partner", [][]interface{}{
+		{"name", "ilike", ruleComposePrefix},
+	}); len(ids) > 0 {
+		call(t, "res.partner", "unlink", []interface{}{int64IDs(ids)}, nil)
+	}
+}
+
+// TestSecurityACLRuleCompositionDifferential makes record-rule OR composition
+// observable on BOTH sides, the leg the SEC-002 follow-up audit found no probe
+// could reach. It creates its own fixtures -- two group-bound ir.rule rows on
+// one model whose domains admit DISJOINT slices of its own records -- and reads
+// as a user holding both groups. Exactly the union must be visible: a composer
+// that drops a rule, ANDs instead of ORs, or admits a record neither rule allows
+// fails the test. Both rules are bound to ZQ7 groups only, so they constrain
+// only this test's user; no global (group-less) rule is created, because one
+// would change every other run's reads on the shared reference.
+func TestSecurityACLRuleCompositionDifferential(t *testing.T) {
+	refURL := envOr("ODOO_REFERENCE_URL", "http://localhost:8070")
+	refDB := envOr("ODOO_REFERENCE_APPS_DB", "godo_ref_apps")
+	godoURL := envOr("GODO_URL", "http://localhost:8081")
+
+	if _, err := pinnedReferenceVersion(refURL); err != nil {
+		t.Skipf("pinned Odoo reference is not reachable at %s (common.version failed: %v); "+
+			"skipping record-rule composition differential. Start it with ./scripts/odoo-reference.sh", refURL, err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+
+	h := &diffHarness{ctx: ctx, logf: t.Logf}
+	h.godo = &GodoAdapter{BaseURL: godoURL}
+	godoAdmin, err := h.godo.Login(ctx, "admin", "admin")
+	if err != nil {
+		t.Skipf("godo backend is not reachable or admin login failed at %s: %v", godoURL, err)
+	}
+	godoAdminUID := godoAdmin.UserID
+	h.odoo = &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := h.odoo.Authenticate(ctx, "admin", "admin"); err != nil {
+		t.Skipf("Odoo reference database %q is not reachable or admin login failed: %v", refDB, err)
+	}
+
+	godoAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+			[]interface{}{"godo", godoAdminUID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooAdminCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	// Remove leftovers before seeding, and register a best-effort teardown that
+	// survives a cancelled test context.
+	cleanupRuleCompose(t, godoAdminCall)
+	cleanupRuleCompose(t, odooAdminCall)
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancelCleanup()
+		h.ctx = cleanupCtx
+		gc := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			return h.rawModelCall(t, godoURL+"/jsonrpc", h.godo.Token,
+				[]interface{}{"godo", godoAdminUID, "admin", model, method, args, emptyIfNil(kwargs)})
+		})
+		oc := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+			return h.rawModelCall(t, refURL+"/jsonrpc", "",
+				[]interface{}{refDB, h.odoo.UID, h.odoo.APIKey, model, method, args, emptyIfNil(kwargs)})
+		})
+		cleanupRuleCompose(t, gc)
+		cleanupRuleCompose(t, oc)
+	})
+
+	// The user must hold an ACL group that grants product.product read on both
+	// sides; resolve it from the seeded ACLs exactly as the other differentials
+	// do rather than hardcoding an id.
+	roles, err := resolveACLRoles(t, godoAdminCall, odooAdminCall)
+	if err != nil {
+		t.Fatalf("resolve ACL roles: %v", err)
+	}
+	userRole := roles[0]
+	if userRole.key != "user" {
+		t.Fatalf("resolveACLRoles first role = %q, want \"user\"", userRole.key)
+	}
+
+	modelID := func(t *testing.T, side string, call accessCall, model string) int64 {
+		t.Helper()
+		result, class := call(t, "ir.model", "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"model", "=", model}}},
+			map[string]interface{}{"fields": []interface{}{"id"}})
+		if class != nil {
+			t.Fatalf("%s ir.model search_read %s: %s %s", side, model, class.Name, class.Message)
+		}
+		rows := asMapList(result)
+		if len(rows) != 1 {
+			t.Fatalf("%s ir.model rows for %s = %d, want 1", side, model, len(rows))
+		}
+		id := asInt64(rows[0]["id"])
+		if id == 0 {
+			t.Fatalf("%s ir.model id for %s is zero", side, model)
+		}
+		return id
+	}
+	gModelID := modelID(t, "godo", godoAdminCall, "product.product")
+	oModelID := modelID(t, "reference", odooAdminCall, "product.product")
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	const password = "ZQ7-Compose-pass-1"
+	alphaName := ruleComposePrefix + " alpha " + suffix
+	betaName := ruleComposePrefix + " beta " + suffix
+	gammaName := ruleComposePrefix + " gamma " + suffix
+
+	createGroup := func(t *testing.T, side string, call accessCall, name string) int64 {
+		t.Helper()
+		result, class := call(t, "res.groups", "create", []interface{}{map[string]interface{}{"name": name}}, nil)
+		if class != nil {
+			t.Fatalf("%s res.groups create %q refused: %s %s", side, name, class.Name, class.Message)
+		}
+		id := firstID(result)
+		if id == 0 {
+			t.Fatalf("%s res.groups create %q returned no id", side, name)
+		}
+		return id
+	}
+	createUser := func(t *testing.T, side string, call accessCall, groupIDs []int64) int64 {
+		t.Helper()
+		result, class := call(t, "res.users", "create", []interface{}{map[string]interface{}{
+			"name":      ruleComposePrefix + " User " + suffix,
+			"login":     ruleComposePrefix + "." + side + "." + suffix + "@example.test",
+			"password":  password,
+			"active":    true,
+			"groups_id": []interface{}{[]interface{}{6, 0, int64IDs(groupIDs)}},
+		}}, nil)
+		if class != nil {
+			t.Fatalf("%s res.users create refused: %s %s", side, class.Name, class.Message)
+		}
+		id := firstID(result)
+		if id == 0 {
+			t.Fatalf("%s res.users create returned no id", side)
+		}
+		return id
+	}
+	createProduct := func(t *testing.T, side string, call accessCall, name string) int64 {
+		t.Helper()
+		result, class := call(t, "product.product", "create", []interface{}{map[string]interface{}{"name": name}}, nil)
+		if class != nil {
+			t.Fatalf("%s product.product create %q refused: %s %s", side, name, class.Name, class.Message)
+		}
+		id := firstID(result)
+		if id == 0 {
+			t.Fatalf("%s product.product create %q returned no id", side, name)
+		}
+		return id
+	}
+	createRule := func(t *testing.T, side string, call accessCall, modelID, groupID int64, name, domain string) int64 {
+		t.Helper()
+		values := map[string]interface{}{
+			"name": name, "model_id": modelID, "domain_force": domain,
+			"active": true, "global": false,
+		}
+		if side == "godo" {
+			// godo stores ir.rule.groups as a PostgreSQL integer[] column and
+			// the admin UI writes it as the array text form.
+			values["groups"] = "{" + strconv.FormatInt(groupID, 10) + "}"
+		} else {
+			values["groups"] = []interface{}{[]interface{}{6, 0, []interface{}{groupID}}}
+		}
+		result, class := call(t, "ir.rule", "create", []interface{}{values}, nil)
+		if class != nil {
+			t.Fatalf("%s ir.rule create %q refused: %s %s", side, name, class.Name, class.Message)
+		}
+		id := firstID(result)
+		if id == 0 {
+			t.Fatalf("%s ir.rule create %q returned no id", side, name)
+		}
+		return id
+	}
+	domainJSON := func(t *testing.T, name string) string {
+		t.Helper()
+		domain := []interface{}{[]interface{}{"name", "=", name}}
+		encoded, err := json.Marshal(domain)
+		if err != nil {
+			t.Fatalf("encode rule domain: %v", err)
+		}
+		return string(encoded)
+	}
+	visibleIDs := func(t *testing.T, side string, call accessCall, ids []int64) map[int64]bool {
+		t.Helper()
+		result, class := call(t, "product.product", "search_read",
+			[]interface{}{[]interface{}{[]interface{}{"id", "in", int64IDs(ids)}}, []interface{}{"id"}}, nil)
+		if class != nil {
+			t.Fatalf("%s product.product search_read as the composer user refused: %s %s", side, class.Name, class.Message)
+		}
+		seen := map[int64]bool{}
+		for _, row := range asRecordList(t, side+" composer search_read", result) {
+			seen[asInt64(row["id"])] = true
+		}
+		return seen
+	}
+	labelsOf := func(seen map[int64]bool, alpha, beta, gamma int64) map[string]bool {
+		out := map[string]bool{}
+		if seen[alpha] {
+			out["alpha"] = true
+		}
+		if seen[beta] {
+			out["beta"] = true
+		}
+		if seen[gamma] {
+			out["gamma"] = true
+		}
+		return out
+	}
+
+	// Fixtures: two groups, one user holding both plus the ACL group, and three
+	// products whose names the two rules admit disjointly.
+	gGroupA := createGroup(t, "godo", godoAdminCall, ruleComposePrefix+" A "+suffix)
+	gGroupB := createGroup(t, "godo", godoAdminCall, ruleComposePrefix+" B "+suffix)
+	oGroupA := createGroup(t, "reference", odooAdminCall, ruleComposePrefix+" A "+suffix)
+	oGroupB := createGroup(t, "reference", odooAdminCall, ruleComposePrefix+" B "+suffix)
+
+	createUser(t, "godo", godoAdminCall, []int64{userRole.godoGroups[0], gGroupA, gGroupB})
+	createUser(t, "reference", odooAdminCall, []int64{userRole.odooGroups[0], oGroupA, oGroupB})
+
+	gAlpha := createProduct(t, "godo", godoAdminCall, alphaName)
+	gBeta := createProduct(t, "godo", godoAdminCall, betaName)
+	gGamma := createProduct(t, "godo", godoAdminCall, gammaName)
+	oAlpha := createProduct(t, "reference", odooAdminCall, alphaName)
+	oBeta := createProduct(t, "reference", odooAdminCall, betaName)
+	oGamma := createProduct(t, "reference", odooAdminCall, gammaName)
+
+	// Log in as the ZQ7 user on each side.
+	godoSession := &GodoAdapter{BaseURL: godoURL}
+	godoLogin, err := godoSession.Login(ctx, ruleComposePrefix+".godo."+suffix+"@example.test", password)
+	if err != nil {
+		t.Fatalf("godo login as composition user: %v", err)
+	}
+	odooSession := &OdooAdapter{BaseURL: refURL, DB: refDB}
+	if _, err := odooSession.Authenticate(ctx, ruleComposePrefix+".reference."+suffix+"@example.test", password); err != nil {
+		t.Fatalf("reference login as composition user: %v", err)
+	}
+	godoUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, godoURL+"/jsonrpc", godoSession.Token,
+			[]interface{}{"godo", godoLogin.UserID, "admin", model, method, args, emptyIfNil(kwargs)})
+	})
+	odooUserCall := accessCall(func(t *testing.T, model, method string, args []interface{}, kwargs map[string]interface{}) (interface{}, *rpcErrorClass) {
+		t.Helper()
+		return h.rawModelCall(t, refURL+"/jsonrpc", "",
+			[]interface{}{refDB, odooSession.UID, password, model, method, args, emptyIfNil(kwargs)})
+	})
+
+	// Control: with no ZQ7 rule on product.product, the user sees all three, so
+	// a hidden slice after the rules are added is composition and not an ACL.
+	allThree := map[string]bool{"alpha": true, "beta": true, "gamma": true}
+	gControl := labelsOf(visibleIDs(t, "godo", godoUserCall, []int64{gAlpha, gBeta, gGamma}), gAlpha, gBeta, gGamma)
+	oControl := labelsOf(visibleIDs(t, "reference", odooUserCall, []int64{oAlpha, oBeta, oGamma}), oAlpha, oBeta, oGamma)
+	if !reflect.DeepEqual(gControl, allThree) {
+		t.Errorf("godo control (no ZQ7 rule) visible set = %v, want all three %v; the composition probe cannot be read", gControl, allThree)
+	}
+	if !reflect.DeepEqual(oControl, allThree) {
+		t.Errorf("reference control (no ZQ7 rule) visible set = %v, want all three %v; the composition probe cannot be read", oControl, allThree)
+	}
+	t.Logf("SEC-002f control before rules: godo=%v reference=%v", gControl, oControl)
+
+	// Two non-subsumed rules with DISJOINT slices: A admits alpha, B admits beta.
+	createRule(t, "godo", godoAdminCall, gModelID, gGroupA, ruleComposePrefix+" A rule "+suffix, domainJSON(t, alphaName))
+	createRule(t, "godo", godoAdminCall, gModelID, gGroupB, ruleComposePrefix+" B rule "+suffix, domainJSON(t, betaName))
+	createRule(t, "reference", odooAdminCall, oModelID, oGroupA, ruleComposePrefix+" A rule "+suffix, domainJSON(t, alphaName))
+	createRule(t, "reference", odooAdminCall, oModelID, oGroupB, ruleComposePrefix+" B rule "+suffix, domainJSON(t, betaName))
+
+	gSeen := visibleIDs(t, "godo", godoUserCall, []int64{gAlpha, gBeta, gGamma})
+	oSeen := visibleIDs(t, "reference", odooUserCall, []int64{oAlpha, oBeta, oGamma})
+	gLabels := labelsOf(gSeen, gAlpha, gBeta, gGamma)
+	oLabels := labelsOf(oSeen, oAlpha, oBeta, oGamma)
+	t.Logf("SEC-002f composed visible set: godo=%v reference=%v", gLabels, oLabels)
+
+	// Exactly alpha plus beta: this is OR composition. It fails if either rule
+	// is dropped, if the two are ANDed instead of ORed, or if gamma leaks.
+	want := map[string]bool{"alpha": true, "beta": true}
+	if !reflect.DeepEqual(gLabels, want) {
+		t.Errorf("godo visible set = %v, want %v: OR composition of two non-subsumed group rules must show both slices and nothing else", gLabels, want)
+	}
+	if !reflect.DeepEqual(oLabels, want) {
+		t.Errorf("reference visible set = %v, want %v: the pinned reference ORs the two applicable group rules", oLabels, want)
+	}
+	if !reflect.DeepEqual(gLabels, oLabels) {
+		t.Errorf("record-rule composition divergence: godo visible=%v reference visible=%v", gLabels, oLabels)
+	}
+	if gLabels["gamma"] {
+		t.Errorf("godo leaked gamma: a product NEITHER group rule admits is visible, so the composer returned more than the union")
+	}
+	if oLabels["gamma"] {
+		t.Errorf("reference leaked gamma: a product NEITHER group rule admits is visible")
+	}
+
+	// Teardown, reference-blocking rows first, then prove no ZQ7 ir.rule remains.
+	cleanupRuleCompose(t, godoAdminCall)
+	cleanupRuleCompose(t, odooAdminCall)
+	for _, side := range []struct {
+		name string
+		call accessCall
+	}{{"godo", godoAdminCall}, {"reference", odooAdminCall}} {
+		if ids := securityACLSearchIDs(t, side.call, "ir.rule", [][]interface{}{
+			{"name", "ilike", ruleComposePrefix},
+		}); len(ids) != 0 {
+			t.Errorf("ZQ7RuleCompose ir.rule rows remain on %s after teardown: %v", side.name, ids)
+		}
+	}
 }

@@ -166,7 +166,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			name,
 			model_id,
 			domain_force,
-			groups,
+			groups::text,
 			active,
 			global
 		FROM ir_rule
