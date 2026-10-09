@@ -15,9 +15,10 @@ import (
 // work inside a larger one, so the observable questions are:
 //
 //  1. mixed_valid_and_invalid: with one valid and one invalid row, which of the
-//     two rows exist afterwards on each side? Both are asserted explicitly, the
-//     valid row's presence and the invalid row's absence, so neither a system
-//     that kept everything nor one that kept nothing can pass unnoticed.
+//     two rows exist afterwards on each side? The ABSENCE of both is asserted
+//     explicitly on each side -- see MEASURED below: neither system keeps the
+//     valid row -- so a system that kept everything, and one that kept only the
+//     invalid row, both fail.
 //  2. later_rows_still_checked: with an invalid row FIRST and another invalid row
 //     after a valid one, does the first failure abort the unit of work? A
 //     missing savepoint would stop at the first error; isolation means every
