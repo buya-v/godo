@@ -98,3 +98,20 @@ failure. Five such reds were measured against zero code-caused ones. **Telling
 them apart:** a crash hits *different* specs each run and they pass standalone;
 a real regression hits the *same* spec across chromium, firefox and webkit. Do
 not re-run the browser suite above load ~12; wait for the host to quieten.
+
+## Promoted rules (run 2026-10-09-orm010-savepoint)
+
+- A brief or ledger note that asserts a SYMBOL NAME must have grep-verified the
+  symbol exists in source first. A phantom `RollbackTo` reached the ledger twice
+  because the brief invented it. *enforced by:* the independent reviewer verifies
+  every cited symbol and `file:line` before looking further, and a protected
+  task's `review_questions` require the citation.
+- A grep used to establish "no callers" must not exclude test paths: `grep -v
+  'internal/db/transaction'` silently hid six `tx.Savepoint()` calls in
+  `transaction_test.go`. Scope such a claim to "no PRODUCTION caller" and show
+  the test hits. *enforced by:* the reviewer re-runs any "no callers" grep
+  without the exclusion and reports the delta.
+- Before diagnosing a browser-spec failure, re-run the gate with
+  `VERIFY_E2E_WORKERS=1`. Two workers under host contention crash firefox on
+  random specs; one worker ran the same 72 specs green. *enforced by:* the
+  pre-flight step in `.softhouse/uat.md` and `verify-run.sh`'s own knob.

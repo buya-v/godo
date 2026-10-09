@@ -1,0 +1,3 @@
+run_id	task	role	model	status	attempts	failure_tags	title	files_hint
+2026-10-09-orm010-savepoint	T1	test_writer	sonnet	approved	1		Differential savepoint-isolation test via the CSV import row loop	backend/internal/compatdiff/savepoint_differential_test.go
+2026-10-09-orm010-savepoint	T2	coder	sonnet	approved	1	review-caught-defect	Re-attribute ORM-010 six legs in the ledger	docs/compatibility/MATRIX.md

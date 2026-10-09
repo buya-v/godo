@@ -1,0 +1,74 @@
+{
+  "run_id": "2026-10-09-orm010-savepoint",
+  "pipeline_version": "2.8",
+  "feature": "ORM-010 savepoint differential + leg re-attribution",
+  "requirement": "Close ORM-010's genuinely-uncovered savepoint leg with a differential test, and correct the ledger's leg attribution after the scout found recompute already covered.",
+  "status": "complete",
+  "isolation": "shared-sequential",
+  "budget_tokens": 800000,
+  "brief": null,
+  "backlog": [
+    "godo's savepoint API has no caller outside internal/db: Transaction.Savepoint() is called only by six lines of internal/db/transaction_test.go, and NewSavepoint() only by Transaction.Savepoint() itself at transaction.go:102. No production path reaches it; savepoint semantics are reached only via the nested BeginTx at api/rest/router.go:1055. Either wire the explicit API or delete it. (Corrected: an earlier draft of this item named a symbol 'RollbackTo' that does not exist.)",
+    "ORM-010a (d34ce09) under-credited the recompute leg, declaring it uncovered while TestComputedFieldsDifferential already compared a dependency-write recompute on both sides. Audits should check whether an existing test satisfies a criterion word before declaring the leg uncovered.",
+    "Strengthen savepoint_differential_test.go's later_rows_still_checked: the guards at :87 and :94 are count-based (>=2 reports per side) and do not attribute reports to DISTINCT rows, so two reports about one row would satisfy them. Needed before ORM-010's savepoint leg can support any promotion argument."
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Differential savepoint-isolation test via the CSV import row loop",
+      "agent_role": "test_writer",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/compatdiff/savepoint_differential_test.go"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "committed e5e989d on main (shared-sequential); test TestDifferentialSavepointIsolation, 2 subtests, h.odoo=4, t.Skip=0; FINDING: neither side keeps the valid row -- both imports are all-or-nothing, so the savepoint property observed is 'later rows still evaluated', not sibling survival; tokens=58038",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "out_of_scope": "Do NOT touch internal/db/transaction.go or the Savepoint/NewSavepoint/RollbackTo API, api/rest/router.go, or any existing test. Do NOT attempt the retry or cache legs. Do NOT change docs/compatibility/MATRIX.md -- T2 owns the ledger.",
+      "notes_to_executor": "The pinned reference is SHARED by every agent: prefix every record you create with ZQ7 and delete all of them before finishing, children before parents. Never change a reference setting, group, company, currency, pricelist or installed module. A new differential defaults GODO_URL to http://localhost:8081 and is redirected on the command line, never by editing the default. Never add a skip or weaken an assertion.",
+      "description": "SCOPE SELF-CHECK (run first): confirm backend/internal/compatdiff/savepoint_differential_test.go does NOT exist; you are creating it. If any other file must change, STOP and report.\n\nWrite ONE new differential test, TestDifferentialSavepointIsolation, in a NEW file backend/internal/compatdiff/savepoint_differential_test.go, closing ORM-010's savepoint leg. Read backend/internal/compatdiff/transaction_rollback_differential_test.go first and follow its harness setup, ZQ7 naming and teardown.\n\nWHAT TO COMPARE. A savepoint isolates ONE failing unit of work inside a larger one: the failing unit rolls back, its siblings survive. Both systems expose that through a per-row import.\n  godo: POST /:model/import (api/rest/router.go:176). Its row loop opens a NESTED BeginTx per row (router.go:1055), which is a savepoint under the hood, so a failing row rolls back alone. Send a multi-row CSV for res.partner with one valid row and one invalid row (an unparseable value in a typed field is the established failure mode; see commit 8dcb03f).\n  reference: base_import is installed, so res.partner load() over execute_kw is the single-call equivalent.\nAssert on BOTH sides that after the mixed import the VALID row's record exists and the INVALID row's does not. Assert the negative explicitly -- the invalid row must NOT be present -- or a system that rolled everything back, or committed everything, would pass.\n\nIF THE TWO SIDES DIVERGE -- for example godo rolls the whole import back where the reference keeps the good row -- that is a FINDING. Record it as a RECORDED DIVERGENCE with each side's measured outcome and do NOT change production code to force agreement. godo's import may be all-or-nothing on some paths (8dcb03f seeds importErrors with row parse errors); if you measure that, say so plainly and pin each side's measured behaviour.\n\nThe test must make real reference calls through the harness's h.odoo* helpers, not godo-only assertions. A test with zero reference calls does not close a differential leg -- that is exactly why ORM-010's concurrency leg was rejected once.\n\nPlanning-time result (red): grep -rc TestDifferentialSavepointIsolation backend/internal/compatdiff/ -> 0 matches; the file does not exist.\n\nDone when: `cd backend && GODO_URL=http://localhost:8081 go test -count=1 -run '^TestDifferentialSavepointIsolation$' ./internal/compatdiff/ 2>&1 | tail -5` prints a line starting `ok` with exit 0, AND `grep -c 'h\\.odoo' backend/internal/compatdiff/savepoint_differential_test.go` returns 1 or more (proving the test is two-sided), AND you state in the handoff how many t.Skip guards the file has and that each is a reference-unreachable guard.",
+      "evidence": ".softhouse/uat-evidence/2026-10-09-orm010-savepoint/T1-acceptance.log",
+      "tokens_spent": 58038
+    },
+    {
+      "id": "T2",
+      "title": "Re-attribute ORM-010's six legs in the ledger",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/compatibility/MATRIX.md"
+      ],
+      "dependencies": [
+        "T1"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "note": "committed 85118ba + orchestrator corrections; ORM-010 evidence append-only, status/criterion untouched; independent review PASS then DELTA PASS; reviewer caught two orchestrator errors (ZERO-callers scope, and the phantom symbol RollbackTo); tokens=48326",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which cell of the ORM-010 row did you append to, and how did you verify the status and criterion cells are byte-identical to before?",
+        "Which test does the note credit for each of the four covered legs, and is each one two-sided? Cite the h.odoo evidence.",
+        "Where does the note state that retry and cache are not satisfiable over RPC, and does it give the reason for each?",
+        "Does the note correct ORM-010a's under-crediting of recompute, and does it cite the existing test by name?"
+      ],
+      "out_of_scope": "Do NOT change ORM-010's status cell (it stays 'Locally verified'). Do NOT change its criterion cell. Do NOT touch any other row. Do NOT add or change any test or code.",
+      "notes_to_executor": "MATRIX.md's evidence column is the THIRD of five cells, split on ' | '. It is APPEND-ONLY: keep every existing character including the trailing sentence, then append after ' ; '. The status cell (4th) and criterion cell (5th) are protected and the gate fails a criterion change. End your appended sentence with a space before the closing pipe.",
+      "description": "SCOPE SELF-CHECK (run first): `git diff --name-only` must be empty, and your only file is docs/compatibility/MATRIX.md. If anything else must change, STOP and report.\n\nAppend ONE note to row ORM-010's EVIDENCE cell recording where its six criterion legs now stand. The criterion is 'Complete savepoint/rollback/retry/concurrency/cache/recompute differential suite' and it stays UNCHANGED, as does the status cell -- 4 of 6 is not 'complete'.\n\nState, per leg, with the test function and the exact command:\n  COVERED rollback -- TestDifferentialTransactionRollback.\n  COVERED concurrency -- TestStockTwoSidedReservationRaceDifferential (passes as a recorded divergence: godo admits one reservation of a one-unit quant where the reference over-reserves two, so godo is stricter).\n  COVERED savepoint, NARROWLY -- TestDifferentialSavepointIsolation (backend/internal/compatdiff/savepoint_differential_test.go, commit e5e989d), run as `cd backend && GODO_URL=http://localhost:8081 go test -count=1 -run '^TestDifferentialSavepointIsolation$' ./internal/compatdiff/`. READ .softhouse/handoff/2026-10-09-orm010-savepoint/T1.md BEFORE WRITING, and state the narrowness honestly rather than implying more: what the test measured is that NEITHER system keeps the valid row when a sibling row fails -- godo's /import and the reference's res.partner.load() are BOTH all-or-nothing at the import boundary (reference returned ids=false; godo returned HTTP 200 with imported=0 failed=1), and the test pins that agreement explicitly, asserting the absence of both the valid and the invalid row on each side. So the savepoint property this leg now covers is that a failing row does NOT prevent later rows from being evaluated (subtest later_rows_still_checked: bad/good/bad surfaces BOTH failures on both sides), which is the observable effect of the per-row nested transaction. It is NOT sibling survival, and the note must say so. Say also that the error-report SHAPE diverges and is recorded, not forced equal: the reference returned 2 messages where godo returned 4 error entries for the same bad/good/bad import.\n  COVERED recompute -- TestComputedFieldsDifferential, which ALREADY creates a dependency chain, writes a dependency (product_uom_qty and price_unit on sale.order.line) and compares the recomputed amount_untaxed/amount_total on both sides, plus an unlink-triggered recompute. CORRECT ORM-010a (d34ce09) HERE: it declared this leg uncovered by dismissing that test as 'ORM-006 value parity, not ORM-010 ordering', but the criterion word is 'recompute', and 001a itself concluded that only value parity is observable over RPC. Say the leg was already covered and the audit under-credited it.\n  NOT SATISFIABLE retry -- both dispatchers retry serialisation failures internally (reference service.model.retrying MAX_TRIES=5; godo concurrencyErrorCodes 55P03/40001/40P01 with maxTriesOnConcurrencyFailure=5) and mask a forced conflict into the same successful result, so a plain RPC call cannot observe it.\n  NOT SATISFIABLE cache -- the reference's environment cache is per-request.\nSo 4 of 6 legs are covered (savepoint only in the narrow sense above), 2 are structurally unclosable over the RPC boundary, and the row cannot reach 'complete' as the criterion is worded. Say that plainly: it is a finding about the criterion, not a gap to grind at.\n\nAlso record the fact this run established: godo's explicit savepoint API (Savepoint, NewSavepoint, RollbackTo in internal/db/transaction.go) has ZERO callers outside that file, and savepoint semantics are reached only via the nested BeginTx in the CSV import row loop at api/rest/router.go:1055.\n\nPlanning-time result (red): the ORM-010 evidence cell contains 'ORM-010g' 0 times and is 18,131 characters.\n\nDone when: this command exits 0 --\n  python3 -c \"import sys;r=[l for l in open('docs/compatibility/MATRIX.md') if l.startswith('| ORM-010 |')];c=r[0].rstrip().split(' | ');ev=c[2];sys.exit(0 if len(c)==5 and c[3].strip()=='Locally verified' and ev.count('ORM-010g')>=1 and '4 of 6' in ev else 1)\"\nAND `git diff --name-only` lists only docs/compatibility/MATRIX.md.",
+      "evidence": ".softhouse/uat-evidence/2026-10-09-orm010-savepoint/T2-acceptance.log",
+      "tokens_spent": 48326,
+      "review_tokens": 165586,
+      "failure_tags": [
+        "review-caught-defect"
+      ]
+    }
+  ]
+}

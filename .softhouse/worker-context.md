@@ -87,6 +87,9 @@ differential and does not close a differential leg.
 
 Never run `./...` tests, never `go test -race ./...`, never `-v` on a whole
 package, and never Playwright — the orchestrator runs the full gate per task.
+(For the orchestrator's reference: when the host is contended, the gate's
+browser leg is re-run with `VERIFY_E2E_WORKERS=1`; two workers crash firefox on
+random specs, one worker runs the same 72 specs green.)
 Pipe output through `| tail -40`.
 
 ## Git rules in shared-sequential mode
