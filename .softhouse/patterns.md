@@ -49,6 +49,17 @@ These are acceptance rules, not advice. A task that violates one is not done.
    every file in `internal/compatdiff`, and is pointed elsewhere on the command
    line — never by editing the default.
 
+## Before closing a core-framework gap
+
+Read `docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md`. It records, per
+feature, whether to copy Odoo's design, diverge on mechanism, diverge on
+semantics, or be deliberately stricter — and why. The default failure mode is
+reimplementing Odoo's Python-shaped design in Go because that is what Odoo's
+source shows. Two calls that a task MUST carry explicitly, because a worker will
+otherwise build the Odoo version: related fields are **read-time joins with
+build-time path resolution**, never stored-and-recomputed; and field `domain` is
+**structured JSON or a server-side answer**, never a Python expression string.
+
 ## Environment topology
 
 | What | Where |

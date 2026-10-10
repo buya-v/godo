@@ -78,6 +78,15 @@ differential and does not close a differential leg.
    test database deadlock with `SQLSTATE 40P01`, which looks like a real failure
    and is not.
 
+## Core-framework tasks
+
+If your task closes a gap in the ORM, fields, security or views, read
+`docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md` first. It says per feature
+whether to follow Odoo's design or deliberately not to. Do not infer the design
+from Odoo's source: much of it is shaped by Python's constraints and is the wrong
+answer in Go. If your task's description contradicts that document, STOP and
+report rather than choosing.
+
 ## Verify commands (SCOPED — run only what your task touches)
 
     cd backend && go build ./...
