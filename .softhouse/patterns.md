@@ -60,6 +60,12 @@ otherwise build the Odoo version: related fields are **read-time joins with
 build-time path resolution**, never stored-and-recomputed; and field `domain` is
 **structured JSON or a server-side answer**, never a Python expression string.
 
+HARD GATE: **check the pinned reference still has the design before copying it.**
+Three subsystems in godo reimplement an Odoo that no longer exists — most plainly
+`ir_translation`, which Odoo deleted in 16 and which `to_regclass` reports absent
+on the pinned 18. One query against :8070 settles it. Part II of the decisions
+document lists the rest and what to do with each.
+
 ## Environment topology
 
 | What | Where |

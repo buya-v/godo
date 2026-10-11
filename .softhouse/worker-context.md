@@ -85,7 +85,8 @@ If your task closes a gap in the ORM, fields, security or views, read
 whether to follow Odoo's design or deliberately not to. Do not infer the design
 from Odoo's source: much of it is shaped by Python's constraints and is the wrong
 answer in Go. If your task's description contradicts that document, STOP and
-report rather than choosing.
+report rather than choosing. Its Part II judges what is already built; before you
+copy an Odoo design, confirm the pinned reference still has it.
 
 ## Verify commands (SCOPED — run only what your task touches)
 
