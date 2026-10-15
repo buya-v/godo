@@ -106,7 +106,7 @@ func processMany2manyField(
 			return fmt.Errorf("invalid many2many command opcode")
 		}
 		switch opcode {
-		case 0: // CREATE - create target and link it
+		case cmdCreate:
 			if len(cmd) < 3 {
 				return fmt.Errorf("create command requires values")
 			}
@@ -122,7 +122,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to link created relation: %w", err)
 			}
 
-		case 1: // UPDATE - update target record, keep relation
+		case cmdUpdate:
 			if len(cmd) < 3 {
 				return fmt.Errorf("update command requires id and values")
 			}
@@ -135,7 +135,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to update related record: %w", err)
 			}
 
-		case 2: // DELETE - delete target record and relation
+		case cmdDelete:
 			if len(cmd) < 2 {
 				return fmt.Errorf("delete command requires id")
 			}
@@ -147,7 +147,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to delete related record: %w", err)
 			}
 
-		case 4: // ADD - add relationship
+		case cmdLink:
 			if len(cmd) < 2 {
 				return fmt.Errorf("add command requires id")
 			}
@@ -165,7 +165,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to add many2many relation: %w", err)
 			}
 
-		case 3: // UNLINK - remove one relationship, keep target record
+		case cmdUnlink:
 			if len(cmd) < 2 {
 				return fmt.Errorf("unlink command requires id")
 			}
@@ -177,7 +177,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to unlink many2many relation: %w", err)
 			}
 
-		case 5: // CLEAR - remove all relationships, keep target records
+		case cmdClear:
 			if err := validateMany2manyClearCompanyIsolation(ctx, dbPool, reg, model, fieldName, field, relationModel, recordID); err != nil {
 				return err
 			}
@@ -185,7 +185,7 @@ func processMany2manyField(
 				return fmt.Errorf("failed to clear many2many relations: %w", err)
 			}
 
-		case 6: // REPLACE - replace all relationships
+		case cmdSet:
 			if len(cmd) < 3 {
 				return fmt.Errorf("replace command requires mode and ids array")
 			}

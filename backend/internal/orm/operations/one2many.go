@@ -128,7 +128,7 @@ func processOne2manyField(
 			return fmt.Errorf("invalid one2many command opcode")
 		}
 		switch opcode {
-		case 0: // CREATE
+		case cmdCreate:
 			if len(cmd) < 3 {
 				return fmt.Errorf("create command requires values")
 			}
@@ -144,7 +144,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to create one2many record: %w", err)
 			}
 
-		case 1: // UPDATE
+		case cmdUpdate:
 			if len(cmd) < 3 {
 				return fmt.Errorf("update command requires id and values")
 			}
@@ -159,7 +159,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to update one2many record: %w", err)
 			}
 
-		case 2: // DELETE
+		case cmdDelete:
 			if len(cmd) < 2 {
 				return fmt.Errorf("delete command requires id")
 			}
@@ -173,7 +173,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to delete one2many record: %w", err)
 			}
 
-		case 3: // UNLINK (remove an existing record from the parent)
+		case cmdUnlink:
 			if len(cmd) < 2 {
 				return fmt.Errorf("unlink command requires id")
 			}
@@ -195,7 +195,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to unlink one2many record: %w", err)
 			}
 
-		case 4: // LINK (link existing record)
+		case cmdLink:
 			if len(cmd) < 2 {
 				return fmt.Errorf("link command requires id")
 			}
@@ -218,7 +218,7 @@ func processOne2manyField(
 				return fmt.Errorf("failed to link one2many record: %w", err)
 			}
 
-		case 5: // CLEAR (remove every child currently linked to the parent)
+		case cmdClear:
 			// Odoo's Command.CLEAR ignores any payload and removes all of the
 			// parent's children. It is not a one-id alias for command 3: the
 			// previous handler rejected (5,) and misread (5, id) as a detach,
@@ -236,7 +236,7 @@ func processOne2manyField(
 				}
 			}
 
-		case 6: // SET (replace all linked records)
+		case cmdSet:
 			if len(cmd) < 3 {
 				return fmt.Errorf("set command requires mode and ids array")
 			}
