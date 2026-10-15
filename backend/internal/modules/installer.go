@@ -751,26 +751,18 @@ func (i *Installer) BootstrapModuleModels(ctx context.Context, moduleName string
 
 		// Register the model in ir_model. This must be idempotent and safe to
 		// run before migrations on install and on every upgrade. An existing
-		// row keeps its name (ON CONFLICT (model) only bumps write_date):
-		// ir_model.name is unique, so renaming an existing row to the registry
-		// description could collide, and a previous install may already have
-		// recorded a display name for this model.
+		// row keeps its name (ON CONFLICT (model) only bumps write_date): a
+		// previous install may already have recorded a display name for this
+		// model, and BootstrapModels owns refreshing name/state on server start.
 		//
-		// For a new row whose registry description is already used by another
-		// model, keep that existing row's name and register this model under
-		// its technical name instead of failing on ir_model's unique name
-		// index. godo's mail.activity and crm.activity both describe themselves
-		// as "Activities"; the reference distinguishes them as "Activity" and
-		// "Activities", which godo's registry does not record.
+		// A new row is named by the registry description, plainly. Migration
+		// 000066 dropped ir_model_name_key UNIQUE (name), so two models sharing
+		// a description no longer collide and no technical-name substitution is
+		// needed. These are code-defined models, so state is 'base'.
 		var modelID int
 		err := i.q().QueryRow(ctx, `
 			INSERT INTO ir_model (model, name, state, create_date, write_date)
-			SELECT $1::VARCHAR,
-			       CASE WHEN EXISTS (SELECT 1 FROM ir_model WHERE name = $2::VARCHAR)
-			            THEN $1::VARCHAR
-			            ELSE $2::VARCHAR
-			       END,
-			       'manual', NOW(), NOW()
+			VALUES ($1::VARCHAR, $2::VARCHAR, 'base', NOW(), NOW())
 			ON CONFLICT (model) DO UPDATE SET write_date = NOW()
 			RETURNING id
 		`, modelName, model.Description()).Scan(&modelID)

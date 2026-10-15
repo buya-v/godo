@@ -59,9 +59,8 @@ func TestInstaller_BootstrapsModelsBeforeMigrations(t *testing.T) {
 
 	// A model the module already registered keeps its recorded name even when
 	// the registry description changes; a new model whose description is
-	// already taken by another ir_model row keeps that existing row's name and
-	// registers under its technical name instead of failing on ir_model's
-	// unique name index.
+	// already used by another ir_model row is still named by its description
+	// (migration 000066 dropped the UNIQUE(name) constraint).
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO ir_model (model, name, state, create_date, write_date)
 		VALUES ($1, $2, 'manual', NOW(), NOW())
@@ -84,8 +83,8 @@ func TestInstaller_BootstrapsModelsBeforeMigrations(t *testing.T) {
 	if got := bootstrapAccessCount(ctx, pool, "xtboot.widget.user"); got != 1 {
 		t.Fatalf("after upgrade: xtboot.widget.user rows = %d, want 1 (new migration joined ir_model before the new model was bootstrapped)", got)
 	}
-	if got := bootstrapModelName(ctx, pool, bootstrapWidgetModel); got != bootstrapWidgetModel {
-		t.Fatalf("after upgrade: ir_model name for %s = %q, want the technical name %q (description %q was already used)", bootstrapWidgetModel, got, bootstrapWidgetModel, bootstrapCollisionName)
+	if got := bootstrapModelName(ctx, pool, bootstrapWidgetModel); got != bootstrapCollisionName {
+		t.Fatalf("after upgrade: ir_model name for %s = %q, want the description %q (ir_model.name is no longer unique, so a shared description must not be replaced by the technical name)", bootstrapWidgetModel, got, bootstrapCollisionName)
 	}
 	if got := bootstrapModelName(ctx, pool, bootstrapSentinelModel); got != bootstrapCollisionName {
 		t.Fatalf("after upgrade: colliding row name = %q, want %q kept", got, bootstrapCollisionName)
