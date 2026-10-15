@@ -1,0 +1,104 @@
+-- Prepare the ir_model mirror for a real upsert (T2 rewrites BootstrapModels,
+-- which today is INSERT ... ON CONFLICT (model) DO NOTHING and therefore never
+-- refreshes a label or a state). Two facts measured on 2026-10-15 against the
+-- pinned Odoo 18 reference make that upsert unsafe until this migration runs.
+--
+-- (a) ir_model carries a godo-only `ir_model_name_key UNIQUE (name)`.
+--     The reference does not have it: its only unique constraint on ir_model is
+--     `ir_model_obj_name_uniq UNIQUE (model)`, and the reference demonstrably
+--     violates godo's extra one -- grouping godo_ref_apps.ir_model by
+--     name->>'en_US' having count(*)>1 returns four shared labels ("Qweb Field
+--     Image", "Payment Methods", "Product Label Report", "Stock Replenishment
+--     Report"), each twice. A label is not an identity: two models may legally
+--     describe themselves the same way. godo has 0 such collisions today, so
+--     this is a latent failure, not a live one -- an upsert that writes `name`
+--     would hit it the first time two godo models share a description. Drop it
+--     before it is load-bearing. `ir_model_model_key UNIQUE (model)` matches
+--     the reference and is deliberately left in place; it is the real identity
+--     and the upsert's conflict target. The separate non-unique index
+--     `idx_ir_model_name` is also left alone -- only the uniqueness goes.
+--
+-- (b) 141 of godo's 143 ir_model rows carry state='manual', against 0 of the
+--     reference's (godo_ref: 140 rows, all 'base'). In Odoo `manual` means
+--     "a user created this model at runtime and may delete it"; godo is
+--     labelling its own code-defined models as user data, which misreports
+--     every row to any client that reads state and would make a future
+--     "delete the manual models" operation destroy the registry mirror.
+--
+-- Why the state backfill may be blanket: every row present is code- or
+-- seed-defined, verified row by row rather than assumed.
+--   * Every writer of ir_model outside *_test.go writes a code- or
+--     seed-derived row, never a user-authored one -- which is what makes the
+--     blanket backfill safe. There are ten that CREATE A ROW OR SET ITS
+--     STATE -- the criterion this count uses, and the only one either premise
+--     depends on. (Fifteen files touch ir_model in all: the other five are
+--     four DELETE-only down migrations, 000016's paired name UPDATE, and the
+--     uninstall DELETE at internal/modules/installer.go:615. A DELETE cannot
+--     produce a user-authored row and a name UPDATE cannot change a state, so
+--     none of them can affect either premise.) Enumerated by the independent
+--     review of this migration; eight hard-code state='manual', one writes
+--     'base' explicitly (000014, for 'ir.filters') and one writes no state at
+--     all (000016, name only). That the eight are uniformly 'manual' is a
+--     SEPARATE fact, and it is what makes the down migration's restore
+--     correct; it is relied on at down.sql:5-11, not here. The ten:
+--       - backend/internal/models/bootstrap_models.go:25 -- the registry
+--         mirror insert, called once from backend/cmd/server/main.go:193;
+--       - backend/internal/modules/installer.go:767 -- a second Go writer,
+--         ON CONFLICT (model) DO UPDATE SET write_date = NOW(), state 'manual';
+--       - seven module migrations that seed a row for their own model:
+--         modules/mail/migrations/000006_mail_activity_model_access.up.sql:25,29,
+--         000007_mail_templates.up.sql:37, 000010_mail_notifications.up.sql:38,
+--         000013_mail_compose_message.up.sql:77,
+--         modules/accounting/migrations/000011_account_tax.up.sql:44,
+--         modules/base/migrations/000006_bus_presence.up.sql:25, and
+--         modules/base/migrations/000016_rename_company_labels_to_organisation.up.sql:22
+--         (which UPDATEs name only);
+--       - backend/migrations/000014_add_saved_filters.up.sql:31, the one writer
+--         that sets state='base' explicitly, for 'ir.filters'.
+--     Two earlier drafts of this comment were wrong and both were caught by
+--     independent review, not by the author. The first said "exactly two
+--     writers". The second replaced it with "every one of them hard-codes
+--     state='manual'", a universal falsified by two of the ten bullets
+--     directly below it. The conclusions never changed; the claims did not
+--     survive checking, which is the standard this project enforces -- and
+--     the second failure shows that restating a premise more confidently is
+--     not the same as verifying it.
+--     NOTE for the follow-up task: because state's column DEFAULT is still
+--     'manual' and those writers still hard-code it, the all-'base' state this
+--     migration establishes is a point-in-time fact, not an invariant.
+--   * Every one of the 143 model names was resolved to its origin; the counts
+--     below partition the 143 exactly (88 + 50 + 3 + 1 + 1).
+--       - 88 appear verbatim in a registry.NewModel / NewTransientModel call
+--         in a non-test .go file under backend/ (e.g.
+--         backend/modules/accounting/models.go:349,
+--         backend/modules/mail/models/mail_compose_message.go:43).
+--       - 50 are test-generated: `test.*`, or a name carrying a 15+ digit
+--         nanosecond stamp -- including two `res.partner.<ns>` /
+--         `res.users.<ns>` rows -- left behind by suites that were pointed at
+--         this database.
+--       - 3 are utm.source / utm.medium / utm.campaign, declared in a
+--         table-driven loop at backend/modules/base/models/utm_models.go:18-20
+--         rather than as a literal argument, so still code-defined.
+--       - 1 is 'ir.filters', seeded by 000014 above.
+--       - 1 is 'account.account.type', a code-defined godo model until commit
+--         c077276 removed it (APP-ACC-001); BootstrapModels never deletes, so
+--         its row outlived its declaration.
+--     Not one row is user-authored.
+--   * ir_model_fields holds 8 rows, all for 'ir.filters', all from the same
+--     000014 seed -- no runtime-defined model has ever added a field either.
+--   Note on what is NOT evidence: ir.model IS a registered ORM model
+--   (backend/modules/base/models/ir_model_model.go:14) with create rights for
+--   the Administration / Access Rights group, so a REST create is reachable in
+--   principle; and because that registry entry declares no create_uid, a row
+--   created that way would also have create_uid NULL. "All 143 rows have
+--   create_uid NULL" therefore proves nothing on its own, which is why the
+--   check above is by model name instead.
+--
+-- Deliberately not touched: write_date. This is a schema correction, not a
+-- user write, and a backfilled timestamp cannot be undone by the down
+-- migration.
+ALTER TABLE ir_model DROP CONSTRAINT IF EXISTS ir_model_name_key;
+
+UPDATE ir_model
+   SET state = 'base'
+ WHERE state IS DISTINCT FROM 'base';
