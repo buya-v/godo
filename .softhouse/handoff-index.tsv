@@ -1,3 +1,9 @@
 run_id	task	role	model	status	attempts	failure_tags	title	files_hint
 2026-10-09-orm010-savepoint	T1	test_writer	sonnet	approved	1		Differential savepoint-isolation test via the CSV import row loop	backend/internal/compatdiff/savepoint_differential_test.go
 2026-10-09-orm010-savepoint	T2	coder	sonnet	approved	1	review-caught-defect	Re-attribute ORM-010 six legs in the ledger	docs/compatibility/MATRIX.md
+2026-10-11-core-mechanical	T1	coder	orchestrator	approved	1		Delete the unused orm/recordset package	backend/internal/orm/recordset/
+2026-10-11-core-mechanical	T2	coder	sonnet	approved	1	incomplete-test-coverage	View-modifier evaluator fails closed and surfaces the failure	frontend/src/utils/evalModifier.ts
+2026-10-11-core-mechanical	T3	coder	sonnet	approved	1		Cron job with no handler fails instead of reporting success	backend/internal/cron/scheduler.go
+2026-10-11-core-mechanical	T4	coder	sonnet	approved	1		fields_get emits depends, translate and company_dependent	backend/internal/api/jsonrpc/model_service.go
+2026-10-11-core-mechanical	T5	test_writer	sonnet	approved	1		Differential test for the three new fields_get attributes	backend/internal/compatdiff/fields_get_attributes_differential_test.go
+2026-10-11-core-mechanical	T6	coder	sonnet	approved	1	brief-defect	Name the x2many command opcodes	backend/internal/orm/operations/many2many.go

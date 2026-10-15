@@ -60,6 +60,17 @@ otherwise build the Odoo version: related fields are **read-time joins with
 build-time path resolution**, never stored-and-recomputed; and field `domain` is
 **structured JSON or a server-side answer**, never a Python expression string.
 
+HARD GATE: **an ad-hoc `go test` over more than one package MUST pass `-p 1`.**
+Go runs *packages* in parallel by default, and every backend package shares the
+one test database, so `go test ./internal/orm/... ./internal/api/...` is itself
+"two suites at once" -- the thing this project forbids. Measured 2026-10-15: the
+bare command failed a DIFFERENT test on each of two consecutive runs
+(`TestRequireReadableReportsWithheldRecords`, then
+`TestIntegration_UnlinkScrubsArrayStoredMany2many`), while `-p 1` gave 13 of 13
+packages ok twice running. Enforcing check: the gate is unaffected because
+`scripts/test-backend.sh:47` already hardcodes `-p 1 -parallel 1`; prefer that
+script, and never write a bare multi-package selector into a task brief.
+
 HARD GATE: **check the pinned reference still has the design before copying it.**
 Three subsystems in godo reimplement an Odoo that no longer exists — most plainly
 `ir_translation`, which Odoo deleted in 16 and which `to_regclass` reports absent

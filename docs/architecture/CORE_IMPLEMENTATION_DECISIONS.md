@@ -142,13 +142,22 @@ The `Field` struct in `internal/orm/registry/registry.go` already carries
 `fields_get` (`internal/api/jsonrpc/model_service.go`) serialises ten attributes
 and none of those three is among them.
 
-So **four of the twenty-seven missing attributes are a serialiser change, not a
-feature** (`name` is the field's own key). This also makes two recorded ledger
-divergences obsolete: the notes saying godo "never emits `depends`" describe a
-reporting gap, not a capability gap.
+So **four of the missing attributes are a serialiser change, not a feature**
+(`name` is the field's own key). This also makes two recorded ledger divergences
+obsolete: the notes saying godo "never emits `depends`" describe a reporting gap,
+not a capability gap.
 
 Do this first. It is cheap, it is verifiable, and it measurably moves the
-10-of-37 attribute count.
+attribute count.
+
+**Measured 2026-10-15, correcting an earlier figure of 37 in this document:** the
+pinned reference returns **35** distinct attribute keys for `res.partner` (36
+across `res.partner`, `res.users` and `ir.model`). godo emits **10** of them, and
+this change takes it to 13. The presence rules are exact: `depends` and
+`company_dependent` appear on every field (70 of 70 on `res.partner`), and
+`translate` appears on exactly the `char`, `html` and `text` types and on no
+other — 27 of 70 fields. Evidence:
+`.softhouse/uat-evidence/2026-10-11-core-mechanical/reference-fields_get-res.partner.log`.
 
 ### Polymorphic reference — STRICTER
 

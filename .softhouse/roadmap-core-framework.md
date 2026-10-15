@@ -13,9 +13,14 @@ modules. Business modules are out.
 There is no completion percentage, and the September audit's framing is the one
 that held up: measure against a frozen baseline. Two instruments:
 
-- **`fields_get` attribute coverage.** The pinned Odoo 18 returns **37** distinct
-  attribute keys for `res.partner` (measured 2026-10-11). godo returns **10** of
-  them. Run 1 takes that to 13.
+- **`fields_get` attribute coverage.** The pinned Odoo 18 returns **35** distinct
+  attribute keys for `res.partner`, 36 across `res.partner`/`res.users`/`ir.model`
+  (measured 2026-10-15; an earlier note in this file said 37, which was a
+  miscount of the same list). On `res.partner` godo returned **8** before run 1
+  and returns **11** after it, measured over JSON-RPC against a reviewer rebuilt
+  from the tree. Counting the keys godo *can* emit on some model — `related` for
+  an `_inherits` delegate, `relation_field`/`inverse` for a one2many with a
+  declared inverse — it is **13 of 35**, up from 10.
 - **`docs/compatibility/MATRIX.md`** — 62 rows, 41 capability and 21
   infrastructure. 8 capability rows are Differentially verified.
 

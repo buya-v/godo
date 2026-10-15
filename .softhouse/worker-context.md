@@ -88,6 +88,14 @@ answer in Go. If your task's description contradicts that document, STOP and
 report rather than choosing. Its Part II judges what is already built; before you
 copy an Odoo design, confirm the pinned reference still has it.
 
+## Running Go tests
+
+Never run two Go suites at once; they share one test database and deadlock with
+SQLSTATE 40P01. This includes a SINGLE command that names more than one package:
+Go parallelises across packages, so `go test ./internal/orm/... ./internal/api/...`
+is two suites at once. Pass `-p 1` whenever your selector covers more than one
+package, or use `./scripts/test-backend.sh`, which already does.
+
 ## Verify commands (SCOPED — run only what your task touches)
 
     cd backend && go build ./...
