@@ -281,14 +281,31 @@ func TestDifferentialRegisteredModelMetadata(t *testing.T) {
 
 // MAIL-002g: the label-drift guard.
 //
-// ir_model.name is UNIQUE (ir_model_name_key) and each row is written by
-// bootstrap from model.Description() with ON CONFLICT (model) DO NOTHING, so a
-// declared label that already belongs to another model's row -- or that differs
-// from a row seeded earlier by a migration -- can never take effect: the row
-// keeps its existing name and the code silently misstates what the system
-// serves. mail.activity/mail.activity.type were exactly that case: the code
-// said "Activities"/"Activity Types" while crm.activity/crm.activity.type
-// already held those names, so the served rows are "Activity"/"Activity Type".
+// BOTH PREMISES THIS GUARD WAS BUILT ON ARE NOW GONE, as of 2026-10-15. It
+// originally read: ir_model.name is UNIQUE (ir_model_name_key) and each row is
+// written by bootstrap with ON CONFLICT (model) DO NOTHING, so a declared label
+// that already belongs to another model's row -- or that differs from a row
+// seeded earlier by a migration -- can never take effect. Since then:
+//   - migration 000066 DROPPED ir_model_name_key. The pinned Odoo 18 never had
+//     it (its only unique constraint on ir_model is UNIQUE (model)) and carries
+//     four duplicate en_US labels of its own, so two models sharing a label is
+//     legal there and is now legal here.
+//   - bootstrap_models.go is now ON CONFLICT (model) DO UPDATE, so a changed
+//     declared label DOES reach ir_model.name on the next start. That is what
+//     the mirror was fixed to do.
+//
+// So check (2) below is now satisfiable by design rather than by contortion,
+// and check (1) enforces a database constraint that no longer exists.
+//
+// mail.activity/mail.activity.type remain the historical case: the code says
+// "Activity"/"Activity Type" while crm.activity/crm.activity.type hold the
+// plurals -- labels chosen to dodge the dropped constraint, and diverging from
+// the reference, which uses the plurals. Restoring them is now possible but is
+// a deliberate semantics change owing MAIL-002g a ledger note, and check (1)
+// would reject it. Whether godo keeps labels unique BY CONVENTION, or allows
+// duplicates as the reference does, is an OPEN OWNER DECISION; this guard is
+// left enforcing uniqueness until that is answered, so nothing changes
+// silently.
 //
 // This guard makes the invariant enforceable: every registered model must have
 // an ir_model row whose name equals its declared label, and no two distinct
@@ -341,7 +358,7 @@ func TestRegisteredModelLabelsMatchServedIRModel(t *testing.T) {
 	for label, ms := range byLabel {
 		if len(ms) > 1 {
 			collisions++
-			t.Errorf("declared ir_model.name %q is shared by %d distinct registered models %v; ir_model.name is UNIQUE, so at most one of them can be served under it. Give the models distinct labels (a module migration may seed the technical name to keep the unique index satisfiable)", label, len(ms), ms)
+			t.Errorf("declared ir_model.name %q is shared by %d distinct registered models %v. NOTE: the database no longer forbids this -- migration 000066 dropped ir_model_name_key, and the pinned reference carries four duplicate labels of its own -- so this is a godo CONVENTION, not a constraint. It is still enforced because whether to allow duplicates is an open owner decision (see the comment above). If the answer is yes, relax this check and record it under MAIL-002g; until then give the models distinct labels. Do NOT seed the technical name to work around it: that substitution was removed from the installer precisely because it writes an identifier where a human label belongs", label, len(ms), ms)
 		}
 	}
 
@@ -359,7 +376,7 @@ func TestRegisteredModelLabelsMatchServedIRModel(t *testing.T) {
 		}
 		if got != want {
 			mismatches++
-			t.Errorf("ir_model.name for registered model %q = %q, but the registry declares %q. The declared label never reaches ir_model (ON CONFLICT (model) DO NOTHING keeps the existing row). Make the declared label match what the system serves", model, got, want)
+			t.Errorf("ir_model.name for registered model %q = %q, but the registry declares %q. Since 2026-10-15 the mirror is ON CONFLICT (model) DO UPDATE, so a declared label DOES reach ir_model.name on the next server start -- which means this mismatch is now most likely a STALE SERVER rather than a wrong declaration. Restart the reviewer server from this tree and re-run; if it persists, the declaration and the served row genuinely disagree", model, got, want)
 		}
 	}
 

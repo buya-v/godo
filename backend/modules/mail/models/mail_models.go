@@ -109,11 +109,17 @@ func init() {
 	}
 	if err := registry.GetRegistry().Register(
 		// MAIL-002g: the declared label must be the string the system actually
-		// serves in ir_model.name, not the reference's plural _description.
-		// ir_model.name is UNIQUE (ir_model_name_key) and crm.activity.type
-		// already holds "Activity Types", so this model's row is seeded as
-		// "Activity Type" by mail migration 000006 and BootstrapModuleModels
-		// keeps it (installer.go). The code now states that.
+		// serves in ir_model.name. This singular label was chosen only to dodge
+		// ir_model.name's UNIQUE (ir_model_name_key), because crm.activity.type
+		// already holds "Activity Types" -- the reference uses the plural.
+		// Migration 000066 DROPPED that constraint on 2026-10-15, so the plural
+		// is now storable and the mirror (ON CONFLICT DO UPDATE since the same
+		// day) would carry it through. Restoring it is a deliberate semantics
+		// change owing MAIL-002g a ledger note, and the label-drift guard's
+		// duplicate check would still reject it -- see the open owner decision
+		// recorded in internal/compatdiff/model_registry_differential_test.go.
+		// Until that is answered the singular stays, now by choice rather than
+		// by constraint.
 		registry.NewModel("mail.activity.type", "mail_activity_type", "Activity Type", "", mailActivityTypeFields),
 	); err != nil {
 		panic(err)
@@ -159,7 +165,9 @@ func init() {
 		// MAIL-002g: as with mail.activity.type above, the served ir_model.name
 		// is "Activity" because crm.activity already holds the plural and
 		// migration 000006 seeded this model's singular row to avoid the
-		// ir_model_name_key collision. Declare the label the system serves.
+		// ir_model_name_key collision. That constraint was dropped by migration
+		// 000066 on 2026-10-15, so the plural the reference uses is now
+		// storable; restoring it is the same open owner decision noted above.
 		registry.NewModel("mail.activity", "mail_activity", "Activity", "", mailActivityFields),
 	); err != nil {
 		panic(err)

@@ -204,15 +204,17 @@
       "dependencies": [
         "T1"
       ],
-      "status": "pending",
-      "attempts": 0,
+      "status": "approved",
+      "attempts": 1,
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
       "notes_to_executor": "Orchestrator-executed: comments and docs only, no behaviour.",
       "out_of_scope": "No label may change; no assertion may change. Comments and prose only.",
       "description": "Added mid-run from the independent review of T1, finding F4. Four places assert that `ir_model.name` is UNIQUE (`ir_model_name_key`) as standing fact, which migration 000066 made false:\n  backend/internal/compatdiff/model_registry_differential_test.go:284\n  backend/modules/mail/models/mail_models.go:113 and :162\n  docs/compatibility/RUN_QUEUE.md:326\nNothing breaks \u2014 the label-drift guard reads the registry, not the constraint \u2014 but a dropped constraint that four places describe as present should be a deliberate change, not a silent one. Update each to say 000066 removed it, and at the two mail_models.go sites record that the singular labels were chosen to dodge the constraint and that restoring the reference's plurals is now possible but is a separate semantics decision owing MAIL-002g a ledger note.\n\nPlanning-time result (red): `grep -rn 'ir_model_name_key' backend/internal/compatdiff/model_registry_differential_test.go backend/modules/mail/models/mail_models.go docs/compatibility/RUN_QUEUE.md | wc -l` returns 4.\n\nDone when: that same grep still returns 4 occurrences (the symbol is still named, since it is the thing being discussed) AND every one of the four sites mentions migration 000066 (`grep -c '000066' <each file>` is 1 or more for all three files) AND `cd backend && go build ./... && go vet ./...` exits 0 AND `cd backend && go test -count=1 ./internal/compatdiff/ -run '^TestDifferentialModelRegistry' 2>&1 | tail -3` shows no FAIL.",
-      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T7-acceptance.log"
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T7-acceptance.log",
+      "tokens_spent": 0,
+      "note": "orchestrator-executed. GREW from four stale comments to comments + two false ERROR MESSAGES in the label-drift guard, whose check (1) now enforces a constraint that no longer exists and whose advice (seed the technical name) is the degradation T6 removes. Comments and message text only; NO assertion altered; guard still passes (91 models, 0 duplicate labels, 0 mismatches). RUN_QUEUE's completed item got an APPENDED supersession note rather than a rewrite, since rewriting a finished item falsifies the record. check (1)'s BEHAVIOUR deliberately unchanged -- that is the open owner decision T9."
     },
     {
       "id": "T8",
@@ -237,6 +239,27 @@
       "description": "Added mid-run. T3 mirrors registry fields into ir_model_fields, and T4 tests that against the TEST database -- but the two schemas had diverged, so T3's INSERT could not have worked there and T4 would have tested nothing.\n\nMeasured divergence: the test DDL named the type column `field_type` where the real schema uses `ttype`; carried a NOT NULL `model` varchar the real one does not have; keyed UNIQUE (model, name) instead of UNIQUE (model_id, name); and omitted relation, store, index, help and state entirely.\n\nWhy it was invisible: the single production reader, getFieldMetadata at internal/api/rest/views.go:813, selects imf.ttype and imf.relation and then tests only `if err == nil`. Against the test table that query ALWAYS failed and silently fell back to the registry, so no test has ever exercised the ir_model_fields branch.\n\nSafety established before editing: 13 references to ir_model_fields exist tree-wide, only three functional (views.go:816 SELECT, installer.go:604 DELETE, the testutil DDL); NO test inserts into it -- every test hit is ir_model_fields_access, a different table -- and it held 0 rows in the test DB.\n\nPlanning-time result (red): the test DDL had `field_type VARCHAR(50) NOT NULL` (1 occurrence), zero `ttype`, and the test DB had 0 columns named ttype.\n\nDone when: after any test runs the shared schema, the test database's ir_model_fields matches dev column for column and carries UNIQUE (model_id, name), AND `go build ./... && go vet ./internal/testutil/` exits 0, AND the five most affected packages pass with `-p 1 -parallel 1`.",
       "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T8-acceptance.log",
       "note": "DROP+CREATE following the file's own ir_model_fields_access precedent; test DB schema now matches dev column for column incl. UNIQUE (model_id, name), verified by query; models/security/operations/api-rest/modules all ok with -p 1 -parallel 1. First attempt broke the build: the comment contained backticks and the DDL lives in a Go RAW STRING literal, so the backtick terminated it -- reverted and redone backtick-free."
+    },
+    {
+      "id": "T9",
+      "title": "OWNER DECISION: does godo keep ir_model.name unique by convention?",
+      "agent_role": "coder",
+      "executor": "user",
+      "model": "n/a",
+      "target": "docs",
+      "files_hint": [],
+      "dependencies": [
+        "T7"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Surfaced by T1's independent review (F3/F4 chain) and sharpened by T7.",
+      "out_of_scope": "",
+      "description": "Migration 000066 dropped ir_model.name's UNIQUE constraint, because the pinned Odoo 18 never had it and carries four duplicate en_US labels of its own. The database now permits two models to share a label. But the label-drift guard's check (1) in backend/internal/compatdiff/model_registry_differential_test.go still rejects it, and that check is what blocks giving mail.activity and mail.activity.type the PLURAL labels the reference uses -- they are singular today only to dodge the dropped constraint, which the code comments now say explicitly.\n\nTHE DECISION. Either:\n  (a) KEEP uniqueness as a godo convention. The guard stays as is, mail.activity keeps 'Activity', and godo's labels diverge from the reference's plurals permanently. Cheapest, and nothing further is needed.\n  (b) ALLOW duplicates, matching the reference. Relax the guard's check (1), restore the plurals, and record it in docs/compatibility/MATRIX.md under MAIL-002g as a deliberate semantics change. Costs a ledger note and a careful look at whether anything else assumed label uniqueness (T1's review found nothing functional did).\n\nNot blocking this run. Done when: the owner answers and the answer is recorded here and in the guard's comment.",
+      "evidence": ""
     }
   ]
 }
