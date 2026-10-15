@@ -1,8 +1,140 @@
 {
-  "run_id": null,
-  "pipeline_version": "2.8",
-  "feature": null,
-  "requirement": null,
-  "status": "idle",
-  "tasks": []
+  "run_id": "2026-10-15-ir-model-mirror",
+  "pipeline_version": "2.10",
+  "feature": "ir_model / ir_model_fields mirror",
+  "requirement": "Make the database's model metamodel a faithful, maintained mirror of the authoritative Go registry: a real upsert instead of write-once, state='base' for registry-defined entries with 'manual' reserved for runtime additions, and ir_model_fields actually populated. The Go registry stays authoritative and fields_get keeps answering from it; the mirror exists only so other tables (access rules, field permissions, user-added fields) have rows to reference.",
+  "status": "planning",
+  "isolation": "shared-sequential",
+  "budget_tokens": 600000,
+  "brief": null,
+  "external_sources": [],
+  "uat": null,
+  "type_baseline": {
+    "command": "cd frontend && npx tsc --noEmit",
+    "errors": 0,
+    "file": ".softhouse/type-baseline.txt"
+  },
+  "verified": null,
+  "base_commit": "5af51dfb550ce3a82c8819af1bf1d353f85eddca",
+  "halt_reason": null,
+  "status_before_halt": null,
+  "unwired_before": 21,
+  "backlog": [],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Migration 000066: drop ir_model's godo-only UNIQUE(name) and set state='base'",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "backend",
+      "files_hint": [
+        "backend/migrations/000066_ir_model_mirror_prepare.up.sql",
+        "backend/migrations/000066_ir_model_mirror_prepare.down.sql"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which constraint does the migration drop, and what is the measured evidence that the pinned reference does not have it?",
+        "After the backfill, which ir_model rows are left with state <> 'base', and why is that the correct set?",
+        "Does the down migration restore a working state, and what happens to it if a duplicate label exists by then? State the exact behaviour.",
+        "Does the migration touch any row of any table other than ir_model? Show the statements."
+      ],
+      "notes_to_executor": "Core migrations live in backend/migrations/ and are tracked by the schema_migrations table; the latest applied version is 000065_read_unknown_field_res_groups_view, so yours is 000066. NEVER modify an already-applied migration. Apply yours to the DEV database only (container godo-postgres, db godo, user godo, port 5434) \u2014 the orchestrator owns every other environment. Do not restart any container.",
+      "out_of_scope": "Do NOT edit any existing migration. Do NOT change backend/internal/models/bootstrap_models.go \u2014 T2 owns it. Do NOT add, delete or relabel any ir_model row beyond the state backfill described. Do NOT touch ir_model_fields \u2014 T3 owns it. Do NOT drop UNIQUE (model); that one matches the reference and must stay.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and `ls backend/migrations/000066*` must find nothing \u2014 you are creating that pair. If any other file must change, STOP and report.\n\nWHY THIS MIGRATION EXISTS. T2 will turn the ir_model mirror into a real upsert. Two things in the current schema and data make that unsafe, both measured on 2026-10-15:\n\n1. `ir_model` carries `ir_model_name_key UNIQUE (name)`. **The pinned Odoo 18 reference does not have it** \u2014 its only unique constraint is `ir_model_obj_name_uniq UNIQUE (model)` \u2014 and the reference demonstrably violates godo's version: `select name->>'en_US', count(*) from ir_model group by 1 having count(*)>1` returns `Qweb Field Image|2`. So godo forbids something the system it is compared against does, and an upsert that writes a label would fail the first time two models share one. godo has 0 such collisions today (86 non-test models declare a description; none is shared by two models), so this is a latent failure, not a current one \u2014 fix it before it is load-bearing.\n2. **141 of godo's 143 `ir_model` rows carry `state='manual'`**, against 0 of the reference's 140, which are all `'base'`. In Odoo `manual` means *a user created this and may delete it*. godo is labelling its own code-defined models as user data.\n\nWHAT TO WRITE. The pair `000066_ir_model_mirror_prepare.up.sql` / `.down.sql`:\n  UP: (a) `ALTER TABLE ir_model DROP CONSTRAINT IF EXISTS ir_model_name_key;` \u2014 leave `ir_model_model_key` alone, it matches the reference. (b) Set `state='base'` on every existing `ir_model` row. Justify that blanket backfill in a comment with the evidence: godo exposes no way to create a model at runtime (nothing in the tree upserts ir_model; `BootstrapModels` is its only writer and is called once from cmd/server/main.go:193), and `ir_model_fields` holds 8 rows, all for `ir.filters`, all seeded \u2014 so every row present today is code- or seed-defined. VERIFY that premise yourself before writing the blanket update; if you find a row that looks genuinely user-created, STOP and report rather than relabelling it.\n  DOWN: restore `state='manual'` and re-add the unique constraint. The constraint re-add CAN fail if duplicate labels exist by then \u2014 that is correct and must not be papered over with a dedup. Say so in a comment, and answer review question 3 with the exact behaviour you chose.\n\nThen apply it to the dev database and leave the test database alone.\n\nPlanning-time result (red): `select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_name_key'` returns 1; `select count(*) from ir_model where state is distinct from 'base'` returns 141; `ls backend/migrations/000066*` finds nothing.\n\nDone when: all three of these hold and you paste each command with its output --\n  (a) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_name_key';\"` returns 0\n  (b) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from ir_model where state is distinct from 'base';\"` returns 0\n  (c) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_model_key';\"` still returns 1\nAND `cd backend && go build ./...` exits 0."
+    },
+    {
+      "id": "T2",
+      "title": "Make the ir_model mirror a real upsert, never blanking a label",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models.go"
+      ],
+      "dependencies": [
+        "T1"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 \u2014 use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nBootstrapModels is called exactly once, from backend/cmd/server/main.go:193. It uses Registry.List(), which EXCLUDES abstract models \u2014 keep that; abstract mixins have no table and the current mirror does not list them.",
+      "out_of_scope": "Do NOT touch ir_model_fields \u2014 T3 owns it. Do NOT write any test \u2014 T4 owns it. Do NOT change Registry.List() to ListAll(). Do NOT add, delete or relabel rows beyond the upsert. Do NOT edit any migration.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and your only file is backend/internal/models/bootstrap_models.go. If any other file must change, STOP and report.\n\nTHE DEFECT. backend/internal/models/bootstrap_models.go:25 inserts each registered model with `ON CONFLICT (model) DO NOTHING`. The mirror is therefore **write-once**: change a model's `Description()` in Go and the database keeps the old label forever. That is the measured root cause of the 2026-10-09 activity-label discrepancy, where the Go registry and `ir_model.name` disagreed.\n\nWHAT TO BUILD. Turn it into `ON CONFLICT (model) DO UPDATE`, writing `write_date = NOW()` and `state = 'base'`.\n\n**THE TRAP, and the reason this is not a one-word change.** Only **86** of godo's **143** models declare a non-empty description in Go, yet all 143 `ir_model` rows carry a non-empty `name` and all 143 are distinct \u2014 many labels came from seed migrations, not from `Description()`. A blind `DO UPDATE SET name = EXCLUDED.name` would therefore **blank out 57 good seeded labels**, and (before T1 dropped `UNIQUE (name)`) the second blank would have failed outright. So: **never write an empty name.** Update `name` only when the registry's `Description()` is non-empty, and leave the stored label untouched otherwise \u2014 a `CASE`/`NULLIF`/`COALESCE` in the DO UPDATE clause, or skip the column for those models. Whatever you choose, the count of rows with an empty or null name must stay 0.\n\n`state` is set to `'base'` for every registry-defined model, which is what these are; `'manual'` is reserved for rows created at runtime, and nothing in godo creates one today.\n\nPlanning-time result (red): `grep -c 'DO NOTHING' backend/internal/models/bootstrap_models.go` returns 1 and `grep -c 'DO UPDATE' ...` returns 0.\n\nDone when: all of these hold and you paste each with its output --\n  `grep -c 'DO UPDATE' backend/internal/models/bootstrap_models.go` returns 1 or more\n  `grep -c 'DO NOTHING' backend/internal/models/bootstrap_models.go` returns 0\n  `cd backend && go build ./... && go vet ./...` exits 0\n  `cd backend && gofmt -l internal/models/` prints nothing\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\nAND you state in the handoff exactly which SQL expression protects the 57 empty-description models, quoting the line."
+    },
+    {
+      "id": "T3",
+      "title": "Mirror the registry's fields into ir_model_fields",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 \u2014 use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nir_model_fields columns, measured: model_id (NOT NULL, FK to ir_model ON DELETE CASCADE), name (NOT NULL), field_description, ttype (NOT NULL), relation, required, readonly, store, index (character varying, not boolean), help, state, create_date, write_date, create_uid, write_uid. Its unique key is `ir_model_fields_model_id_name_key UNIQUE (model_id, name)` \u2014 that is your conflict target. The 8 rows present today are all for ir.filters, all state='manual', all seeded; leave their state alone if you meet them, or say what you did.",
+      "out_of_scope": "Do NOT write any test \u2014 T4 owns it. Do NOT change the ir_model upsert T2 just landed except to read the row ids back. Do NOT delete an ir_model_fields row that the registry no longer declares: pruning is a separate decision with its own risks (an ir.model.fields.access row may reference it) and is NOT in this task. Do NOT edit any migration. Do NOT emit anything new from fields_get \u2014 the registry stays authoritative for reads.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and your only file is backend/internal/models/bootstrap_models.go. If any other file must change, STOP and report.\n\nTHE GAP. `ir_model_fields` holds **8** rows \u2014 all for `ir.filters` \u2014 against the pinned reference's **1641**. Fields are essentially not mirrored at all. Nothing in the tree inserts into it (`grep -rn ir_model_fields --include='*.go' backend/` finds no INSERT outside tests).\n\nWHY IT MATTERS, and the limit of why. `fields_get` answers from the Go registry and KEEPS DOING SO \u2014 this task does not change any read path. The mirror exists so other tables have rows to point at: `ir.model.fields.access` (field-level permissions, currently 0 rows because there is nothing to key on), and any future user-added field. Do not justify it as a read source.\n\nWHAT TO BUILD. In BootstrapModels, after the ir_model upsert, mirror each model's fields: for every model in `Registry.List()` and every field in `Model.Fields()`, upsert a row keyed `(model_id, name)` with field_description from `Field.Description()`, ttype from `Field.Type()`, relation, required, readonly, store, index and help from their getters, and `state='base'`. Read the model's id back from the ir_model upsert rather than re-querying per field if you can; either way, do it in ONE transaction so a half-mirrored state is impossible, and batch the inserts \u2014 143 models times their fields is a few thousand rows and a per-row round trip is the wrong shape.\n\n`index` is `character varying` in this schema, not a boolean \u2014 pass `Field.Index()` through as the string it is.\n\nPlanning-time result (red): `grep -c 'ir_model_fields' backend/internal/models/bootstrap_models.go` returns 0, and `select count(*) from ir_model_fields` returns 8.\n\nDone when: all of these hold and you paste each with its output --\n  `grep -c 'ir_model_fields' backend/internal/models/bootstrap_models.go` returns 1 or more\n  `cd backend && go build ./... && go vet ./...` exits 0\n  `cd backend && gofmt -l internal/models/` prints nothing\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\n  orchestrator: after the reviewer server is rebuilt and restarted from this tree, `select count(*) from ir_model_fields` is 1000 or more and `select count(*) from ir_model_fields where state <> 'base'` is at most 8 (the pre-existing ir.filters rows). The orchestrator runs this one; state in your handoff what you expect both numbers to be and why."
+    },
+    {
+      "id": "T4",
+      "title": "Integration test: the mirror is maintained, not write-once",
+      "agent_role": "test_writer",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models_test.go"
+      ],
+      "dependencies": [
+        "T2",
+        "T3"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 \u2014 use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nThe pinned Odoo reference is SHARED by every agent: prefix every record you create with ZQ7 and delete all of them before finishing, children before parents. Never change a reference setting, group, company, currency, pricelist or installed module. A new differential defaults GODO_URL to http://localhost:8081 and is redirected on the command line, never by editing the default. Never add a skip or weaken an assertion. An ad-hoc `go test` over more than one package MUST pass `-p 1`: Go parallelises across packages and they share one test database.",
+      "out_of_scope": "Do NOT change backend/internal/models/bootstrap_models.go or any other non-test file. If the test shows the implementation is wrong, that is a FINDING for your handoff, not a licence to edit it. Your diff may contain ONLY test files. Do NOT touch docs/compatibility/MATRIX.md (a protected path).",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty. Your diff may contain ONLY test files. If a non-test file must change, STOP and report.\n\nWrite integration tests proving the three properties T1-T3 just built. The property that matters most is the one that was broken for the whole life of the project: **the mirror is maintained, not write-once.**\n\n  (1) RE-RUN UPDATES A CHANGED LABEL. Register a model with one description, run BootstrapModels, then register the same model name with a DIFFERENT description, run BootstrapModels again, and assert `ir_model.name` now holds the second value. This is the test that would have caught the 2026-10-09 activity-label discrepancy. Before T2 it fails.\n  (2) AN EMPTY DESCRIPTION NEVER BLANKS A STORED LABEL. Seed an ir_model row with a non-empty name, then run BootstrapModels for a registry model whose `Description()` is `\"\"`, and assert the stored name is UNCHANGED and still non-empty. 57 of godo's 143 models have an empty Go description and their labels come from seed migrations, so this is the regression that would silently destroy real data.\n  (3) FIELDS ARE MIRRORED WITH state='base'. Assert a row exists in ir_model_fields for a known field of a registered model, with ttype matching `Field.Type()` and state 'base'.\n\nUse the project's test DB helper as the other tests in this package do (`grep -n 'func Test' backend/internal/models/*_test.go | head` to find the pattern, and read one neighbouring integration test in full). Clean up every row you insert with `t.Cleanup`, and use a model name no real module declares (an `x.` or `zq7.` prefix) so you cannot collide with the real registry.\n\nPlanning-time result (red): `ls backend/internal/models/bootstrap_models_test.go` finds nothing \u2014 the file does not exist, and no test anywhere asserts that a second BootstrapModels run updates a label (`grep -rln 'BootstrapModels' backend --include='*_test.go'` returns nothing).\n\nDone when: all of these hold and you paste each with its output --\n  `cd backend && go test -count=1 -run 'Bootstrap' ./internal/models/ 2>&1 | tail -5` prints a line starting `ok`\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\n  `git diff --stat` lists only files matching `_test.go`\nAND you state how many t.Skip guards you added, which must be 0, AND for EACH of the three properties you state which assertion fails if the corresponding change is reverted \u2014 verify that by reverting in a scratch copy, not by reasoning."
+    },
+    {
+      "id": "T5",
+      "title": "Differential: ir_model.state parity with the reference on shared models",
+      "agent_role": "test_writer",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/compatdiff/ir_model_state_differential_test.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "The pinned Odoo reference is SHARED by every agent: prefix every record you create with ZQ7 and delete all of them before finishing, children before parents. Never change a reference setting, group, company, currency, pricelist or installed module. A new differential defaults GODO_URL to http://localhost:8081 and is redirected on the command line, never by editing the default. Never add a skip or weaken an assertion. An ad-hoc `go test` over more than one package MUST pass `-p 1`: Go parallelises across packages and they share one test database.\n\nThe harness helper is `func (h *diffHarness) callModelRPC(t *testing.T, side, model, method string, args []interface{}) interface{}` at backend/internal/compatdiff/rpc_false_clear_differential_test.go:272 \u2014 one harness type, one definition; do not add another. backend/internal/compatdiff/account_account_type_surface_differential_test.go shows the two-sided call pattern.",
+      "out_of_scope": "Do NOT change any production code. Do NOT change docs/compatibility/MATRIX.md (a protected path; the ledger note is a separate task). Do NOT compare ROW COUNTS between the two ir_model tables \u2014 godo declares 143 models and the reference 140 and they are different sets, so a count comparison is meaningless and must not appear.",
+      "description": "SCOPE SELF-CHECK (run first): confirm backend/internal/compatdiff/ir_model_state_differential_test.go does NOT exist \u2014 you are creating it, and it is your only file. If any other file must change, STOP and report.\n\nWrite ONE differential, TestDifferentialIrModelState, proving godo now labels its code-defined models the way the reference does.\n\nWHAT TO COMPARE. Read `ir.model` on BOTH sides via search_read for a set of models both systems declare \u2014 res.partner, res.users, res.company, ir.model and ir.ui.view are safe choices, but verify each is present on both sides first and drop any that is not, saying which in your handoff. For each shared model assert `state == 'base'` on BOTH sides.\n\nMeasured before this run: the reference had 140 of 140 rows at `'base'`; godo had 141 of 143 at `'manual'`. After T1 and T2, godo's should all be `'base'`. If any shared model is not `'base'` on godo's side, that is a FINDING \u2014 report it with the model name; do not relax the assertion.\n\nWHAT NOT TO COMPARE. Not row counts (different model sets \u2014 the out_of_scope note says why). Not `name`: the reference's `ir_model.name` is a **jsonb** translated value (`name->>'en_US'`) while godo's is a plain varchar, which is the ir_translation-versus-jsonb divergence recorded in CORE_IMPLEMENTATION_DECISIONS.md Part II and is run 4's problem, not this run's. If you touch `name` at all, log the shape difference with t.Logf as a RECORDED DIVERGENCE and assert nothing about it.\n\nPlanning-time result (red): the file does not exist, and `select count(*) from ir_model where state is distinct from 'base'` returns 141 on godo against 0 on the reference.\n\nDone when: all of these hold and you paste each with its output --\n  `cd backend && GODO_URL=http://localhost:8081 go test -count=1 -run '^TestDifferentialIrModelState$' ./internal/compatdiff/ 2>&1 | tail -5` prints a line starting `ok`\n  `grep -c 'callModelRPC' backend/internal/compatdiff/ir_model_state_differential_test.go` returns 2 or more, proving a reference leg AND a godo leg\nAND you state how many t.Skip guards the file has and that each is a reference-unreachable guard."
+    }
+  ]
 }
