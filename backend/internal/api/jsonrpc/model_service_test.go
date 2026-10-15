@@ -518,3 +518,80 @@ func TestApplyCallContext(t *testing.T) {
 		t.Error("client context granted superuser mode")
 	}
 }
+
+func fieldsGetRawEntries(t *testing.T) map[string]map[string]json.RawMessage {
+	t.Helper()
+	reg := registry.NewRegistry()
+	fields := map[string]*registry.Field{
+		"name":    registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil).SetTranslate(true),
+		"plain":   registry.NewField("plain", "char", "Plain", false, false, true, "", "", "", "", nil),
+		"partner": registry.NewField("partner", "many2one", "Partner", false, false, true, "res.partner", "", "", "", nil),
+		"tags":    registry.NewField("tags", "many2many", "Tags", false, false, true, "x.tag", "", "", "", nil),
+		"total":   registry.NewField("total", "float", "Total", false, true, false, "", "", "", "_compute_total", []string{"price", "qty"}),
+	}
+	if err := reg.Register(registry.NewModel("x.test", "x_test", "", "", fields)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := executeModelCall(nil, nil, reg, nil, nil, modelCall{Model: "x.test", Method: "fields_get", Args: []interface{}{[]interface{}{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestFieldsGetCharFieldCarriesDependsTranslateAndCompanyDependent(t *testing.T) {
+	entries := fieldsGetRawEntries(t)
+	for _, key := range []string{"depends", "translate", "company_dependent"} {
+		if _, ok := entries["name"][key]; !ok {
+			t.Errorf("char field missing %q: %v", key, entries["name"])
+		}
+	}
+	if string(entries["name"]["translate"]) != "true" {
+		t.Errorf("translatable char translate = %s, want true", entries["name"]["translate"])
+	}
+	if string(entries["plain"]["translate"]) != "false" {
+		t.Errorf("non-translatable char translate = %s, want false", entries["plain"]["translate"])
+	}
+	if string(entries["name"]["company_dependent"]) != "false" {
+		t.Errorf("company_dependent = %s, want false", entries["name"]["company_dependent"])
+	}
+}
+
+func TestFieldsGetOmitsTranslateOnMany2oneAndMany2many(t *testing.T) {
+	entries := fieldsGetRawEntries(t)
+	for _, name := range []string{"partner", "tags", "total"} {
+		if _, ok := entries[name]["translate"]; ok {
+			t.Errorf("%s must not carry translate", name)
+		}
+		// depends and company_dependent stay unconditional.
+		for _, key := range []string{"depends", "company_dependent"} {
+			if _, ok := entries[name][key]; !ok {
+				t.Errorf("%s missing %q", name, key)
+			}
+		}
+	}
+}
+
+func TestFieldsGetDependsIsEmptyArrayNotNull(t *testing.T) {
+	entries := fieldsGetRawEntries(t)
+	for _, name := range []string{"name", "partner", "tags"} {
+		if got := string(entries[name]["depends"]); got != "[]" {
+			t.Errorf("%s depends raw JSON = %s, want []", name, got)
+		}
+	}
+}
+
+func TestFieldsGetReportsDeclaredDepends(t *testing.T) {
+	entries := fieldsGetRawEntries(t)
+	if got := string(entries["total"]["depends"]); got != `["price","qty"]` {
+		t.Errorf("total depends raw JSON = %s, want [\"price\",\"qty\"]", got)
+	}
+}

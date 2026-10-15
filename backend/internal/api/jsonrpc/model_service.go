@@ -552,6 +552,18 @@ func executeModelCall(ctx context.Context, dbPool *db.Pool, reg *registry.Regist
 				"required": field.Required(), "readonly": field.Readonly(),
 				"store": field.Store(), "relation": field.Relation(), "help": field.Help(),
 			}
+			// depends and company_dependent are present on every field in the
+			// reference. depends must be an allocated empty slice: a nil slice
+			// marshals to null, a different value to a client. translate is
+			// present only on char, html and text, false when not translatable.
+			depends := make([]string, 0, len(field.Depends()))
+			depends = append(depends, field.Depends()...)
+			entry["depends"] = depends
+			entry["company_dependent"] = field.OrganisationDependent()
+			switch field.Type() {
+			case "char", "html", "text":
+				entry["translate"] = field.Translate()
+			}
 			// A field the registry records as delegated (_inherits) is stored
 			// on the parent record, and the reference reports the parent path
 			// as `related` (res.users.name -> partner_id.name). Only fields the
