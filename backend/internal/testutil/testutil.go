@@ -558,20 +558,41 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		UNIQUE(module, name)
 	);
 
-	CREATE TABLE IF NOT EXISTS ir_model_fields (
+	-- Drop and recreate ir_model_fields to match the real migrated schema.
+	-- The hand-written version this replaces had DIVERGED from
+	-- backend/migrations/: it named the type column field_type where the real
+	-- one is ttype, carried a NOT NULL model varchar the real one does not
+	-- have, keyed UNIQUE (model, name) instead of UNIQUE (model_id, name),
+	-- and omitted relation, store, index, help and state entirely.
+	-- The divergence was invisible because the single production reader,
+	-- getFieldMetadata at internal/api/rest/views.go:813, selects imf.ttype
+	-- and imf.relation and then tests only whether err is nil -- so against
+	-- this table the query ALWAYS failed and silently fell back to the
+	-- registry, meaning no test ever exercised the ir_model_fields branch.
+	-- Nothing inserts into this table in any test (every test hit is
+	-- ir_model_fields_access, a different table) and it held 0 rows, so
+	-- recreating it is safe. DROP+CREATE rather than CREATE IF NOT EXISTS,
+	-- following the ir_model_fields_access precedent below, because the old
+	-- table already exists in a long-lived test database.
+	DROP TABLE IF EXISTS ir_model_fields CASCADE;
+	CREATE TABLE ir_model_fields (
 		id SERIAL PRIMARY KEY,
+		model_id INTEGER NOT NULL REFERENCES ir_model(id) ON DELETE CASCADE,
 		name VARCHAR(255) NOT NULL,
-		model VARCHAR(255) NOT NULL,
-		model_id INTEGER REFERENCES ir_model(id) ON DELETE CASCADE,
-		field_type VARCHAR(50) NOT NULL,
-		field_description VARCHAR(255),
-		required BOOLEAN DEFAULT FALSE,
-		readonly BOOLEAN DEFAULT FALSE,
+		field_description TEXT,
+		ttype VARCHAR(255) NOT NULL,
+		relation VARCHAR(255),
+		required BOOLEAN,
+		readonly BOOLEAN,
+		store BOOLEAN,
+		index VARCHAR(255),
+		help TEXT,
+		state VARCHAR(255),
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-		create_uid INTEGER,
-		write_uid INTEGER,
-		UNIQUE(model, name)
+		create_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		write_uid INTEGER REFERENCES res_users(id) ON DELETE SET NULL,
+		UNIQUE(model_id, name)
 	);
 
 	CREATE TABLE IF NOT EXISTS ir_sequence (

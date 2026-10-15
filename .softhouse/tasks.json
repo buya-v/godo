@@ -27,7 +27,8 @@
     "T1 finding: 'account.account.type' is a stale ir_model row for a model deleted in commit c077276 (APP-ACC-001). BootstrapModels never deletes, so a removed model's mirror row outlives its declaration. Pruning policy is undecided \u2014 see the ir_model_fields ON DELETE CASCADE note above.",
     "T1 finding: `godo migrate down` never deletes the schema_migrations row, for every down migration in this tree, so a rolled-back migration still reads as applied. Pre-existing, not specific to 000066.",
     "T1 review finding (F3 chain), HIGH VALUE: the UNIQUE(name) constraint DISTORTED THE PRODUCT, and 000066 unblocks fixing it. mail.activity is labelled \"Activity\" and mail.activity.type \"Activity Type\" -- singular, diverging from the reference's plurals -- purely to avoid colliding with crm.activity/crm.activity.type, and the code says so at backend/modules/mail/models/mail_models.go:111-116 and :159-162 (\"to avoid the ir_model_name_key collision\"). This is also the mechanism behind the 2026-10-09 activity-label discrepancy, which was characterised but never root-caused: installer.go substituted the TECHNICAL NAME when a description was taken. With the constraint gone the plurals can be restored, but MAIL-002g pins the served label, so it is a deliberate semantics change owing the ledger a note. Not this run.",
-    "T2 note (not a defect): the upsert falls back to the MODEL NAME as the label when a brand-new row has an empty Description(), guarding the NOT NULL column. Measured never to fire today (0 of 143 rows have name=model after a real BootstrapModels run). The pinned reference puts a technical name in the label field 0 times out of 140, so if this ever fires it introduces something the reference never does. Decide then whether the right answer is to skip the row, or to require every registered model to declare a Description()."
+    "T2 note (not a defect): the upsert falls back to the MODEL NAME as the label when a brand-new row has an empty Description(), guarding the NOT NULL column. Measured never to fire today (0 of 143 rows have name=model after a real BootstrapModels run). The pinned reference puts a technical name in the label field 0 times out of 140, so if this ever fires it introduces something the reference never does. Decide then whether the right answer is to skip the row, or to require every registered model to declare a Description().",
+    "T8 finding, PRODUCTION DEFECT: getFieldMetadata at internal/api/rest/views.go:813-821 selects from ir_model_fields and then does `if err == nil { return }`, silently falling back to the registry on ANY error -- a missing column, a dropped table, a connection fault. That is how the test-schema divergence stayed invisible for the life of the project: the query always failed there and nobody saw it. With T8 the schema matches, so the query now works and the fallback becomes a true fallback -- but the swallow remains, and a real failure is still indistinguishable from 'no row'. v2.10's swallowed-error scan does not catch it because the scan only reads lines a diff ADDS. Fix: distinguish pgx.ErrNoRows from a real error."
   ],
   "tasks": [
     {
@@ -203,6 +204,30 @@
       "out_of_scope": "No label may change; no assertion may change. Comments and prose only.",
       "description": "Added mid-run from the independent review of T1, finding F4. Four places assert that `ir_model.name` is UNIQUE (`ir_model_name_key`) as standing fact, which migration 000066 made false:\n  backend/internal/compatdiff/model_registry_differential_test.go:284\n  backend/modules/mail/models/mail_models.go:113 and :162\n  docs/compatibility/RUN_QUEUE.md:326\nNothing breaks \u2014 the label-drift guard reads the registry, not the constraint \u2014 but a dropped constraint that four places describe as present should be a deliberate change, not a silent one. Update each to say 000066 removed it, and at the two mail_models.go sites record that the singular labels were chosen to dodge the constraint and that restoring the reference's plurals is now possible but is a separate semantics decision owing MAIL-002g a ledger note.\n\nPlanning-time result (red): `grep -rn 'ir_model_name_key' backend/internal/compatdiff/model_registry_differential_test.go backend/modules/mail/models/mail_models.go docs/compatibility/RUN_QUEUE.md | wc -l` returns 4.\n\nDone when: that same grep still returns 4 occurrences (the symbol is still named, since it is the thing being discussed) AND every one of the four sites mentions migration 000066 (`grep -c '000066' <each file>` is 1 or more for all three files) AND `cd backend && go build ./... && go vet ./...` exits 0 AND `cd backend && go test -count=1 ./internal/compatdiff/ -run '^TestDifferentialModelRegistry' 2>&1 | tail -3` shows no FAIL.",
       "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T7-acceptance.log"
+    },
+    {
+      "id": "T8",
+      "title": "Align the test database's ir_model_fields DDL with the migrated schema",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "n/a",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/testutil/testutil.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Orchestrator-executed. Added mid-run: discovered while preparing T3, and a precondition for T3/T4.",
+      "out_of_scope": "Did NOT change the swallowed error at internal/api/rest/views.go:819 -- that is a production error-handling defect, recorded in the backlog with its evidence, not folded into a test-helper fix.",
+      "description": "Added mid-run. T3 mirrors registry fields into ir_model_fields, and T4 tests that against the TEST database -- but the two schemas had diverged, so T3's INSERT could not have worked there and T4 would have tested nothing.\n\nMeasured divergence: the test DDL named the type column `field_type` where the real schema uses `ttype`; carried a NOT NULL `model` varchar the real one does not have; keyed UNIQUE (model, name) instead of UNIQUE (model_id, name); and omitted relation, store, index, help and state entirely.\n\nWhy it was invisible: the single production reader, getFieldMetadata at internal/api/rest/views.go:813, selects imf.ttype and imf.relation and then tests only `if err == nil`. Against the test table that query ALWAYS failed and silently fell back to the registry, so no test has ever exercised the ir_model_fields branch.\n\nSafety established before editing: 13 references to ir_model_fields exist tree-wide, only three functional (views.go:816 SELECT, installer.go:604 DELETE, the testutil DDL); NO test inserts into it -- every test hit is ir_model_fields_access, a different table -- and it held 0 rows in the test DB.\n\nPlanning-time result (red): the test DDL had `field_type VARCHAR(50) NOT NULL` (1 occurrence), zero `ttype`, and the test DB had 0 columns named ttype.\n\nDone when: after any test runs the shared schema, the test database's ir_model_fields matches dev column for column and carries UNIQUE (model_id, name), AND `go build ./... && go vet ./internal/testutil/` exits 0, AND the five most affected packages pass with `-p 1 -parallel 1`.",
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T8-acceptance.log",
+      "note": "DROP+CREATE following the file's own ir_model_fields_access precedent; test DB schema now matches dev column for column incl. UNIQUE (model_id, name), verified by query; models/security/operations/api-rest/modules all ok with -p 1 -parallel 1. First attempt broke the build: the comment contained backticks and the DDL lives in a Go RAW STRING literal, so the backtick terminated it -- reverted and redone backtick-free."
     }
   ]
 }

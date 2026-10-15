@@ -91,10 +91,11 @@ copy an Odoo design, confirm the pinned reference still has it.
 ## Running Go tests
 
 Never run two Go suites at once; they share one test database and deadlock with
-SQLSTATE 40P01. This includes a SINGLE command that names more than one package:
-Go parallelises across packages, so `go test ./internal/orm/... ./internal/api/...`
-is two suites at once. Pass `-p 1` whenever your selector covers more than one
-package, or use `./scripts/test-backend.sh`, which already does.
+SQLSTATE 40P01. Go parallelises at TWO levels and you must disable both: across
+packages (`-p 1`) and across t.Parallel tests inside a package (`-parallel 1`).
+Either alone still deadlocks -- measured. So always
+`go test -count=1 -p 1 -parallel 1 <packages>`, or use
+`./scripts/test-backend.sh`, which hardcodes both.
 
 ## Verify commands (SCOPED — run only what your task touches)
 

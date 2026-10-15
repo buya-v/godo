@@ -60,16 +60,19 @@ otherwise build the Odoo version: related fields are **read-time joins with
 build-time path resolution**, never stored-and-recomputed; and field `domain` is
 **structured JSON or a server-side answer**, never a Python expression string.
 
-HARD GATE: **an ad-hoc `go test` over more than one package MUST pass `-p 1`.**
-Go runs *packages* in parallel by default, and every backend package shares the
-one test database, so `go test ./internal/orm/... ./internal/api/...` is itself
-"two suites at once" -- the thing this project forbids. Measured 2026-10-15: the
-bare command failed a DIFFERENT test on each of two consecutive runs
+HARD GATE: **an ad-hoc `go test` MUST pass BOTH `-p 1` AND `-parallel 1`.**
+Every backend package shares the one test database, and Go parallelises at two
+levels: across *packages* (`-p`) and across `t.Parallel` tests *within* a
+package (`-parallel`). Either one alone still deadlocks with `SQLSTATE 40P01`.
+Measured 2026-10-15, both halves the hard way: a bare multi-package selector
+failed a DIFFERENT test on each of two consecutive runs
 (`TestRequireReadableReportsWithheldRecords`, then
-`TestIntegration_UnlinkScrubsArrayStoredMany2many`), while `-p 1` gave 13 of 13
-packages ok twice running. Enforcing check: the gate is unaffected because
-`scripts/test-backend.sh:47` already hardcodes `-p 1 -parallel 1`; prefer that
-script, and never write a bare multi-package selector into a task brief.
+`TestIntegration_UnlinkScrubsArrayStoredMany2many`); and `-p 1` ALONE then
+deadlocked `TestSetupTestSecurity` on 40P01, while `-p 1 -parallel 1` ran the
+same five packages green. An earlier version of this rule said `-p 1` only and
+was wrong. Enforcing check: `scripts/test-backend.sh:47` hardcodes exactly
+`-p 1 -parallel 1`, which is why the gate was never affected -- prefer that
+script, and never write a bare or half-serialised selector into a task brief.
 
 HARD GATE: **check the pinned reference still has the design before copying it.**
 Three subsystems in godo reimplement an Odoo that no longer exists — most plainly
