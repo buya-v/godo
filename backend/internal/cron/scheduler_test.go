@@ -559,6 +559,43 @@ func TestIntegration_FailingHandlerIncrementsFailureCount(t *testing.T) {
 	}
 }
 
+// TestIntegration_MissingHandlerIsAFailure verifies that a due job whose key
+// matches no registered handler is recorded as a failure, not a success.
+func TestIntegration_MissingHandlerIsAFailure(t *testing.T) {
+	pool := testutil.SharedTestDB(t)
+	ctx := context.Background()
+	s := NewScheduler(pool)
+
+	id := insertDueCron(t, pool, fmt.Sprintf("test_missing_handler_%d", time.Now().UnixNano()), "test.model", "no_such_handler")
+
+	s.runPendingJob(ctx, id)
+
+	var (
+		failureCount     int
+		firstFailureDate *time.Time
+		lastCall         *time.Time
+		active           bool
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT failure_count, first_failure_date, lastcall, active
+		FROM ir_cron WHERE id = $1
+	`, id).Scan(&failureCount, &firstFailureDate, &lastCall, &active); err != nil {
+		t.Fatalf("read job row: %v", err)
+	}
+	if failureCount != 1 {
+		t.Errorf("failure_count = %d, want 1 for a job with no handler", failureCount)
+	}
+	if firstFailureDate == nil {
+		t.Error("first_failure_date is NULL, want it stamped when no handler exists")
+	}
+	if lastCall == nil {
+		t.Error("lastcall is NULL, want it stamped after a failed run")
+	}
+	if !active {
+		t.Error("job was deactivated after a single failure")
+	}
+}
+
 // TestIntegration_SuccessResetsFailureFields verifies that a successful run
 // clears both failure fields.
 func TestIntegration_SuccessResetsFailureFields(t *testing.T) {

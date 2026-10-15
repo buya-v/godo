@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -92,6 +93,8 @@ func (s *Scheduler) Start() {
 	log.Info().Dur("interval", s.checkInterval).Msg("Starting cron scheduler")
 
 	go func() {
+		s.AuditHandlers(context.Background())
+
 		// Run immediately on startup
 		s.runPendingJobs()
 
@@ -263,7 +266,7 @@ func (s *Scheduler) getPendingJobs(ctx context.Context) ([]CronJob, error) {
 }
 
 // executeJob runs a single job's handler and returns the handler error (nil
-// when it succeeded, or when no handler is registered). It does not write the
+// when it succeeded). A job with no registered handler returns an error. It does not write the
 // cron row; the caller records the outcome through updateJobState.
 func (s *Scheduler) executeJob(ctx context.Context, job *CronJob) error {
 	log.Info().
@@ -285,9 +288,10 @@ func (s *Scheduler) executeJob(ctx context.Context, job *CronJob) error {
 	if hasHandler {
 		execError = handler(ctx, job)
 	} else {
-		log.Warn().
-			Str("handler", handlerKey).
-			Msg("No handler registered for cron job")
+		// A job nothing can run is a failure, not a success: the reference
+		// raises when it cannot resolve the callable. Returning an error lets
+		// updateJobState count it and stamp first_failure_date.
+		execError = fmt.Errorf("no handler registered for cron job %d (%q): key %q", job.ID, job.Name, handlerKey)
 	}
 
 	duration := time.Since(startTime)
@@ -309,7 +313,7 @@ func (s *Scheduler) executeJob(ctx context.Context, job *CronJob) error {
 }
 
 // updateJobState reschedules the job after an execution and records the
-// reference's failure bookkeeping. A successful run (or one with no handler)
+// reference's failure bookkeeping. A successful run
 // leaves failure_count at 0 and first_failure_date unset; a failed run
 // increments failure_count and stamps first_failure_date when it was empty, and
 // deactivates the job once BOTH minFailureCountBeforeDeactivation failures and
@@ -585,4 +589,51 @@ func GetScheduler() *Scheduler {
 // GetSchedulerOrNil returns the global scheduler or nil
 func GetSchedulerOrNil() *Scheduler {
 	return globalScheduler
+}
+
+// AuditHandlers logs one error line for every active ir_cron row that nothing
+// can run: its model_name||'.'||code key has no registered handler and it does
+// not delegate to an ir_actions_server_id. It only logs; it never modifies a
+// row and never blocks startup. It returns the number of unrunnable rows.
+func (s *Scheduler) AuditHandlers(ctx context.Context) int {
+	rows, err := s.dbPool.Query(ctx, `
+		SELECT id, name, COALESCE(model_name, '') || '.' || COALESCE(code, '')
+		FROM ir_cron
+		WHERE active = TRUE AND ir_actions_server_id IS NULL
+		ORDER BY id
+	`)
+	if err != nil {
+		log.Error().Err(err).Msg("Cron handler audit failed to read ir_cron")
+		return 0
+	}
+	defer rows.Close()
+
+	count := 0
+	for rows.Next() {
+		var (
+			id   int64
+			name string
+			key  string
+		)
+		if err := rows.Scan(&id, &name, &key); err != nil {
+			log.Warn().Err(err).Msg("Cron handler audit failed to scan a row")
+			continue
+		}
+		s.mu.Lock()
+		_, ok := s.jobHandlers[key]
+		s.mu.Unlock()
+		if ok {
+			continue
+		}
+		count++
+		log.Error().
+			Int64("id", id).
+			Str("name", name).
+			Str("handler", key).
+			Msg("Active cron job has no registered handler and no server action; every run will fail")
+	}
+	if count > 0 {
+		log.Error().Int("count", count).Msg("Cron handler audit: active jobs with nothing to run")
+	}
+	return count
 }
