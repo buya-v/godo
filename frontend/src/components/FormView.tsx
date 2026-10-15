@@ -17,6 +17,7 @@ import {
   Tabs,
   Tab,
   Divider,
+  Chip,
 } from '@mui/material';
 import { Save, Cancel, Calculate, Edit } from '@mui/icons-material';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
@@ -27,7 +28,7 @@ import FavoriteButton from './FavoriteButton';
 import apiClient from '../services/api';
 import { FormLayout, FormGroup as FormGroupType, FormNotebook, ViewField } from '../services/api';
 import { NULL_WHEN_EMPTY_FIELD_TYPES } from '../utils/emptyFieldValues';
-import evalModifier from '../utils/evalModifier';
+import { evalModifierResult } from '../utils/evalModifier';
 
 export interface Field {
   name: string;
@@ -639,8 +640,27 @@ const FormView: React.FC<FormViewProps> = ({
   // A field whose arch invisible expression currently evaluates true is not
   // rendered. Re-evaluated on every render, so it tracks the values as they
   // change.
-  const isHidden = (invisible?: string): boolean =>
-    !!invisible && evalModifier(invisible, values);
+  const isHidden = (invisible?: string): { hidden: boolean; parsed: boolean } =>
+    evalModifierResult(invisible, values);
+
+  // Render a field, or: nothing when its modifier hides it, or a visible
+  // marker when the modifier could not be parsed (fail closed, but loudly).
+  const renderModifiedField = (field: Field, invisible?: string): React.ReactNode => {
+    const { hidden, parsed } = isHidden(invisible);
+    if (!parsed) {
+      return (
+        <Chip
+          color="error"
+          variant="outlined"
+          size="small"
+          data-testid={`modifier-error-${field.name}`}
+          label={`Field "${field.name}" hidden: cannot parse invisible="${invisible}"`}
+          sx={{ maxWidth: '100%' }}
+        />
+      );
+    }
+    return hidden ? null : renderField(field);
+  };
 
   // Render a group of fields with optional header
   const renderGroup = (group: FormGroupType, index: number) => {
@@ -658,11 +678,13 @@ const FormView: React.FC<FormViewProps> = ({
           </>
         )}
         <Grid container spacing={2}>
-          {group.fields.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
+          {group.fields.map((vf) => {
             const field = viewFieldToField(vf);
+            const node = renderModifiedField(field, vf.invisible);
+            if (node === null) return null;
             return (
               <Grid item xs={12} sm={smSize} key={field.name}>
-                {renderField(field)}
+                {node}
               </Grid>
             );
           })}
@@ -698,11 +720,13 @@ const FormView: React.FC<FormViewProps> = ({
                 {/* Render page direct fields */}
                 {page.fields && page.fields.length > 0 && (
                   <Grid container spacing={2}>
-                    {page.fields.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
+                    {page.fields.map((vf) => {
                       const field = viewFieldToField(vf);
+                      const node = renderModifiedField(field, vf.invisible);
+                      if (node === null) return null;
                       return (
                         <Grid item xs={12} sm={6} key={field.name}>
-                          {renderField(field)}
+                          {node}
                         </Grid>
                       );
                     })}
@@ -735,11 +759,15 @@ const FormView: React.FC<FormViewProps> = ({
   const renderFlatFields = () => {
     return (
       <Grid container spacing={2} sx={{ mt: 1 }}>
-        {fields.filter((field) => !isHidden(field.invisible)).map((field) => (
-          <Grid item xs={12} sm={6} key={field.name}>
-            {renderField(field)}
-          </Grid>
-        ))}
+        {fields.map((field) => {
+          const node = renderModifiedField(field, field.invisible);
+          if (node === null) return null;
+          return (
+            <Grid item xs={12} sm={6} key={field.name}>
+              {node}
+            </Grid>
+          );
+        })}
         {customFields && (
           <Grid item xs={12}>
             {customFields}
@@ -813,11 +841,13 @@ const FormView: React.FC<FormViewProps> = ({
           {/* Status/pipeline fields belong to the sticky action header. */}
           {layout?.header && layout.header.length > 0 && (
             <Grid container spacing={2} sx={{ mt: 0 }}>
-              {layout.header.filter((vf) => !isHidden(vf.invisible)).map((vf) => {
+              {layout.header.map((vf) => {
                 const field = viewFieldToField(vf);
+                const node = renderModifiedField(field, vf.invisible);
+                if (node === null) return null;
                 return (
                   <Grid item xs={12} key={field.name}>
-                    {renderField(field)}
+                    {node}
                   </Grid>
                 );
               })}

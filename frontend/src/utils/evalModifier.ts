@@ -5,8 +5,10 @@
  * field not in ('a', 'b') (tuples or lists), and / or / not, parentheses,
  * bare field names (truthy) and the literals True / False / 1 / 0.
  *
- * Returns false (i.e. visible) for anything it cannot parse, logging the
- * expression once so a malformed arch does not spam the console.
+ * Fails closed: anything it cannot parse is reported as hidden with
+ * parsed === false (see evalModifierResult), logging the expression once so a
+ * malformed arch does not spam the console. Callers should surface the
+ * parse failure to the viewer rather than silently omitting the field.
  */
 
 type TokenType =
@@ -333,22 +335,34 @@ function contains(list: unknown[], value: unknown): boolean {
 function logOnce(expression: string): void {
   if (loggedInvalidExpressions.has(expression)) return;
   loggedInvalidExpressions.add(expression);
-  console.warn(`evalModifier: cannot parse expression "${expression}"; treating the field as visible`);
+  console.warn(`evalModifier: cannot parse expression "${expression}"; failing closed (field hidden)`);
 }
 
-export function evalModifier(expression: string, values: Record<string, unknown>): boolean {
-  if (!expression || expression.trim() === '') return false;
+export interface ModifierResult {
+  hidden: boolean;
+  parsed: boolean;
+}
+
+export function evalModifierResult(
+  expression: string | undefined,
+  values: Record<string, unknown>,
+): ModifierResult {
+  if (!expression || expression.trim() === '') return { hidden: false, parsed: true };
   try {
     const tokens = tokenize(expression);
     if (!tokens) {
       logOnce(expression);
-      return false;
+      return { hidden: true, parsed: false };
     }
-    return new ModifierParser(tokens, values).parse();
+    return { hidden: new ModifierParser(tokens, values).parse(), parsed: true };
   } catch (error) {
     logOnce(expression);
-    return false;
+    return { hidden: true, parsed: false };
   }
+}
+
+export function evalModifier(expression: string, values: Record<string, unknown>): boolean {
+  return evalModifierResult(expression, values).hidden;
 }
 
 export default evalModifier;

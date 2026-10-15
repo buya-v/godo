@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import evalModifier from './evalModifier';
+import evalModifier, { evalModifierResult } from './evalModifier';
 
 describe('evalModifier', () => {
   afterEach(() => {
@@ -64,14 +64,40 @@ describe('evalModifier', () => {
     expect(evalModifier('0', {})).toBe(false);
   });
 
-  it('returns false (visible) and logs once for an unparseable expression', () => {
+  it('fails closed (hidden) and logs once for an unparseable expression', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const expression = 'state [[ draft'; // unbalanced brackets + stray tokens
 
-    expect(evalModifier(expression, { state: 'draft' })).toBe(false);
-    expect(evalModifier(expression, { state: 'draft' })).toBe(false);
+    expect(evalModifier(expression, { state: 'draft' })).toBe(true);
+    expect(evalModifier(expression, { state: 'draft' })).toBe(true);
 
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain(expression);
+  });
+
+  describe('evalModifierResult', () => {
+    it('absent or empty expression is visible and parsed (not a failure)', () => {
+      expect(evalModifierResult(undefined, {})).toEqual({ hidden: false, parsed: true });
+      expect(evalModifierResult('', {})).toEqual({ hidden: false, parsed: true });
+      expect(evalModifierResult('   ', {})).toEqual({ hidden: false, parsed: true });
+    });
+
+    it('parsed expression returns its value with parsed true', () => {
+      expect(evalModifierResult("state == 'draft'", { state: 'draft' })).toEqual({ hidden: true, parsed: true });
+      expect(evalModifierResult("state == 'draft'", { state: 'posted' })).toEqual({ hidden: false, parsed: true });
+    });
+
+    it('expression outside the supported subset is hidden and not parsed', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      // Arithmetic comparison: the parser leaves `>` unconsumed and throws.
+      expect(evalModifierResult('amount > 100', { amount: 500 })).toEqual({ hidden: true, parsed: false });
+      expect(evalModifierResult('amount > 100', { amount: 5 })).toEqual({ hidden: true, parsed: false });
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it('tokenizer failure (unknown character) is hidden and not parsed', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      expect(evalModifierResult('state == $x', {})).toEqual({ hidden: true, parsed: false });
+    });
   });
 });

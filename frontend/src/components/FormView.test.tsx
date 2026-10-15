@@ -556,4 +556,54 @@ describe('FormView', () => {
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'draft' } });
     await waitFor(() => expect(screen.queryByLabelText('Note')).not.toBeInTheDocument());
   });
+
+  it('hides a field with an unparseable invisible expression and says so on screen', () => {
+    // 'amount > 100' is outside the supported subset: the tokenizer accepts '>'
+    // but parseComparison handles only ==, =, !=, in and not in, so parse()
+    // throws. The old evaluator treated that as visible, which showed the field
+    // with nothing to say it had failed. It must now fail CLOSED and be loud.
+    render(
+      <FormView
+        title="Broken Modifier Form"
+        fields={[
+          { name: 'amount', label: 'Amount', type: 'integer' },
+          { name: 'note', label: 'Note', type: 'text', invisible: 'amount > 100' },
+        ]}
+        initialValues={{ amount: 500 }}
+        layout={{
+          sheet: [
+            {
+              label: 'Main',
+              fields: [
+                { name: 'amount', label: 'Amount', type: 'integer', visible: true },
+                {
+                  name: 'note',
+                  label: 'Note',
+                  type: 'text',
+                  visible: true,
+                  invisible: 'amount > 100',
+                },
+              ],
+            },
+          ],
+        }}
+        onSubmit={mockOnSubmit}
+        onCancel={mockOnCancel}
+      />,
+    );
+
+    // Fails closed: the field itself is not rendered.
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument();
+
+    // And loudly: a marker takes its place, naming the field and the expression
+    // the evaluator could not handle.
+    const marker = screen.getByTestId('modifier-error-note');
+    expect(marker).toBeInTheDocument();
+    expect(marker).toHaveTextContent('note');
+    expect(marker).toHaveTextContent('amount > 100');
+
+    // A field with no modifier at all is untouched by any of this.
+    expect(screen.getByLabelText('Amount')).toBeInTheDocument();
+    expect(screen.queryByTestId('modifier-error-amount')).not.toBeInTheDocument();
+  });
 });
