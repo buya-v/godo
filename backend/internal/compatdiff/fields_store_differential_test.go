@@ -1140,9 +1140,19 @@ func TestDifferentialFieldsGetRelatedInverse(t *testing.T) {
 		"product.category":  {relatedGaps: 0, relationGaps: 0},
 	}
 	const (
-		recordedRelatedGapsTotal   = 22
-		recordedRelationGapsTotal  = 0
-		recordedDependsGapsTotal   = 58
+		recordedRelatedGapsTotal  = 22
+		recordedRelationGapsTotal = 0
+		// Was 58 until 2026-10-15, when fields_get began emitting `depends`
+		// (commit 3022901, softhouse run 2026-10-11-core-mechanical T4). This
+		// counts fields where the REFERENCE declares a non-empty depends and
+		// godo declares none, so it fell by 9: nine shared fields now carry
+		// matching dependency metadata that previously carried none. The
+		// remaining 49 are fields whose godo compute graph genuinely declares
+		// no dependency where Odoo's does -- a real gap, not a reporting one.
+		// Re-measured twice against the pinned reference and a reviewer
+		// rebuilt from the tree; related, relation_field and readonly were
+		// unchanged at 22/0/9, so the change touched only `depends`.
+		recordedDependsGapsTotal   = 49
 		recordedReadonlyMismatches = 9
 	)
 
