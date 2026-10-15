@@ -3,7 +3,7 @@
   "pipeline_version": "2.10",
   "feature": "ir_model / ir_model_fields mirror",
   "requirement": "Make the database's model metamodel a faithful, maintained mirror of the authoritative Go registry: a real upsert instead of write-once, state='base' for registry-defined entries with 'manual' reserved for runtime additions, and ir_model_fields actually populated. The Go registry stays authoritative and fields_get keeps answering from it; the mirror exists only so other tables (access rules, field permissions, user-added fields) have rows to reference.",
-  "status": "planning",
+  "status": "executing",
   "isolation": "shared-sequential",
   "budget_tokens": 600000,
   "brief": null,
@@ -33,7 +33,7 @@
         "backend/migrations/000066_ir_model_mirror_prepare.down.sql"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "protected": true,
       "promotion": "prod",
