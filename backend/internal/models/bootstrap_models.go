@@ -19,12 +19,19 @@ func BootstrapModels(ctx context.Context, dbPool *db.Pool, reg *registry.Registr
 			continue
 		}
 
-		// Insert model into ir_model table
-		// Use ON CONFLICT to avoid duplicate key errors and type inference issues
+		// Upsert the model into ir_model so Go stays the source of truth.
+		// name: only written when Description() is non-empty; many models carry
+		// a seeded label with no Go description, which must never be blanked.
+		// A brand-new row with no description falls back to the model name.
+		// state: 'base' on both paths, so every start re-corrects rows that a
+		// module install labelled 'manual'.
 		_, err := dbPool.Exec(ctx, `
 			INSERT INTO ir_model (model, name, state, create_date, write_date)
-			VALUES ($1::VARCHAR, $2::VARCHAR, 'manual', NOW(), NOW())
-			ON CONFLICT (model) DO NOTHING
+			VALUES ($1::VARCHAR, COALESCE(NULLIF($2::VARCHAR, ''), $1::VARCHAR), 'base', NOW(), NOW())
+			ON CONFLICT (model) DO UPDATE SET
+				name = COALESCE(NULLIF($2::VARCHAR, ''), ir_model.name),
+				state = 'base',
+				write_date = NOW()
 		`, modelName, model.Description())
 
 		if err != nil {
