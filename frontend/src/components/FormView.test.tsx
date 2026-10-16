@@ -599,7 +599,14 @@ describe('FormView', () => {
     // the evaluator could not handle.
     const marker = screen.getByTestId('modifier-error-note');
     expect(marker).toBeInTheDocument();
-    expect(marker).toHaveTextContent('note');
+
+    // It names the field by its LABEL, not its technical name: the marker sits
+    // in the field's own slot on the form, so it reads in the form's language.
+    expect(marker).toHaveTextContent('Note');
+    expect(marker.textContent).not.toContain('"note"');
+
+    // And it keeps the expression that failed, verbatim — that is the only
+    // thing on screen that tells whoever fixes the arch what to fix.
     expect(marker).toHaveTextContent('amount > 100');
 
     // A field with no modifier at all is untouched by any of this.

@@ -645,6 +645,12 @@ const FormView: React.FC<FormViewProps> = ({
 
   // Render a field, or: nothing when its modifier hides it, or a visible
   // marker when the modifier could not be parsed (fail closed, but loudly).
+  // The marker names the field by its LABEL, the same string the form would
+  // have put above the input, so it reads in the form's own language rather
+  // than the arch's. The technical name stays in the data-testid, which is a
+  // stable hook for tests and not shown to anyone. The failed expression is
+  // kept verbatim: whoever can fix the arch needs to see it, and there is no
+  // console to read it from in a screenshot of a bug report.
   const renderModifiedField = (field: Field, invisible?: string): React.ReactNode => {
     const { hidden, parsed } = isHidden(invisible);
     if (!parsed) {
@@ -654,7 +660,7 @@ const FormView: React.FC<FormViewProps> = ({
           variant="outlined"
           size="small"
           data-testid={`modifier-error-${field.name}`}
-          label={`Field "${field.name}" hidden: cannot parse invisible="${invisible}"`}
+          label={`Field "${field.label || field.name}" hidden: cannot parse invisible="${invisible}"`}
           sx={{ maxWidth: '100%' }}
         />
       );
