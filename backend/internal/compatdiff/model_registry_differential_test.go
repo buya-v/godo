@@ -300,12 +300,18 @@ func TestDifferentialRegisteredModelMetadata(t *testing.T) {
 // mail.activity/mail.activity.type remain the historical case: the code says
 // "Activity"/"Activity Type" while crm.activity/crm.activity.type hold the
 // plurals -- labels chosen to dodge the dropped constraint, and diverging from
-// the reference, which uses the plurals. Restoring them is now possible but is
-// a deliberate semantics change owing MAIL-002g a ledger note, and check (1)
-// would reject it. Whether godo keeps labels unique BY CONVENTION, or allows
-// duplicates as the reference does, is an OPEN OWNER DECISION; this guard is
-// left enforcing uniqueness until that is answered, so nothing changes
-// silently.
+// the reference, which uses the plurals.
+//
+// THAT OWNER DECISION IS ANSWERED (user, 2026-10-16): godo KEEPS ir_model.name
+// unique BY CONVENTION. So check (1) below is deliberate and stays: it is a
+// house rule enforced here, not a mirror of a database constraint, and it is
+// the ONLY thing enforcing it now that 000066 has dropped
+// ir_model_name_key. Do not "fix" it by relaxing it to match the reference --
+// the reference's four duplicate labels are legal there and would be legal in
+// the database here; they are refused by this project's choice. The
+// consequence accepted with that choice is that mail.activity keeps
+// "Activity" against the reference's plural, permanently. Recorded in
+// docs/compatibility/MATRIX.md under MAIL-002g.
 //
 // This guard makes the invariant enforceable: every registered model must have
 // an ir_model row whose name equals its declared label, and no two distinct
