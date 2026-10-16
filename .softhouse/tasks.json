@@ -38,6 +38,12 @@
       "title": "godo serves views from ir_ui_view without registering an ir.ui.view ORM model",
       "detail": "Measured 2026-10-16 during T5. The reference has ir.ui.view in ir_model (state=base); godo has no row, correctly, because the model is never registered: grep finds only NewModel(\"ir.ui.menu\") (backend/modules/base/models/ir_ui_menu_model.go:22), and every other occurrence of the string is a scaffold template or an ir_model_data.model literal in view-loading SQL (internal/modules/xml_views.go, view_inheritance.go, installer.go:644). Live: fields_get('ir.ui.view') on :8081 returns -32000 \"model ir.ui.view not found\". So views are stored and loaded through raw SQL against ir_ui_view while the model is invisible to the ORM, to access rules, to ir.model.access and to any RPC client. Decide whether to register it; that is a design question, not mechanical.",
       "source": "T5 (2026-10-16)"
+    },
+    {
+      "id": "BL-15",
+      "title": "Two form routes disagree: /res/partner/<id>/edit ignores the form arch",
+      "detail": "Measured 2026-10-16 while driving the live app. /sale/order/new renders the form ARCH -- it calls /api/v1/views/sale.order/form, uses viewDef.layout, and shows the arch's groups, which is what e2e/view-arch.spec.ts asserts. /res/partner/18714/edit does not: its network trace shows /api/v1/meta/models/res.partner and no /views/ call at all, and it renders every field flat and alphabetically, including create_uid and write_date. The view payload is fine -- /api/v1/views/res.partner/form returns layout.sheet with three groups -- so the arch is being ignored on that route, not missing. Consequence: arch-declared grouping, ordering and MODIFIERS (invisible/required/readonly) have no effect on whichever forms take that path, and the modifier-error marker can never appear there. Worth checking whether the split is deliberate (dedicated page vs DynamicModelRoute) or an accident; if deliberate, the two paths should at least be named somewhere.",
+      "source": "orchestrator, 2026-10-16, while screenshotting the FormView marker for the design gate"
     }
   ],
   "tasks": []

@@ -118,7 +118,7 @@ Five containers only: `godo-postgres`, `godo-postgres-test`, `godo-redis`,
 
 The browser specs fail under host pressure with `page.goto: Target page,
 context or browser has been closed` — a killed browser process, not an
-assertion failure; five such reds were measured against zero code-caused ones.
+assertion failure; six such reds now measured against zero code-caused ones.
 **Telling them apart:** a crash hits *different* specs each run and they pass
 standalone; a real regression hits the *same* spec across all three browsers.
 Do not re-run above load ~12; wait for the host to quieten.
