@@ -99,9 +99,17 @@ name. `godo-backend` is stale and deliberately left down.
 - The ledger is append-only, so **a note describing a gap is never edited when
   later work closes it**. Grepping it returns history, not current state:
   assume nothing in an evidence cell is still true and re-measure.
-- `ir_model.name` is seeded on install and afterwards only `INSERT ... ON
-  CONFLICT DO NOTHING`, so a label changed in Go never reaches an installed
-  database. `ir_model.name` is also `UNIQUE`, so two models cannot share a label.
+- **`ir_model` / `ir_model_fields` are a MIRROR of the Go registry, not the
+  authority.** `fields_get` answers from the registry; the tables exist so
+  access rules, field permissions and user-added fields have rows to reference.
+  `BootstrapModels` refreshes both on every server start with `ON CONFLICT ...
+  DO UPDATE`, writing `state='base'` and never blanking a label (57 of 143
+  labels come from seed migrations, not `Description()`). Until 2026-10-15 it
+  was `DO NOTHING` — write-once — so a label changed in Go never reached an
+  installed database. The godo-only `UNIQUE (name)` is **gone** (migration
+  000066): the reference has only `UNIQUE (model)` and violates the name one in
+  four places. `state`'s column DEFAULT is still `'manual'`, so all-`base` is
+  maintained by startup, not an invariant.
 - Record rules: `LoadRecordRules` selects `ir_rule.groups` (an `int4[]`) as
   `::text` and parses the `{422}` literal. Without the cast, API-created rules
   fail open. Seeded rules are unaffected.
@@ -129,6 +137,9 @@ failure. Five such reds were measured against zero code-caused ones. **Telling
 them apart:** a crash hits *different* specs each run and they pass standalone;
 a real regression hits the *same* spec across chromium, firefox and webkit. Do
 not re-run the browser suite above load ~12; wait for the host to quieten.
+Before diagnosing one, re-run the gate with `VERIFY_E2E_WORKERS=1`: two workers
+under contention crash firefox on random specs, one ran the same 72 specs green.
+*enforced by:* the pre-flight in `.softhouse/uat.md` and `verify-run.sh`'s knob.
 
 ## Promoted rules (run 2026-10-09-orm010-savepoint)
 
