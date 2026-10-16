@@ -1,0 +1,279 @@
+{
+  "run_id": "2026-10-15-ir-model-mirror",
+  "pipeline_version": "2.10",
+  "feature": "ir_model / ir_model_fields mirror",
+  "requirement": "Make the database's model metamodel a faithful, maintained mirror of the authoritative Go registry: a real upsert instead of write-once, state='base' for registry-defined entries with 'manual' reserved for runtime additions, and ir_model_fields actually populated. The Go registry stays authoritative and fields_get keeps answering from it; the mirror exists only so other tables (access rules, field permissions, user-added fields) have rows to reference.",
+  "status": "completed",
+  "isolation": "shared-sequential",
+  "budget_tokens": 600000,
+  "brief": null,
+  "external_sources": [],
+  "uat": null,
+  "type_baseline": {
+    "command": "cd frontend && npx tsc --noEmit",
+    "errors": 0,
+    "file": ".softhouse/type-baseline.txt"
+  },
+  "verified": true,
+  "base_commit": "5af51dfb550ce3a82c8819af1bf1d353f85eddca",
+  "halt_reason": null,
+  "status_before_halt": null,
+  "unwired_before": 21,
+  "backlog": [
+    "T1 finding: the TEST database's schema is maintained by a hand-written idempotent alterSQL block in backend/internal/testutil/testutil.go runMigrations(), NOT by backend/migrations/. godo_test has no schema_migrations table and never had ir_model_name_key. So a core migration never reaches the test database and the two schemas can drift silently. Migration 000066 is applied to dev only, by design, and nothing will apply it to godo_test.",
+    "T1 finding: godo_test holds 13,949 ir_model rows (dev holds 143), 13,948 of them state='manual'. Test suites pointed at that database leave their generated models behind and nothing prunes them. Any test asserting a property over ALL ir_model rows will be slow and will fail there; scope such assertions to rows the test created.",
+    "T1 finding: 50 of the dev database's 143 ir_model rows are test residue (names matching ^test\\. or carrying a 15+ digit nanosecond stamp, including res.partner.<ns> and res.users.<ns>), left by suites pointed at the dev DB. They are now labelled state='base' along with everything else, which is wrong for residue but harmless; pruning them is a separate decision because ir_model_fields has ON DELETE CASCADE and ir_model_access/ir_rule rows may reference them.",
+    "T1 finding: ir_model.state's column DEFAULT is still 'manual'. T2's upsert MUST write state explicitly or acceptance (b) regresses the first time a newly registered model is inserted. Carried into T2's brief.",
+    "T1 finding: 'account.account.type' is a stale ir_model row for a model deleted in commit c077276 (APP-ACC-001). BootstrapModels never deletes, so a removed model's mirror row outlives its declaration. Pruning policy is undecided — see the ir_model_fields ON DELETE CASCADE note above.",
+    "T1 finding: `godo migrate down` never deletes the schema_migrations row, for every down migration in this tree, so a rolled-back migration still reads as applied. Pre-existing, not specific to 000066.",
+    "T1 review finding (F3 chain), HIGH VALUE: the UNIQUE(name) constraint DISTORTED THE PRODUCT, and 000066 unblocks fixing it. mail.activity is labelled \"Activity\" and mail.activity.type \"Activity Type\" -- singular, diverging from the reference's plurals -- purely to avoid colliding with crm.activity/crm.activity.type, and the code says so at backend/modules/mail/models/mail_models.go:111-116 and :159-162 (\"to avoid the ir_model_name_key collision\"). This is also the mechanism behind the 2026-10-09 activity-label discrepancy, which was characterised but never root-caused: installer.go substituted the TECHNICAL NAME when a description was taken. With the constraint gone the plurals can be restored, but MAIL-002g pins the served label, so it is a deliberate semantics change owing the ledger a note. Not this run.",
+    "T2 note (not a defect): the upsert falls back to the MODEL NAME as the label when a brand-new row has an empty Description(), guarding the NOT NULL column. Measured never to fire today (0 of 143 rows have name=model after a real BootstrapModels run). The pinned reference puts a technical name in the label field 0 times out of 140, so if this ever fires it introduces something the reference never does. Decide then whether the right answer is to skip the row, or to require every registered model to declare a Description().",
+    "T8 finding, PRODUCTION DEFECT: getFieldMetadata at internal/api/rest/views.go:813-821 selects from ir_model_fields and then does `if err == nil { return }`, silently falling back to the registry on ANY error -- a missing column, a dropped table, a connection fault. That is how the test-schema divergence stayed invisible for the life of the project: the query always failed there and nobody saw it. With T8 the schema matches, so the query now works and the fallback becomes a true fallback -- but the swallow remains, and a real failure is still indistinguishable from 'no row'. v2.10's swallowed-error scan does not catch it because the scan only reads lines a diff ADDS. Fix: distinguish pgx.ErrNoRows from a real error.",
+    "T3 finding: ir.filters is the only model whose ir_model row reads state='base' while all 8 of its ir_model_fields rows read 'manual'. It is NOT a registered Go model -- it exists only as migration 000014's seed -- so BootstrapModels never emits a row for it and neither state will ever be corrected by code. Migration 000066's blanket backfill is why the model row says 'base'. Cosmetic today (nothing reads ir_model_fields.state), but it is a real inconsistency and the honest fix is either to register ir.filters in the Go registry or to seed its field rows as 'base'.",
+    "T3 note for T4: the state='base' clause in the ir_model_fields DO UPDATE is DEFENSIVE AND UNEXERCISED -- no registry-declared field currently has a pre-existing 'manual' row, so no test or run exercises that branch. T4 should cover it by seeding a 'manual' row for a field the registry DOES declare and asserting the next BootstrapModels corrects it; otherwise the clause is a line that cannot fail.",
+    "T6 note (theoretical, not a regression): BootstrapModuleModels inserts model.Description() raw, so a module model with an empty description would get ir_model.name='', where BootstrapModels falls back to the model name. Measured: ZERO module-manifest models have an empty description and 0 live rows have an empty name, and the removed CASE WHEN would also have written '' -- so this is pre-existing and dormant. If a module ever ships a model with no description, make the two writers agree.",
+    "PROCESS DEFECT this run (orchestrator): T6 and T7 were added mid-run from T1's review findings and the brief set was not regenerated, so .softhouse/briefs/ held only T1-T5 when T6 was dispatched. T6's worker reported the gap itself. Briefs for T6-T9 were persisted afterwards, with T6's marked as written after dispatch. FIX FOR NEXT RUN: regenerate every brief whenever a task is added mid-run, before dispatching it -- the skill persists the assembled prompt so a resume replays what the worker actually saw, and a mid-run task that skips it silently breaks that property.",
+    {
+      "id": "BL-14",
+      "title": "godo serves views from ir_ui_view without registering an ir.ui.view ORM model",
+      "detail": "Measured 2026-10-16 during T5. The reference has ir.ui.view in ir_model (state=base); godo has no row, correctly, because the model is never registered: grep finds only NewModel(\"ir.ui.menu\") (backend/modules/base/models/ir_ui_menu_model.go:22), and every other occurrence of the string is a scaffold template or an ir_model_data.model literal in view-loading SQL (internal/modules/xml_views.go, view_inheritance.go, installer.go:644). Live: fields_get('ir.ui.view') on :8081 returns -32000 \"model ir.ui.view not found\". So views are stored and loaded through raw SQL against ir_ui_view while the model is invisible to the ORM, to access rules, to ir.model.access and to any RPC client. Decide whether to register it; that is a design question, not mechanical.",
+      "source": "T5 (2026-10-16)"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Migration 000066: drop ir_model's godo-only UNIQUE(name) and set state='base'",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "backend",
+      "files_hint": [
+        "backend/migrations/000066_ir_model_mirror_prepare.up.sql",
+        "backend/migrations/000066_ir_model_mirror_prepare.down.sql"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which constraint does the migration drop, and what is the measured evidence that the pinned reference does not have it?",
+        "After the backfill, which ir_model rows are left with state <> 'base', and why is that the correct set?",
+        "Does the down migration restore a working state, and what happens to it if a duplicate label exists by then? State the exact behaviour.",
+        "Does the migration touch any row of any table other than ir_model? Show the statements."
+      ],
+      "notes_to_executor": "Core migrations live in backend/migrations/ and are tracked by the schema_migrations table; the latest applied version is 000065_read_unknown_field_res_groups_view, so yours is 000066. NEVER modify an already-applied migration. Apply yours to the DEV database only (container godo-postgres, db godo, user godo, port 5434) — the orchestrator owns every other environment. Do not restart any container.",
+      "out_of_scope": "Do NOT edit any existing migration. Do NOT change backend/internal/models/bootstrap_models.go — T2 owns it. Do NOT add, delete or relabel any ir_model row beyond the state backfill described. Do NOT touch ir_model_fields — T3 owns it. Do NOT drop UNIQUE (model); that one matches the reference and must stay.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and `ls backend/migrations/000066*` must find nothing — you are creating that pair. If any other file must change, STOP and report.\n\nWHY THIS MIGRATION EXISTS. T2 will turn the ir_model mirror into a real upsert. Two things in the current schema and data make that unsafe, both measured on 2026-10-15:\n\n1. `ir_model` carries `ir_model_name_key UNIQUE (name)`. **The pinned Odoo 18 reference does not have it** — its only unique constraint is `ir_model_obj_name_uniq UNIQUE (model)` — and the reference demonstrably violates godo's version: `select name->>'en_US', count(*) from ir_model group by 1 having count(*)>1` returns `Qweb Field Image|2`. So godo forbids something the system it is compared against does, and an upsert that writes a label would fail the first time two models share one. godo has 0 such collisions today (86 non-test models declare a description; none is shared by two models), so this is a latent failure, not a current one — fix it before it is load-bearing.\n2. **141 of godo's 143 `ir_model` rows carry `state='manual'`**, against 0 of the reference's 140, which are all `'base'`. In Odoo `manual` means *a user created this and may delete it*. godo is labelling its own code-defined models as user data.\n\nWHAT TO WRITE. The pair `000066_ir_model_mirror_prepare.up.sql` / `.down.sql`:\n  UP: (a) `ALTER TABLE ir_model DROP CONSTRAINT IF EXISTS ir_model_name_key;` — leave `ir_model_model_key` alone, it matches the reference. (b) Set `state='base'` on every existing `ir_model` row. Justify that blanket backfill in a comment with the evidence: godo exposes no way to create a model at runtime (nothing in the tree upserts ir_model; `BootstrapModels` is its only writer and is called once from cmd/server/main.go:193), and `ir_model_fields` holds 8 rows, all for `ir.filters`, all seeded — so every row present today is code- or seed-defined. VERIFY that premise yourself before writing the blanket update; if you find a row that looks genuinely user-created, STOP and report rather than relabelling it.\n  DOWN: restore `state='manual'` and re-add the unique constraint. The constraint re-add CAN fail if duplicate labels exist by then — that is correct and must not be papered over with a dedup. Say so in a comment, and answer review question 3 with the exact behaviour you chose.\n\nThen apply it to the dev database and leave the test database alone.\n\nPlanning-time result (red): `select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_name_key'` returns 1; `select count(*) from ir_model where state is distinct from 'base'` returns 141; `ls backend/migrations/000066*` finds nothing.\n\nDone when: all three of these hold and you paste each command with its output --\n  (a) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_name_key';\"` returns 0\n  (b) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from ir_model where state is distinct from 'base';\"` returns 0\n  (c) `docker exec godo-postgres psql -U godo -d godo -tAc \"select count(*) from pg_constraint where conrelid='ir_model'::regclass and conname='ir_model_model_key';\"` still returns 1\nAND `cd backend && go build ./...` exits 0.",
+      "tokens_spent": 86441,
+      "review_tokens": 133264,
+      "failure_tags": [
+        "review-caught-defect"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T1-acceptance.log",
+      "note": "migration 000066 applied to dev; UNIQUE(name) dropped, 141 rows state manual->base; acceptance (a)0 (b)0 (c)1 build0 run by the orchestrator; INDEPENDENT OPUS REVIEW PASS then DELTA FAIL then DELTA PASS over three rounds -- the FAIL caught the orchestrator replacing a false premise with a new false universal, which perturbation cannot catch because the orchestrator writes both claim and check; executable bytes byte-identical across all three rounds (up 35dd10b4, down 6cda03de); worker also corrected the BRIEF premise that godo cannot create a model at runtime; tokens=86441 review=133264"
+    },
+    {
+      "id": "T2",
+      "title": "Make the ir_model mirror a real upsert, never blanking a label",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models.go"
+      ],
+      "dependencies": [
+        "T1"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 — use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nBootstrapModels is called exactly once, from backend/cmd/server/main.go:193. It uses Registry.List(), which EXCLUDES abstract models — keep that; abstract mixins have no table and the current mirror does not list them.\n\nCARRIED FROM T1's INDEPENDENT REVIEW (finding F2) -- this changes what your task must achieve:\nir_model.state's column DEFAULT is still 'manual', and TEN non-test writers of ir_model exist, of which EIGHT hard-code state='manual' on insert: bootstrap_models.go:26 (yours), internal/modules/installer.go:773, and six module migrations (mail 000006 x2, 000007, 000010, 000013; accounting 000011; base 000006_bus_presence). So the all-'base' state migration 000066 just established is a POINT-IN-TIME FACT, not an invariant: the next module install reintroduces 'manual' rows.\nYour upsert must therefore write state='base' on BOTH the insert and the conflict-update paths, so that every server start re-corrects any row a module install labelled 'manual'. Do NOT change the column DEFAULT (a runtime-created model SHOULD default to 'manual' -- that is the semantically correct value for a row nobody declared in Go), and do NOT edit installer.go or any module migration: installer.go is T6's, and an applied migration is never edited.",
+      "out_of_scope": "Do NOT touch ir_model_fields — T3 owns it. Do NOT write any test — T4 owns it. Do NOT change Registry.List() to ListAll(). Do NOT add, delete or relabel rows beyond the upsert. Do NOT edit any migration.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and your only file is backend/internal/models/bootstrap_models.go. If any other file must change, STOP and report.\n\nTHE DEFECT. backend/internal/models/bootstrap_models.go:25 inserts each registered model with `ON CONFLICT (model) DO NOTHING`. The mirror is therefore **write-once**: change a model's `Description()` in Go and the database keeps the old label forever. That is the measured root cause of the 2026-10-09 activity-label discrepancy, where the Go registry and `ir_model.name` disagreed.\n\nWHAT TO BUILD. Turn it into `ON CONFLICT (model) DO UPDATE`, writing `write_date = NOW()` and `state = 'base'`.\n\n**THE TRAP, and the reason this is not a one-word change.** Only **86** of godo's **143** models declare a non-empty description in Go, yet all 143 `ir_model` rows carry a non-empty `name` and all 143 are distinct — many labels came from seed migrations, not from `Description()`. A blind `DO UPDATE SET name = EXCLUDED.name` would therefore **blank out 57 good seeded labels**, and (before T1 dropped `UNIQUE (name)`) the second blank would have failed outright. So: **never write an empty name.** Update `name` only when the registry's `Description()` is non-empty, and leave the stored label untouched otherwise — a `CASE`/`NULLIF`/`COALESCE` in the DO UPDATE clause, or skip the column for those models. Whatever you choose, the count of rows with an empty or null name must stay 0.\n\n`state` is set to `'base'` for every registry-defined model, which is what these are; `'manual'` is reserved for rows created at runtime, and nothing in godo creates one today.\n\nPlanning-time result (red): `grep -c 'DO NOTHING' backend/internal/models/bootstrap_models.go` returns 1 and `grep -c 'DO UPDATE' ...` returns 0.\n\nDone when: all of these hold and you paste each with its output --\n  `grep -c 'DO UPDATE' backend/internal/models/bootstrap_models.go` returns 1 or more\n  `grep -c 'DO NOTHING' backend/internal/models/bootstrap_models.go` returns 0\n  `cd backend && go build ./... && go vet ./...` exits 0\n  `cd backend && gofmt -l internal/models/` prints nothing\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\nAND you state in the handoff exactly which SQL expression protects the 57 empty-description models, quoting the line.",
+      "tokens_spent": 38157,
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T2-acceptance.log",
+      "note": "DO NOTHING -> DO UPDATE; name guarded by COALESCE(NULLIF($2,''), ir_model.name) so an empty Description() never blanks a seeded label; state=base on BOTH insert and conflict paths per T1 review finding F2; worker explicitly did NOT run against a DB, so the ORCHESTRATOR verified empirically: rebuilt+restarted the reviewer, 143 rows 0 blank 0 name=model 0 not-base, no name changed, no row added/removed; then PROVED the fix by perturbation -- changed coop.cooperative Description to ZQ7 Perturbed Label, restarted, DB showed the new label; reverted, restarted, DB showed Cooperatives again. Not a protected path, so no independent review. tokens=38157"
+    },
+    {
+      "id": "T3",
+      "title": "Mirror the registry's fields into ir_model_fields",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 — use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nir_model_fields columns, measured: model_id (NOT NULL, FK to ir_model ON DELETE CASCADE), name (NOT NULL), field_description, ttype (NOT NULL), relation, required, readonly, store, index (character varying, not boolean), help, state, create_date, write_date, create_uid, write_uid. Its unique key is `ir_model_fields_model_id_name_key UNIQUE (model_id, name)` — that is your conflict target. The 8 rows present today are all for ir.filters, all state='manual', all seeded; leave their state alone if you meet them, or say what you did.",
+      "out_of_scope": "Do NOT write any test — T4 owns it. Do NOT change the ir_model upsert T2 just landed except to read the row ids back. Do NOT delete an ir_model_fields row that the registry no longer declares: pruning is a separate decision with its own risks (an ir.model.fields.access row may reference it) and is NOT in this task. Do NOT edit any migration. Do NOT emit anything new from fields_get — the registry stays authoritative for reads.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty, and your only file is backend/internal/models/bootstrap_models.go. If any other file must change, STOP and report.\n\nTHE GAP. `ir_model_fields` holds **8** rows — all for `ir.filters` — against the pinned reference's **1641**. Fields are essentially not mirrored at all. Nothing in the tree inserts into it (`grep -rn ir_model_fields --include='*.go' backend/` finds no INSERT outside tests).\n\nWHY IT MATTERS, and the limit of why. `fields_get` answers from the Go registry and KEEPS DOING SO — this task does not change any read path. The mirror exists so other tables have rows to point at: `ir.model.fields.access` (field-level permissions, currently 0 rows because there is nothing to key on), and any future user-added field. Do not justify it as a read source.\n\nWHAT TO BUILD. In BootstrapModels, after the ir_model upsert, mirror each model's fields: for every model in `Registry.List()` and every field in `Model.Fields()`, upsert a row keyed `(model_id, name)` with field_description from `Field.Description()`, ttype from `Field.Type()`, relation, required, readonly, store, index and help from their getters, and `state='base'`. Read the model's id back from the ir_model upsert rather than re-querying per field if you can; either way, do it in ONE transaction so a half-mirrored state is impossible, and batch the inserts — 143 models times their fields is a few thousand rows and a per-row round trip is the wrong shape.\n\n`index` is `character varying` in this schema, not a boolean — pass `Field.Index()` through as the string it is.\n\nPlanning-time result (red): `grep -c 'ir_model_fields' backend/internal/models/bootstrap_models.go` returns 0, and `select count(*) from ir_model_fields` returns 8.\n\nDone when: all of these hold and you paste each with its output --\n  `grep -c 'ir_model_fields' backend/internal/models/bootstrap_models.go` returns 1 or more\n  `cd backend && go build ./... && go vet ./...` exits 0\n  `cd backend && gofmt -l internal/models/` prints nothing\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\n  orchestrator: after the reviewer server is rebuilt and restarted from this tree, `select count(*) from ir_model_fields` is 1000 or more and `select count(*) from ir_model_fields where state <> 'base'` is at most 8 (the pre-existing ir.filters rows). The orchestrator runs this one; state in your handoff what you expect both numbers to be and why.",
+      "tokens_spent": 42917,
+      "failure_tags": [],
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T3-acceptance.log",
+      "note": "one transaction covering models+fields; one batched INSERT..SELECT FROM unnest(10 arrays) JOIN ir_model so model_id comes from the join; no pruning; labels/help never blanked. EMPIRICAL: 8 -> 985 rows across 92 models, res.partner mirrored exactly 28 fields matching its fields_get count. Worker PREDICTED 'several thousand' and was wrong (985) because it assumed 143 models; only 92 are registry models (143 = 92 + 50 test residue + 1 stale, and exactly 51 ir_model rows got no fields). It flagged the figure as uncomputed. ORCHESTRATOR MICRO-FIX: added state='base' to the DO UPDATE for self-healing parity with T2; my first justification for it was WRONG (claimed it fixed the 8 ir.filters rows, but ir.filters is not a registered model so the clause cannot reach them) and the code comment now records that the clause is defensive and unexercised. tokens=42917"
+    },
+    {
+      "id": "T4",
+      "title": "Integration test: the mirror is maintained, not write-once",
+      "agent_role": "test_writer",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/models/bootstrap_models_test.go"
+      ],
+      "dependencies": [
+        "T2",
+        "T3"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "VERIFIED registry API (grep-checked in backend/internal/orm/registry/registry.go on 2026-10-15 — use these exact names and no others; inventing a symbol is a defect this project has already paid for twice):\n  Registry.List() []string        :736  every NON-abstract model, sorted\n  Registry.ListAll() []string     :752  includes abstract models\n  Registry.Get(name) (*Model,bool):668\n  Model.Name() string / Table() / Description() / Fields() map[string]*Field / Transient() / Abstract()\n  Field.Name() string        :290\n  Field.Type() string        :291\n  Field.Description() string :292\n  Field.Required() bool      :293\n  Field.Readonly() bool      :294\n  Field.Store() bool         :295\n  Field.Relation() string    :296\n  Field.Index() string       :297\n  Field.Help() string        :298\n\nThe pinned Odoo reference is SHARED by every agent: prefix every record you create with ZQ7 and delete all of them before finishing, children before parents. Never change a reference setting, group, company, currency, pricelist or installed module. A new differential defaults GODO_URL to http://localhost:8081 and is redirected on the command line, never by editing the default. Never add a skip or weaken an assertion. An ad-hoc `go test` over more than one package MUST pass `-p 1`: Go parallelises across packages and they share one test database.\n\nCARRIED FORWARD, three things that changed after this task was planned:\n1. The TEST database's ir_model_fields schema was divergent and is now aligned (commit a802f5b): it matches dev column for column -- model_id NOT NULL, name, field_description, ttype, relation, required, readonly, store, \"index\", help, state -- with UNIQUE (model_id, name). Verify it yourself before writing SQL rather than trusting this note.\n2. NO existing Go test calls BootstrapModels; it is called only from cmd/server/main.go:193. You are the first. Expect calling it to write ~92 ir_model rows and ~985 ir_model_fields rows into the shared TEST database -- that is its real behaviour, not a leak. Clean up ONLY the synthetic rows you create; do NOT try to undo the mirror, and do NOT truncate either table.\n3. `index` is a column name here and needs quoting as \"index\" in SQL. `ttype` is the type column, NOT `field_type`.",
+      "out_of_scope": "Do NOT change backend/internal/models/bootstrap_models.go or any other non-test file. If the test shows the implementation is wrong, that is a FINDING for your handoff, not a licence to edit it. Your diff may contain ONLY test files. Do NOT touch docs/compatibility/MATRIX.md (a protected path).",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` must be empty. Your diff may contain ONLY test files. If a non-test file must change, STOP and report.\n\nWrite integration tests proving the three properties T1-T3 just built. The property that matters most is the one that was broken for the whole life of the project: **the mirror is maintained, not write-once.**\n\n  (1) RE-RUN UPDATES A CHANGED LABEL. Register a model with one description, run BootstrapModels, then register the same model name with a DIFFERENT description, run BootstrapModels again, and assert `ir_model.name` now holds the second value. This is the test that would have caught the 2026-10-09 activity-label discrepancy. Before T2 it fails.\n  (2) AN EMPTY DESCRIPTION NEVER BLANKS A STORED LABEL. Seed an ir_model row with a non-empty name, then run BootstrapModels for a registry model whose `Description()` is `\"\"`, and assert the stored name is UNCHANGED and still non-empty. 57 of godo's 143 models have an empty Go description and their labels come from seed migrations, so this is the regression that would silently destroy real data.\n  (3) FIELDS ARE MIRRORED WITH state='base'. Assert a row exists in ir_model_fields for a known field of a registered model, with ttype matching `Field.Type()` and state 'base'.\n  (4) A SEEDED 'manual' FIELD ROW IS CORRECTED TO 'base'. Carried from T3's review: the `state = 'base'` clause in the ir_model_fields DO UPDATE is DEFENSIVE AND UNEXERCISED -- no registry-declared field currently has a pre-existing 'manual' row anywhere, so nothing covers that branch and it is a line that cannot fail. Cover it: insert an ir_model_fields row with state='manual' for a field your synthetic model DOES declare, run BootstrapModels, and assert the row now reads 'base'. If you cannot make that branch fire, say so plainly in the handoff rather than asserting something weaker.\n\nUse the project's test DB helper as the other tests in this package do (`grep -n 'func Test' backend/internal/models/*_test.go | head` to find the pattern, and read one neighbouring integration test in full). Clean up every row you insert with `t.Cleanup`, and use a model name no real module declares (an `x.` or `zq7.` prefix) so you cannot collide with the real registry.\n\nPlanning-time result (red): `ls backend/internal/models/bootstrap_models_test.go` finds nothing — the file does not exist, and no test anywhere asserts that a second BootstrapModels run updates a label (`grep -rln 'BootstrapModels' backend --include='*_test.go'` returns nothing).\n\nDone when: all of these hold and you paste each with its output --\n  `cd backend && go test -count=1 -run 'Bootstrap' ./internal/models/ 2>&1 | tail -5` prints a line starting `ok`\n  `cd backend && go test -count=1 ./internal/models/ 2>&1 | tail -5` shows no FAIL\n  `git diff --stat` lists only files matching `_test.go`\nAND you state how many t.Skip guards you added, which must be 0, AND for EACH of the three properties you state which assertion fails if the corresponding change is reverted — verify that by reverting in a scratch copy, not by reasoning.",
+      "tokens_spent": 49524,
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T4-acceptance.log",
+      "note": "4 integration tests in bootstrap_models_test.go, each passing its OWN small registry with one zq7.mirror.* model; cleanup via t.Cleanup + ON DELETE CASCADE; 0 skips; diff is test-only. Worker mutated the implementation once per property and reported the failing test and message for all four; the ORCHESTRATOR re-verified two independently (M1 name-never-updated and M4 state-kept, the branch T3 left unexercised) and both reproduced exactly, with the build succeeding under mutation so each failed for behaviour not compile. CLOSES T3s unexercised-branch note. Worker also established that property 3 does NOT fail under mutation 4 (the insert path alone sets base), which is why 4 needs its own test -- the two are independent, not one masking the other. tokens=49524"
+    },
+    {
+      "id": "T5",
+      "title": "Differential: ir_model.state parity with the reference on shared models",
+      "agent_role": "test_writer",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/compatdiff/ir_model_state_differential_test.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "The pinned Odoo reference is SHARED by every agent: prefix every record you create with ZQ7 and delete all of them before finishing, children before parents. Never change a reference setting, group, company, currency, pricelist or installed module. A new differential defaults GODO_URL to http://localhost:8081 and is redirected on the command line, never by editing the default. Never add a skip or weaken an assertion. An ad-hoc `go test` over more than one package MUST pass `-p 1`: Go parallelises across packages and they share one test database.\n\nThe harness helper is `func (h *diffHarness) callModelRPC(t *testing.T, side, model, method string, args []interface{}) interface{}` at backend/internal/compatdiff/rpc_false_clear_differential_test.go:272 — one harness type, one definition; do not add another. backend/internal/compatdiff/account_account_type_surface_differential_test.go shows the two-sided call pattern.",
+      "out_of_scope": "Do NOT change any production code. Do NOT change docs/compatibility/MATRIX.md (a protected path; the ledger note is a separate task). Do NOT compare ROW COUNTS between the two ir_model tables — godo declares 143 models and the reference 140 and they are different sets, so a count comparison is meaningless and must not appear.",
+      "description": "SCOPE SELF-CHECK (run first): confirm backend/internal/compatdiff/ir_model_state_differential_test.go does NOT exist — you are creating it, and it is your only file. If any other file must change, STOP and report.\n\nWrite ONE differential, TestDifferentialIrModelState, proving godo now labels its code-defined models the way the reference does.\n\nWHAT TO COMPARE. Read `ir.model` on BOTH sides via search_read for a set of models both systems declare — res.partner, res.users, res.company, ir.model and ir.ui.view are safe choices, but verify each is present on both sides first and drop any that is not, saying which in your handoff. For each shared model assert `state == 'base'` on BOTH sides.\n\nMeasured before this run: the reference had 140 of 140 rows at `'base'`; godo had 141 of 143 at `'manual'`. After T1 and T2, godo's should all be `'base'`. If any shared model is not `'base'` on godo's side, that is a FINDING — report it with the model name; do not relax the assertion.\n\nWHAT NOT TO COMPARE. Not row counts (different model sets — the out_of_scope note says why). Not `name`: the reference's `ir_model.name` is a **jsonb** translated value (`name->>'en_US'`) while godo's is a plain varchar, which is the ir_translation-versus-jsonb divergence recorded in CORE_IMPLEMENTATION_DECISIONS.md Part II and is run 4's problem, not this run's. If you touch `name` at all, log the shape difference with t.Logf as a RECORDED DIVERGENCE and assert nothing about it.\n\nPlanning-time result (red): the file does not exist, and `select count(*) from ir_model where state is distinct from 'base'` returns 141 on godo against 0 on the reference.\n\nDone when: all of these hold and you paste each with its output --\n  `cd backend && GODO_URL=http://localhost:8081 go test -count=1 -run '^TestDifferentialIrModelState$' ./internal/compatdiff/ 2>&1 | tail -5` prints a line starting `ok`\n  `grep -c 'callModelRPC' backend/internal/compatdiff/ir_model_state_differential_test.go` returns 2 or more, proving a reference leg AND a godo leg\nAND you state how many t.Skip guards the file has and that each is a reference-unreachable guard.",
+      "tokens_spent": 51777,
+      "failure_tags": [],
+      "note": "commit 8dcfb29 — TestDifferentialIrModelState, four shared models (res.partner, res.users, res.company, ir.model) asserted state==\"base\" on both sides over RPC. ir.ui.view dropped from the candidate set before dispatch: godo never registers the model, so its missing ir_model row is correct. Passed on first run because T1/T2 had already made it true; orchestrator perturbed res.company to \"manual\" and confirmed it goes red with the right message, then restored it by restarting the reviewer, which also demonstrated T2 self-healing."
+    },
+    {
+      "id": "T6",
+      "title": "Retire the installer's UNIQUE(name) workaround and stop it labelling code models 'manual'",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/modules/installer.go",
+        "backend/internal/modules/installer_model_bootstrap_integration_test.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Added mid-run from the independent review of T1 (findings F2 and F3), which is why it was not in the original plan. Migration 000066 has already dropped ir_model's UNIQUE (name) on the dev database; the test database never had it (its ir_model DDL is hand-maintained at backend/internal/testutil/testutil.go:480-489), so this change is testable there either way.",
+      "out_of_scope": "Do NOT change any model's declared label. mail.activity is labelled \"Activity\" and mail.activity.type \"Activity Type\" specifically to dodge the constraint this run removed (see the comments at backend/modules/mail/models/mail_models.go:111-116 and :159-162), and the reference calls them plural. Restoring the plurals is a SEMANTICS change that owes docs/compatibility/MATRIX.md a note under MAIL-002g and is a separate decision — it is in the backlog, not in this task. Do NOT edit any migration. Do NOT touch bootstrap_models.go (T2/T3 own it). Do NOT touch docs or the four stale comments about the constraint — T7 owns those.",
+      "description": "SCOPE SELF-CHECK (run first): `cd /Users/buv/godo && git status --porcelain` — T1/T2/T3 work may be present; your only files are backend/internal/modules/installer.go and backend/internal/modules/installer_model_bootstrap_integration_test.go. If any other file must change, STOP and report.\n\nBACKGROUND. `BootstrapModuleModels` in installer.go inserts an ir_model row per model of an installing module. Its SQL (around :766-776) carries a workaround for a constraint that no longer exists:\n    CASE WHEN EXISTS (SELECT 1 FROM ir_model WHERE name = $2) THEN $1 ELSE $2 END\nWhen another row already holds this model's description, it writes the model's **technical name** ('xtboot.widget') into `ir_model.name` instead of its human label, to avoid violating `ir_model_name_key UNIQUE (name)`. Migration 000066 dropped that constraint, measured: the reference never had it and carries four duplicate labels of its own. So the substitution now has no reason to exist and actively degrades data — it puts a technical identifier where a human label belongs, and it works directly against the label-drift guard at backend/internal/compatdiff/model_registry_differential_test.go:348-364, which requires the served ir_model.name to equal the declared label.\n\nTWO CHANGES.\n1. Remove the CASE WHEN substitution: insert `model.Description()` as the name, plainly. Update the comment above it, which currently explains the workaround, to record that 000066 removed the constraint.\n2. The same INSERT hard-codes `'manual'` for `state`. These are **code-defined** models from a module manifest, so write `'base'`, matching what T2 does in BootstrapModels and what the reference reports for all 140 of its rows. Leave the `ON CONFLICT (model) DO UPDATE SET write_date = NOW()` clause's conflict target alone, but consider whether state and name should also be refreshed on conflict — if you change that, say exactly why in the handoff, because T2's BootstrapModels also upserts these rows on every server start and the two writers must not fight.\n\nTHE TEST CHANGES, and this is a deliberate contract change rather than a weakened assertion. installer_model_bootstrap_integration_test.go:87-88 currently asserts the workaround: *\"want the technical name %q (description %q was already used)\"*. After this change the row must hold the DESCRIPTION even when another row already has it. Rewrite that assertion to require the description, and state in your handoff that you changed a test expectation, which expectation, and why it is now wrong — do not delete it, do not skip it.\n\nPlanning-time result (red): `grep -c \"CASE WHEN EXISTS (SELECT 1 FROM ir_model WHERE name\" backend/internal/modules/installer.go` returns 1; `grep -c \"'manual', NOW(), NOW()\" ...installer.go` returns 1; `grep -c 'want the technical name' ...installer_model_bootstrap_integration_test.go` returns 1.\n\nDone when: all of these hold and you paste each with its output --\n  `grep -c \"CASE WHEN EXISTS (SELECT 1 FROM ir_model WHERE name\" backend/internal/modules/installer.go` returns 0\n  `grep -c \"'manual', NOW(), NOW()\" backend/internal/modules/installer.go` returns 0\n  `cd backend && go build ./... && go vet ./...` exits 0\n  `cd backend && gofmt -l internal/modules/` prints nothing\n  `cd backend && go test -count=1 ./internal/modules/ 2>&1 | tail -5` shows no FAIL\nAND you state how many t.Skip guards you added (must be 0) and which test expectations you changed.",
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T6-acceptance.log",
+      "tokens_spent": 38300,
+      "failure_tags": [],
+      "note": "CASE WHEN technical-name substitution removed, state 'manual' -> 'base'; ON CONFLICT deliberately left as write_date-only because BootstrapModels owns refreshing name/state and a second writer would fight it (verified against T2's clause). Test expectation flipped from 'want the technical name' to 'want the description' -- a contract change, stated as such; neighbouring assertions untouched. The test now PROVES duplicate labels work: both xtboot.widget and xtboot.sentinel are asserted to hold 'XT Boot Collision'. ORCHESTRATOR perturbation: restoring the substitution fails the test with the exact expected message, build clean. WORKER REPORTED AN ORCHESTRATOR DEFECT: no brief existed (T6/T7 added mid-run, brief set never regenerated) and it said so rather than inventing context; briefs for T6-T9 now persisted. tokens=38300"
+    },
+    {
+      "id": "T7",
+      "title": "Correct the four places documenting ir_model.name as UNIQUE",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "n/a",
+      "target": "docs",
+      "files_hint": [
+        "backend/internal/compatdiff/model_registry_differential_test.go",
+        "backend/modules/mail/models/mail_models.go",
+        "docs/compatibility/RUN_QUEUE.md"
+      ],
+      "dependencies": [
+        "T1"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Orchestrator-executed: comments and docs only, no behaviour.",
+      "out_of_scope": "No label may change; no assertion may change. Comments and prose only.",
+      "description": "Added mid-run from the independent review of T1, finding F4. Four places assert that `ir_model.name` is UNIQUE (`ir_model_name_key`) as standing fact, which migration 000066 made false:\n  backend/internal/compatdiff/model_registry_differential_test.go:284\n  backend/modules/mail/models/mail_models.go:113 and :162\n  docs/compatibility/RUN_QUEUE.md:326\nNothing breaks — the label-drift guard reads the registry, not the constraint — but a dropped constraint that four places describe as present should be a deliberate change, not a silent one. Update each to say 000066 removed it, and at the two mail_models.go sites record that the singular labels were chosen to dodge the constraint and that restoring the reference's plurals is now possible but is a separate semantics decision owing MAIL-002g a ledger note.\n\nPlanning-time result (red): `grep -rn 'ir_model_name_key' backend/internal/compatdiff/model_registry_differential_test.go backend/modules/mail/models/mail_models.go docs/compatibility/RUN_QUEUE.md | wc -l` returns 4.\n\nDone when: that same grep still returns 4 occurrences (the symbol is still named, since it is the thing being discussed) AND every one of the four sites mentions migration 000066 (`grep -c '000066' <each file>` is 1 or more for all three files) AND `cd backend && go build ./... && go vet ./...` exits 0 AND `cd backend && go test -count=1 ./internal/compatdiff/ -run '^TestDifferentialModelRegistry' 2>&1 | tail -3` shows no FAIL.",
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T7-acceptance.log",
+      "tokens_spent": 0,
+      "note": "orchestrator-executed. GREW from four stale comments to comments + two false ERROR MESSAGES in the label-drift guard, whose check (1) now enforces a constraint that no longer exists and whose advice (seed the technical name) is the degradation T6 removes. Comments and message text only; NO assertion altered; guard still passes (91 models, 0 duplicate labels, 0 mismatches). RUN_QUEUE's completed item got an APPENDED supersession note rather than a rewrite, since rewriting a finished item falsifies the record. check (1)'s BEHAVIOUR deliberately unchanged -- that is the open owner decision T9."
+    },
+    {
+      "id": "T8",
+      "title": "Align the test database's ir_model_fields DDL with the migrated schema",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "n/a",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/testutil/testutil.go"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Orchestrator-executed. Added mid-run: discovered while preparing T3, and a precondition for T3/T4.",
+      "out_of_scope": "Did NOT change the swallowed error at internal/api/rest/views.go:819 -- that is a production error-handling defect, recorded in the backlog with its evidence, not folded into a test-helper fix.",
+      "description": "Added mid-run. T3 mirrors registry fields into ir_model_fields, and T4 tests that against the TEST database -- but the two schemas had diverged, so T3's INSERT could not have worked there and T4 would have tested nothing.\n\nMeasured divergence: the test DDL named the type column `field_type` where the real schema uses `ttype`; carried a NOT NULL `model` varchar the real one does not have; keyed UNIQUE (model, name) instead of UNIQUE (model_id, name); and omitted relation, store, index, help and state entirely.\n\nWhy it was invisible: the single production reader, getFieldMetadata at internal/api/rest/views.go:813, selects imf.ttype and imf.relation and then tests only `if err == nil`. Against the test table that query ALWAYS failed and silently fell back to the registry, so no test has ever exercised the ir_model_fields branch.\n\nSafety established before editing: 13 references to ir_model_fields exist tree-wide, only three functional (views.go:816 SELECT, installer.go:604 DELETE, the testutil DDL); NO test inserts into it -- every test hit is ir_model_fields_access, a different table -- and it held 0 rows in the test DB.\n\nPlanning-time result (red): the test DDL had `field_type VARCHAR(50) NOT NULL` (1 occurrence), zero `ttype`, and the test DB had 0 columns named ttype.\n\nDone when: after any test runs the shared schema, the test database's ir_model_fields matches dev column for column and carries UNIQUE (model_id, name), AND `go build ./... && go vet ./internal/testutil/` exits 0, AND the five most affected packages pass with `-p 1 -parallel 1`.",
+      "evidence": ".softhouse/uat-evidence/2026-10-15-ir-model-mirror/T8-acceptance.log",
+      "note": "DROP+CREATE following the file's own ir_model_fields_access precedent; test DB schema now matches dev column for column incl. UNIQUE (model_id, name), verified by query; models/security/operations/api-rest/modules all ok with -p 1 -parallel 1. First attempt broke the build: the comment contained backticks and the DDL lives in a Go RAW STRING literal, so the backtick terminated it -- reverted and redone backtick-free."
+    },
+    {
+      "id": "T9",
+      "title": "OWNER DECISION: does godo keep ir_model.name unique by convention?",
+      "agent_role": "owner_decision",
+      "executor": "user",
+      "model": "n/a",
+      "target": "docs",
+      "files_hint": [],
+      "dependencies": [
+        "T7"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "notes_to_executor": "Surfaced by T1's independent review (F3/F4 chain) and sharpened by T7.",
+      "out_of_scope": "",
+      "description": "Migration 000066 dropped ir_model.name's UNIQUE constraint, because the pinned Odoo 18 never had it and carries four duplicate en_US labels of its own. The database now permits two models to share a label. But the label-drift guard's check (1) in backend/internal/compatdiff/model_registry_differential_test.go still rejects it, and that check is what blocks giving mail.activity and mail.activity.type the PLURAL labels the reference uses -- they are singular today only to dodge the dropped constraint, which the code comments now say explicitly.\n\nTHE DECISION. Either:\n  (a) KEEP uniqueness as a godo convention. The guard stays as is, mail.activity keeps 'Activity', and godo's labels diverge from the reference's plurals permanently. Cheapest, and nothing further is needed.\n  (b) ALLOW duplicates, matching the reference. Relax the guard's check (1), restore the plurals, and record it in docs/compatibility/MATRIX.md under MAIL-002g as a deliberate semantics change. Costs a ledger note and a careful look at whether anything else assumed label uniqueness (T1's review found nothing functional did).\n\nNot blocking this run. Done when: the owner answers and the answer is recorded here and in the guard's comment.",
+      "evidence": ""
+    }
+  ]
+}

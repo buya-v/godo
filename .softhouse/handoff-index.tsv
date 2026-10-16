@@ -7,3 +7,12 @@ run_id	task	role	model	status	attempts	failure_tags	title	files_hint
 2026-10-11-core-mechanical	T4	coder	sonnet	approved	1		fields_get emits depends, translate and company_dependent	backend/internal/api/jsonrpc/model_service.go
 2026-10-11-core-mechanical	T5	test_writer	sonnet	approved	1		Differential test for the three new fields_get attributes	backend/internal/compatdiff/fields_get_attributes_differential_test.go
 2026-10-11-core-mechanical	T6	coder	sonnet	approved	1	brief-defect	Name the x2many command opcodes	backend/internal/orm/operations/many2many.go
+2026-10-15-ir-model-mirror	T1	coder	opus	approved	1	review-caught-defect	Migration 000066: drop ir_model's godo-only UNIQUE(name) and set state='base'	backend/migrations/000066_ir_model_mirror_prepare.up.sql;backend/migrations/000066_ir_model_mirror_prepare.down.sql
+2026-10-15-ir-model-mirror	T2	coder	sonnet	approved	1		Make the ir_model mirror a real upsert, never blanking a label	backend/internal/models/bootstrap_models.go
+2026-10-15-ir-model-mirror	T3	coder	sonnet	approved	1		Mirror the registry's fields into ir_model_fields	backend/internal/models/bootstrap_models.go
+2026-10-15-ir-model-mirror	T4	test_writer	sonnet	approved	1		Integration test: the mirror is maintained, not write-once	backend/internal/models/bootstrap_models_test.go
+2026-10-15-ir-model-mirror	T5	test_writer	sonnet	approved	1		Differential: ir_model.state parity with the reference on shared models	backend/internal/compatdiff/ir_model_state_differential_test.go
+2026-10-15-ir-model-mirror	T6	coder	sonnet	approved	1		Retire the installer's UNIQUE(name) workaround and stop it labelling code models 'manual'	backend/internal/modules/installer.go;backend/internal/modules/installer_model_bootstrap_integration_test.go
+2026-10-15-ir-model-mirror	T7	coder	n/a	approved	1		Correct the four places documenting ir_model.name as UNIQUE	backend/internal/compatdiff/model_registry_differential_test.go;backend/modules/mail/models/mail_models.go;docs/compatibility/RUN_QUEUE.md
+2026-10-15-ir-model-mirror	T8	coder	n/a	approved	1		Align the test database's ir_model_fields DDL with the migrated schema	backend/internal/testutil/testutil.go
+2026-10-15-ir-model-mirror	T9	owner_decision	n/a	pending	0		OWNER DECISION: does godo keep ir_model.name unique by convention?	

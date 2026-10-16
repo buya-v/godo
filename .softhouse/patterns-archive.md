@@ -63,4 +63,133 @@ lines.
 - **Rules promoted to patterns.md**: 3 (see below).
 - **Recurring lesson, no gate**: none yet — first run.
 
+## Run 2026-10-15-ir-model-mirror — postmortem (pipeline 2.10, shared-sequential)
+
+**Requirement.** Make the DB's model metamodel a faithful, maintained mirror of
+the authoritative Go registry. The registry stays authoritative and `fields_get`
+keeps answering from it; the mirror exists so access rules, field permissions
+and user-added fields have rows to reference.
+
+**Shipped.** 8 tasks approved (T1–T8), T9 is an owner decision still open.
+Commits `a86527e`, `0b2cb52`, `a802f5b`, `fae8db6`, `ca4e8c8`, `9af6204`,
+`464508b`, `8dcfb29`.
+
+### What was measured, before → after
+
+| | before | after | reference |
+|---|---|---|---|
+| `ir_model` rows at `state='manual'` | 141 of 143 | **0** | 0 of 140 |
+| `ir_model_fields` rows | 8 (all `ir.filters`) | **985** across 92 models | 1641 |
+| `ir_model` upsert | `ON CONFLICT DO NOTHING` (write-once) | `DO UPDATE`, self-healing on every start | — |
+| godo-only `UNIQUE (name)` | present | dropped (000066) | never had it |
+
+### The constraint that distorted the product
+
+`ir_model` carried a **godo-only** `UNIQUE (name)`. The pinned Odoo 18 has only
+`UNIQUE (model)` and *violates* godo's version — four duplicate `en_US` labels.
+Consequences traced to it, not guessed: `mail.activity` is labelled "Activity"
+and `mail.activity.type` "Activity Type" — singular, diverging from the
+reference's plurals — purely to dodge the constraint, and the code comments said
+so. And `installer.go` substituted a model's **technical name** when its
+description was taken. That substitution is the **root cause of the 2026-10-09
+activity-label discrepancy**, which an earlier run characterised but never
+explained. T6 removed it; the test that once asserted the degradation now
+asserts two models may share a label, and perturbation confirms it fails
+without the fix.
+
+### Failures, all found by someone other than the author
+
+1. **A false premise written into a migration twice.** The comment claimed
+   `ir_model` has "exactly two writers outside `*_test.go`" — there are ten.
+   The correction, "every one of them hard-codes `state='manual'`", was a
+   universal **falsified by two of its own ten bullets twelve lines below**.
+   Both were caught by the independent opus review (PASS → DELTA FAIL → DELTA
+   PASS), not by the author. The lesson now lives in the migration file itself:
+   *restating a premise more confidently is not the same as verifying it.*
+2. **A promoted rule that was wrong.** The previous run promoted the test
+   serialisation gate as `-p 1`; the regression run then deadlocked
+   `TestSetupTestSecurity` on 40P01, because Go parallelises at **two** levels.
+   Corrected to `-p 1 -parallel 1` with both measurements. The enforcing check
+   already cited — `scripts/test-backend.sh:47` — had it right all along, which
+   is the argument for naming an enforcing check rather than writing prose.
+3. **Mid-run tasks got no briefs.** T6/T7 were added from review findings and
+   the brief set was never regenerated, so T6 ran with none; its worker
+   reported the gap instead of inventing context. T5 was then deferred and its
+   brief went stale — still carrying a red result the run had already fixed.
+4. **A wrong inference in T3**, corrected in the same pass: `state='base'` was
+   added to the fields `DO UPDATE` claiming it fixed the 8 `ir.filters` rows.
+   It cannot — `ir.filters` is not a registered Go model, so the statement
+   never emits a row for it. The clause was kept (it gives field rows the
+   self-healing property) and the comment now says it is defensive and
+   unexercised; T4 covered the branch.
+5. **A build broken by a comment.** Editing `testutil.go`, the comment contained
+   backticks and the DDL lives inside a Go raw string literal.
+
+### What a green test was worth
+
+T5's differential passed on its first run, because T1 and T2 had already made
+it true. A test that has never been seen to fail is not evidence, so the
+orchestrator perturbed it (`res.company` → `'manual'`): it failed on the right
+model with the right message. Restoring it by **restarting the reviewer**
+returned the row to `'base'` with no manual UPDATE — T2's self-healing upsert
+demonstrated at the server level, which nothing else in the run had shown end
+to end.
+
+### Structural findings worth not re-deriving
+
+- **The test database does not use the migration chain.** `godo_test` has no
+  `schema_migrations`; its schema comes from a hand-written idempotent
+  `alterSQL` block in `testutil.go`. The two schemas drift silently, and
+  `godo_test` holds 13,949 `ir_model` rows against dev's 143 because suites
+  leave generated models behind and nothing prunes them.
+- **`ir_model_fields` had diverged** in the test DB and nobody noticed, because
+  `getFieldMetadata` (`views.go:813`) selects `imf.ttype`/`imf.relation` then
+  does `if err == nil` — the query *always* failed and silently fell back to the
+  registry, so **no test has ever exercised the `ir_model_fields` branch**. That
+  swallowed error is a real production defect, left in the backlog deliberately.
+  v2.10's swallowed-error scan misses it because the scan reads only lines a
+  diff *adds*.
+- **`ir.ui.view` is not a registered model at all.** godo stores and loads views
+  through raw SQL against `ir_ui_view` while the model is invisible to the ORM,
+  to access rules and to every RPC client (`fields_get` returns "model
+  ir.ui.view not found"). Filed as BL-14.
+
+### Deviations from the pipeline, declared
+
+- The skill says shared-sequential workers commit to main themselves. The
+  orchestrator gated and committed instead, because *a worker's self-reported
+  green is not evidence* is the stronger rule. Knowing deviation.
+- Worktree isolation was not used: `pipeline.json` pins `shared-sequential` for
+  a measured reason (40P01 deadlocks, per-worker reviewer ports).
+- The design gate did not apply — no new user-visible UI element this run.
+
+## Archived from patterns.md on 2026-10-16 (run 2026-10-15-ir-model-mirror, STEP 9)
+
+Still binding. Moved only to hold patterns.md under its 150-line cap.
+
+### Promoted rules, run 2026-10-09-orm010-savepoint
+
+- A brief or ledger note that asserts a SYMBOL NAME must have grep-verified the
+  symbol exists in source first. A phantom `RollbackTo` reached the ledger twice
+  because the brief invented it. *enforced by:* the independent reviewer verifies
+  every cited symbol and `file:line` before looking further, and a protected
+  task's `review_questions` require the citation.
+- A grep used to establish "no callers" must not exclude test paths: `grep -v
+  'internal/db/transaction'` silently hid six `tx.Savepoint()` calls in
+  `transaction_test.go`. Scope such a claim to "no PRODUCTION caller" and show
+  the test hits. *enforced by:* the reviewer re-runs any "no callers" grep
+  without the exclusion and reports the delta.
+- (The third rule of that run, re-running the gate with `VERIFY_E2E_WORKERS=1`
+  before diagnosing a browser-spec failure, was merged into patterns.md's
+  "Flakes that are not defects" section rather than archived — it duplicated
+  text already there.)
+
+### Codebase fact: criteria not satisfiable over the RPC boundary
+
+- Some criteria are **not satisfiable over the RPC boundary** — a finding, not
+  a gap to grind at: `ORM-010`'s retry leg (both dispatchers retry internally,
+  masking the conflict) and cache leg (the reference's cache is per-request);
+  model `transient`/`abstract`/`_order` and field `compute`/`digits`/`context`,
+  which godo never emits in `fields_get`.
+
 <!-- LEARNED PATTERNS END -->
