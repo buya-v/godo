@@ -265,7 +265,7 @@
       "dependencies": [
         "T7"
       ],
-      "status": "pending",
+      "status": "answered",
       "attempts": 0,
       "protected": false,
       "promotion": "prod",
@@ -273,7 +273,8 @@
       "notes_to_executor": "Surfaced by T1's independent review (F3/F4 chain) and sharpened by T7.",
       "out_of_scope": "",
       "description": "Migration 000066 dropped ir_model.name's UNIQUE constraint, because the pinned Odoo 18 never had it and carries four duplicate en_US labels of its own. The database now permits two models to share a label. But the label-drift guard's check (1) in backend/internal/compatdiff/model_registry_differential_test.go still rejects it, and that check is what blocks giving mail.activity and mail.activity.type the PLURAL labels the reference uses -- they are singular today only to dodge the dropped constraint, which the code comments now say explicitly.\n\nTHE DECISION. Either:\n  (a) KEEP uniqueness as a godo convention. The guard stays as is, mail.activity keeps 'Activity', and godo's labels diverge from the reference's plurals permanently. Cheapest, and nothing further is needed.\n  (b) ALLOW duplicates, matching the reference. Relax the guard's check (1), restore the plurals, and record it in docs/compatibility/MATRIX.md under MAIL-002g as a deliberate semantics change. Costs a ledger note and a careful look at whether anything else assumed label uniqueness (T1's review found nothing functional did).\n\nNot blocking this run. Done when: the owner answers and the answer is recorded here and in the guard's comment.",
-      "evidence": ""
+      "evidence": "",
+      "note": "OWNER DECISION, answered by the user 2026-10-16: option (a) — godo KEEPS ir_model.name unique BY CONVENTION. Guard check (1) in model_registry_differential_test.go stays as is and is now the only thing enforcing the rule; the comment that called it an open decision was rewritten to say so, and the decision is in the ledger under MAIL-002g. Accepted consequence: mail.activity keeps \"Activity\" against the reference plural, permanently. Recorded in commit 7f2f066. No work queued."
     }
   ]
 }
