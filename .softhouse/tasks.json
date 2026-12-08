@@ -132,9 +132,9 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T4.md"
       ],
       "dependencies": [],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "d65b86c; 26 rows, 78 cites, 7 gaps (0 P0, 3 P1); micro-fix: G1 citation views.go:446->460; tokens=90761; model_seen=sonnet",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -143,7 +143,9 @@
         "any code, migration, test or config change",
         "MATRIX.md (protected; read only)",
         "running test suites, docker or servers"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T4-acceptance.log",
+      "failure_tags": []
     },
     {
       "id": "T5",
@@ -158,7 +160,7 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T5.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "note": "",
       "protected": false,

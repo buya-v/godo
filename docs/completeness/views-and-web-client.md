@@ -39,7 +39,7 @@ The web client is a working generic ERP front end: menus resolve to window actio
 
 ### G1. Conditional readonly/required modifiers are ignored — P1
 - **What is missing:** `readonly`/`required` arch attributes are reduced to a static bool; an expression like `state != 'draft'` becomes false. Only `invisible` is evaluated as an expression. `attrs=` and `states=` are not parsed.
-- **Evidence:** `backend/internal/api/rest/views.go:446`, `backend/internal/api/rest/views.go:628`; evaluator exists only for invisible at `frontend/src/utils/evalModifier.ts:346` and `frontend/src/components/FormView.tsx:644`.
+- **Evidence:** `backend/internal/api/rest/views.go:460` (readonly/required reduced to `== "1" || == "true"`), `backend/internal/api/rest/views.go:628`; evaluator exists only for invisible at `frontend/src/utils/evalModifier.ts:346` and `frontend/src/components/FormView.tsx:644`.
 - **Why it matters:** forms for posted invoices, confirmed orders and done pickings stay editable, and required-when-state fields are never enforced client-side (scope item "modifiers").
 - **Size:** M — the evaluator exists; needs pass-through of expressions, evaluation per field and server-side enforcement parity.
 

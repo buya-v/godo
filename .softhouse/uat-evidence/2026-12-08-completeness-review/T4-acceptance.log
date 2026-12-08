@@ -1,0 +1,9 @@
+T4 acceptance — 2026-12-08T07:34:31Z
+$ check-report.sh docs/completeness/views-and-web-client.md 12 15
+OK rows=26 cites=79 gaps=7
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (d65b86c). Spot checks: G3 DynamicNavigation.tsx:284 "Server actions not yet implemented" [confirmed]; G4 views/View.tsx has 0 importers [confirmed]; G1 claim true but cited views.go:446 (nested-field resolution) — the reduction is at views.go:460-461.
+MICRO-FIX (orchestrator): G1 evidence citation corrected 446 -> 460 in the report. Mechanical: one correct form, no claim changed.
+NOTE: Gantt scored Excluded on "SCOPE does not list it"; SCOPE lists view types and omits gantt, so out of scope is the right reading.
+RESULT: PASS
