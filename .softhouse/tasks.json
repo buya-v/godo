@@ -21,7 +21,10 @@
   "base_commit": "7e7099240abd75f50e2bf9e83f481efa484c9ea2",
   "halt_reason": null,
   "status_before_halt": null,
-  "backlog": [],
+  "backlog": [
+    "Minimum signing-secret length (a short weak SECRET_KEY is accepted in production) \u2014 T2 review",
+    "GetJWTSecret before config.Load would ignore an env-only SECRET_KEY (locks out, not opens) \u2014 T2 review"
+  ],
   "tasks": [
     {
       "id": "T1",
@@ -62,9 +65,9 @@
         ".softhouse/handoff/2026-12-08-security-hardening/T2.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "No constant fallback; Validate refuses unset/default secret outside dev (server exits 1, verified by build+run); dev = random per-process key. Review APPROVE.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -94,7 +97,9 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
-      ]
+      ],
+      "tokens_spent": 76000,
+      "review_tokens": 70000
     },
     {
       "id": "T3",
@@ -517,7 +522,7 @@
     {
       "id": "T10",
       "title": "Compose and docs: safe defaults and production first-run instructions",
-      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n -E 'ports:|GODO_DEV|SECRET' docker-compose.yml.\nGap: release-readiness G2. docker-compose.yml: bind every published port to 127.0.0.1 (5 ports); pass SECRET_KEY through from the environment (`SECRET_KEY: ${SECRET_KEY:-}` style, no value committed). Docs: say plainly that the compose stack runs in development mode (GODO_DEV=1, admin/admin and test/test exist only there) and must not be exposed; add a 'Production first run' section to docs/GETTING_STARTED.md covering SECRET_KEY (required; server refuses to start without it), GODO_ADMIN_PASSWORD (or the one-time generated password in the log), and that test/test does not exist. Read T2/T3/T6/T7 handoffs for the exact behaviour; do not invent.\nPlanning-time result (red): exit 1, bound ports 0.\nDone when: bash -c 'set -o pipefail; n=$(grep -cE \"^\\s+- \\\"127\\.0\\.0\\.1:[0-9]+:[0-9]+\\\"\" docker-compose.yml); [ \"$n\" -eq 5 ] || { echo \"bound ports $n\"; exit 1; }; grep -q SECRET_KEY docker-compose.yml || { echo no SECRET_KEY; exit 1; }; for f in README.md QUICK_START.md docs/GETTING_STARTED.md; do grep -qi \"development mode\" $f || { echo \"no dev-mode warning in $f\"; exit 1; }; done; grep -q GODO_ADMIN_PASSWORD docs/GETTING_STARTED.md && echo OK' \u2192 exit 0, prints OK",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n -E 'ports:|GODO_DEV|SECRET' docker-compose.yml.\nGap: release-readiness G2. docker-compose.yml: bind every published port to 127.0.0.1 (5 ports); pass SECRET_KEY through from the environment (`SECRET_KEY: ${SECRET_KEY:-}` style, no value committed). Docs: say plainly that the compose stack runs in development mode (GODO_DEV=1, admin/admin and test/test exist only there) and must not be exposed; add a 'Production first run' section to docs/GETTING_STARTED.md covering SECRET_KEY (required; server refuses to start without it), GODO_ADMIN_PASSWORD (or the one-time generated password in the log), and that test/test does not exist. Read T2/T3/T6/T7 handoffs for the exact behaviour; do not invent.\nPlanning-time result (red): exit 1, bound ports 0.\nDone when: bash -c 'set -o pipefail; n=$(grep -cE \"^\\s+- \\\"127\\.0\\.0\\.1:[0-9]+:[0-9]+\\\"\" docker-compose.yml); [ \"$n\" -eq 5 ] || { echo \"bound ports $n\"; exit 1; }; grep -q SECRET_KEY docker-compose.yml || { echo no SECRET_KEY; exit 1; }; for f in README.md QUICK_START.md docs/GETTING_STARTED.md; do grep -qi \"development mode\" $f || { echo \"no dev-mode warning in $f\"; exit 1; }; done; grep -q GODO_ADMIN_PASSWORD docs/GETTING_STARTED.md && echo OK' \u2192 exit 0, prints OK\nAdded after T2: backend/config.yaml.example:33 still shows secret_key: change-me-in-production (now refused outside dev) \u2014 replace with an empty value and a comment; docs/SECURITY.md:45,218 and docs/GETTING_STARTED.md:426 still describe the old constant fallback \u2014 correct them (see T2 handoff).",
       "agent_role": "coder",
       "executor": "agent",
       "model": "sonnet",
@@ -528,6 +533,7 @@
         "QUICK_START.md",
         "docs/GETTING_STARTED.md",
         "docs/SECURITY.md",
+        "backend/config.yaml.example",
         ".softhouse/handoff/2026-12-08-security-hardening/T10.md"
       ],
       "dependencies": [
@@ -550,7 +556,7 @@
     {
       "id": "T11",
       "title": "Full suite, PRODUCT_SCOPE gap status, PR and CI",
-      "description": "Orchestrator task. Run the full backend suite serialized against the test DB; open the run PR and wait for CI. Update docs/PRODUCT_SCOPE.md Current gaps: mark each closed P0 row with the run id and date (keep the row; append 'closed 2026-12-08 by run 2026-12-08-security-hardening').\nPlanning-time result (red): see below.\nDone when: bash -c 'cd backend && TEST_DB_REQUIRED=true ./scripts/test-backend.sh >/dev/null 2>&1; echo exit=$?' \u2192 exit=0; and CI green on the run PR (orchestrator)",
+      "description": "Orchestrator task. Run the full backend suite serialized against the test DB; open the run PR and wait for CI. Update docs/PRODUCT_SCOPE.md Current gaps: mark each closed P0 row with the run id and date (keep the row; append 'closed 2026-12-08 by run 2026-12-08-security-hardening').\nPlanning-time result (red): see below.\nDone when: bash -c 'cd backend && TEST_DB_REQUIRED=true ./scripts/test-backend.sh >/dev/null 2>&1; echo exit=$?' \u2192 exit=0; and CI green on the run PR (orchestrator)\nRun the full suite with TZ=UTC (CI's timezone): TestFilters (internal/api/rest/filters_test.go:66) fails on a +08:00 host on unmodified main too.",
       "agent_role": "coder",
       "executor": "orchestrator",
       "model": "opus",

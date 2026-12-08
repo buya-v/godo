@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/viper"
@@ -75,21 +77,55 @@ type SecurityConfig struct {
 
 var globalConfig *Config
 
-// Validate checks configuration for security issues and logs warnings.
-// Should be called after logger is initialized.
-func (c *Config) Validate() {
-	if c.Security.Development {
-		fmt.Fprintln(os.Stderr, "WARNING: Development mode is enabled. Plaintext passwords are accepted and security is relaxed. Do NOT use in production.")
-	}
+// legacyDefaultSecrets are signing keys that have shipped in this repository
+// (as a config default or a code fallback). They are public, so they are never
+// accepted as a secret.
+var legacyDefaultSecrets = map[string]struct{}{
+	"change-me-in-production":            {},
+	"change-me-in-production-secret-key": {},
+}
 
-	if c.Security.SecretKey == "change-me-in-production" && !c.Security.Development {
-		fmt.Fprintln(os.Stderr, "CRITICAL: JWT secret key is set to the default value. Set SECRET_KEY or security.secret_key in config before deploying to production.")
+// IsInsecureSecret reports whether s cannot be used as a signing secret: it is
+// empty, only whitespace, or a default that has been published in the tree.
+func IsInsecureSecret(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return true
 	}
+	_, known := legacyDefaultSecrets[trimmed]
+	return known
+}
 
+// EffectiveSecret returns the secret the token signer will use: JWT_SECRET
+// when set (it takes precedence), otherwise SECRET_KEY / security.secret_key.
+func (c *Config) EffectiveSecret() string {
+	if secret := os.Getenv("JWT_SECRET"); secret != "" {
+		return secret
+	}
+	return c.Security.SecretKey
+}
+
+// Validate checks configuration for security issues. It prints warnings for
+// relaxed settings and returns an error for a configuration that must not
+// start: outside development mode, an unset or default signing secret.
+// Should be called after logger is initialized; callers must exit on error.
+func (c *Config) Validate() error {
+	// Resolve the mode first, so a forced-off development flag cannot excuse
+	// a missing secret below.
 	if os.Getenv("GO_ENV") == "production" && c.Security.Development {
 		fmt.Fprintln(os.Stderr, "CRITICAL: Development mode is enabled while GO_ENV=production. This is a misconfiguration. Forcing development mode OFF.")
 		c.Security.Development = false
 	}
+
+	if c.Security.Development {
+		fmt.Fprintln(os.Stderr, "WARNING: Development mode is enabled. Plaintext passwords are accepted and security is relaxed. Do NOT use in production.")
+		return nil
+	}
+
+	if IsInsecureSecret(c.EffectiveSecret()) {
+		return errors.New("no signing secret configured: set SECRET_KEY (or JWT_SECRET, or security.secret_key in config.yaml) to a strong random value; unset and default values are refused outside development mode")
+	}
+	return nil
 }
 
 // Load loads configuration from file and environment variables
@@ -216,7 +252,9 @@ func setDefaults() {
 	viper.SetDefault("logging.log_response_body", false)
 
 	// Security defaults
-	viper.SetDefault("security.secret_key", "change-me-in-production")
+	// No default secret: outside development mode Validate refuses to start
+	// without one, and development mode generates a random per-process key.
+	viper.SetDefault("security.secret_key", "")
 	viper.SetDefault("security.token_expiry", "24h")
 	viper.SetDefault("security.password_cost", 10)
 	viper.SetDefault("security.enable_cors", true)

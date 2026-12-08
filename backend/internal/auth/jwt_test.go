@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"bytes"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestGenerateToken(t *testing.T) {
@@ -230,5 +234,112 @@ func TestGenerateTokenDifferentUsers(t *testing.T) {
 	// Check user IDs are different
 	if claims1.UserID == claims2.UserID {
 		t.Error("User IDs should be different")
+	}
+}
+
+// legacyJWTConstant is the signing key that older godo builds fell back to when
+// no secret was configured. It is public in the repository history, so a token
+// signed with it must never validate.
+const legacyJWTConstant = "change-me-in-production-secret-key"
+
+// resetJWTSecretForTest forces the next GetJWTSecret call to re-resolve the key
+// and restores the previous state when the test ends.
+func resetJWTSecretForTest(t *testing.T) {
+	t.Helper()
+	prevSecret := JWTSecret
+	t.Cleanup(func() {
+		JWTSecret = prevSecret
+		jwtSecretOnce = sync.Once{}
+		if prevSecret != nil {
+			jwtSecretOnce.Do(func() {})
+		}
+	})
+	JWTSecret = nil
+	jwtSecretOnce = sync.Once{}
+}
+
+func mintWithKey(t *testing.T, key []byte, userID int64) string {
+	t.Helper()
+	claims := &Claims{
+		UserID: userID,
+		Login:  "admin",
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			NotBefore: jwt.NewNumericDate(time.Now()),
+		},
+	}
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(key)
+	if err != nil {
+		t.Fatalf("mint token: %v", err)
+	}
+	return signed
+}
+
+// THREAT: anyone who read the public repo mints a token for uid 1 with the old
+// constant. With no secret configured (or a known default configured), such a
+// token must be rejected.
+func TestJWTRejectsTokenSignedWithLegacyConstant(t *testing.T) {
+	tests := []struct {
+		name      string
+		jwtSecret string
+	}{
+		{name: "no secret configured", jwtSecret: ""},
+		{name: "JWT_SECRET set to the legacy constant", jwtSecret: legacyJWTConstant},
+		{name: "JWT_SECRET set to the config default", jwtSecret: "change-me-in-production"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("JWT_SECRET", tt.jwtSecret)
+			resetJWTSecretForTest(t)
+
+			forged := mintWithKey(t, []byte(legacyJWTConstant), 1)
+			claims, err := ValidateToken(forged)
+			if err == nil {
+				t.Fatalf("token signed with the legacy constant was accepted (uid=%d)", claims.UserID)
+			}
+			if string(GetJWTSecret()) == legacyJWTConstant {
+				t.Fatal("signing key is the legacy constant")
+			}
+
+			// A token minted by the server itself still round-trips.
+			own, err := GenerateToken(1, "admin", "")
+			if err != nil {
+				t.Fatalf("GenerateToken: %v", err)
+			}
+			if _, err := ValidateToken(own); err != nil {
+				t.Fatalf("server-minted token rejected: %v", err)
+			}
+		})
+	}
+}
+
+// THREAT: dev mode silently falls back to a well-known key. With no secret
+// configured the key must be random per process: 32 bytes, never the legacy
+// constant, and different on each resolution.
+func TestDevelopmentSecretIsNotTheLegacyConstant(t *testing.T) {
+	t.Setenv("GODO_DEV", "1")
+	t.Setenv("JWT_SECRET", "")
+	t.Setenv("SECRET_KEY", "")
+
+	resetJWTSecretForTest(t)
+	first := append([]byte(nil), GetJWTSecret()...)
+	if string(first) == legacyJWTConstant || string(first) == "change-me-in-production" {
+		t.Fatalf("development key is a well-known constant: %q", first)
+	}
+	if len(first) != 32 {
+		t.Fatalf("development key length = %d, want 32 random bytes", len(first))
+	}
+
+	// Same process, same key: tokens stay valid for the life of the process.
+	if !bytes.Equal(first, GetJWTSecret()) {
+		t.Fatal("development key changed within one process")
+	}
+
+	// A fresh resolution (a new process) gets a different key.
+	resetJWTSecretForTest(t)
+	second := GetJWTSecret()
+	if bytes.Equal(first, second) {
+		t.Fatal("development key is not random: two resolutions produced the same key")
 	}
 }

@@ -61,8 +61,13 @@ func main() {
 	}
 	log.Info().Msg("Starting godo")
 
-	// Validate configuration (security warnings)
-	cfg.Validate()
+	// Validate configuration. Outside development mode an unset or default
+	// signing secret is fatal: the server must not run with a guessable key.
+	if err := cfg.Validate(); err != nil {
+		log.Error().Err(err).Msg("Refusing to start: invalid security configuration")
+		fmt.Fprintf(os.Stderr, "godo: refusing to start: %v\n", err)
+		os.Exit(1)
+	}
 
 	// Initialize database
 	ctx := context.Background()
