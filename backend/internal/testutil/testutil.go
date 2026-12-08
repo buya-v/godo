@@ -982,6 +982,24 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		return err
 	}
 
+	// Columns that individual tests add with ALTER TABLE ... ADD COLUMN IF NOT
+	// EXISTS. On a fresh database the first such ALTER really changes the
+	// table while parallel tests hold cached plans on it, and those fail with
+	// "cached plan must not change result type". Adding them here, before any
+	// test runs, makes every in-test ALTER a no-op. Keep in sync with:
+	//   grep -rn 'ADD COLUMN IF NOT EXISTS' --include='*_test.go'
+	if _, err := pool.Exec(ctx, `
+		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS partner_id INTEGER;
+		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS display_name VARCHAR(255);
+		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS sequence INTEGER DEFAULT 10;
+		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS company_id INTEGER;
+		ALTER TABLE res_partner ADD COLUMN IF NOT EXISTS city VARCHAR(255);
+		ALTER TABLE ir_recent ADD COLUMN IF NOT EXISTS write_date TIMESTAMP DEFAULT NOW();
+		ALTER TABLE IF EXISTS ir_actions_report ADD COLUMN IF NOT EXISTS binding_model_id INTEGER;
+	`); err != nil {
+		return fmt.Errorf("add columns tests otherwise add mid-run: %w", err)
+	}
+
 	// A real install seeds a company and user 1 (admin); fixtures reference
 	// user 1 by foreign key. Some tests delete or recreate users, so restore
 	// both on every setup, not only on a fresh database. Idempotent.
