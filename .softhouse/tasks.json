@@ -27,7 +27,10 @@
     "godo seed CLI inserts users with one fixed argon2 hash (cmd/godo/seed.go:127) \u2014 T3 review",
     "GODO_TEST=1 enables dev mode (admin/admin) \u2014 document never to set it in production (T10)",
     "i18n list/bundle loads every candidate (model,res_id) and searches with an unbounded id IN list per request \u2014 needs a DB join at scale (T4)",
-    "Translation writes check record readability, not per-operation write rules (P1 per-operation rule modes)"
+    "Translation writes check record readability, not per-operation write rules (P1 per-operation rule modes)",
+    "CreateBatch fast path skips create hooks incl. the ir.rule guard (no production callers) \u2014 T5 review",
+    "Concurrent Reloads are last-writer-wins (older snapshot can win) \u2014 T5 review",
+    "Record rule perm_* flags are never loaded (P1 per-operation modes)"
   ],
   "tasks": [
     {
@@ -245,9 +248,9 @@
         ".softhouse/handoff/2026-12-08-security-hardening/T5.md"
       ],
       "dependencies": [],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "Bad rules deny their groups; ir.rule writes validated (strict JSON parser); loads/Reload swap on success, failed first load denies. Rework 1 (Reload emptied rules on failure). Review APPROVE; orchestrator micro-fix: in/not in need a list (scalar typo compiled to TRUE), reload uses context.WithoutCancel; red-then-green verified.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -277,6 +280,11 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
+      ],
+      "tokens_spent": 175000,
+      "review_tokens": 112000,
+      "failure_tags": [
+        "threat-left-as-residual"
       ]
     },
     {
@@ -570,7 +578,7 @@
     {
       "id": "T11",
       "title": "Full suite, PRODUCT_SCOPE gap status, PR and CI",
-      "description": "Orchestrator task. Run the full backend suite serialized against the test DB; open the run PR and wait for CI. Update docs/PRODUCT_SCOPE.md Current gaps: mark each closed P0 row with the run id and date (keep the row; append 'closed 2026-12-08 by run 2026-12-08-security-hardening').\nPlanning-time result (red): see below.\nDone when: bash -c 'cd backend && TEST_DB_REQUIRED=true ./scripts/test-backend.sh >/dev/null 2>&1; echo exit=$?' \u2192 exit=0; and CI green on the run PR (orchestrator)\nRun the full suite with TZ=UTC (CI's timezone): TestFilters (internal/api/rest/filters_test.go:66) fails on a +08:00 host on unmodified main too.",
+      "description": "Orchestrator task. Run the full backend suite serialized against the test DB; open the run PR and wait for CI. Update docs/PRODUCT_SCOPE.md Current gaps: mark each closed P0 row with the run id and date (keep the row; append 'closed 2026-12-08 by run 2026-12-08-security-hardening').\nPlanning-time result (red): see below.\nDone when: bash -c 'cd backend && TEST_DB_REQUIRED=true ./scripts/test-backend.sh >/dev/null 2>&1; echo exit=$?' \u2192 exit=0; and CI green on the run PR (orchestrator)\nRun the full suite with TZ=UTC (CI's timezone): TestFilters (internal/api/rest/filters_test.go:66) fails on a +08:00 host on unmodified main too.\nAlso known on unmodified main (host): modules/sales TestSaleOrderLineNameDefaultsFromProduct fails \u2014 check whether CI passes it.",
       "agent_role": "coder",
       "executor": "orchestrator",
       "model": "opus",

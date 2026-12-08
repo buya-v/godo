@@ -3,7 +3,9 @@ package security
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -28,19 +30,27 @@ type Service struct {
 	accessChecker      *AccessChecker
 	fieldAccessChecker *FieldAccessChecker
 	ruleChecker        *RuleChecker
-	groupCache         map[int64][]string  // Cache user groups: userID -> groups
-	groupCacheMu       sync.RWMutex        // Mutex for group cache
-	userInfoCache      map[int64]*UserInfo // Cache user info: userID -> UserInfo
-	userInfoCacheMu    sync.RWMutex        // Mutex for user info cache
+	// checkersMu guards the three checker pointers and the state below. A
+	// load builds a new checker and swaps it in only when the load succeeded,
+	// so a failed reload keeps enforcing the previous set.
+	checkersMu sync.RWMutex
+	// *Loaded records that a set has been loaded successfully at least once;
+	// *Unavailable that a load failed with no previous set to keep, in which
+	// case every check against that set denies. A service that has never been
+	// asked to load (NewService alone) is neither, and enforces its empty sets.
+	accessLoaded, accessUnavailable           bool
+	fieldAccessLoaded, fieldAccessUnavailable bool
+	rulesLoaded, rulesUnavailable             bool
+	groupCache                                map[int64][]string  // Cache user groups: userID -> groups
+	groupCacheMu                              sync.RWMutex        // Mutex for group cache
+	userInfoCache                             map[int64]*UserInfo // Cache user info: userID -> UserInfo
+	userInfoCacheMu                           sync.RWMutex        // Mutex for user info cache
 }
 
 // NewService creates a new security service
 func NewService(dbPool *db.Pool) *Service {
-	fac := NewFieldAccessChecker()
-	if cfg := config.GetOrNil(); cfg != nil {
-		// DefaultAllow is true in development mode, false in production (hardening)
-		fac.DefaultAllow = cfg.Security.Development
-	}
+	// DefaultAllow is true in development mode, false in production (hardening)
+	fac := newFieldAccessChecker()
 
 	return &Service{
 		dbPool:             dbPool,
@@ -52,8 +62,36 @@ func NewService(dbPool *db.Pool) *Service {
 	}
 }
 
-// LoadAccessRights loads access rights from database
+// errSecurityUnavailable is returned by a check whose rule set failed to load
+// with no previous set to fall back on: the check denies.
+var errSecurityUnavailable = fmt.Errorf("security rules are not loaded; access denied")
+
+// newFieldAccessChecker returns an empty field access checker with the
+// configured default policy.
+func newFieldAccessChecker() *FieldAccessChecker {
+	fac := NewFieldAccessChecker()
+	if cfg := config.GetOrNil(); cfg != nil {
+		fac.DefaultAllow = cfg.Security.Development
+	}
+	return fac
+}
+
+// LoadAccessRights loads access rights from database. The rights are read into
+// a new checker that replaces the current one only if the whole load succeeds.
 func (s *Service) LoadAccessRights(ctx context.Context) error {
+	ac := NewAccessChecker()
+	err := s.loadAccessRightsInto(ctx, ac)
+	s.checkersMu.Lock()
+	defer s.checkersMu.Unlock()
+	if err != nil {
+		s.accessUnavailable = !s.accessLoaded
+		return err
+	}
+	s.accessChecker, s.accessLoaded, s.accessUnavailable = ac, true, false
+	return nil
+}
+
+func (s *Service) loadAccessRightsInto(ctx context.Context, ac *AccessChecker) error {
 	query := `
 		SELECT 
 			ima.id,
@@ -92,20 +130,36 @@ func (s *Service) LoadAccessRights(ctx context.Context) error {
 			&right.Active,
 		)
 		if err != nil {
-			log.Error().Err(err).Msg("Failed to scan access right row")
-			continue
+			return fmt.Errorf("failed to scan access right row: %w", err)
 		}
 
 		right.Model = modelName
 		right.Group = groupName
-		s.accessChecker.AddRight(&right)
+		ac.AddRight(&right)
 	}
 
 	return rows.Err()
 }
 
-// LoadFieldAccessRights loads field-level access rights from database
+// LoadFieldAccessRights loads field-level access rights from database, into a
+// new checker that replaces the current one only if the whole load succeeds.
 func (s *Service) LoadFieldAccessRights(ctx context.Context) error {
+	s.checkersMu.RLock()
+	fac := NewFieldAccessChecker()
+	fac.DefaultAllow = s.fieldAccessChecker.DefaultAllow
+	s.checkersMu.RUnlock()
+	err := s.loadFieldAccessRightsInto(ctx, fac)
+	s.checkersMu.Lock()
+	defer s.checkersMu.Unlock()
+	if err != nil {
+		s.fieldAccessUnavailable = !s.fieldAccessLoaded
+		return err
+	}
+	s.fieldAccessChecker, s.fieldAccessLoaded, s.fieldAccessUnavailable = fac, true, false
+	return nil
+}
+
+func (s *Service) loadFieldAccessRightsInto(ctx context.Context, fac *FieldAccessChecker) error {
 	query := `
 		SELECT 
 			imfa.id,
@@ -145,21 +199,164 @@ func (s *Service) LoadFieldAccessRights(ctx context.Context) error {
 			&right.Active,
 		)
 		if err != nil {
-			log.Error().Err(err).Msg("Failed to scan field access right row")
-			continue
+			// Field access restricts, so a dropped row would lift a restriction.
+			return fmt.Errorf("failed to scan field access right row: %w", err)
 		}
 
 		right.Model = modelName
 		right.FieldName = fieldName
 		right.Group = groupName
-		s.fieldAccessChecker.AddRight(&right)
+		fac.AddRight(&right)
 	}
 
 	return rows.Err()
 }
 
-// LoadRecordRules loads record rules from database
+// ruleFieldPath is the shape of a field reference in a record rule leaf: a
+// column name, or a dotted path through many2one fields.
+var ruleFieldPath = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+
+// ruleOperators are the leaf operators the domain compiler understands.
+var ruleOperators = map[string]bool{
+	string(dom.OpEqual): true, string(dom.OpUnsetEqual): true, string(dom.OpNotEqual): true,
+	string(dom.OpGreater): true, string(dom.OpLess): true,
+	string(dom.OpGreaterEqual): true, string(dom.OpLessEqual): true,
+	string(dom.OpLike): true, string(dom.OpILike): true,
+	string(dom.OpNotLike): true, string(dom.OpNotILike): true,
+	string(dom.OpEqualLike): true, string(dom.OpEqualILike): true,
+	string(dom.OpIn): true, string(dom.OpNotIn): true,
+	string(dom.OpChildOf): true, string(dom.OpParentOf): true,
+}
+
+// DenyAllDomain is the domain a record rule is given when its own domain
+// cannot be read: `id IN ()`, which compiles to FALSE and matches no row.
+func DenyAllDomain() dom.Domain {
+	return dom.Domain{[]interface{}{"id", "in", []interface{}{}}}
+}
+
+// ParseRuleDomain parses and validates an ir.rule domain_force. It is the one
+// definition of "a valid rule domain", shared by LoadRecordRules (which denies
+// on error) and the ORM's ir.rule create/write guard (which refuses on error),
+// so the two cannot drift apart.
+//
+// It is deliberately stricter than domain.ParseString: a rule domain must be
+// a JSON list (what the Record Rules page and every module migration write).
+// ParseString's Python-tuple fallback is lossy -- `[["owner", "=", "a"]`, a
+// typo, comes back as a leaf whose field is `["owner"` -- and the domain
+// compiler quietly drops a missing operand, so `["|", leaf]` would compile.
+// Here every leaf must be [field, operator, value] with a plain field path and
+// a known operator, and "&" / "|" / "!" must have all their operands.
+//
+// The empty string and "[]" mean "no restriction", as before.
+func ParseRuleDomain(domainStr string) (dom.Domain, error) {
+	if domainStr == "" {
+		return dom.Domain{}, nil
+	}
+	var tokens []interface{}
+	if err := json.Unmarshal([]byte(domainStr), &tokens); err != nil {
+		return nil, fmt.Errorf("record rule domain is not a JSON list: %w", err)
+	}
+	if tokens == nil {
+		return nil, fmt.Errorf("record rule domain is not a JSON list")
+	}
+	if err := validateRuleTokens(tokens); err != nil {
+		return nil, fmt.Errorf("invalid record rule domain: %w", err)
+	}
+	return dom.Domain(tokens), nil
+}
+
+// validateRuleTokens checks a flat sequence of prefix expressions (implicitly
+// ANDed), the shape the domain compiler reads.
+func validateRuleTokens(tokens []interface{}) error {
+	for i := 0; i < len(tokens); {
+		next, err := validateRuleExpression(tokens, i)
+		if err != nil {
+			return err
+		}
+		i = next
+	}
+	return nil
+}
+
+// validateRuleExpression checks the expression starting at tokens[i] and
+// returns the index just past it.
+func validateRuleExpression(tokens []interface{}, i int) (int, error) {
+	if i >= len(tokens) {
+		return 0, fmt.Errorf("operator is missing an operand")
+	}
+	switch t := tokens[i].(type) {
+	case string:
+		operands := 0
+		switch t {
+		case "!":
+			operands = 1
+		case "&", "|":
+			operands = 2
+		default:
+			return 0, fmt.Errorf("unexpected token %q at position %d", t, i)
+		}
+		next := i + 1
+		for n := 0; n < operands; n++ {
+			after, err := validateRuleExpression(tokens, next)
+			if err != nil {
+				return 0, fmt.Errorf("%q at position %d: %w", t, i, err)
+			}
+			next = after
+		}
+		return next, nil
+	case []interface{}:
+		if len(t) == 0 {
+			return 0, fmt.Errorf("empty list at position %d", i)
+		}
+		// A nested list whose first element is an operator or a list is a
+		// sub-domain, compiled as one operand.
+		if _, isList := t[0].([]interface{}); isList {
+			return i + 1, validateRuleTokens(t)
+		}
+		if op, isStr := t[0].(string); isStr && (op == "&" || op == "|" || op == "!") {
+			return i + 1, validateRuleTokens(t)
+		}
+		if len(t) != 3 {
+			return 0, fmt.Errorf("condition at position %d has %d elements, want [field, operator, value]", i, len(t))
+		}
+		field, ok := t[0].(string)
+		if !ok || !ruleFieldPath.MatchString(field) {
+			return 0, fmt.Errorf("condition at position %d has an invalid field %v", i, t[0])
+		}
+		operator, ok := t[1].(string)
+		if !ok || !ruleOperators[operator] {
+			return 0, fmt.Errorf("condition at position %d has an unknown operator %v", i, t[1])
+		}
+		// "in" / "not in" need a list. A scalar ("not in", "b") compiles to an
+		// always-true condition, so a one-character typo would let the rule's
+		// groups see every row: refuse it like any other unparseable rule.
+		if operator == "in" || operator == "not in" {
+			if _, isList := t[2].([]interface{}); !isList {
+				return 0, fmt.Errorf("condition at position %d: operator %q needs a list value, got %T", i, operator, t[2])
+			}
+		}
+		return i + 1, nil
+	default:
+		return 0, fmt.Errorf("unexpected %T at position %d", t, i)
+	}
+}
+
+// LoadRecordRules loads record rules from database, into a new rule set that
+// replaces the current one only if the whole load succeeds.
 func (s *Service) LoadRecordRules(ctx context.Context) error {
+	rc := NewRuleChecker()
+	err := s.loadRecordRulesInto(ctx, rc)
+	s.checkersMu.Lock()
+	defer s.checkersMu.Unlock()
+	if err != nil {
+		s.rulesUnavailable = !s.rulesLoaded
+		return err
+	}
+	s.ruleChecker, s.rulesLoaded, s.rulesUnavailable = rc, true, false
+	return nil
+}
+
+func (s *Service) loadRecordRulesInto(ctx context.Context, rc *RuleChecker) error {
 	query := `
 		SELECT
 			id,
@@ -208,8 +405,9 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			&rd.rule.Global,
 		)
 		if err != nil {
-			log.Error().Err(err).Msg("Failed to scan record rule row")
-			continue
+			// A row that cannot be read is a rule that would be dropped, which
+			// lifts its restriction: fail the load instead.
+			return fmt.Errorf("failed to scan record rule row: %w", err)
 		}
 
 		rd.domainStr = domainStr
@@ -254,15 +452,20 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			WHERE rule_id = ANY($1)
 		`
 		relRows, err := s.dbPool.Query(ctx, relQuery, ruleIDs)
-		if err == nil {
-			defer relRows.Close()
-			for relRows.Next() {
-				var ruleID, groupID int64
-				if err := relRows.Scan(&ruleID, &groupID); err == nil {
-					ruleGroupMap[ruleID] = append(ruleGroupMap[ruleID], groupID)
-					allGroupIDs[groupID] = true
-				}
+		if err != nil {
+			return fmt.Errorf("failed to load record rule groups: %w", err)
+		}
+		defer relRows.Close()
+		for relRows.Next() {
+			var ruleID, groupID int64
+			if err := relRows.Scan(&ruleID, &groupID); err != nil {
+				return fmt.Errorf("failed to scan record rule group: %w", err)
 			}
+			ruleGroupMap[ruleID] = append(ruleGroupMap[ruleID], groupID)
+			allGroupIDs[groupID] = true
+		}
+		if err := relRows.Err(); err != nil {
+			return fmt.Errorf("failed to load record rule groups: %w", err)
 		}
 	}
 
@@ -292,15 +495,20 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			WHERE id = ANY($1)
 		`
 		modelRows, err := s.dbPool.Query(ctx, modelQuery, modelIDs)
-		if err == nil {
-			defer modelRows.Close()
-			for modelRows.Next() {
-				var id int64
-				var modelName string
-				if err := modelRows.Scan(&id, &modelName); err == nil {
-					modelMap[id] = modelName
-				}
+		if err != nil {
+			return fmt.Errorf("failed to load record rule models: %w", err)
+		}
+		defer modelRows.Close()
+		for modelRows.Next() {
+			var id int64
+			var modelName string
+			if err := modelRows.Scan(&id, &modelName); err != nil {
+				return fmt.Errorf("failed to scan record rule model: %w", err)
 			}
+			modelMap[id] = modelName
+		}
+		if err := modelRows.Err(); err != nil {
+			return fmt.Errorf("failed to load record rule models: %w", err)
 		}
 	}
 
@@ -318,15 +526,20 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 			WHERE id = ANY($1)
 		`
 		groupRows, err := s.dbPool.Query(ctx, groupQuery, groupIDsList)
-		if err == nil {
-			defer groupRows.Close()
-			for groupRows.Next() {
-				var id int64
-				var groupName string
-				if err := groupRows.Scan(&id, &groupName); err == nil {
-					groupMap[id] = groupName
-				}
+		if err != nil {
+			return fmt.Errorf("failed to load record rule group names: %w", err)
+		}
+		defer groupRows.Close()
+		for groupRows.Next() {
+			var id int64
+			var groupName string
+			if err := groupRows.Scan(&id, &groupName); err != nil {
+				return fmt.Errorf("failed to scan record rule group name: %w", err)
 			}
+			groupMap[id] = groupName
+		}
+		if err := groupRows.Err(); err != nil {
+			return fmt.Errorf("failed to load record rule group names: %w", err)
 		}
 	}
 
@@ -336,26 +549,33 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		if modelName, ok := modelMap[rd.modelID]; ok {
 			rd.rule.Model = modelName
 		} else {
-			continue // Skip rule if model not found
+			// No ir_model row means no model name to attach the rule to, so
+			// there is nothing it could restrict; say so rather than hide it.
+			log.Error().Int64("rule_id", rd.rule.ID).Int64("model_id", rd.modelID).
+				Msg("Record rule references an unknown model; it cannot apply to anything")
+			continue
 		}
 
-		// Parse domain
-		if rd.domainStr.Valid && rd.domainStr.String != "" {
-			parsedDomain, err := dom.ParseString(rd.domainStr.String)
-			if err != nil {
-				log.Error().Err(err).Str("rule_name", rd.rule.Name).Int64("rule_id", rd.rule.ID).Msg("Failed to parse domain for rule")
-				continue
-			}
-
-			if err := dom.Validate(parsedDomain); err != nil {
-				log.Error().Err(err).Str("rule_name", rd.rule.Name).Int64("rule_id", rd.rule.ID).Msg("Invalid domain syntax for rule")
-				continue
-			}
-
-			rd.rule.Domain = parsedDomain
-		} else {
-			rd.rule.Domain = dom.Domain{}
+		// Parse domain. A rule godo cannot read fails CLOSED: it is kept with
+		// a domain that matches no row, so the groups it names (everyone but
+		// the superuser, for a global rule) see nothing on the model until the
+		// rule is fixed. Skipping it -- the old behaviour -- silently lifted
+		// the restriction it was written to impose.
+		domainStr := ""
+		if rd.domainStr.Valid {
+			domainStr = rd.domainStr.String
 		}
+		parsedDomain, err := ParseRuleDomain(domainStr)
+		if err != nil {
+			log.Error().Err(err).
+				Int64("rule_id", rd.rule.ID).
+				Str("rule_name", rd.rule.Name).
+				Str("model", rd.rule.Model).
+				Bool("global", rd.rule.Global).
+				Msg("Record rule domain is invalid; denying every row of the model to the rule's groups until it is fixed")
+			parsedDomain = DenyAllDomain()
+		}
+		rd.rule.Domain = parsedDomain
 
 		// Set group names from batch map
 		groupNames := make([]string, 0, len(rd.groupIDs))
@@ -366,7 +586,7 @@ func (s *Service) LoadRecordRules(ctx context.Context) error {
 		}
 		rd.rule.Groups = groupNames
 
-		s.ruleChecker.AddRule(&rd.rule)
+		rc.AddRule(&rd.rule)
 	}
 
 	return nil
@@ -463,7 +683,15 @@ func (s *Service) CheckAccess(ctx context.Context, model string, permission Perm
 		return false, err
 	}
 
-	allowed, err := s.accessChecker.Check(ctx, model, permission, userID, groups)
+	s.checkersMu.RLock()
+	ac, unavailable := s.accessChecker, s.accessUnavailable
+	s.checkersMu.RUnlock()
+	if unavailable {
+		log.Error().Str("model", model).Int64("user_id", userID).Msg("Access denied: access rights failed to load")
+		return false, nil
+	}
+
+	allowed, err := ac.Check(ctx, model, permission, userID, groups)
 	if err != nil {
 		return false, err
 	}
@@ -488,6 +716,14 @@ func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain
 		return baseDomain, nil
 	}
 
+	s.checkersMu.RLock()
+	rc, unavailable := s.ruleChecker, s.rulesUnavailable
+	s.checkersMu.RUnlock()
+	if unavailable {
+		log.Error().Str("model", model).Int64("user_id", userID).Msg("Record rules failed to load; refusing the search")
+		return baseDomain, errSecurityUnavailable
+	}
+
 	// Invalid user ID - return base domain (no filtering)
 	if userID <= 0 {
 		return baseDomain, nil
@@ -498,7 +734,7 @@ func (s *Service) ApplyRecordRules(ctx context.Context, model string, baseDomain
 		return baseDomain, err
 	}
 
-	return s.ruleChecker.ApplyRules(ctx, model, baseDomain, userID, groups)
+	return rc.ApplyRules(ctx, model, baseDomain, userID, groups)
 }
 
 // HasApplicableRecordRules reports whether the caller's groups grant any record
@@ -512,14 +748,21 @@ func (s *Service) HasApplicableRecordRules(ctx context.Context, model string, us
 	if s == nil || IsSuperuser(ctx) || userID <= 0 {
 		return false
 	}
-	if !s.ruleChecker.HasRules(model) {
+	s.checkersMu.RLock()
+	rc, unavailable := s.ruleChecker, s.rulesUnavailable
+	s.checkersMu.RUnlock()
+	if unavailable {
+		// Force the check; ApplyRecordRules then refuses it.
+		return true
+	}
+	if !rc.HasRules(model) {
 		return false
 	}
 	groups, err := s.GetUserGroups(ctx, userID)
 	if err != nil {
 		return true
 	}
-	return s.ruleChecker.HasApplicableRules(model, groups)
+	return rc.HasApplicableRules(model, groups)
 }
 
 // CheckFieldAccess checks if a user has permission on a specific field
@@ -545,7 +788,15 @@ func (s *Service) CheckFieldAccess(ctx context.Context, model string, fieldName 
 		return false, err
 	}
 
-	allowed, err := s.fieldAccessChecker.Check(ctx, model, fieldName, permission, userID, groups)
+	s.checkersMu.RLock()
+	fac, unavailable := s.fieldAccessChecker, s.fieldAccessUnavailable
+	s.checkersMu.RUnlock()
+	if unavailable {
+		log.Error().Str("model", model).Str("field", fieldName).Msg("Field access denied: field access rights failed to load")
+		return false, nil
+	}
+
+	allowed, err := fac.Check(ctx, model, fieldName, permission, userID, groups)
 	if err != nil {
 		return false, err
 	}
@@ -581,30 +832,53 @@ func (s *Service) GetAccessibleFields(ctx context.Context, model string, permiss
 		return nil, err
 	}
 
-	return s.fieldAccessChecker.GetAccessibleFields(ctx, model, permission, userID, groups, allFields)
+	s.checkersMu.RLock()
+	fac, unavailable := s.fieldAccessChecker, s.fieldAccessUnavailable
+	s.checkersMu.RUnlock()
+	if unavailable {
+		log.Error().Str("model", model).Msg("Field access denied: field access rights failed to load")
+		return []string{}, nil
+	}
+
+	return fac.GetAccessibleFields(ctx, model, permission, userID, groups, allFields)
 }
 
-// Reload reloads all security data from database
+// Reload reloads all security data from database.
+//
+// All three sets are read into new checkers first and swapped in together
+// only if every load succeeded. A failed reload -- Reload runs after every
+// ACL or rule edit, so a transient DB error is enough -- leaves the previous
+// sets in force and returns the error. Swapping in empty checkers first, as
+// this used to, made a failed reload enforce no record rules at all. If a set
+// has never loaded, a failure marks it unavailable and its checks deny.
 func (s *Service) Reload(ctx context.Context) error {
-	s.accessChecker = NewAccessChecker()
-	s.fieldAccessChecker = NewFieldAccessChecker()
-	if cfg := config.GetOrNil(); cfg != nil {
-		s.fieldAccessChecker.DefaultAllow = cfg.Security.Development
-	}
-	s.ruleChecker = NewRuleChecker()
-
-	// Clear caches on reload
+	// Group membership may have changed with the edit that triggered this.
 	s.ClearGroupsCache()
 
-	if err := s.LoadAccessRights(ctx); err != nil {
-		return err
+	ac := NewAccessChecker()
+	fac := newFieldAccessChecker()
+	rc := NewRuleChecker()
+	err := s.loadAccessRightsInto(ctx, ac)
+	if err == nil {
+		err = s.loadFieldAccessRightsInto(ctx, fac)
+	}
+	if err == nil {
+		err = s.loadRecordRulesInto(ctx, rc)
 	}
 
-	if err := s.LoadFieldAccessRights(ctx); err != nil {
+	s.checkersMu.Lock()
+	defer s.checkersMu.Unlock()
+	if err != nil {
+		s.accessUnavailable = !s.accessLoaded
+		s.fieldAccessUnavailable = !s.fieldAccessLoaded
+		s.rulesUnavailable = !s.rulesLoaded
+		log.Error().Err(err).Msg("Security reload failed; the previously loaded rules stay in force")
 		return err
 	}
-
-	return s.LoadRecordRules(ctx)
+	s.accessChecker, s.fieldAccessChecker, s.ruleChecker = ac, fac, rc
+	s.accessLoaded, s.fieldAccessLoaded, s.rulesLoaded = true, true, true
+	s.accessUnavailable, s.fieldAccessUnavailable, s.rulesUnavailable = false, false, false
+	return nil
 }
 
 // IsUserSuperuser checks if a user is a superuser by querying the database

@@ -2,7 +2,10 @@ package operations
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
 
 	"github.com/rs/zerolog/log"
@@ -42,7 +45,9 @@ func invalidateSecurityCache(ctx context.Context, model string) {
 	if !ok || service == nil {
 		return
 	}
-	if err := service.Reload(ctx); err != nil {
+	// The write has committed; a client that disconnects now must not cancel
+	// the reload and leave the pre-edit rules in force.
+	if err := service.Reload(context.WithoutCancel(ctx)); err != nil {
 		// Not fatal: the write itself succeeded, and failing it here would
 		// report the wrong thing. But a stale security cache is worth an error
 		// in the log rather than silence, which is how this went unnoticed.
@@ -51,4 +56,40 @@ func invalidateSecurityCache(ctx context.Context, model string) {
 		return
 	}
 	log.Info().Str("model", model).Msg("Security cache reloaded after write")
+}
+
+// The ir.rule domain guard is registered here, in the ORM package itself, so
+// it is in force in every binary that writes through the ORM -- it does not
+// depend on some module's init() having run.
+func init() {
+	RegisterCreateDefaults("ir.rule", func(_ context.Context, _ *db.Pool, _ *registry.Registry, values map[string]interface{}) error {
+		return validateRecordRuleValues(values)
+	})
+	RegisterWriteGuard("ir.rule", func(_ context.Context, _ *db.Pool, _ *registry.Registry, _ []int64, values map[string]interface{}) error {
+		return validateRecordRuleValues(values)
+	})
+}
+
+// validateRecordRuleValues refuses an ir.rule create or write whose
+// domain_force godo cannot read. Such a rule would be enforced as deny-all by
+// LoadRecordRules; refusing it here tells the admin at save time instead of
+// letting them believe the model is restricted as written. The superuser is
+// not exempt: the check is about the value, not about who writes it.
+//
+// It covers ORM writes (REST, JSON-RPC, the Record Rules page, server
+// actions). Raw SQL (migrations, module data files, psql) bypasses it, and is
+// covered by LoadRecordRules failing closed.
+func validateRecordRuleValues(values map[string]interface{}) error {
+	raw, present := values["domain_force"]
+	if !present {
+		return nil
+	}
+	domainStr, ok := raw.(string)
+	if !ok {
+		return constraintViolation(fmt.Errorf("record rule domain must be a JSON list in a string, got %T", raw))
+	}
+	if _, err := security.ParseRuleDomain(domainStr); err != nil {
+		return constraintViolation(err)
+	}
+	return nil
 }
