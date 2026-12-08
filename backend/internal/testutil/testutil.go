@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -222,8 +224,52 @@ func SetupCleanTestDB(t *testing.T) *db.Pool {
 	return pool
 }
 
+// coreMigrationsPath returns backend/migrations, located from this source file
+// so it works whatever package directory the test binary runs in.
+func coreMigrationsPath() string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "..", "..", "migrations")
+}
+
 // runMigrations runs database migrations
 func runMigrations(ctx context.Context, pool *db.Pool) error {
+	// A fresh database (CI, a new contributor's first run) starts from the real
+	// core migrations, as the server does; the test schema below then layers on
+	// top. A long-lived test database already has res_users and keeps its
+	// existing behaviour: replaying all core migrations onto a schema they never
+	// built is not safe.
+	var hasUsers bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.res_users') IS NOT NULL`).Scan(&hasUsers); err != nil {
+		return fmt.Errorf("check for existing schema: %w", err)
+	}
+	if !hasUsers {
+		if err := db.RunMigrations(ctx, pool, coreMigrationsPath()); err != nil {
+			return fmt.Errorf("apply core migrations to fresh test database: %w", err)
+		}
+		// res.partner and other mail.thread models delete their mail_followers,
+		// mail_message and mail_activity rows on unlink, so those tables must
+		// exist even in packages that never install the mail module.
+		if err := db.RunMigrations(ctx, pool, filepath.Join(coreMigrationsPath(), "..", "modules", "mail", "migrations")); err != nil {
+			return fmt.Errorf("apply mail migrations to fresh test database: %w", err)
+		}
+		// The core schema makes res_users.password NOT NULL; the test schema
+		// never did, and many fixtures insert users without one.
+		if _, err := pool.Exec(ctx, `ALTER TABLE res_users ALTER COLUMN password DROP NOT NULL`); err != nil {
+			return fmt.Errorf("relax res_users.password for test fixtures: %w", err)
+		}
+		// A real install seeds a company and the admin user; long-lived test
+		// databases have both, and fixtures reference them by foreign key.
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO res_company (id, name) VALUES (1, 'Test Company') ON CONFLICT (id) DO NOTHING;
+			SELECT setval('res_company_id_seq', GREATEST((SELECT MAX(id) FROM res_company), 1));
+			INSERT INTO res_users (id, name, login, active, is_superuser, company_id)
+				VALUES (1, 'Administrator', 'admin', TRUE, TRUE, 1) ON CONFLICT DO NOTHING;
+			SELECT setval('res_users_id_seq', GREATEST((SELECT MAX(id) FROM res_users), 1));
+		`); err != nil {
+			return fmt.Errorf("seed fresh test database: %w", err)
+		}
+	}
+
 	// First, add missing columns to existing tables (idempotent)
 	alterSQL := `
 	-- ORM-007b: res.partner.industry exists before the industry_id column that
@@ -376,6 +422,16 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		write_date TIMESTAMP DEFAULT NOW(),
 		create_uid INTEGER,
 		write_uid INTEGER
+	);
+
+	-- res_partner.industry_id references this table. alterSQL above also
+	-- creates it, but on a fresh database alterSQL fails as a whole (its other
+	-- statements need tables created below) and rolls the CREATE back with it.
+	CREATE TABLE IF NOT EXISTS res_partner_industry (
+		id SERIAL PRIMARY KEY,
+		name VARCHAR(255),
+		full_name VARCHAR(255),
+		active BOOLEAN DEFAULT TRUE
 	);
 
 	CREATE TABLE IF NOT EXISTS res_partner (
@@ -717,8 +773,6 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		create_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		write_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		create_uid INTEGER,
-		write_uid INTEGER,
-		create_uid INTEGER,
 		write_uid INTEGER
 	);
 
@@ -767,7 +821,6 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		id SERIAL PRIMARY KEY,
 		name VARCHAR(255) NOT NULL,
 		parent_id INTEGER REFERENCES ir_ui_menu(id) ON DELETE CASCADE,
-		action VARCHAR(255),
 		action VARCHAR(255),
 		sequence INTEGER DEFAULT 10,
 		active BOOLEAN DEFAULT TRUE,
