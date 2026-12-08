@@ -16,3 +16,10 @@ run_id	task	role	model	status	attempts	failure_tags	title	files_hint
 2026-10-15-ir-model-mirror	T7	coder	n/a	approved	1		Correct the four places documenting ir_model.name as UNIQUE	backend/internal/compatdiff/model_registry_differential_test.go;backend/modules/mail/models/mail_models.go;docs/compatibility/RUN_QUEUE.md
 2026-10-15-ir-model-mirror	T8	coder	n/a	approved	1		Align the test database's ir_model_fields DDL with the migrated schema	backend/internal/testutil/testutil.go
 2026-10-15-ir-model-mirror	T9	owner_decision	n/a	pending	0		OWNER DECISION: does godo keep ir_model.name unique by convention?	
+2026-12-08-completeness-review	T1	coder	opus	approved	1		Audit: ORM, fields and the model API	docs/completeness/orm-and-api.md,.softhouse/handoff/2026-12-08-completeness-review/T1.md
+2026-12-08-completeness-review	T2	coder	opus	approved	1		Audit: security, identity and base configuration	docs/completeness/security-and-base.md,.softhouse/handoff/2026-12-08-completeness-review/T2.md
+2026-12-08-completeness-review	T3	coder	sonnet	approved	1		Audit: modules, actions, system services, mail and bus	docs/completeness/modules-actions-services.md,.softhouse/handoff/2026-12-08-completeness-review/T3.md
+2026-12-08-completeness-review	T4	coder	sonnet	approved	1		Audit: views, menus and the web client	docs/completeness/views-and-web-client.md,.softhouse/handoff/2026-12-08-completeness-review/T4.md
+2026-12-08-completeness-review	T5	coder	sonnet	approved	1		Audit: the included applications and end-to-end flows	docs/completeness/applications.md,.softhouse/handoff/2026-12-08-completeness-review/T5.md
+2026-12-08-completeness-review	T6	coder	sonnet	approved	1		Audit: open-source release readiness	docs/completeness/release-readiness.md,.softhouse/handoff/2026-12-08-completeness-review/T6.md
+2026-12-08-completeness-review	T7	coder	opus	approved	1		Synthesis: completeness report and prioritized roadmap	docs/completeness/REPORT.md

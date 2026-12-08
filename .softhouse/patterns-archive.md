@@ -192,4 +192,20 @@ Still binding. Moved only to hold patterns.md under its 150-line cap.
   model `transient`/`abstract`/`_order` and field `compute`/`digits`/`context`,
   which godo never emits in `fields_get`.
 
+### Run 2026-12-08-completeness-review — Completeness review of the godo project goal (2026-12-08)
+- **What worked**: Six read-only audit tasks, one area each, scored against SCOPE.md as amended by recorded owner decisions (written once into the brief, so no worker re-opened a settled question). The shared `check-report.sh` acceptance (template headings in order, minimum scope rows, every cited path:line exists and is in range) was control-tested both ways before the first wave and caught nothing only because workers ran it themselves. Orchestrator re-verified all 12 reported P0s from the tree; all held.
+- **What failed / caught in review**: One worker citation 14 lines off (T4, views.go:446 vs :460), micro-fixed. The orchestrator's own synthesis had two wrong SCOPE.md line refs and a wrong citation total (602 vs 476), caught by its self-check before acceptance — the synthesis is held to the same evidence rule as worker reports. Acceptance-log commits failed once: the repo ignores `*.log`, so evidence logs need `git add -f`; earlier runs never committed theirs.
+- **New knowledge**: The pinned Odoo reference and the godo dev/test databases no longer exist on this host (no containers, volumes or images), so every differential skips and 8 "Differentially verified" rows cannot be re-checked. 19 MATRIX rows are contradicted by the code. SCOPE.md still states Odoo compatibility as the goal despite the 2026-09-30 decision. 11 distinct P0s: 8 security (i18n API open, caches never invalidated, default logins on every boot, constant JWT fallback, rules fail open on parse error, field access deny-all outside dev, attachments and mail.message ignore record scope), no UI path to any business transition, taxed invoices book the receivable ex-tax, and an Odoo SECURITY.md with no godo channel.
+- **Planning advice**: For an audit run, require an exact `path:line` that shows the claim (not merely exists) — the checker can only prove existence; say so in the worker prompt (added from T5 on). Pass the run's cross-area facts (repo just went public; other areas' findings) to later workers to avoid double audits (T6).
+- **UAT pass rate**: 7/7 tasks approved on the first attempt (one micro-fix). No live check: review ships Markdown only.
+- **CX scores**: none (no frontend task).
+- **Design gate**: none.
+- **Backlog carried forward**: promote to next plan — security hardening run (P0s 1–8 + first-run admin); business-flow last mile (P0s 9–10, taxes in UI, picking views, always-run flow tests); goal/ledger/release hygiene (restate SCOPE.md, append re-measurements to 19 rows, quick starts, SECURITY.md). keep — owner decisions: security contact, reference restore vs retire, licensing, public internal tooling.
+- **Escalations applied**: none (no failure tag repeated in the last three runs other than the excluded review-caught-defect).
+- **What the independent reviewer caught**: no independent review ran (no protected task); orchestrator re-verification confirmed 12/12 P0 claims.
+- **Claims marked UNVERIFIED**: everything that needs the absent reference; clean-machine docker boot; whether GitHub private vulnerability reporting is enabled; T5's stock.picking/project.task rendering.
+- **Unverified assumptions**: no live check ran (verified=false); all findings are from code reading, none from executing a request.
+- **Rules promoted to patterns.md**: none — patterns.md is at 148/150 lines and this run's lessons concern audit runs, not godo's codebase.
+- **Recurring lesson, no gate**: none found in the archive for audit runs (first of its kind).
+
 <!-- LEARNED PATTERNS END -->

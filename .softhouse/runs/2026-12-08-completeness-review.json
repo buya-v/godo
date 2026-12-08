@@ -1,0 +1,241 @@
+{
+  "run_id": "2026-12-08-completeness-review",
+  "pipeline_version": "3.1.6",
+  "feature": "Completeness review of the godo project goal",
+  "requirement": "Review the completeness of the godo project goal: assess how far godo is from its stated goal (a Go/React ERP platform with Odoo-style ORM, security, modules, views, and the in-scope apps), identify gaps, and produce a prioritized completeness report.",
+  "status": "complete",
+  "isolation": "shared-sequential",
+  "engine": "agent",
+  "budget_tokens": 2600000,
+  "brief": ".softhouse/briefs/2026-12-08-completeness-review/brief.md",
+  "external_sources": [],
+  "uat": null,
+  "uat_note": "A review run ships Markdown only; there is nothing to start or probe. The run will complete UNVERIFIED by design.",
+  "type_baseline": {
+    "command": "cd frontend && npx tsc --noEmit",
+    "errors": 0,
+    "file": ".softhouse/type-baseline.txt"
+  },
+  "verified": false,
+  "base_commit": "baa50a23aa719c786ba02d51cb60aaec74ea9796",
+  "halt_reason": null,
+  "status_before_halt": null,
+  "backlog": [
+    {
+      "from": "T1",
+      "item": "Ledger contradictions ORM-003/ORM-004/ORM-010 and RPC-001 wording vs the 2026-09-30 decision \u2014 for T7 synthesis"
+    },
+    {
+      "from": "T2",
+      "item": "Six P0 security defects in shipped behaviour (open i18n write API, no cache invalidation on group/user change, test/test and admin/admin default logins, constant JWT fallback, record rules fail open on parse error, field access deny-all outside dev). Promote to the next plan as a protected security run."
+    },
+    {
+      "from": "T3",
+      "item": "P0: attachments ignore record rules/org scope; mail.message has no document-scoped rule. P1: uninstall prefix wrong for account/sale/stock/coop; cron has 1 handler and the seeded cleanup job fails hourly."
+    },
+    {
+      "from": "T5",
+      "item": "P0: no UI path to any business transition (no view buttons, callMethod stub, no seeded workflows) blocks scenarios 6-9; P0: taxed invoices book the receivable ex-tax."
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Audit: ORM, fields and the model API",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/orm-and-api.md and .softhouse/handoff/2026-12-08-completeness-review/T1.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'ORM, fields and model API' against the brief's yardstick and write docs/completeness/orm-and-api.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 1 split into: model registry; field types and attributes (fields_get coverage); environments/recordsets; CRUD; domains; computed fields and recomputation; related fields; constraints; defaults and onchange; inheritance (_inherit/_inherits); transactions and savepoints; cache. Also SCOPE \u00a7framework 'JSON-RPC model operations used by the included web client' (judged per the 2026-09-30 decision), SCOPE scenario 1, and MATRIX rows ORM-001..ORM-010 and RPC-001.\nWhere to look first: backend/internal/orm (operations, computed, domain, env, registry), backend/internal/models, backend/internal/api/jsonrpc, backend/internal/api/rest, roadmap runs 3\u20134, CORE_IMPLEMENTATION_DECISIONS.md Part I.\nMeasure fields_get attribute coverage from code: list the attribute keys godo can emit (grep the serializer) against the 35 the roadmap names for res.partner.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/orm-and-api.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/orm-and-api.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/orm-and-api.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T1.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "eab15c5; 25 rows, 70 cites, 10 gaps (0 P0, 3 P1); tokens=148198; model_seen=opus",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T1-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T2",
+      "title": "Audit: security, identity and base configuration",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/security-and-base.md and .softhouse/handoff/2026-12-08-completeness-review/T2.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Security, identity and base configuration' against the brief's yardstick and write docs/completeness/security-and-base.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 2 split into: users; groups (incl. implied groups); ACLs (ir.model.access); record rules (ir.rule, global vs group, multi-company); field-level access; companies/Organisations (multi-company switching); languages; translations; external IDs (ir.model.data); configuration parameters. Also authentication (login, JWT/session, password handling), SCOPE scenario 2, MATRIX rows SEC-001..SEC-005, AUTH-001, I18N-001.\nWhere to look first: backend/internal/security, backend/internal/auth, backend/internal/api/middleware, backend/internal/i18n, backend/modules/base, roadmap run 4 (translations to jsonb), SECURITY.md.\nSecurity defects you find in shipped behaviour are P0 regardless of scope wording; state the exploit path in one line, never a payload.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/security-and-base.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/security-and-base.md 10 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/security-and-base.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T2.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "b55c23e; 20 rows, 117 cites, 14 gaps (6 P0 all re-verified, 4 P1); tokens=174291; model_seen=opus",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T2-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T3",
+      "title": "Audit: modules, actions, system services, mail and bus",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/modules-actions-services.md and .softhouse/handoff/2026-12-08-completeness-review/T3.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Modules, actions, system services, mail and realtime bus' against the brief's yardstick and write docs/completeness/modules-actions-services.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 3 split into: module discovery; dependency resolution; install; data loading; upgrade; restart recovery; uninstall. SCOPE \u00a7framework 5: window, URL, client, server and report actions. SCOPE \u00a7framework 6: attachments; sequences; scheduled actions (cron, per the 2026-09-16 decision); reports (per the CJK/QWeb exclusion). SCOPE \u00a7framework 8 (mail: threads, messages, followers, activities, templates, notifications) and \u00a7framework 9 (realtime bus). SCOPE scenarios 3 and 5. MATRIX rows MOD-*, ACT-*, TECH-*, MAIL-*, BUS-001.\nWhere to look first: backend/internal/modules, backend/modules/*/__manifest__.json, backend/internal/actions, backend/internal/cron, backend/internal/report, backend/internal/bus, backend/internal/sequence, backend/internal/workflow, backend/internal/models/mail_*.go, docs/architecture/MODULE_SYSTEM_ENHANCEMENTS.md.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/modules-actions-services.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/modules-actions-services.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/modules-actions-services.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T3.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "ae7bcb8; 40 rows, 110 cites, 12 gaps (2 P0 re-verified, 8 P1); tokens=154459; model_seen=sonnet",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T3-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T4",
+      "title": "Audit: views, menus and the web client",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/views-and-web-client.md and .softhouse/handoff/2026-12-08-completeness-review/T4.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Views, menus and the web client' against the brief's yardstick and write docs/completeness/views-and-web-client.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 4 split into: menus; list; form; kanban; calendar; graph; pivot; search views; view inheritance; modifiers (invisible/readonly/required). SCOPE \u00a7framework 10 split into: navigation; actions in the client; dialogs; error handling; relational widgets (many2one, one2many, many2many); import; export; localization. SCOPE scenario 4. MATRIX rows VIEW-*, WEB-*, PROD-UI-001, E2E-*.\nWhere to look first: frontend/src/views (list, form, kanban, calendar, graph, pivot, gantt), frontend/src/components, frontend/src/pages, frontend/src/services, frontend/e2e, backend/internal/api/rest/views.go, docs/architecture/VIEW_INHERITANCE_ANALYSIS.md.\nNote any view type that exists in code but is unreachable from the client or untested (coverage at 0% is a signal), and say how you established reachability.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/views-and-web-client.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/views-and-web-client.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/views-and-web-client.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T4.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "d65b86c; 26 rows, 78 cites, 7 gaps (0 P0, 3 P1); micro-fix: G1 citation views.go:446->460; tokens=90761; model_seen=sonnet",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T4-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T5",
+      "title": "Audit: the included applications and end-to-end flows",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/applications.md and .softhouse/handoff/2026-12-08-completeness-review/T5.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Included applications and end-to-end business flows' against the brief's yardstick and write docs/completeness/applications.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE application families: Contacts/Product; CRM; Sales; Inventory; Accounting/Invoicing (incl. taxes per the 2026-09-16 decision); Project (assignees per 2026-09-19; timesheets Excluded). SCOPE scenarios 6 (lead\u2192quotation\u2192order), 7 (receipt\u2192reservation\u2192delivery and return), 8 (invoice posting, payment, reconciliation), 9 (project task/activity flow). MATRIX rows APP-*. Also the godo-only coop.* family: state whether it is wired and reachable (it is a deliberate extension, not a gap).\nWhere to look first: backend/modules/{base,product,crm,sales,inventory,accounting,project,cooperative,mail}, their models/, data/, views/, migrations/ and tests; frontend/e2e specs per app; docs/compatibility/CURRENT_STATUS.md.\nFor each scenario, trace the flow through code step by step and name the first step that is missing or untested.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/applications.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/applications.md 10 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/applications.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T5.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "548f393; 16 rows, 68 cites, 12 gaps (2 P0 re-verified, 6 P1); tokens=174942; model_seen=sonnet",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T5-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T6",
+      "title": "Audit: open-source release readiness",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/release-readiness.md and .softhouse/handoff/2026-12-08-completeness-review/T6.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Open-source release readiness (the repo went public 2026-12-08)' against the brief's yardstick and write docs/completeness/release-readiness.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): Not SCOPE items \u2014 score these readiness items: README accuracy (does it describe what exists?); fresh-clone quick start (follow README/QUICK_START/GETTING_STARTED/docker-compose statically: would a stranger get a running system?); first-run bootstrap (admin user, seed data, migrations on an empty DB); CI coverage (what runs, what is skipped and why); test health (counts, skipped differentials); docs currency (stale plans: HANDOFF.md, DEVELOPMENT_PLAN.md, IMPROVEMENT_PLAN.md, plan.txt, ui-plan.txt, CURRENT_STATUS.md dates); contribution path (CONTRIBUTING.md, templates); security policy (SECURITY.md: is the reporting channel real?); licensing (LICENSE, third-party/Odoo-derived content and its licence compatibility \u2014 flag, do not adjudicate); repo hygiene (root clutter, internal tooling such as .softhouse/, tasks/, OpenHands scripts, absolute paths, personal data); configuration and secrets defaults (docker-compose credentials, JWT secret defaults); release artefacts (versioning, CHANGELOG, tags).\nWhere to look first: repo root, README.md, QUICK_START.md, docs/GETTING_STARTED.md, docker-compose.yml, .github/, CONTRIBUTING.md, SECURITY.md, LICENSE, backend/cmd/server, backend/internal/config (or wherever config defaults live), scripts/.\nWrite findings about personal data or credentials as location + kind only, never the value.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/release-readiness.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/release-readiness.md 12 10 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/release-readiness.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T6.md"
+      ],
+      "dependencies": [],
+      "status": "approved",
+      "attempts": 1,
+      "note": "2fd2233; 14 rows, 32 cites, 10 gaps (2 P0 re-verified, 5 P1); tokens=87158; model_seen=sonnet",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T6-acceptance.log",
+      "failure_tags": []
+    },
+    {
+      "id": "T7",
+      "title": "Synthesis: completeness report and prioritized roadmap",
+      "description": "SCOPE SELF-CHECK (run first): ls docs/completeness/ \u2014 T1\u2013T6 reports present.\nOrchestrator task. Re-check a sample of each report's citations and every P0; reconcile overlaps; write docs/completeness/REPORT.md: overall verdict, a per-area scorecard (Complete/Partial/Missing/Excluded counts from each report), the goal-statement findings (where SCOPE.md disagrees with owner decisions), a single prioritized gap list (P0 first, deduplicated, each linked to its area report), and a recommended next three runs. Publish it as a private artifact page and give the user the link.\nPlanning-time result (red): test -f docs/completeness/REPORT.md \u2192 exit 1.\nDone when: test -f docs/completeness/REPORT.md && grep -cE '^## ' docs/completeness/REPORT.md >/dev/null && [ $(grep -cE '^\\| (T[1-6]|ORM|Security|Modules|Views|Applications|Release)' docs/completeness/REPORT.md) -ge 6 ] exits 0.",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/REPORT.md"
+      ],
+      "dependencies": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6"
+      ],
+      "status": "approved",
+      "attempts": 1,
+      "note": "REPORT.md written by orchestrator; self-check caught and fixed 2 SCOPE.md line refs and the citation total before acceptance; artifact page not published: the report is a repo file in a public repo, linked on GitHub instead",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T7-acceptance.log",
+      "failure_tags": []
+    }
+  ],
+  "integration": "STEP 7: CI on b4e12c3 \u2014 Tests success, Automated Tests success (full backend suite on fresh Postgres + frontend)"
+}
