@@ -1,50 +1,209 @@
 {
-  "run_id": null,
-  "pipeline_version": "2.10",
-  "feature": null,
-  "requirement": null,
-  "status": "idle",
+  "run_id": "2026-12-08-completeness-review",
+  "pipeline_version": "3.1.6",
+  "feature": "Completeness review of the godo project goal",
+  "requirement": "Review the completeness of the godo project goal: assess how far godo is from its stated goal (a Go/React ERP platform with Odoo-style ORM, security, modules, views, and the in-scope apps), identify gaps, and produce a prioritized completeness report.",
+  "status": "executing",
   "isolation": "shared-sequential",
-  "budget_tokens": null,
-  "brief": null,
+  "engine": "agent",
+  "budget_tokens": 2600000,
+  "brief": ".softhouse/briefs/2026-12-08-completeness-review/brief.md",
   "external_sources": [],
   "uat": null,
+  "uat_note": "A review run ships Markdown only; there is nothing to start or probe. The run will complete UNVERIFIED by design.",
   "type_baseline": {
     "command": "cd frontend && npx tsc --noEmit",
     "errors": 0,
     "file": ".softhouse/type-baseline.txt"
   },
   "verified": null,
-  "base_commit": null,
+  "base_commit": "baa50a23aa719c786ba02d51cb60aaec74ea9796",
   "halt_reason": null,
   "status_before_halt": null,
-  "unwired_before": null,
-  "backlog": [
-    "T1 finding: the TEST database's schema is maintained by a hand-written idempotent alterSQL block in backend/internal/testutil/testutil.go runMigrations(), NOT by backend/migrations/. godo_test has no schema_migrations table and never had ir_model_name_key. So a core migration never reaches the test database and the two schemas can drift silently. Migration 000066 is applied to dev only, by design, and nothing will apply it to godo_test.",
-    "T1 finding: godo_test holds 13,949 ir_model rows (dev holds 143), 13,948 of them state='manual'. Test suites pointed at that database leave their generated models behind and nothing prunes them. Any test asserting a property over ALL ir_model rows will be slow and will fail there; scope such assertions to rows the test created.",
-    "T1 finding: 50 of the dev database's 143 ir_model rows are test residue (names matching ^test\\. or carrying a 15+ digit nanosecond stamp, including res.partner.<ns> and res.users.<ns>), left by suites pointed at the dev DB. They are now labelled state='base' along with everything else, which is wrong for residue but harmless; pruning them is a separate decision because ir_model_fields has ON DELETE CASCADE and ir_model_access/ir_rule rows may reference them.",
-    "T1 finding: ir_model.state's column DEFAULT is still 'manual'. T2's upsert MUST write state explicitly or acceptance (b) regresses the first time a newly registered model is inserted. Carried into T2's brief.",
-    "T1 finding: 'account.account.type' is a stale ir_model row for a model deleted in commit c077276 (APP-ACC-001). BootstrapModels never deletes, so a removed model's mirror row outlives its declaration. Pruning policy is undecided — see the ir_model_fields ON DELETE CASCADE note above.",
-    "T1 finding: `godo migrate down` never deletes the schema_migrations row, for every down migration in this tree, so a rolled-back migration still reads as applied. Pre-existing, not specific to 000066.",
-    "T1 review finding (F3 chain), HIGH VALUE: the UNIQUE(name) constraint DISTORTED THE PRODUCT, and 000066 unblocks fixing it. mail.activity is labelled \"Activity\" and mail.activity.type \"Activity Type\" -- singular, diverging from the reference's plurals -- purely to avoid colliding with crm.activity/crm.activity.type, and the code says so at backend/modules/mail/models/mail_models.go:111-116 and :159-162 (\"to avoid the ir_model_name_key collision\"). This is also the mechanism behind the 2026-10-09 activity-label discrepancy, which was characterised but never root-caused: installer.go substituted the TECHNICAL NAME when a description was taken. With the constraint gone the plurals can be restored, but MAIL-002g pins the served label, so it is a deliberate semantics change owing the ledger a note. Not this run.",
-    "T2 note (not a defect): the upsert falls back to the MODEL NAME as the label when a brand-new row has an empty Description(), guarding the NOT NULL column. Measured never to fire today (0 of 143 rows have name=model after a real BootstrapModels run). The pinned reference puts a technical name in the label field 0 times out of 140, so if this ever fires it introduces something the reference never does. Decide then whether the right answer is to skip the row, or to require every registered model to declare a Description().",
-    "T8 finding, PRODUCTION DEFECT: getFieldMetadata at internal/api/rest/views.go:813-821 selects from ir_model_fields and then does `if err == nil { return }`, silently falling back to the registry on ANY error -- a missing column, a dropped table, a connection fault. That is how the test-schema divergence stayed invisible for the life of the project: the query always failed there and nobody saw it. With T8 the schema matches, so the query now works and the fallback becomes a true fallback -- but the swallow remains, and a real failure is still indistinguishable from 'no row'. v2.10's swallowed-error scan does not catch it because the scan only reads lines a diff ADDS. Fix: distinguish pgx.ErrNoRows from a real error.",
-    "T3 finding: ir.filters is the only model whose ir_model row reads state='base' while all 8 of its ir_model_fields rows read 'manual'. It is NOT a registered Go model -- it exists only as migration 000014's seed -- so BootstrapModels never emits a row for it and neither state will ever be corrected by code. Migration 000066's blanket backfill is why the model row says 'base'. Cosmetic today (nothing reads ir_model_fields.state), but it is a real inconsistency and the honest fix is either to register ir.filters in the Go registry or to seed its field rows as 'base'.",
-    "T3 note for T4: the state='base' clause in the ir_model_fields DO UPDATE is DEFENSIVE AND UNEXERCISED -- no registry-declared field currently has a pre-existing 'manual' row, so no test or run exercises that branch. T4 should cover it by seeding a 'manual' row for a field the registry DOES declare and asserting the next BootstrapModels corrects it; otherwise the clause is a line that cannot fail.",
-    "T6 note (theoretical, not a regression): BootstrapModuleModels inserts model.Description() raw, so a module model with an empty description would get ir_model.name='', where BootstrapModels falls back to the model name. Measured: ZERO module-manifest models have an empty description and 0 live rows have an empty name, and the removed CASE WHEN would also have written '' -- so this is pre-existing and dormant. If a module ever ships a model with no description, make the two writers agree.",
-    "PROCESS DEFECT this run (orchestrator): T6 and T7 were added mid-run from T1's review findings and the brief set was not regenerated, so .softhouse/briefs/ held only T1-T5 when T6 was dispatched. T6's worker reported the gap itself. Briefs for T6-T9 were persisted afterwards, with T6's marked as written after dispatch. FIX FOR NEXT RUN: regenerate every brief whenever a task is added mid-run, before dispatching it -- the skill persists the assembled prompt so a resume replays what the worker actually saw, and a mid-run task that skips it silently breaks that property.",
+  "backlog": [],
+  "tasks": [
     {
-      "id": "BL-14",
-      "title": "godo serves views from ir_ui_view without registering an ir.ui.view ORM model",
-      "detail": "Measured 2026-10-16 during T5. The reference has ir.ui.view in ir_model (state=base); godo has no row, correctly, because the model is never registered: grep finds only NewModel(\"ir.ui.menu\") (backend/modules/base/models/ir_ui_menu_model.go:22), and every other occurrence of the string is a scaffold template or an ir_model_data.model literal in view-loading SQL (internal/modules/xml_views.go, view_inheritance.go, installer.go:644). Live: fields_get('ir.ui.view') on :8081 returns -32000 \"model ir.ui.view not found\". So views are stored and loaded through raw SQL against ir_ui_view while the model is invisible to the ORM, to access rules, to ir.model.access and to any RPC client. Decide whether to register it; that is a design question, not mechanical.",
-      "source": "T5 (2026-10-16)"
+      "id": "T1",
+      "title": "Audit: ORM, fields and the model API",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/orm-and-api.md and .softhouse/handoff/2026-12-08-completeness-review/T1.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'ORM, fields and model API' against the brief's yardstick and write docs/completeness/orm-and-api.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 1 split into: model registry; field types and attributes (fields_get coverage); environments/recordsets; CRUD; domains; computed fields and recomputation; related fields; constraints; defaults and onchange; inheritance (_inherit/_inherits); transactions and savepoints; cache. Also SCOPE \u00a7framework 'JSON-RPC model operations used by the included web client' (judged per the 2026-09-30 decision), SCOPE scenario 1, and MATRIX rows ORM-001..ORM-010 and RPC-001.\nWhere to look first: backend/internal/orm (operations, computed, domain, env, registry), backend/internal/models, backend/internal/api/jsonrpc, backend/internal/api/rest, roadmap runs 3\u20134, CORE_IMPLEMENTATION_DECISIONS.md Part I.\nMeasure fields_get attribute coverage from code: list the attribute keys godo can emit (grep the serializer) against the 35 the roadmap names for res.partner.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/orm-and-api.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/orm-and-api.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/orm-and-api.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T1.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
     },
     {
-      "id": "BL-15",
-      "title": "Two form routes disagree: /res/partner/<id>/edit ignores the form arch",
-      "detail": "Measured 2026-10-16 while driving the live app. /sale/order/new renders the form ARCH -- it calls /api/v1/views/sale.order/form, uses viewDef.layout, and shows the arch's groups, which is what e2e/view-arch.spec.ts asserts. /res/partner/18714/edit does not: its network trace shows /api/v1/meta/models/res.partner and no /views/ call at all, and it renders every field flat and alphabetically, including create_uid and write_date. The view payload is fine -- /api/v1/views/res.partner/form returns layout.sheet with three groups -- so the arch is being ignored on that route, not missing. Consequence: arch-declared grouping, ordering and MODIFIERS (invisible/required/readonly) have no effect on whichever forms take that path, and the modifier-error marker can never appear there. Worth checking whether the split is deliberate (dedicated page vs DynamicModelRoute) or an accident; if deliberate, the two paths should at least be named somewhere.",
-      "source": "orchestrator, 2026-10-16, while screenshotting the FormView marker for the design gate"
+      "id": "T2",
+      "title": "Audit: security, identity and base configuration",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/security-and-base.md and .softhouse/handoff/2026-12-08-completeness-review/T2.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Security, identity and base configuration' against the brief's yardstick and write docs/completeness/security-and-base.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 2 split into: users; groups (incl. implied groups); ACLs (ir.model.access); record rules (ir.rule, global vs group, multi-company); field-level access; companies/Organisations (multi-company switching); languages; translations; external IDs (ir.model.data); configuration parameters. Also authentication (login, JWT/session, password handling), SCOPE scenario 2, MATRIX rows SEC-001..SEC-005, AUTH-001, I18N-001.\nWhere to look first: backend/internal/security, backend/internal/auth, backend/internal/api/middleware, backend/internal/i18n, backend/modules/base, roadmap run 4 (translations to jsonb), SECURITY.md.\nSecurity defects you find in shipped behaviour are P0 regardless of scope wording; state the exploit path in one line, never a payload.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/security-and-base.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/security-and-base.md 10 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/security-and-base.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T2.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "Audit: modules, actions, system services, mail and bus",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/modules-actions-services.md and .softhouse/handoff/2026-12-08-completeness-review/T3.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Modules, actions, system services, mail and realtime bus' against the brief's yardstick and write docs/completeness/modules-actions-services.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 3 split into: module discovery; dependency resolution; install; data loading; upgrade; restart recovery; uninstall. SCOPE \u00a7framework 5: window, URL, client, server and report actions. SCOPE \u00a7framework 6: attachments; sequences; scheduled actions (cron, per the 2026-09-16 decision); reports (per the CJK/QWeb exclusion). SCOPE \u00a7framework 8 (mail: threads, messages, followers, activities, templates, notifications) and \u00a7framework 9 (realtime bus). SCOPE scenarios 3 and 5. MATRIX rows MOD-*, ACT-*, TECH-*, MAIL-*, BUS-001.\nWhere to look first: backend/internal/modules, backend/modules/*/__manifest__.json, backend/internal/actions, backend/internal/cron, backend/internal/report, backend/internal/bus, backend/internal/sequence, backend/internal/workflow, backend/internal/models/mail_*.go, docs/architecture/MODULE_SYSTEM_ENHANCEMENTS.md.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/modules-actions-services.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/modules-actions-services.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/modules-actions-services.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T3.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Audit: views, menus and the web client",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/views-and-web-client.md and .softhouse/handoff/2026-12-08-completeness-review/T4.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Views, menus and the web client' against the brief's yardstick and write docs/completeness/views-and-web-client.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE \u00a7framework 4 split into: menus; list; form; kanban; calendar; graph; pivot; search views; view inheritance; modifiers (invisible/readonly/required). SCOPE \u00a7framework 10 split into: navigation; actions in the client; dialogs; error handling; relational widgets (many2one, one2many, many2many); import; export; localization. SCOPE scenario 4. MATRIX rows VIEW-*, WEB-*, PROD-UI-001, E2E-*.\nWhere to look first: frontend/src/views (list, form, kanban, calendar, graph, pivot, gantt), frontend/src/components, frontend/src/pages, frontend/src/services, frontend/e2e, backend/internal/api/rest/views.go, docs/architecture/VIEW_INHERITANCE_ANALYSIS.md.\nNote any view type that exists in code but is unreachable from the client or untested (coverage at 0% is a signal), and say how you established reachability.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/views-and-web-client.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/views-and-web-client.md 12 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/views-and-web-client.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T4.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Audit: the included applications and end-to-end flows",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/applications.md and .softhouse/handoff/2026-12-08-completeness-review/T5.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Included applications and end-to-end business flows' against the brief's yardstick and write docs/completeness/applications.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): SCOPE application families: Contacts/Product; CRM; Sales; Inventory; Accounting/Invoicing (incl. taxes per the 2026-09-16 decision); Project (assignees per 2026-09-19; timesheets Excluded). SCOPE scenarios 6 (lead\u2192quotation\u2192order), 7 (receipt\u2192reservation\u2192delivery and return), 8 (invoice posting, payment, reconciliation), 9 (project task/activity flow). MATRIX rows APP-*. Also the godo-only coop.* family: state whether it is wired and reachable (it is a deliberate extension, not a gap).\nWhere to look first: backend/modules/{base,product,crm,sales,inventory,accounting,project,cooperative,mail}, their models/, data/, views/, migrations/ and tests; frontend/e2e specs per app; docs/compatibility/CURRENT_STATUS.md.\nFor each scenario, trace the flow through code step by step and name the first step that is missing or untested.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/applications.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/applications.md 10 15 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/applications.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T5.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Audit: open-source release readiness",
+      "description": "SCOPE SELF-CHECK (run first): git diff --name-only HEAD -- docs/completeness/ .softhouse/handoff/2026-12-08-completeness-review/ \u2014 you may create or edit ONLY docs/completeness/release-readiness.md and .softhouse/handoff/2026-12-08-completeness-review/T6.md.\nRead .softhouse/briefs/2026-12-08-completeness-review/brief.md in full. Audit the area 'Open-source release readiness (the repo went public 2026-12-08)' against the brief's yardstick and write docs/completeness/release-readiness.md using the brief's report template exactly.\nYardstick items to score (one Scope-coverage row each, split a bullet into its listed sub-items): Not SCOPE items \u2014 score these readiness items: README accuracy (does it describe what exists?); fresh-clone quick start (follow README/QUICK_START/GETTING_STARTED/docker-compose statically: would a stranger get a running system?); first-run bootstrap (admin user, seed data, migrations on an empty DB); CI coverage (what runs, what is skipped and why); test health (counts, skipped differentials); docs currency (stale plans: HANDOFF.md, DEVELOPMENT_PLAN.md, IMPROVEMENT_PLAN.md, plan.txt, ui-plan.txt, CURRENT_STATUS.md dates); contribution path (CONTRIBUTING.md, templates); security policy (SECURITY.md: is the reporting channel real?); licensing (LICENSE, third-party/Odoo-derived content and its licence compatibility \u2014 flag, do not adjudicate); repo hygiene (root clutter, internal tooling such as .softhouse/, tasks/, OpenHands scripts, absolute paths, personal data); configuration and secrets defaults (docker-compose credentials, JWT secret defaults); release artefacts (versioning, CHANGELOG, tags).\nWhere to look first: repo root, README.md, QUICK_START.md, docs/GETTING_STARTED.md, docker-compose.yml, .github/, CONTRIBUTING.md, SECURITY.md, LICENSE, backend/cmd/server, backend/internal/config (or wherever config defaults live), scripts/.\nWrite findings about personal data or credentials as location + kind only, never the value.\nRead-only audit: do not run test suites, docker or servers; do not edit code. Commit only your report and handoff to main (shared checkout).\nPlanning-time result (red): check-report.sh \u2192 'FAIL: docs/completeness/release-readiness.md does not exist', exit 1.\nDone when: bash .softhouse/briefs/2026-12-08-completeness-review/check-report.sh docs/completeness/release-readiness.md 12 10 exits 0 and prints 'OK rows=\u2026 cites=\u2026 gaps=\u2026'.",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/release-readiness.md",
+        ".softhouse/handoff/2026-12-08-completeness-review/T6.md"
+      ],
+      "dependencies": [],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any code, migration, test or config change",
+        "MATRIX.md (protected; read only)",
+        "running test suites, docker or servers"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "Synthesis: completeness report and prioritized roadmap",
+      "description": "SCOPE SELF-CHECK (run first): ls docs/completeness/ \u2014 T1\u2013T6 reports present.\nOrchestrator task. Re-check a sample of each report's citations and every P0; reconcile overlaps; write docs/completeness/REPORT.md: overall verdict, a per-area scorecard (Complete/Partial/Missing/Excluded counts from each report), the goal-statement findings (where SCOPE.md disagrees with owner decisions), a single prioritized gap list (P0 first, deduplicated, each linked to its area report), and a recommended next three runs. Publish it as a private artifact page and give the user the link.\nPlanning-time result (red): test -f docs/completeness/REPORT.md \u2192 exit 1.\nDone when: test -f docs/completeness/REPORT.md && grep -cE '^## ' docs/completeness/REPORT.md >/dev/null && [ $(grep -cE '^\\| (T[1-6]|ORM|Security|Modules|Views|Applications|Release)' docs/completeness/REPORT.md) -ge 6 ] exits 0.",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/completeness/REPORT.md"
+      ],
+      "dependencies": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5",
+        "T6"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": []
     }
-  ],
-  "tasks": []
+  ]
 }
