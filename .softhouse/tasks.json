@@ -23,7 +23,9 @@
   "status_before_halt": null,
   "backlog": [
     "Minimum signing-secret length (a short weak SECRET_KEY is accepted in production) \u2014 T2 review",
-    "GetJWTSecret before config.Load would ignore an env-only SECRET_KEY (locks out, not opens) \u2014 T2 review"
+    "GetJWTSecret before config.Load would ignore an env-only SECRET_KEY (locks out, not opens) \u2014 T2 review",
+    "godo seed CLI inserts users with one fixed argon2 hash (cmd/godo/seed.go:127) \u2014 T3 review",
+    "GODO_TEST=1 enables dev mode (admin/admin) \u2014 document never to set it in production (T10)"
   ],
   "tasks": [
     {
@@ -121,9 +123,9 @@
       "dependencies": [
         "T2"
       ],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "Prod: no test user; admin from GODO_ADMIN_PASSWORD or one-time generated, hashed; dev-seeded test/test deactivated and admin/admin rotated-or-refused at prod boot. Rework 1 (orchestrator: residual dev credentials were inside the threat). Review APPROVE; orchestrator micro-fix: archived admin no longer blocks prod start (+TestArchivedAdminDoesNotBlockStartup, red without fix).",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -159,6 +161,11 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
+      ],
+      "tokens_spent": 107000,
+      "review_tokens": 77000,
+      "failure_tags": [
+        "threat-left-as-residual"
       ]
     },
     {

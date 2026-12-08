@@ -201,8 +201,14 @@ func main() {
 		log.Info().Msg("Models bootstrapped in database")
 	}
 
-	// Bootstrap default admin user
-	if err := models.BootstrapDefaultUser(ctx, dbPool); err != nil {
+	// Bootstrap the admin user on a first run. Outside development mode its
+	// password is GODO_ADMIN_PASSWORD or a generated one (logged once); an
+	// existing admin still on the development password "admin" is rotated to
+	// GODO_ADMIN_PASSWORD or the start is refused. A failure stops the start.
+	if err := models.BootstrapDefaultUser(ctx, dbPool, cfg.Security.Development); err != nil {
+		if !cfg.Security.Development {
+			log.Fatal().Err(err).Msg("Failed to bootstrap admin user")
+		}
 		log.Warn().Err(err).Msg("Failed to bootstrap default user")
 	}
 
@@ -236,10 +242,17 @@ func main() {
 	}
 	log.Info().Msg("Security service initialized")
 
-	// Setup test security (test user with limited permissions)
-	if err := models.SetupTestSecurity(ctx, dbPool); err != nil {
+	// Setup test security (test/test user with limited permissions) and dump
+	// the security state, in development mode only: outside it the well-known
+	// test credential is never created, reset or reactivated.
+	// Outside development mode this deactivates a test/test user left by an
+	// earlier development boot; failing to check it stops the start.
+	if ran, err := models.SetupDevelopmentSecurity(ctx, dbPool, cfg.Security.Development); err != nil {
+		if !cfg.Security.Development {
+			log.Fatal().Err(err).Msg("Failed to retire the development test user")
+		}
 		log.Warn().Err(err).Msg("Failed to setup test security")
-	} else {
+	} else if ran {
 		log.Info().Msg("Test security setup complete (test/test user with limited permissions)")
 		// Reload access rights after creating test user permissions
 		if err := securityService.Reload(ctx); err != nil {
