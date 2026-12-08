@@ -1,0 +1,10 @@
+T3 acceptance — 2026-12-08T07:31:54Z
+$ check-report.sh docs/completeness/modules-actions-services.md 12 15
+OK rows=40 cites=110 gaps=12
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (ae7bcb8). P0s re-verified:
+ G1 attachments.go:240-249 non-public attachment read checks only checkPermission (model ACL); no record-rule or company check in the file [confirmed]
+ G2 mail 000003 migration grants Internal User full CRUD on mail.message; no ir_rule for mail.message in mail data/migrations (grep empty) [confirmed]
+ G3 (P1) installer.go:483 modulePrefix = moduleName + ".%" [confirmed]
+RESULT: PASS

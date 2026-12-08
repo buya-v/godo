@@ -28,6 +28,10 @@
     {
       "from": "T2",
       "item": "Six P0 security defects in shipped behaviour (open i18n write API, no cache invalidation on group/user change, test/test and admin/admin default logins, constant JWT fallback, record rules fail open on parse error, field access deny-all outside dev). Promote to the next plan as a protected security run."
+    },
+    {
+      "from": "T3",
+      "item": "P0: attachments ignore record rules/org scope; mail.message has no document-scoped rule. P1: uninstall prefix wrong for account/sale/stock/coop; cron has 1 handler and the seeded cleanup job fails hourly."
     }
   ],
   "tasks": [
@@ -100,9 +104,9 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T3.md"
       ],
       "dependencies": [],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "ae7bcb8; 40 rows, 110 cites, 12 gaps (2 P0 re-verified, 8 P1); tokens=154459; model_seen=sonnet",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -111,7 +115,9 @@
         "any code, migration, test or config change",
         "MATRIX.md (protected; read only)",
         "running test suites, docker or servers"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T3-acceptance.log",
+      "failure_tags": []
     },
     {
       "id": "T4",
@@ -126,7 +132,7 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T4.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "note": "",
       "protected": false,
