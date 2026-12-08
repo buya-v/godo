@@ -34,7 +34,9 @@
     "Administration / Access Rights holders can write res.users is_superuser/groups_id under the default \u2014 consider a field-access row (T6 review)",
     "Field-access rows match groups by res_groups.name (two same-named groups share grants) \u2014 T6 review",
     "Server actions / workflow engine call Write outside a transaction: version bump can commit before the m2m rewrite (actions/server.go:268, workflow/engine.go:514) \u2014 T7 review N2",
-    "Renaming a res.groups row does not bump versions (group caches keyed by name) \u2014 T7 review N4"
+    "Renaming a res.groups row does not bump versions (group caches keyed by name) \u2014 T7 review N4",
+    "GetByID loads the full datas blob before authorization (timing + performance) \u2014 T8 review",
+    "Superuser outside a parent Organisation may get 404 on its attachments (functional) \u2014 T8 review"
   ],
   "tasks": [
     {
@@ -445,14 +447,15 @@
         "backend/internal/api/rest/attachments_rules_test.go",
         "backend/internal/attachment/attachment.go",
         "backend/internal/orm/operations/credentials.go",
-        ".softhouse/handoff/2026-12-08-security-hardening/T8.md"
+        ".softhouse/handoff/2026-12-08-security-hardening/T8.md",
+        "backend/internal/attachment/attachment_token_test.go"
       ],
       "dependencies": [
         "T7"
       ],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "Dedicated attachment endpoints resolve the parent via ORM search (rules + Organisation), hidden -> 404 identical to missing; delete needs write on parent; parentless = creator or superuser; access_token masked as a credential, share link via direct lookup + constant-time compare; token generation fails closed. Review APPROVE; rework closed 2 findings. Generic ORM routes + generate_access_token moved to T9.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -494,12 +497,14 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
-      ]
+      ],
+      "tokens_spent": 174000,
+      "review_tokens": 99000
     },
     {
       "id": "T9",
-      "title": "Mail messages, followers and activities are scoped to readable documents",
-      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n -E \"'mail\\.(message|followers|activity)'|\\\"mail\\.(message|followers|activity)\\\"\" -- backend frontend/src | head -40 \u2014 every backend file you will edit must be under files_hint; read the frontend callers to learn the query shapes.\nGap: modules-actions-services G2. DESIGN (approved with the plan): for non-superusers, rows of mail.message, mail.followers and mail.activity are visible/writable only if their parent document (model, res_id) is readable (write/unlink: writable) by the caller through the ORM with record rules and Organisation scope. Implement it as a read/search filter in the ORM security layer for these three models: group candidate rows by parent model, check parent readability with ONE batched search per model (id IN \u2026), drop the rest; search counts and pagination must reflect the filtered rows (re-query or filter before limit \u2014 explain which). Messages with no parent (channel messages: check how discuss channels are modelled) follow channel membership. Keep message_post/message_subscribe checks.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows)$\" ./modules/mail/... ./internal/security/ ./internal/orm/operations/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows) \"' \u2192 exit 0, prints 5",
+      "title": "Mail records and attachments are scoped to readable parent documents (ORM level)",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n -E \"'mail\\.(message|followers|activity)'|\\\"mail\\.(message|followers|activity)\\\"\" -- backend frontend/src | head -40 \u2014 every backend file you will edit must be under files_hint; read the frontend callers to learn the query shapes.\nGap: modules-actions-services G2. DESIGN (approved with the plan): for non-superusers, rows of mail.message, mail.followers, mail.activity AND ir.attachment (ADDED after T8: the generic /api/v1/ir.attachment routes and JSON-RPC return datas checking only the model ACL) are visible/writable only if their parent document (model, res_id) is readable (write/unlink: writable) by the caller through the ORM with record rules and Organisation scope. Implement it as a read/search filter in the ORM security layer for these four models (ir.attachment with res_id NULL: creator or superuser only, matching T8's REST rule): group candidate rows by parent model, check parent readability with ONE batched search per model (id IN \u2026), drop the rest; search counts and pagination must reflect the filtered rows (re-query or filter before limit \u2014 explain which). Messages with no parent (channel messages: check how discuss channels are modelled) follow channel membership. Keep message_post/message_subscribe checks.\nPlanning-time result (red): exit 1, 0.\nADDED after T8: generate_access_token (internal/models/attachment_methods.go, dispatched by rest/call.go) must only work on an attachment whose parent the caller can write (or, parentless, that the caller created). Tests TestGenericAttachmentReadHidesHiddenParents and TestGenerateAccessTokenRequiresWritableParent.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows|TestGenericAttachmentReadHidesHiddenParents|TestGenerateAccessTokenRequiresWritableParent)$\" ./modules/mail/... ./internal/security/ ./internal/orm/operations/ ./internal/api/rest/ ./internal/models/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows|TestGenericAttachmentReadHidesHiddenParents|TestGenerateAccessTokenRequiresWritableParent) \"' \u2192 exit 0, prints 7",
       "agent_role": "coder",
       "executor": "agent",
       "model": "opus",
@@ -508,7 +513,9 @@
         "backend/modules/mail/",
         "backend/internal/security/service.go",
         "backend/internal/orm/operations/",
-        ".softhouse/handoff/2026-12-08-security-hardening/T9.md"
+        ".softhouse/handoff/2026-12-08-security-hardening/T9.md",
+        "backend/internal/models/attachment_methods.go",
+        "backend/internal/api/rest/call.go"
       ],
       "dependencies": [
         "T8"
@@ -553,6 +560,18 @@
           "attack": "search_count or pagination reveals how many hidden messages exist",
           "defence": "counts equal the number of visible rows",
           "test": "TestMailMessageCountMatchesVisibleRows"
+        },
+        {
+          "class": "leak",
+          "attack": "a user fetches datas of a hidden record's attachment through the generic /api/v1/ir.attachment or JSON-RPC routes",
+          "defence": "ir.attachment reads through the ORM drop rows whose parent is unreadable",
+          "test": "TestGenericAttachmentReadHidesHiddenParents"
+        },
+        {
+          "class": "leak",
+          "attack": "a user with write on ir.attachment mints a share token for any attachment id",
+          "defence": "generate_access_token requires a writable parent (or own parentless attachment)",
+          "test": "TestGenerateAccessTokenRequiresWritableParent"
         }
       ],
       "out_of_scope": [
