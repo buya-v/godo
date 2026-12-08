@@ -1181,7 +1181,10 @@ func TestBatchedPartnerPrefixesIntegration(t *testing.T) {
 // not one per record. Before the batch it was n+1; the observer must see a
 // single recursive CTE plus the row select.
 func TestPartnerDisplayNameReadIsBatched(t *testing.T) {
-	t.Parallel()
+	// Not parallel: RegisterComputedFields binds the display_name compute in
+	// the process-global method registry to the pool passed in. A parallel
+	// test re-registering it with the unobserved shared pool reroutes the
+	// chain query away from this test's observer, and the count reads 0.
 	ctx := context.Background()
 
 	var mu sync.Mutex
