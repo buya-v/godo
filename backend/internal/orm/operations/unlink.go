@@ -39,6 +39,11 @@ func Unlink(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
 		return err
 	}
+	// Deleting a message, follower, activity or attachment needs a writable
+	// parent document.
+	if err := RequireParentAccess(ctx, dbPool, model, table, ids, ParentWrite); err != nil {
+		return err
+	}
 
 	// Odoo raises MissingError when an unlink targets ids that no longer exist.
 	// The DELETE below matches no rows in that case and reports success, so the

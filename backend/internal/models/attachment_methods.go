@@ -5,8 +5,14 @@ import (
 	"fmt"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/google/uuid"
+)
+
+const (
+	attachmentModel = "ir.attachment"
+	attachmentTable = "ir_attachment"
 )
 
 // registerAttachmentMethods registers the ir.attachment methods the reference
@@ -22,6 +28,18 @@ func registerAttachmentMethods(dbPool *db.Pool, reg *registry.Registry) {
 }
 
 func generateAttachmentAccessTokens(ctx context.Context, dbPool *db.Pool, ids []int64) (interface{}, error) {
+	// The token is a share secret that lets anyone download the file, so
+	// minting it is a write on the attachment: the caller must pass its record
+	// rules and be able to write its parent document (or, for a parentless
+	// attachment, have created it). The whole batch is refused before any
+	// token is stored. operations.Call has already required the write ACL on
+	// ir.attachment; a superuser is exempt from both checks.
+	if err := operations.RequireRecordRules(ctx, dbPool, attachmentModel, attachmentTable, ids); err != nil {
+		return nil, err
+	}
+	if err := operations.RequireParentAccess(ctx, dbPool, attachmentModel, attachmentTable, ids, operations.ParentWrite); err != nil {
+		return nil, err
+	}
 	tokens := make([]interface{}, 0, len(ids))
 	for _, id := range ids {
 		var existing *string

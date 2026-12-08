@@ -115,6 +115,10 @@ func setupAttachmentRulesFixture(t *testing.T) *attachmentRulesFixture {
 	)`, table))
 	must(err)
 	{
+		must(registry.GetRegistry().Register(registry.NewModel(model, table, "Attachment Rules Fixture", "", map[string]*registry.Field{
+			"id":   registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
+			"name": registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
+		})))
 		must(f.reg.Register(registry.NewModel(model, table, "Attachment Rules Fixture", "", map[string]*registry.Field{
 			"id":         registry.NewField("id", "integer", "ID", false, true, false, "", "", "", "", nil),
 			"name":       registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),

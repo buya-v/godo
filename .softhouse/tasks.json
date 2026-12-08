@@ -36,7 +36,10 @@
     "Server actions / workflow engine call Write outside a transaction: version bump can commit before the m2m rewrite (actions/server.go:268, workflow/engine.go:514) \u2014 T7 review N2",
     "Renaming a res.groups row does not bump versions (group caches keyed by name) \u2014 T7 review N4",
     "GetByID loads the full datas blob before authorization (timing + performance) \u2014 T8 review",
-    "Superuser outside a parent Organisation may get 404 on its attachments (functional) \u2014 T8 review"
+    "Superuser outside a parent Organisation may get 404 on its attachments (functional) \u2014 T8 review",
+    "action_feedback lets anyone with write ACL complete/delete parentless activities of others (mail_methods.go:1400) \u2014 T9 review",
+    "many2one labels to ir.attachment/mail.message are sudo-read (name leak, Odoo-equivalent) \u2014 T9 review",
+    "search_read pays the parent scope twice; unfiltered ir.attachment search does a full DISTINCT on res_model \u2014 T9 review"
   ],
   "tasks": [
     {
@@ -515,14 +518,15 @@
         "backend/internal/orm/operations/",
         ".softhouse/handoff/2026-12-08-security-hardening/T9.md",
         "backend/internal/models/attachment_methods.go",
-        "backend/internal/api/rest/call.go"
+        "backend/internal/api/rest/call.go",
+        "backend/internal/api/rest/attachments_rules_test.go (orchestrator: global-registry fixture wiring)"
       ],
       "dependencies": [
         "T8"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "Parent scope for mail.message/followers/activity + ir.attachment in the ORM (search/count/exists/read_group in SQL; read/write/unlink/create by id; move re-check); parentless by ownership; generate_access_token needs writable parent; fixed mail search 42703 (company_id on tables without it). Review APPROVE (5 mutations). Found pre-existing HIGH: JSON-RPC onchange sudo-reads m2o subfields -> new T12.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -577,7 +581,9 @@
       "out_of_scope": [
         "frontend changes",
         "mail features beyond access scoping"
-      ]
+      ],
+      "tokens_spent": 215000,
+      "review_tokens": 110000
     },
     {
       "id": "T10",
