@@ -1,0 +1,3 @@
+T1 owner answer (2026-12-08, AskUserQuestion): "Allow unless restricted (Recommended)"
+Meaning: security.field_access_default_allow defaults to true; field-access rows restrict; model ACLs and record rules stay deny-by-default.
+RESULT: PASS
