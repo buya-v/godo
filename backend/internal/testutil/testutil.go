@@ -257,17 +257,6 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		if _, err := pool.Exec(ctx, `ALTER TABLE res_users ALTER COLUMN password DROP NOT NULL`); err != nil {
 			return fmt.Errorf("relax res_users.password for test fixtures: %w", err)
 		}
-		// A real install seeds a company and the admin user; long-lived test
-		// databases have both, and fixtures reference them by foreign key.
-		if _, err := pool.Exec(ctx, `
-			INSERT INTO res_company (id, name) VALUES (1, 'Test Company') ON CONFLICT (id) DO NOTHING;
-			SELECT setval('res_company_id_seq', GREATEST((SELECT MAX(id) FROM res_company), 1));
-			INSERT INTO res_users (id, name, login, active, is_superuser, company_id)
-				VALUES (1, 'Administrator', 'admin', TRUE, TRUE, 1) ON CONFLICT DO NOTHING;
-			SELECT setval('res_users_id_seq', GREATEST((SELECT MAX(id) FROM res_users), 1));
-		`); err != nil {
-			return fmt.Errorf("seed fresh test database: %w", err)
-		}
 	}
 
 	// First, add missing columns to existing tables (idempotent)
@@ -989,8 +978,27 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 	CREATE INDEX IF NOT EXISTS bus_bus_channel_id_idx ON bus_bus(channel, id);
 	`
 
-	_, err := pool.Exec(ctx, migrationSQL)
-	return err
+	if _, err := pool.Exec(ctx, migrationSQL); err != nil {
+		return err
+	}
+
+	// A real install seeds a company and user 1 (admin); fixtures reference
+	// user 1 by foreign key. Some tests delete or recreate users, so restore
+	// both on every setup, not only on a fresh database. Idempotent.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO res_company (id, name) VALUES (1, 'Test Company') ON CONFLICT (id) DO NOTHING;
+		SELECT setval('res_company_id_seq', GREATEST((SELECT MAX(id) FROM res_company), 1));
+		INSERT INTO res_users (id, name, login, active, is_superuser, company_id)
+			SELECT 1, 'Administrator',
+				CASE WHEN EXISTS (SELECT 1 FROM res_users WHERE login = 'admin') THEN 'admin_seed_1' ELSE 'admin' END,
+				TRUE, TRUE, 1
+			WHERE NOT EXISTS (SELECT 1 FROM res_users WHERE id = 1)
+			ON CONFLICT DO NOTHING;
+		SELECT setval('res_users_id_seq', GREATEST((SELECT MAX(id) FROM res_users), 1));
+	`); err != nil {
+		return fmt.Errorf("seed test company and user 1: %w", err)
+	}
+	return nil
 }
 
 // testUserCounter is used to generate unique logins across multiple calls in the same test

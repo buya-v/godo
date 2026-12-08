@@ -91,7 +91,8 @@ func ensureProductTable(t *testing.T, pool *db.Pool) func() {
 }
 
 func TestSalesOrderLineComputation(t *testing.T) {
-	t.Parallel()
+	// Not parallel: createTables drops and recreates sale_order and
+	// sale_order_line, which races with any other test doing the same.
 	pool := testutil.SharedTestDB(t)
 
 	createTables(t, pool)

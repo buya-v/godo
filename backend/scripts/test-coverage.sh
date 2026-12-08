@@ -32,7 +32,8 @@ export JWT_SECRET="${JWT_SECRET:-testsecret123}"
 # Run tests with coverage
 # Use -p 1 to run packages sequentially and avoid test isolation issues
 echo "Running tests with coverage..."
-go test ./... -coverprofile="$COVERAGE_FILE" -covermode=atomic -p 1
+# -timeout matches scripts/test-backend.sh: internal/modules can exceed go's 10m default.
+go test ./... -coverprofile="$COVERAGE_FILE" -covermode=atomic -p 1 -timeout 1800s
 
 # Generate text report
 echo ""

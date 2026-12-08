@@ -60,7 +60,8 @@ func TestSaleOrderValidityDateRegistry(t *testing.T) {
 // (reference _compute_validity_date), while 0 days and a missing company leave
 // it NULL.
 func TestSaleOrderValidityDateFromCompany(t *testing.T) {
-	t.Parallel()
+	// Not parallel: createTables drops and recreates sale_order and
+	// sale_order_line, which races with any other test doing the same.
 	pool := testutil.SharedTestDB(t)
 	createTables(t, pool)
 
