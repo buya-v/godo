@@ -1,0 +1,7 @@
+T1 acceptance — 2026-12-08T07:17:38Z
+$ check-report.sh docs/completeness/orm-and-api.md 12 15
+OK rows=25 cites=70 gaps=10
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (eab15c5). Spot-checked citations: write.go:530-531 recompute error logged and write proceeds [confirmed]; recompute.go:119 context.Background() [confirmed]; ORM-004 cites internal/orm/recordset, deleted in 470c47c [confirmed].
+RESULT: PASS

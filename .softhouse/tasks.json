@@ -20,7 +20,12 @@
   "base_commit": "baa50a23aa719c786ba02d51cb60aaec74ea9796",
   "halt_reason": null,
   "status_before_halt": null,
-  "backlog": [],
+  "backlog": [
+    {
+      "from": "T1",
+      "item": "Ledger contradictions ORM-003/ORM-004/ORM-010 and RPC-001 wording vs the 2026-09-30 decision \u2014 for T7 synthesis"
+    }
+  ],
   "tasks": [
     {
       "id": "T1",
@@ -35,9 +40,9 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T1.md"
       ],
       "dependencies": [],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "eab15c5; 25 rows, 70 cites, 10 gaps (0 P0, 3 P1); tokens=148198; model_seen=opus",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -46,7 +51,9 @@
         "any code, migration, test or config change",
         "MATRIX.md (protected; read only)",
         "running test suites, docker or servers"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T1-acceptance.log",
+      "failure_tags": []
     },
     {
       "id": "T2",
@@ -61,7 +68,7 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T2.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "note": "",
       "protected": false,
