@@ -66,13 +66,17 @@ type LoggingConfig struct {
 
 // SecurityConfig holds security configuration
 type SecurityConfig struct {
-	SecretKey               string
-	TokenExpiry             time.Duration
-	PasswordCost            int
-	EnableCORS              bool
-	AllowedOrigins          []string
-	Development             bool // Enable development-only features (e.g. plaintext passwords)
-	FieldAccessDefaultAllow bool // If true, allow field access when no rules are defined (Odoo-like). If false, deny by default.
+	SecretKey      string
+	TokenExpiry    time.Duration
+	PasswordCost   int
+	EnableCORS     bool
+	AllowedOrigins []string
+	Development    bool // Enable development-only features (e.g. plaintext passwords)
+	// FieldAccessDefaultAllow decides a field that has no ir.model.fields.access
+	// row: true (the default, in every mode) allows it whenever the model ACL
+	// allows the model -- rows then restrict; false denies it. Development mode
+	// does not change it.
+	FieldAccessDefaultAllow bool
 }
 
 var globalConfig *Config
@@ -193,7 +197,7 @@ func Load() (*Config, error) {
 			EnableCORS:              viper.GetBool("security.enable_cors"),
 			AllowedOrigins:          viper.GetStringSlice("security.allowed_origins"),
 			Development:             getEnvBool("DEVELOPMENT", viper.GetBool("security.development")) || os.Getenv("GO_ENV") == "development" || os.Getenv("GODO_DEV") == "1" || os.Getenv("GODO_TEST") == "1",
-			FieldAccessDefaultAllow: getEnvBool("FIELD_ACCESS_DEFAULT_ALLOW", viper.GetBool("security.field_access_default_allow")),
+			FieldAccessDefaultAllow: fieldAccessDefaultAllow(),
 		},
 	}
 
@@ -260,7 +264,23 @@ func setDefaults() {
 	viper.SetDefault("security.enable_cors", true)
 	viper.SetDefault("security.allowed_origins", []string{"*"})
 	viper.SetDefault("security.development", false)
-	viper.SetDefault("security.field_access_default_allow", false)
+	// Owner decision 2026-12-08: allow unless restricted, in every mode.
+	viper.SetDefault("security.field_access_default_allow", true)
+}
+
+// fieldAccessDefaultAllow resolves security.field_access_default_allow, with
+// FIELD_ACCESS_DEFAULT_ALLOW taking precedence. A value that does not parse as
+// a boolean cannot be trusted to mean "allow", so it fails closed to false.
+func fieldAccessDefaultAllow() bool {
+	if value := os.Getenv("FIELD_ACCESS_DEFAULT_ALLOW"); value != "" {
+		allow, err := strconv.ParseBool(value)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: FIELD_ACCESS_DEFAULT_ALLOW=%q is not a boolean; denying fields without an ir.model.fields.access row.\n", value)
+			return false
+		}
+		return allow
+	}
+	return viper.GetBool("security.field_access_default_allow")
 }
 
 func getEnvString(key, defaultValue string) string {

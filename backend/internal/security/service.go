@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/buya-v/godo/internal/config"
 	"github.com/buya-v/godo/internal/db"
 	dom "github.com/buya-v/godo/internal/orm/domain"
 
@@ -49,8 +48,9 @@ type Service struct {
 
 // NewService creates a new security service
 func NewService(dbPool *db.Pool) *Service {
-	// DefaultAllow is true in development mode, false in production (hardening)
-	fac := newFieldAccessChecker()
+	// The field-access default is the configured one (FieldAccessDefaultAllow);
+	// development mode does not change it.
+	fac := NewFieldAccessChecker()
 
 	return &Service{
 		dbPool:             dbPool,
@@ -65,16 +65,6 @@ func NewService(dbPool *db.Pool) *Service {
 // errSecurityUnavailable is returned by a check whose rule set failed to load
 // with no previous set to fall back on: the check denies.
 var errSecurityUnavailable = fmt.Errorf("security rules are not loaded; access denied")
-
-// newFieldAccessChecker returns an empty field access checker with the
-// configured default policy.
-func newFieldAccessChecker() *FieldAccessChecker {
-	fac := NewFieldAccessChecker()
-	if cfg := config.GetOrNil(); cfg != nil {
-		fac.DefaultAllow = cfg.Security.Development
-	}
-	return fac
-}
 
 // LoadAccessRights loads access rights from database. The rights are read into
 // a new checker that replaces the current one only if the whole load succeeds.
@@ -144,10 +134,7 @@ func (s *Service) loadAccessRightsInto(ctx context.Context, ac *AccessChecker) e
 // LoadFieldAccessRights loads field-level access rights from database, into a
 // new checker that replaces the current one only if the whole load succeeds.
 func (s *Service) LoadFieldAccessRights(ctx context.Context) error {
-	s.checkersMu.RLock()
-	fac := NewFieldAccessChecker()
-	fac.DefaultAllow = s.fieldAccessChecker.DefaultAllow
-	s.checkersMu.RUnlock()
+	fac := NewFieldAccessChecker() // configured default, as in NewService and Reload
 	err := s.loadFieldAccessRightsInto(ctx, fac)
 	s.checkersMu.Lock()
 	defer s.checkersMu.Unlock()
@@ -856,7 +843,7 @@ func (s *Service) Reload(ctx context.Context) error {
 	s.ClearGroupsCache()
 
 	ac := NewAccessChecker()
-	fac := newFieldAccessChecker()
+	fac := NewFieldAccessChecker() // configured default, as in NewService
 	rc := NewRuleChecker()
 	err := s.loadAccessRightsInto(ctx, ac)
 	if err == nil {

@@ -30,7 +30,9 @@
     "Translation writes check record readability, not per-operation write rules (P1 per-operation rule modes)",
     "CreateBatch fast path skips create hooks incl. the ir.rule guard (no production callers) \u2014 T5 review",
     "Concurrent Reloads are last-writer-wins (older snapshot can win) \u2014 T5 review",
-    "Record rule perm_* flags are never loaded (P1 per-operation modes)"
+    "Record rule perm_* flags are never loaded (P1 per-operation modes)",
+    "Administration / Access Rights holders can write res.users is_superuser/groups_id under the default \u2014 consider a field-access row (T6 review)",
+    "Field-access rows match groups by res_groups.name (two same-named groups share grants) \u2014 T6 review"
   ],
   "tasks": [
     {
@@ -308,9 +310,9 @@
         "T2",
         "T5"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "Field access default = allow unless restricted in every mode (config default true; env override; unparsable -> deny); single constructor; T5 swap intact; docs/SECURITY.md updated. Review APPROVE (4 mutations caught).",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -346,7 +348,9 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
-      ]
+      ],
+      "tokens_spent": 105000,
+      "review_tokens": 90000
     },
     {
       "id": "T7",
@@ -423,7 +427,7 @@
     {
       "id": "T8",
       "title": "Attachments obey record rules and Organisation scope of their parent record",
-      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'checkPermission' backend/internal/api/rest/attachments.go.\nGap: modules-actions-services G1. Before serving, downloading, listing or deleting an attachment, resolve its parent (res_model, res_id) through the ORM read/search path that applies record rules and Organisation scope (operations with the request's security env); a parent the caller cannot read \u2192 404 (do not reveal existence). Delete additionally needs write on the parent. List filters to readable parents in one batched query per model. An attachment with no parent (res_id null) keeps today's model-ACL check plus ownership (create_uid) \u2014 state the rule in the handoff.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden)$\" ./internal/api/rest/ ./internal/attachment/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden) \"' \u2192 exit 0, prints 4",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'checkPermission' backend/internal/api/rest/attachments.go.\nGap: modules-actions-services G1. Before serving, downloading, listing or deleting an attachment, resolve its parent (res_model, res_id) through the ORM read/search path that applies record rules and Organisation scope (operations with the request's security env); a parent the caller cannot read \u2192 404 (do not reveal existence). Delete additionally needs write on the parent. List filters to readable parents in one batched query per model. An attachment with no parent (res_id null) keeps today's model-ACL check plus ownership (create_uid) \u2014 state the rule in the handoff.\nPlanning-time result (red): exit 1, 0.\nADDED after T6 review: mask ir_attachment.access_token on every read path and forbid searching/sorting on it, the same way orm/operations/credentials.go protects res.users.password (superuser may still read it if the credential mechanism allows; state the rule). Test TestAttachmentAccessTokenNotReadable.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden|TestAttachmentAccessTokenNotReadable)$\" ./internal/api/rest/ ./internal/attachment/ ./internal/orm/operations/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden|TestAttachmentAccessTokenNotReadable) \"' \u2192 exit 0, prints 5",
       "agent_role": "coder",
       "executor": "agent",
       "model": "opus",
@@ -432,6 +436,7 @@
         "backend/internal/api/rest/attachments.go",
         "backend/internal/api/rest/attachments_rules_test.go",
         "backend/internal/attachment/attachment.go",
+        "backend/internal/orm/operations/credentials.go",
         ".softhouse/handoff/2026-12-08-security-hardening/T8.md"
       ],
       "dependencies": [
@@ -471,6 +476,12 @@
           "attack": "a user deletes files of a record they cannot see",
           "defence": "delete requires a readable and writable parent",
           "test": "TestAttachmentDeleteDeniedWhenParentHidden"
+        },
+        {
+          "class": "leak",
+          "attack": "since T6 opened fields by default, anyone with read on ir.attachment reads access_token share tokens of other users' files",
+          "defence": "ir_attachment.access_token is masked on every read path like res.users.password (credentials.go), and not searchable",
+          "test": "TestAttachmentAccessTokenNotReadable"
         }
       ],
       "out_of_scope": [
