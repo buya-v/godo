@@ -376,3 +376,10 @@ The gate purges reference residue itself. Afterwards confirm zero ZQ7 records
 remain on both sides for every model the run touched, with `active_test=False`
 where applicable — archived residue hides behind Odoo's default active filter.
 
+
+
+## Postmortem 2026-12-08-goal-reset
+
+- Planning greps for a symbol removal must use the bare symbol (`compatdiff`), not a path form (`internal/compatdiff`): T3 scope-stopped on a missed comment.
+- When retiring an artifact, a doc that instructs readers to use it must be marked historical, not reworded to a vaguer name (T5 review reject).
+- Backlog: config.yaml.example odoo creds; start.sh stale ports; oh-pipeline.sh calls deleted scripts (owner decision on OpenHands tooling).
