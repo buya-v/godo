@@ -664,16 +664,17 @@
         "T6",
         "T7"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "Ports bound to 127.0.0.1; SECRET_KEY passthrough; config.yaml.example without secret/Odoo creds; production first-run section; README/QUICK_START warnings. compose config valid.",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
       "threats": [],
       "out_of_scope": [
         "see brief: OUT"
-      ]
+      ],
+      "tokens_spent": 65000
     },
     {
       "id": "T11",

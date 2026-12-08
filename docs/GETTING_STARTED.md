@@ -31,9 +31,21 @@ The application will be available at:
 - Health check: http://localhost:8081/health
 - PostgreSQL: localhost:5434 (user, password and database `godo`); Redis: localhost:6380
 
-Development-mode credentials (compose sets `GODO_DEV=1`; these are a known P0 security gap, see the [completeness report](completeness/REPORT.md)):
+The compose stack runs in development mode (`GODO_DEV=1`) and must not be exposed. Its ports are bound to 127.0.0.1. These logins exist only in development mode:
 - **Admin**: login `admin`, password `admin`
 - **Test user**: login `test`, password `test` (limited permissions)
+
+## Production first run
+
+Outside development mode the server is secure by default and needs explicit configuration:
+
+1. **Set `SECRET_KEY`** (or `JWT_SECRET`) to a strong random value (for example `openssl rand -hex 32`). A missing, empty or published-default value makes the server exit at startup. In development mode a random key is used per process, so tokens do not survive a restart.
+2. **Admin password.** On the first run the `admin` user is created with the password from `GODO_ADMIN_PASSWORD` (at least 12 characters; a shorter value stops the start). If it is unset, a one-time password is generated and logged once at warn level: read it from the log, log in and change it. The password is stored hashed. If an `admin` with the dev password `admin` already exists (database seeded in development mode), the password is rotated from `GODO_ADMIN_PASSWORD`, or the start is refused when it is unset.
+3. **No `test`/`test`.** The test user is never created outside development mode; a dev-seeded `test` user with password `test` is deactivated at startup.
+4. **Development mode is off** unless one of `GODO_DEV=1`, `DEVELOPMENT`, `GO_ENV=development` or `GODO_TEST=1` is set. Never set `GODO_TEST=1` in production: it enables development mode. Setting `GO_ENV=production` forces it off.
+5. **Sessions.** After upgrading to this release every existing login token is rejected once, so users log in again. Logging out ends the user's sessions on every device, and changes to a user's groups, Organisations, active flag or password take effect immediately.
+6. **Field access** is allow-unless-restricted by default (`FIELD_ACCESS_DEFAULT_ALLOW=true`); set it to `false` to deny fields that have no access row.
+7. Do not use the compose file for production; it runs in development mode. See [SECURITY.md](SECURITY.md) for the full checklist.
 
 ## Local Development Setup
 
@@ -423,7 +435,9 @@ npx playwright test
 | `DB_USER` | Database user | `godo` |
 | `DB_PASSWORD` | Database password | `godo` |
 | `DB_NAME` | Database name | `godo` |
-| `SECRET_KEY` | JWT signing secret; a built-in fallback exists (known P0 gap), so always set it | built-in fallback |
+| `SECRET_KEY` (or `JWT_SECRET`) | JWT signing secret. Required outside development mode (the server refuses to start without a non-default value); in development mode a random per-process key is used | none |
+| `GODO_ADMIN_PASSWORD` | Initial `admin` password on first run outside development mode (min. 12 characters) | generated once, logged |
+| `FIELD_ACCESS_DEFAULT_ALLOW` | Policy for fields with no field-access row | `true` |
 | `SERVER_PORT` | API server port | `8080` |
 | `LOG_LEVEL` | Log level | `info` |
 | `LOG_FORMAT` | Log format (json/text) | `json` |

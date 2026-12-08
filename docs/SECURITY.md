@@ -42,7 +42,7 @@ GODO uses **JWT (JSON Web Tokens)** for stateless authentication.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `security.secret_key` | `change-me-in-production` | JWT signing key. **Must be changed in production.** |
+| `security.secret_key` | empty | JWT signing key. **Required outside development mode**: the server refuses to start if it is empty or a published default. In development mode a random per-process key is used. |
 | `security.token_expiry` | `24h` | Token lifetime |
 
 ### Rate Limiting
@@ -221,8 +221,9 @@ All security-related configuration options:
 
 ```yaml
 security:
-  # JWT signing key. MUST be changed from default in production.
-  secret_key: "change-me-in-production"
+  # JWT signing key. Required outside development mode (no default; the server
+  # refuses to start without it). Prefer the SECRET_KEY environment variable.
+  secret_key: ""
 
   # JWT token lifetime
   token_expiry: "24h"
@@ -250,12 +251,13 @@ security:
 
 | Variable | Config Key | Description |
 |----------|-----------|-------------|
-| `SECRET_KEY` | `security.secret_key` | JWT signing secret |
+| `SECRET_KEY` | `security.secret_key` | JWT signing secret (`JWT_SECRET` takes precedence). Required outside development mode |
+| `GODO_ADMIN_PASSWORD` | — | Initial admin password on first run outside development mode (min. 12 characters); unset = one-time generated password in the log |
 | `DEVELOPMENT` | `security.development` | Enable development mode |
 | `FIELD_ACCESS_DEFAULT_ALLOW` | `security.field_access_default_allow` | Field access policy for fields without rows (default `true`; a non-boolean value means `false`) |
 | `GO_ENV` | — | Set to `production` to prevent dev mode |
 | `GODO_DEV` | — | Set to `1` for development mode |
-| `GODO_TEST` | — | Set to `1` for test mode |
+| `GODO_TEST` | — | Set to `1` for test mode. It enables development mode: never set it in production |
 
 ---
 

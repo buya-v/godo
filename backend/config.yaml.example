@@ -8,9 +8,9 @@ server:
 database:
   host: "localhost"
   port: 5432
-  user: "odoo"
-  password: "odoo"
-  name: "odoo"
+  user: "godo"
+  password: ""   # set via DB_PASSWORD or here
+  name: "godo"
   sslmode: "disable"
   max_connections: 25
   max_idle_conns: 5
@@ -30,7 +30,9 @@ logging:
   time_format: "2006-01-02T15:04:05Z07:00"
 
 security:
-  secret_key: "change-me-in-production"
+  # Required outside development mode: set SECRET_KEY (env) or a strong random value here.
+  # The server refuses to start without it. Never commit a real value.
+  secret_key: ""
   token_expiry: "24h"
   password_cost: 10
   enable_cors: true
