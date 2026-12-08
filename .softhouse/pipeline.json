@@ -1,9 +1,9 @@
 {
-  "pipeline_version": "2.10",
-  "pinned_at": "2026-10-15",
+  "pipeline_version": "3.1.6",
+  "pinned_at": "2026-12-08",
   "project": "godo",
   "isolation": "shared-sequential",
   "isolation_reason": "Concurrent test suites against the single test database deadlock with SQLSTATE 40P01, and each parallel worker would additionally need its own reviewer port and reference-facing dev server. Measured, not assumed.",
   "notes": "Adopted after retiring the OpenHands pipeline at 324 harvested runs.",
-  "note": "Re-pinned 2.8 -> 2.10 (MINOR) at the start of run 2026-10-15-ir-model-mirror. Adopted: 2.9 source probing, orchestrator-owned fixtures and the separate `verified` result; 2.9.1 live-check hygiene; 2.10 swallowed-error scan, value-based secret scan, type gate against a run baseline, multi-language test evidence. scripts/ci/ did not exist and was installed from the skill in the same commit; wiring-census.sh is configured for godo's backend/ layout."
+  "note": "Re-pinned 2.10 -> 3.1.6 (MAJOR, adopted explicitly by the owner on 2026-12-08). Installed softhouse-accept.sh, softhouse-guard.sh and threat-tests.sh into scripts/ci/, registered the guard as a PreToolUse hook in .claude/settings.json, and added .softhouse/gates.json. Engine stays 'agent': isolation is shared-sequential (single test database), so the workflow engine does not apply. Previous note: Re-pinned 2.8 -> 2.10 (MINOR) at the start of run 2026-10-15-ir-model-mirror. Adopted: 2.9 source probing, orchestrator-owned fixtures and the separate `verified` result; 2.9.1 live-check hygiene; 2.10 swallowed-error scan, value-based secret scan, type gate against a run baseline, multi-language test evidence. scripts/ci/ did not exist and was installed from the skill in the same commit; wiring-census.sh is configured for godo's backend/ layout."
 }

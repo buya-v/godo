@@ -29,11 +29,23 @@
     "**/*credential*",
     "**/*secret*"
   ],
-
   "instructions": [
     "After completing a task that involves tool use, provide a quick summary of the work you've done.",
     "Do not jump into implementation or change files unless clearly instructed. When the user's intent is ambiguous, default to providing information, doing research, and providing recommendations rather than taking action. Only proceed with edits when explicitly requested.",
     "If you intend to call multiple tools and there are no dependencies between the calls, make all independent tool calls in parallel. For example, when reading 3 files, read all 3 simultaneously. However, if tool calls depend on previous results, call them sequentially. Never use placeholders or guess missing parameters.",
     "Never speculate about code you have not opened. If the user references a specific file, you MUST read it before answering. Investigate and read relevant files BEFORE answering questions about the codebase. Never make claims about code before investigating - give grounded, hallucination-free answers."
-  ]
+  ],
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR}/scripts/ci/softhouse-guard.sh\""
+          }
+        ]
+      }
+    ]
+  }
 }

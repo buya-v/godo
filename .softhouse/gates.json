@@ -1,0 +1,5 @@
+{
+  "build": "cd backend && go build ./... && go vet ./... && cd ../frontend && npx tsc --noEmit",
+  "test": "./scripts/test-backend.sh integration && cd frontend && CI=true npx vitest run",
+  "extra": []
+}
