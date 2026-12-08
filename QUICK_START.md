@@ -1,160 +1,63 @@
-# Quick Start Guide
+# Quick Start
+
+godo is pre-release and for development use only. See [docs/PRODUCT_SCOPE.md](docs/PRODUCT_SCOPE.md) for what it is.
 
 ## Prerequisites
 
-- Go 1.21+ installed
-- Node.js 18+ and npm installed
-- Docker & Docker Compose (optional, for database)
-- PostgreSQL 15+ (if not using Docker)
+- Go (version in `backend/go.mod`)
+- Node.js 18+ and npm
+- Docker and Docker Compose (for PostgreSQL and Redis)
 
-## Option 1: Quick Start with Docker (Recommended)
-
-### 1. Start Database & Redis
+## Option 1: everything in Docker
 
 ```bash
-docker-compose up -d postgres redis
+docker compose up -d
+docker compose logs -f backend
 ```
 
-### 2. Setup Backend
+- Web client: http://localhost:4000
+- Backend API: http://localhost:8081 (`/health`, `/api/v1`)
+- PostgreSQL: localhost:5434, user `godo`, password `godo`, database `godo`
+- Redis: localhost:6380
+
+Rebuild the backend after changes: `docker compose build backend && docker compose restart backend`.
+
+## Option 2: databases in Docker, server and client on the host
+
+```bash
+docker compose up -d postgres redis
+```
+
+Backend (the server applies pending migrations at startup, so run it from `backend/`):
 
 ```bash
 cd backend
-
-# Install Go dependencies
-go mod tidy
-
-# Copy config
-cp config.yaml.example config.yaml
-
-# Start server
-go run ./cmd/server
+export DB_HOST=localhost DB_PORT=5434 DB_USER=godo DB_PASSWORD=godo DB_NAME=godo
+export REDIS_HOST=localhost REDIS_PORT=6380 GODO_DEV=1
+go run ./cmd/server          # listens on :8080 unless SERVER_PORT is set
 ```
 
-The backend will start on `http://localhost:8080`
-
-### 3. Setup Frontend (in a new terminal)
+Frontend, in a second terminal:
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Create .env file
-echo "VITE_API_BASE_URL=http://localhost:8080/api/v1" > .env
-
-# Start dev server
-npm run dev
+VITE_PROXY_TARGET=http://localhost:8080 npm run dev   # serves on :4000
 ```
 
-The frontend will start on `http://localhost:3000`
+`./start.sh` sets the same variables and starts both; check the ports it prints against the above.
 
-## Option 2: Use Startup Scripts
-
-### Start Everything
+## Verify
 
 ```bash
-chmod +x start.sh
-./start.sh
+curl http://localhost:8081/health     # Docker backend
+curl http://localhost:8080/health     # host backend
 ```
 
-### Start Backend Only
-
-```bash
-chmod +x start-backend.sh
-./start-backend.sh
-```
-
-### Start Frontend Only
-
-```bash
-chmod +x start-frontend.sh
-./start-frontend.sh
-```
-
-## Option 3: Manual Setup
-
-### Backend Setup
-
-1. **Install Go dependencies:**
-   ```bash
-   cd backend
-   go mod tidy
-   ```
-
-2. **Configure database:**
-   ```bash
-   cp config.yaml.example config.yaml
-   # Edit config.yaml with your database settings
-   ```
-
-3. **Run migrations:**
-   ```bash
-   # Install migrate tool first: go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
-   migrate -path ./migrations -database "postgres://odoo:odoo@localhost:5432/odoo?sslmode=disable" up
-   ```
-
-4. **Start server:**
-   ```bash
-   go run ./cmd/server
-   ```
-
-### Frontend Setup
-
-1. **Install dependencies:**
-   ```bash
-   cd frontend
-   npm install
-   ```
-
-2. **Configure API URL:**
-   ```bash
-   echo "VITE_API_BASE_URL=http://localhost:8080/api/v1" > .env
-   ```
-
-3. **Start dev server:**
-   ```bash
-   npm run dev
-   ```
-
-## Verify Installation
-
-1. **Check backend health:**
-   ```bash
-   curl http://localhost:8080/health
-   ```
-   Should return: `{"status":"ok","timestamp":...}`
-
-2. **Check frontend:**
-   Open browser to `http://localhost:3000`
+Then open http://localhost:4000. In development mode the seeded logins are `admin`/`admin` and `test`/`test`. These are among the known P0 security gaps ([docs/completeness/REPORT.md](docs/completeness/REPORT.md)); never run godo this way on a reachable network.
 
 ## Troubleshooting
 
-### Backend won't start
-
-- Check if PostgreSQL is running
-- Verify database credentials in `config.yaml`
-- Check if port 8080 is available
-
-### Frontend won't start
-
-- Check if Node.js is installed: `node --version`
-- Verify npm is installed: `npm --version`
-- Check if port 3000 is available
-
-### Database connection errors
-
-- Ensure PostgreSQL is running
-- Check database credentials
-- Verify database exists: `createdb odoo` (if needed)
-
-## Next Steps
-
-1. Access the platform at `http://localhost:3000`
-2. Check API documentation at `http://localhost:8080/api/v1`
-3. Start developing business modules!
-
----
-
-**Note**: The first run will take longer as dependencies are installed.
-
+- Backend will not start: check `docker compose ps` for healthy `postgres` and `redis`, and that the `DB_*` variables match the ports above.
+- Port in use: backend 8081 (Docker) or 8080 (host), web client 4000, PostgreSQL 5434, Redis 6380.
+- Logs: `docker compose logs -f backend`.

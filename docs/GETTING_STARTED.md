@@ -1,12 +1,12 @@
 # Getting Started with Godo
 
-Godo is an open-source ERP platform built with Go and React, inspired by Odoo's architecture but designed for modern cloud-native deployments.
+godo is a modern business suite built with Go and React, aimed at public bodies, NGOs and cooperatives. Read [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md) first for what it is and what is in scope. It is pre-release and not production-ready; this guide is for development.
 
 ## Prerequisites
 
-- Go 1.21+
+- Go (version in `backend/go.mod`)
 - Node.js 18+
-- PostgreSQL 14+
+- PostgreSQL 15+
 - Docker & Docker Compose (recommended)
 
 ## Quick Start with Docker
@@ -26,11 +26,12 @@ docker compose logs -f backend
 ```
 
 The application will be available at:
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:8080
-- Health check: http://localhost:8080/health
+- Frontend: http://localhost:4000
+- Backend API: http://localhost:8081
+- Health check: http://localhost:8081/health
+- PostgreSQL: localhost:5434 (user, password and database `godo`); Redis: localhost:6380
 
-Default credentials:
+Development-mode credentials (compose sets `GODO_DEV=1`; these are a known P0 security gap, see the [completeness report](completeness/REPORT.md)):
 - **Admin**: login `admin`, password `admin`
 - **Test user**: login `test`, password `test` (limited permissions)
 
@@ -45,16 +46,17 @@ cd backend
 go mod download
 
 # Set environment variables (or use .env file)
+# (PostgreSQL and Redis from the compose file: postgres and redis services)
 export DB_HOST=localhost
-export DB_PORT=5432
+export DB_PORT=5434
 export DB_USER=godo
 export DB_PASSWORD=godo
 export DB_NAME=godo
+export REDIS_HOST=localhost
+export REDIS_PORT=6380
+export GODO_DEV=1
 
-# Run migrations
-./godo migrate up
-
-# Start the server
+# Start the server (applies pending migrations at startup; listens on :8080)
 go run ./cmd/server
 ```
 
@@ -66,8 +68,8 @@ cd frontend
 # Install dependencies
 npm install
 
-# Start development server
-npm run dev
+# Start development server (port 4000), proxied to the host backend
+VITE_PROXY_TARGET=http://localhost:8080 npm run dev
 ```
 
 ## Project Structure
@@ -149,7 +151,7 @@ go build -o godo ./cmd/godo
 
 ### REST API
 
-Base URL: `http://localhost:8080/api/v1`
+Base URL: `http://localhost:8081/api/v1` (Docker) or `http://localhost:8080/api/v1` (server run on the host)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -164,12 +166,12 @@ Base URL: `http://localhost:8080/api/v1`
 
 ```bash
 # Login
-curl -X POST http://localhost:8080/auth/login \
+curl -X POST http://localhost:8081/auth/login \
   -H "Content-Type: application/json" \
   -d '{"login": "admin", "password": "admin"}'
 
 # Use the token
-curl http://localhost:8080/api/v1/res.partner \
+curl http://localhost:8081/api/v1/res.partner \
   -H "Authorization: Bearer <token>"
 ```
 
@@ -177,7 +179,7 @@ curl http://localhost:8080/api/v1/res.partner \
 
 ```bash
 # List with pagination
-curl "http://localhost:8080/api/v1/res.partner?limit=10&offset=0&include_total=true"
+curl "http://localhost:8081/api/v1/res.partner?limit=10&offset=0&include_total=true"
 
 # Response includes pagination metadata
 {
@@ -196,7 +198,7 @@ curl "http://localhost:8080/api/v1/res.partner?limit=10&offset=0&include_total=t
 
 ```bash
 # Search partners in specific country
-curl -X POST http://localhost:8080/api/v1/res.partner/search_read \
+curl -X POST http://localhost:8081/api/v1/res.partner/search_read \
   -H "Content-Type: application/json" \
   -d '{
     "domain": [["country_id", "=", 1]],
@@ -208,7 +210,7 @@ curl -X POST http://localhost:8080/api/v1/res.partner/search_read \
 ### JSON-RPC
 
 ```bash
-curl -X POST http://localhost:8080/jsonrpc \
+curl -X POST http://localhost:8081/jsonrpc \
   -H "Content-Type: application/json" \
   -d '{
     "jsonrpc": "2.0",
@@ -421,7 +423,7 @@ npx playwright test
 | `DB_USER` | Database user | `godo` |
 | `DB_PASSWORD` | Database password | `godo` |
 | `DB_NAME` | Database name | `godo` |
-| `JWT_SECRET` | JWT signing secret | (required) |
+| `SECRET_KEY` | JWT signing secret; a built-in fallback exists (known P0 gap), so always set it | built-in fallback |
 | `SERVER_PORT` | API server port | `8080` |
 | `LOG_LEVEL` | Log level | `info` |
 | `LOG_FORMAT` | Log format (json/text) | `json` |
@@ -430,5 +432,5 @@ npx playwright test
 
 - Read the [Module Development Guide](./development/MODULE_DEVELOPMENT.md)
 - Explore the [API Reference](./api/API_REFERENCE.md)
-- Check the [Architecture Overview](./architecture/GODO_VS_ODOO_COMPARISON.md)
+- Read the [Product Scope](./PRODUCT_SCOPE.md) and the [completeness review](./completeness/REPORT.md)
 - See [Testing Guide](./testing/README_TESTING.md)

@@ -1,95 +1,56 @@
 # godo
 
-A complete business suite platform built with Go backend, React frontend, and PostgreSQL database.
+godo is a **modern business suite written in Go**: a fully open, single-binary-targeted suite for public bodies, NGOs and cooperatives. Cooperative and membership management is the flagship; contacts, CRM, sales, inventory, invoicing, project and mail/discuss are built to serve those organisations, on one shared contact, product and organisation model.
 
-## Project Structure
+**Status: pre-release.** godo is under active development and is **not production-ready**. There are no versioned releases, a number of P0 security gaps are open (unauthenticated translation API, default logins, a built-in JWT fallback key, and others), and the cooperative flagship is today a data-entry register rather than a full cooperative system. See the [completeness review](docs/completeness/REPORT.md) and the [current gaps in the product scope](docs/PRODUCT_SCOPE.md#current-gaps).
+
+## Direction
+
+- [docs/PRODUCT_SCOPE.md](docs/PRODUCT_SCOPE.md): what godo is, who it is for, what is in and out of scope, and what "done" means.
+- [docs/research/MARKET_ALTERNATIVES.md](docs/research/MARKET_ALTERNATIVES.md): the alternatives users would otherwise pick, and the evidence.
+- [docs/completeness/REPORT.md](docs/completeness/REPORT.md): the dated, measured state of the project.
+
+Targets (not yet met): ship as one Go executable plus PostgreSQL; a fully open licence with no enterprise tier; typed Go modules with safe, bundled upgrades. Today migrations and module data are read from disk at runtime and the web client runs as a separate process.
+
+## Tech stack
+
+- Backend: Go (version in `backend/go.mod`) with Gin
+- Frontend: React 18, TypeScript, Material-UI, Vite
+- Database: PostgreSQL 15; cache: Redis 7
+- Tests: Go testing, Vitest, Playwright (E2E)
+
+## Project structure
 
 ```
 .
-├── backend/          # Go backend application
-│   ├── cmd/         # Application entry points
-│   ├── internal/     # Internal packages
-│   ├── migrations/   # Database migrations
-│   └── config.yaml  # Configuration file
-├── frontend/        # React frontend application
-│   └── src/        # Source code
-└── docker-compose.yml  # Docker setup
+├── backend/          # Go server (cmd/server, cmd/godo), internal packages, core migrations, modules/
+├── frontend/         # React web client (src/, e2e/)
+├── docs/             # Product scope, architecture, API, completeness review
+└── docker-compose.yml
 ```
 
-## Quick Start
-
-### Prerequisites
-
-- Go 1.21+
-- Node.js 18+
-- PostgreSQL 15+
-- Docker & Docker Compose (optional)
-
-### Using Docker Compose
+## Quick start (development only)
 
 ```bash
-# Start all services
-docker-compose up -d
-
-# View logs
-docker-compose logs -f
-
-# Stop services
-docker-compose down
+docker compose up -d
 ```
 
-### Manual Setup
+| Service | URL / port |
+|---------|-----------|
+| Web client | http://localhost:4000 |
+| Backend API | http://localhost:8081 (health: `/health`, API: `/api/v1`) |
+| PostgreSQL | localhost:5434 (user, password and database `godo`) |
+| Redis | localhost:6380 |
 
-#### Backend
-
-```bash
-cd backend
-
-# Install dependencies
-go mod download
-
-# Copy config
-cp config.yaml.example config.yaml
-
-# Run migrations
-make migrate-up
-
-# Run server
-make run
-```
-
-#### Frontend
-
-```bash
-cd frontend
-
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
-```
+The compose file runs the backend with `GODO_DEV=1` and development logins; never expose it. See [QUICK_START.md](QUICK_START.md) and [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md).
 
 ## Development
 
-### Backend
+- Backend: `cd backend && go build ./... && go test ./...` (`make fmt`, `make lint`)
+- Frontend: `cd frontend && npm install && npm run dev`; `npm test`, `npm run lint`, `npm run build`, `npm run test:e2e`
 
-- Run tests: `make test`
-- Run with coverage: `make test-coverage`
-- Lint code: `make lint`
-- Format code: `make fmt`
-
-### Frontend
-
-- Run tests: `npm test`
-- Lint code: `npm run lint`
-- Build: `npm run build`
-
-## API Endpoints
-
-- Health check: `GET /health`
-- API base: `GET /api/v1/`
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE). The long-term licence is not yet decided (see the product scope).

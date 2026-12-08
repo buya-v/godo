@@ -1,10 +1,17 @@
 # GODO Project
 
 ## Project Overview
-GODO is a Go-based ERP/business application platform inspired by Odoo. It provides a modular architecture for building business applications with features like ORM, security, i18n, and a React-based frontend.
+GODO is a modern business suite written in Go: a fully open, single-binary-targeted suite for public bodies, NGOs and cooperatives, with cooperative and membership management as the flagship. It has a modular architecture (ORM, security, i18n, mail/realtime bus, workflow engine) and a React web client. The single binary is a target, not the current state. The project is pre-release and not production-ready.
+
+Read these before planning work:
+- `docs/PRODUCT_SCOPE.md`: what godo is, what is in and out of scope, definition of done, current gaps (authoritative).
+- `docs/research/MARKET_ALTERNATIVES.md`: positioning evidence.
+- `docs/completeness/REPORT.md`: dated measured state, including the open P0 security gaps.
+
+User-facing text calls the scoping entity an **Organisation**. Wire identifiers such as `res.company`, `company_id` and `allowed_company_ids` keep their historical names (the data model's heritage is Odoo); renaming them needs an explicit owner decision.
 
 ## Tech Stack
-- **Backend**: Go 1.21+ with Gin web framework
+- **Backend**: Go (version in `backend/go.mod`) with Gin web framework
 - **Frontend**: React 18 + TypeScript + Material-UI + Vite
 - **Database**: PostgreSQL 15+
 - **Cache**: Redis 7+

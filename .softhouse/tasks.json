@@ -22,7 +22,11 @@
   "base_commit": "96a1da85b72318f0013930debf8424c61ee2e970",
   "halt_reason": null,
   "status_before_halt": null,
-  "backlog": [],
+  "backlog": [
+    "backend/config.yaml.example still carries odoo DB credentials (T7, out of FILES)",
+    "start.sh prints stale ports, e.g. 8080 for the backend (T7, out of FILES)",
+    "scripts/oh-pipeline.sh launch/harvest call deleted scripts; OpenHands tooling public-or-not is an owner decision (T4 review)"
+  ],
   "tasks": [
     {
       "id": "T1",
@@ -231,9 +235,9 @@
         "T2",
         "T8"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "Top docs/templates rewritten; SECURITY.md -> GitHub private reporting; 3 plan files deleted; ports/env spot-checked. Backlog: backend/config.yaml.example odoo creds, start.sh stale ports.",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -241,7 +245,8 @@
       "out_of_scope": [
         "docs/architecture/* other than links (T5 owns CORE_IMPLEMENTATION_DECISIONS.md)",
         "docker-compose.yml, go.mod or any code (documentation only)"
-      ]
+      ],
+      "tokens_spent": 82000
     },
     {
       "id": "T5",
