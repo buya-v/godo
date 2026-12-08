@@ -6,7 +6,7 @@
   "status": "executing",
   "isolation": "shared-sequential",
   "engine": "agent",
-  "budget_tokens": 2600000,
+  "budget_tokens": 3000000,
   "brief": ".softhouse/briefs/2026-12-08-security-hardening/brief.md",
   "external_sources": [],
   "uat": ".softhouse/uat.md (backend integration leg, run by T11; browser specs not run: dev-mode logins unchanged)",
@@ -586,6 +586,59 @@
       "review_tokens": 110000
     },
     {
+      "id": "T12",
+      "title": "JSON-RPC onchange reads many2one subfields as the caller, not as superuser",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n 'WithSuperuser' -- backend/internal/api/jsonrpc \u2014 list every hit; this task changes onchangeMany2oneObject (wire_values.go:~275-305) and any other jsonrpc path that returns FIELD VALUES of a related record read as superuser; relationLabels (display-name-only labels, Odoo-equivalent) stays.\nGap (found by the T9 review): onchangeMany2oneObject, reached from model_service.go:~688, reads the many2one target's requested subfields with security.WithSuperuser, so onchange on any model the caller can open returns any field of any record (e.g. mail.message body of a hidden document), bypassing record rules, Organisation scope, the parent scope (T9) and the target's ACL. Fix: read the subfields with the caller's own context (operations.Read applies ACL, rules, Organisation and parent scope). If that read is denied or returns nothing, answer {id, display_name} only, where display_name may still come from a superuser name lookup (the same as relationLabels) \u2014 never any other field. A field the caller's field-access forbids is omitted.\nPlanning-time result (red): tests absent.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestOnchangeMany2oneSubfieldsRespectRecordRules|TestOnchangeMany2oneSubfieldsRespectModelAccess|TestOnchangeMany2oneStillLabelsReadableTarget)$\" ./internal/api/jsonrpc/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestOnchangeMany2oneSubfieldsRespectRecordRules|TestOnchangeMany2oneSubfieldsRespectModelAccess|TestOnchangeMany2oneStillLabelsReadableTarget) \"' \u2192 exit 0, prints 3",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/api/jsonrpc/wire_values.go",
+        "backend/internal/api/jsonrpc/model_service.go",
+        "backend/internal/api/jsonrpc/onchange_subfields_security_test.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T12.md"
+      ],
+      "dependencies": [
+        "T9"
+      ],
+      "status": "pending",
+      "attempts": 0,
+      "note": "Added 2026-12-08 after T9 review (owner approved, budget raised to 3.0M).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "List every jsonrpc path that reads related-record values as superuser after the change, and why each is safe (labels only?).",
+        "What exactly does onchange return when the caller cannot read the target?",
+        "Does onchange still label a readable target with the requested subfields (no functional regression)?"
+      ],
+      "threats": [
+        {
+          "class": "leak",
+          "attack": "onchange with fields_spec {m2o:{fields:{body:{}}}} returns a body of a record hidden by record rules / Organisation / parent scope",
+          "defence": "subfields are read with the caller's context; denied -> {id, display_name} only",
+          "test": "TestOnchangeMany2oneSubfieldsRespectRecordRules"
+        },
+        {
+          "class": "authz",
+          "attack": "onchange returns fields of a model the caller has no read ACL on",
+          "defence": "the caller's ACL applies to the subfield read",
+          "test": "TestOnchangeMany2oneSubfieldsRespectModelAccess"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "the fix strips subfields even for records the caller may read, breaking forms",
+          "defence": "a readable target still returns the requested subfields",
+          "test": "TestOnchangeMany2oneStillLabelsReadableTarget"
+        }
+      ],
+      "out_of_scope": [
+        "relationLabels display names",
+        "frontend",
+        "other models' behaviour"
+      ]
+    },
+    {
       "id": "T10",
       "title": "Compose and docs: safe defaults and production first-run instructions",
       "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n -E 'ports:|GODO_DEV|SECRET' docker-compose.yml.\nGap: release-readiness G2. docker-compose.yml: bind every published port to 127.0.0.1 (5 ports); pass SECRET_KEY through from the environment (`SECRET_KEY: ${SECRET_KEY:-}` style, no value committed). Docs: say plainly that the compose stack runs in development mode (GODO_DEV=1, admin/admin and test/test exist only there) and must not be exposed; add a 'Production first run' section to docs/GETTING_STARTED.md covering SECRET_KEY (required; server refuses to start without it), GODO_ADMIN_PASSWORD (or the one-time generated password in the log), and that test/test does not exist. Read T2/T3/T6/T7 handoffs for the exact behaviour; do not invent.\nPlanning-time result (red): exit 1, bound ports 0.\nDone when: bash -c 'set -o pipefail; n=$(grep -cE \"^\\s+- \\\"127\\.0\\.0\\.1:[0-9]+:[0-9]+\\\"\" docker-compose.yml); [ \"$n\" -eq 5 ] || { echo \"bound ports $n\"; exit 1; }; grep -q SECRET_KEY docker-compose.yml || { echo no SECRET_KEY; exit 1; }; for f in README.md QUICK_START.md docs/GETTING_STARTED.md; do grep -qi \"development mode\" $f || { echo \"no dev-mode warning in $f\"; exit 1; }; done; grep -q GODO_ADMIN_PASSWORD docs/GETTING_STARTED.md && echo OK' \u2192 exit 0, prints OK\nAdded after T2: backend/config.yaml.example:33 still shows secret_key: change-me-in-production (now refused outside dev) \u2014 replace with an empty value and a comment; docs/SECURITY.md:45,218 and docs/GETTING_STARTED.md:426 still describe the old constant fallback \u2014 correct them (see T2 handoff).",
@@ -635,7 +688,8 @@
         "T5",
         "T8",
         "T9",
-        "T10"
+        "T10",
+        "T12"
       ],
       "status": "pending",
       "attempts": 0,
@@ -648,5 +702,6 @@
         "see brief: OUT"
       ]
     }
-  ]
+  ],
+  "budget_note": "2026-12-08: owner raised 2.6M -> 3.0M at ~1.97M spent (76%) to add T12 (onchange sudo-read)."
 }
