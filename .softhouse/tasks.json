@@ -32,6 +32,10 @@
     {
       "from": "T3",
       "item": "P0: attachments ignore record rules/org scope; mail.message has no document-scoped rule. P1: uninstall prefix wrong for account/sale/stock/coop; cron has 1 handler and the seeded cleanup job fails hourly."
+    },
+    {
+      "from": "T5",
+      "item": "P0: no UI path to any business transition (no view buttons, callMethod stub, no seeded workflows) blocks scenarios 6-9; P0: taxed invoices book the receivable ex-tax."
     }
   ],
   "tasks": [
@@ -160,9 +164,9 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T5.md"
       ],
       "dependencies": [],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "548f393; 16 rows, 68 cites, 12 gaps (2 P0 re-verified, 6 P1); tokens=174942; model_seen=sonnet",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -171,7 +175,9 @@
         "any code, migration, test or config change",
         "MATRIX.md (protected; read only)",
         "running test suites, docker or servers"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T5-acceptance.log",
+      "failure_tags": []
     },
     {
       "id": "T6",
@@ -186,7 +192,7 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T6.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "note": "",
       "protected": false,

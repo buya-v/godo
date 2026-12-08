@@ -1,0 +1,9 @@
+T5 acceptance — 2026-12-08T07:40:59Z
+$ check-report.sh docs/completeness/applications.md 10 15
+OK rows=16 cites=68 gaps=12
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (548f393). P0s re-verified:
+ G1 0 <button> elements in backend/modules/*/data/*.xml; modelService.ts:57 callMethod logs "not implemented"; no frontend call to action_confirm/action_post/button_validate/create_invoices; the only ir_workflow hit in module data/migrations is base 000011 (actions alignment), not a business workflow [confirmed]
+ G2 sale_invoice_methods.go:285-292 credited = sum of product-line credits (untaxed); :356 receivable debit = credited; :241 amount_total includes tax; :213-216 comment records it [confirmed]
+RESULT: PASS
