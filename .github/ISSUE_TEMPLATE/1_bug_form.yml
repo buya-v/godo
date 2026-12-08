@@ -1,54 +1,49 @@
 name: Bug
-description: Open a Bug Report on Github
-title: '[18.0] module: description'
+description: Report a bug in godo
+title: 'module: short description'
 body:
   - type: markdown
     attributes:
       value: |
-        Thank you for taking the time to open a bug report. Please make sure to search in existing issues if the issue was not already raised.
-        Also, if you think it is a standard bug, please first try to reproduce the issue on runbot (http://runbot.odoo.com/runbot - click on the blue door icon of the version row - admin/admin).
-        To speed the process, we need some information."
-  - type: checkboxes
+        Thank you for taking the time to report a bug. Please search existing issues first.
+        godo is pre-release; see docs/PRODUCT_SCOPE.md for scope and docs/completeness/REPORT.md for known gaps.
+        **Security vulnerabilities must not be reported here.** Use https://github.com/buya-v/godo/security/advisories/new instead.
+  - type: input
     id: version
     attributes:
-      label: Odoo Version
-      description: In which version(s) of Odoo does your issue occur?
-      options:
-        - label: "16.0"
-        - label: "17.0"
-        - label: "18.0"
-        - label: "Other (specify)"
+      label: godo version
+      description: Commit SHA or branch you are running (for example `git rev-parse --short HEAD`).
+      placeholder: main @ 65b3b31
     validations:
       required: true
-  - type: markdown
+  - type: dropdown
+    id: area
     attributes:
-      value: |
-        Please describe how to reproduce the issue with clear steps.
-        - Current behaviour:
-        - Expected behaviour:
-        - Video/Screenshot link (optional):
+      label: Area
+      options:
+        - Backend / API
+        - Web client
+        - Module (contacts, CRM, sales, inventory, accounting, project, mail, cooperative)
+        - Security
+        - Deployment / docker compose
+        - Other
+    validations:
+      required: true
   - type: textarea
     id: howtoreproduce
     attributes:
       label: Steps to Reproduce
-      description:
       placeholder: |
-        - Go to Quotations;
-        - Select one quotation and click on 'Create an Invoice';
-        
-        Current behaviour: traceback.
-        Expected behaviour: it creates a draft invoice.
+        - Go to Sales > Quotations;
+        - Select one quotation and click 'Create Invoice';
+
+        Current behaviour: error message.
+        Expected behaviour: a draft invoice is created.
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
       label: Log Output
-      description: Copy-paste full traceback or error message if you have some
+      description: Backend log lines or browser console errors, if any.
       render: shell
-  - type: input
-    id: supportticket
-    attributes:
-      label: Support Ticket
-      description: Optional odoo.com/help ticket number
-      placeholder: opw-123456789

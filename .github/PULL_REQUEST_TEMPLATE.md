@@ -1,13 +1,16 @@
-Capability ID: <!-- required; e.g. ORM-008, SEC-001; see docs/compatibility/MATRIX.md -->
+## What and why
 
-Description of the issue/feature this PR addresses:
+<!-- What does this PR change, and why? Link the related issue or the section of docs/PRODUCT_SCOPE.md it serves. -->
 
-Current behavior before PR:
+## How it was tested
 
-Desired behavior after PR is merged:
+<!-- Tests added or run (go test, npm test, scenario test, manual steps). -->
 
+## Checklist
 
+- [ ] `go build ./...` and the relevant `go test` packages pass
+- [ ] Frontend type-check, lint and tests pass (if the web client changed)
+- [ ] No secrets or credentials; no wire identifiers renamed
+- [ ] Docs updated where behaviour changed
 
-
----
-I confirm I have signed the CLA and read the PR guidelines at www.odoo.com/submit-pr
+Security vulnerabilities must not be fixed in public PRs without prior contact; see SECURITY.md.

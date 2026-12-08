@@ -14,9 +14,8 @@ import (
 // the data loader uses, so a wrong type or an XML edit that drops the field is
 // caught without needing a live Odoo reference.
 //
-// The full reference contexts and the planned exclusions are documented next to
-// each action and in the divergence notes of
-// internal/compatdiff/action_window_differential_test.go.
+// The full contexts and the planned exclusions are documented next to each
+// action.
 func TestWindowActionContextData(t *testing.T) {
 	cases := []struct {
 		name     string

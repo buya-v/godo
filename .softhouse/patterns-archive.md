@@ -209,3 +209,170 @@ Still binding. Moved only to hold patterns.md under its 150-line cap.
 - **Recurring lesson, no gate**: none found in the archive for audit runs (first of its kind).
 
 <!-- LEARNED PATTERNS END -->
+
+
+## Archived 2026-12-08 — run 2026-12-08-goal-reset (T6)
+
+Reason: the owner retired Odoo as goal, yardstick and reference; the differential suite, ledger and reference tooling were deleted (T3–T5). Removed text, verbatim:
+
+### patterns.md
+
+1. **`scripts/verify-run.sh` is the gate.** All fourteen legs must report `ok`:
+   go build/vet, reviewer :8081, reference residue and state, backend
+   integration, ledger shape/criteria/evidence, frontend tsc/vitest/lint/build,
+   browser specs.
+---
+3. **`docs/compatibility/MATRIX.md` is append-only in its evidence column** (the
+   3rd of 5 cells, split on `" | "`): keep every existing character, then append
+   after `" ; "`. The **status** (4th) and **criterion** (5th) cells are
+   protected — the gate fails a criterion change, `VERIFY_ALLOW_CRITERIA_CHANGE=1`
+   the only sanctioned override. Runs rewrote criteria three times to fit their
+   own work; hence the guard.
+
+---
+5. **The pinned Odoo reference is SHARED** by every agent and the orchestrator.
+   Probes may create and delete records, but each must carry a `ZQ7` prefix and
+   be deleted before finishing (children first: orders before partners). Never
+   change a reference setting, group, company, currency, pricelist or installed
+   module — one probe switched on Pricelists and six unrelated differentials
+   failed an hour later. **Never create a global (group-less) `ir.rule`** there:
+   it applies to everyone and silently alters every concurrent differential.
+
+---
+7. **Odoo wire identifiers are frozen.** `res.company`, `res_company`,
+   `company_id`, `company_ids`, `allowed_company_ids` and every FK column keep
+   their names, though the user-facing term is now **Organisation**. ~123
+   differentials compare against the reference — the project's main quality
+   baseline. Renaming a wire identifier forfeits it.
+8. **A new differential defaults `GODO_URL` to `http://localhost:8081`** like
+   every file in `internal/compatdiff`, and is redirected on the command line,
+   never by editing the default.
+
+
+---
+Read `docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md`: it records per
+feature whether to copy Odoo's design, diverge, or be stricter, and why. The
+default failure mode is rebuilding Odoo's Python-shaped design in Go because
+that is what its source shows. Two calls a task MUST state explicitly, or a
+worker builds the Odoo version: related fields are **read-time joins with
+build-time path resolution**, never stored-and-recomputed; field `domain` is
+**structured JSON or a server-side answer**, never a Python expression.
+
+
+---
+HARD GATE: **check the pinned reference still has the design before copying it.**
+Three subsystems in godo reimplement an Odoo that no longer exists — most plainly
+`ir_translation`, which Odoo deleted in 16 and which `to_regclass` reports absent
+on the pinned 18. One query against :8070 settles it. Part II of the decisions
+document lists the rest and what to do with each.
+
+
+---
+| Pinned reference | Odoo 18 @ `4cadc97d` on `localhost:8070`, databases `godo_ref` and `godo_ref_apps`, admin/admin (container `godo-odoo-ref`, DB `godo-odoo-ref-db`) |
+
+---
+Five containers only: `godo-postgres`, `godo-postgres-test`, `godo-redis`,
+`godo-odoo-ref-db`, `godo-odoo-ref`. Never start another project's containers.
+---
+- The ledger is append-only, so **a note describing a gap is never edited when
+  later work closes it**. Grepping it returns history, not current state: assume
+  nothing in an evidence cell is still true, and re-measure.
+
+---
+— the reference has only
+  `UNIQUE (model)` and violates the name one in four places.
+---
+- The stock differentials validate the pickings they seed and Odoo refuses to
+  unlink a `done` picking, so they cannot clean up over the API; the gate's
+  `reference residue` leg runs `scripts/purge-reference-test-residue.sh` first.
+  Its fingerprint pins thirteen data-row counts exactly, all non-transient.
+  **Never pin a transient model's count** (`account.payment.register`,
+  `stock.backorder.confirmation`) — Odoo vacuums them and it would flap.
+
+
+
+### worker-context.md
+
+- **Do NOT run `docker compose up/down/build/restart`.** The orchestrator owns
+  the stacks. Five containers are already running and must stay that way:
+  `godo-postgres`, `godo-postgres-test`, `godo-redis`, `godo-odoo-ref-db`,
+  `godo-odoo-ref`. Never start another project's containers.
+- **The pinned Odoo reference on :8070 is SHARED** by the orchestrator and every
+  other agent. You may create and delete records there, but:
+  - every record you create carries a **`ZQ7` name prefix**;
+  - you delete all of them before finishing, **children before parents**
+    (orders before partners, users before partners);
+  - you **never** change a reference setting (`res.config.settings`), user
+    group, company, currency, pricelist or installed module. One probe switched
+    on Pricelists and six unrelated differentials failed an hour later;
+  - you **never** create a global (group-less) `ir.rule` there — it applies to
+    everyone and silently alters every concurrent test.
+
+---
+| Differential tests | `backend/internal/compatdiff/` |
+
+---
+| Compatibility ledger | `docs/compatibility/MATRIX.md` |
+
+---
+| Pinned reference | Odoo 18 on `localhost:8070`, DBs `godo_ref` / `godo_ref_apps`, admin/admin |
+
+---
+**Differential tests** live in `backend/internal/compatdiff/`. A new one
+**defaults `GODO_URL` to `http://localhost:8081`** like every file there, and is
+pointed elsewhere on the command line — never by editing the default. Use the
+harness's `h.godo*` / `h.odoo*` helpers; a test with zero `h.odoo` calls is not
+differential and does not close a differential leg.
+
+
+---
+2. **`docs/compatibility/MATRIX.md` is append-only in its evidence column** (the
+   3rd of 5 cells, split on `" | "`). Keep every existing character including the
+   trailing sentence, then append after `" ; "`. The **status** (4th) and
+   **criterion** (5th) cells are protected; the gate fails a criterion change.
+   End an appended sentence with a space before the closing pipe.
+
+---
+4. **Odoo wire identifiers are frozen**: `res.company`, `res_company`,
+   `company_id`, `company_ids`, `allowed_company_ids` and every FK column keep
+   their names, even though the user-facing term is now **Organisation**.
+---
+If your task closes a gap in the ORM, fields, security or views, read
+`docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md` first. It says per feature
+whether to follow Odoo's design or deliberately not to. Do not infer the design
+from Odoo's source: much of it is shaped by Python's constraints and is the wrong
+answer in Go. If your task's description contradicts that document, STOP and
+report rather than choosing. Its Part II judges what is already built; before you
+copy an Odoo design, confirm the pinned reference still has it.
+
+
+
+### uat.md
+
+1. All five godo containers running and healthy:
+   `docker ps --filter health=healthy --format '{{.Names}}' | grep -c '^godo-'` is 5.
+   If one has exited, `docker start` it and wait for health — a single container
+   dying is invisible to the daemon check and the differentials SKIP when the
+   reference is unreachable, so a suite can report a cheerful `ok` with 100+
+   skips while testing almost nothing.
+
+---
+3. Reference reachable: `curl -s -o /dev/null -w '%{http_code}' http://localhost:8070/web/login` is 303.
+
+---
+All fourteen legs `ok`.
+---
+A non-zero
+  skip count is a FAILURE here, not a pass: skips mean the reference was
+  unreachable or a guard fired.
+---
+- `reference state` must match the committed fingerprint, after the
+  `reference residue` leg has purged.
+
+---
+## Residue
+
+The gate purges reference residue itself. Afterwards confirm zero ZQ7 records
+remain on both sides for every model the run touched, with `active_test=False`
+where applicable — archived residue hides behind Odoo's default active filter.
+

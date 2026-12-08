@@ -1,8 +1,338 @@
 {
-  "run_id": null,
+  "run_id": "2026-12-08-goal-reset",
   "pipeline_version": "3.1.6",
-  "feature": null,
-  "requirement": null,
-  "status": "idle",
-  "tasks": []
+  "feature": "Goal reset: godo's own product scope; retire the Odoo machinery",
+  "requirement": "Plan run 1 of the post-review sequence: redefine the goal (godo is a modern business suite in Go; Odoo is no longer the goal, yardstick or reference) and retire the machinery that measured godo against Odoo.",
+  "status": "executing",
+  "isolation": "shared-sequential",
+  "engine": "agent",
+  "budget_tokens": 1900000,
+  "brief": ".softhouse/briefs/2026-12-08-goal-reset/brief.md",
+  "external_sources": [],
+  "uat": null,
+  "uat_note": "Docs, test removal and gate edits only. The run's live proof is the full backend suite and CI green on the merged tree; there is no new runnable feature, so the run completes UNVERIFIED by the pipeline's definition.",
+  "type_baseline": {
+    "command": "cd frontend && npx tsc --noEmit",
+    "errors": 0,
+    "file": ".softhouse/type-baseline.txt"
+  },
+  "design_reviews": 0,
+  "design_review_note": "No protected task proposes a new mechanism (T4/T5 remove tooling and add tests); 1d not applicable.",
+  "verified": null,
+  "base_commit": "96a1da85b72318f0013930debf8424c61ee2e970",
+  "halt_reason": null,
+  "status_before_halt": null,
+  "backlog": [
+    "backend/config.yaml.example still carries odoo DB credentials (T7, out of FILES)",
+    "start.sh prints stale ports, e.g. 8080 for the backend (T7, out of FILES)",
+    "scripts/oh-pipeline.sh launch/harvest call deleted scripts; OpenHands tooling public-or-not is an owner decision (T4 review)"
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Write godo's product scope (docs/PRODUCT_SCOPE.md)",
+      "description": "SCOPE SELF-CHECK (run first): ls docs/PRODUCT_SCOPE.md 2>&1 \u2014 must not exist yet; you write only that file and your handoff.\nRead .softhouse/briefs/2026-12-08-goal-reset/brief.md in full. Read docs/research/MARKET_ALTERNATIVES.md and the brief's Positioning section, then write docs/PRODUCT_SCOPE.md: godo's own product scope as a modern business suite in Go, replacing docs/compatibility/SCOPE.md (read it for structure, do not copy its Odoo framing). Headings exactly: '## Vision' (the brief's positioning: who it is for, the differentiators, which alternatives users would otherwise pick and why godo; link the research doc; Organisation terminology), '## Included applications' (a table, one row per family named in the brief: what a user can do when it is complete \u2014 concrete flows, e.g. lead \u2192 quotation \u2192 order \u2192 delivery \u2192 invoice \u2192 payment), '## Platform capabilities' (ORM, security, modules, views/web client, mail and bus, actions, reports, i18n, API \u2014 as godo's own capabilities, each one line of what 'complete' means), '## Out of scope' (what the positioning rules out: manufacturing, POS, e-commerce, HR/payroll, deep localisation; deferred apps from SCOPE.md's deferred list, timesheets, QWeb/CJK, Odoo compatibility, renaming wire identifiers), '## Definition of done' (the bar a capability must meet: secure by default, drivable from the web client, covered by always-run tests in CI on a fresh database, documented), '## How completeness is measured' (always-run scenario tests in CI replace the retired Odoo differentials; say that until they exist, the end-to-end flows have no automated proof), '## Current gaps' (summarise docs/completeness/REPORT.md re-read under this scope: keep every P0 except none, drop parity-only items such as fields_get attribute counts and Odoo-shaped operators, and say which you dropped and why; link the report). Mention Odoo at most three times (heritage of the data model; no longer a target).\nPlanning-time result (red): 'missing file', exit 1.\nDone when: bash -c 'f=docs/PRODUCT_SCOPE.md; test -f $f || { echo missing file; exit 1; }; for h in \"## Vision\" \"## Included applications\" \"## Platform capabilities\" \"## Out of scope\" \"## Definition of done\" \"## How completeness is measured\" \"## Current gaps\"; do grep -qxF \"$h\" $f || { echo \"missing $h\"; exit 1; }; done; for a in Contacts CRM Sales Inventory Accounting Project Mail Cooperative; do grep -q \"$a\" $f || { echo \"missing app $a\"; exit 1; }; done; n=$(grep -ci odoo $f); [ \"$n\" -le 3 ] || { echo \"odoo mentions $n\"; exit 1; }; echo OK' \u2192 exit 0, prints OK",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "docs",
+      "files_hint": [
+        "docs/PRODUCT_SCOPE.md",
+        "docs/research/MARKET_ALTERNATIVES.md (read only; already written)",
+        ".softhouse/handoff/2026-12-08-goal-reset/T1.md"
+      ],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 0,
+      "note": "docs/PRODUCT_SCOPE.md + docs/research/MARKET_ALTERNATIVES.md; Done-when OK; claims spot-checked; tokens~75k",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "any file other than docs/PRODUCT_SCOPE.md and your handoff",
+        "re-opening any decision in the brief"
+      ],
+      "tokens_spent": 100000
+    },
+    {
+      "id": "T2",
+      "title": "Owner approves docs/PRODUCT_SCOPE.md",
+      "description": "SCOPE SELF-CHECK (run first): test -f docs/PRODUCT_SCOPE.md.\nThe orchestrator shows the drafted product scope to the owner: Approve / Revise (one redraft with notes) / Abort run. T5 and T7 link to it and wait for this answer.\nPlanning-time result (red): no answer recorded.\nDone when: the owner's answer is recorded verbatim in .softhouse/uat-evidence/2026-12-08-goal-reset/T2-acceptance.log, ending RESULT: PASS for Approve (orchestrator: test -f that log && grep -c 'RESULT: PASS' it \u2192 1)",
+      "agent_role": "designer",
+      "executor": "user",
+      "model": "\u2014",
+      "target": "docs",
+      "files_hint": [],
+      "dependencies": [
+        "T1"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: Scope IN / OUT"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-goal-reset/T2-acceptance.log"
+    },
+    {
+      "id": "T8",
+      "title": "Owner chooses the security reporting channel",
+      "description": "SCOPE SELF-CHECK (run first): none.\nAsked together with plan approval. Options: enable GitHub private vulnerability reporting on buya-v/godo (recommended: no personal address published; the orchestrator enables it with gh after the answer) / a dedicated email address the owner supplies. T7 writes SECURITY.md from the answer.\nPlanning-time result (red): no answer recorded.\nDone when: the owner's answer is recorded verbatim in .softhouse/uat-evidence/2026-12-08-goal-reset/T8-acceptance.log ending RESULT: PASS, and for the GitHub option `gh api repos/buya-v/godo/private-vulnerability-reporting` returns enabled true (orchestrator)",
+      "agent_role": "designer",
+      "executor": "user",
+      "model": "\u2014",
+      "target": "docs",
+      "files_hint": [],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 0,
+      "note": "Owner answer 2026-12-08: GitHub private reporting (Recommended).",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: Scope IN / OUT"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-goal-reset/T8-acceptance.log"
+    },
+    {
+      "id": "T3",
+      "title": "Delete the differential test suite (backend/internal/compatdiff)",
+      "description": "SCOPE SELF-CHECK (run first): grep -rln compatdiff backend --include='*.go' | grep -v '^backend/internal/compatdiff/' \u2014 must list exactly the four files in files_hint.\nRead .softhouse/briefs/2026-12-08-goal-reset/brief.md. `git rm -r backend/internal/compatdiff` (98 files; its two non-test files are used only inside the package). Re-point the five comments that name a compatdiff file (cron_methods.go:35, mail_models.go:81 and :120, window_action_context_test.go:19, is_storable_test.go:16): keep what the comment says about behaviour, drop the pointer to the deleted file; no other edits. Run go build, go vet and the serialized tests of the four touched packages.\nPlanning-time result (red): compatdiff present, grep \u2192 4 files.\nDone when: bash -c 'test ! -e backend/internal/compatdiff && [ $(grep -rl compatdiff backend --include=\"*.go\" | wc -l) -eq 0 ] && cd backend && go build ./... && go vet ./... && echo OK' \u2192 exit 0, prints OK",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "backend",
+      "files_hint": [
+        "backend/internal/compatdiff/",
+        "backend/internal/models/cron_methods.go",
+        "backend/modules/mail/models/mail_models.go",
+        "backend/internal/modules/window_action_context_test.go",
+        "backend/modules/product/is_storable_test.go",
+        "backend/modules/accounting/account_move_company_incoterm_default_test.go",
+        ".softhouse/handoff/2026-12-08-goal-reset/T3.md"
+      ],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 0,
+      "note": "Scope widened mid-task: planning grep used internal/compatdiff, missing a bare \"compatdiff\" comment in the accounting test. Done: 98 files removed, 6 comments re-pointed; Done-when OK (orchestrator re-run); 5 packages green.",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: Scope IN / OUT"
+      ],
+      "tokens_spent": 60000,
+      "failure_tags": [
+        "plan-grep-too-narrow"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Retire the Odoo reference and ledger tooling",
+      "description": "SCOPE SELF-CHECK (run first): grep -rlE 'odoo-reference|compatibility-summary|purge-reference|reference_fingerprint|field-coverage|merge-matrix|run-next-compat|check-capability-links|compatlink' scripts .github docker-compose.yml backend/Makefile backend/cmd backend/internal 2>/dev/null \u2014 every hit must be a file in files_hint (hits under scripts/oh-* are OUT: leave them).\nRead .softhouse/briefs/2026-12-08-goal-reset/brief.md. Delete every path in files_hint that the Done-when line lists. Edit scripts/verify-run.sh: remove the 'reference residue', 'reference state', 'ledger shape', 'ledger criteria' and 'ledger evidence' legs whole, and rewrite the header comment to the legs that remain; keep go build, go vet, the reviewer server :8081 (browser specs use it), backend integration, frontend tsc/vitest/lint/build and the browser specs exactly as they are. Edit both CI workflows: remove the 'Summarize compatibility ledger' step. THREATS FIRST: write scripts/tests/test_retired_tooling.py (unittest) with the three tests named in THREATS, watch them fail against the current tree, then make the changes.\nDepends on T3: its acceptance grep covers backend/internal, where compatdiff mentions retired scripts.\nPlanning-time result (red): 17 retired paths present; unittest file absent.\nDone when: bash -c 'set -o pipefail; for f in scripts/odoo-reference.sh scripts/pin-odoo-reference.sh scripts/verify-odoo-reference.sh scripts/purge-reference-test-residue.sh scripts/reference_fingerprint.py scripts/tests/test_reference_fingerprint.py scripts/compatibility-summary.sh scripts/field-coverage.sh scripts/merge-matrix-rows.py scripts/run-next-compat-task.sh scripts/check-capability-links.sh docker-compose.odoo-ref.yml reference/README.md reference/odoo-18.commit docs/compatibility/reference-fingerprint.json backend/cmd/compatlink backend/internal/compatlink; do test ! -e \"$f\" || { echo \"still present: $f\"; exit 1; }; done; n=$(grep -rlE \"odoo-reference|compatibility-summary|purge-reference|reference_fingerprint|field-coverage|merge-matrix|run-next-compat|check-capability-links|verify-odoo-reference|pin-odoo-reference|compatlink|reference-fingerprint\" scripts/verify-run.sh .github docker-compose.yml backend/Makefile backend/cmd backend/internal 2>/dev/null | wc -l); [ \"$n\" -eq 0 ] || { echo \"$n files still reference retired tooling\"; exit 1; }; bash -n scripts/verify-run.sh && (cd backend && go build ./... && go vet ./...) && python3 -m unittest scripts/tests/test_retired_tooling.py 2>&1 | tail -3 && grep -cE \"def (test_verify_run_invokes_only_existing_scripts|test_verify_run_keeps_non_reference_legs|test_ci_invokes_only_existing_scripts)\" scripts/tests/test_retired_tooling.py' \u2192 exit 0, unittest OK, count 3",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "ci",
+      "files_hint": [
+        "scripts/odoo-reference.sh",
+        "scripts/pin-odoo-reference.sh",
+        "scripts/verify-odoo-reference.sh",
+        "scripts/purge-reference-test-residue.sh",
+        "scripts/reference_fingerprint.py",
+        "scripts/tests/test_reference_fingerprint.py",
+        "scripts/compatibility-summary.sh",
+        "scripts/field-coverage.sh",
+        "scripts/merge-matrix-rows.py",
+        "scripts/run-next-compat-task.sh",
+        "scripts/check-capability-links.sh",
+        "docker-compose.odoo-ref.yml",
+        "reference/README.md",
+        "reference/odoo-18.commit",
+        "docs/compatibility/reference-fingerprint.json",
+        "backend/cmd/compatlink",
+        "backend/internal/compatlink",
+        "scripts/verify-run.sh",
+        ".github/workflows/test.yml",
+        ".github/workflows/tests.yml",
+        "scripts/tests/test_retired_tooling.py",
+        ".softhouse/handoff/2026-12-08-goal-reset/T4.md"
+      ],
+      "dependencies": [
+        "T3"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "17 paths retired; verify-run 5 legs kept; CI ledger step removed; 3 threat tests red->green; independent review APPROVE (non-blocking: oh-pipeline.sh launch/harvest call deleted scripts \u2014 OUT; protected-paths stale lines -> T6).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which legs remain in verify-run.sh, and which test proves every non-reference leg survived by name?",
+        "Which file, if any, still invokes a deleted path \u2014 how did you search (exact command), and does the search cover CI, verify-run.sh, Makefiles and docker-compose?",
+        "Is any leg left that would now always report ok without running anything?"
+      ],
+      "threats": [
+        {
+          "class": "partial-failure",
+          "attack": "a retired leg's removal leaves verify-run.sh calling a deleted script, so the gate fails on every run or a leg reports ok without doing anything",
+          "defence": "every script path verify-run.sh invokes exists in the tree; retired legs are removed whole, including their record lines",
+          "test": "test_verify_run_invokes_only_existing_scripts"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "retiring the reference legs also drops a non-reference leg (go build/vet, reviewer server, backend integration, frontend tsc/vitest/lint/build, browser specs), silently weakening the gate",
+          "defence": "each non-reference leg is still present by its record name",
+          "test": "test_verify_run_keeps_non_reference_legs"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "a CI workflow step still runs a deleted script and fails every push, or is left as a no-op",
+          "defence": "every ./scripts/ path in .github/workflows exists",
+          "test": "test_ci_invokes_only_existing_scripts"
+        }
+      ],
+      "out_of_scope": [
+        "scripts/oh-*.sh and tasks/ (OpenHands; separate owner decision)",
+        "code comments elsewhere",
+        "docs/compatibility/*.md other than reference-fingerprint.json (T5)"
+      ],
+      "tokens_spent": 30000,
+      "review_tokens": 60000
+    },
+    {
+      "id": "T7",
+      "title": "Rewrite top-level docs and GitHub templates for godo's own goal",
+      "description": "SCOPE SELF-CHECK (run first): grep -lci odoo README.md CLAUDE.md QUICK_START.md docs/GETTING_STARTED.md CONTRIBUTING.md SECURITY.md docs/SECURITY.md .github/ISSUE_TEMPLATE/config.yml .github/ISSUE_TEMPLATE/1_bug_form.yml .github/PULL_REQUEST_TEMPLATE.md \u2014 these are the files you may edit; you also delete DEVELOPMENT_PLAN.md, HANDOFF.md, IMPROVEMENT_PLAN.md.\nRead .softhouse/briefs/2026-12-08-goal-reset/brief.md and the approved docs/PRODUCT_SCOPE.md. README.md: lead with the vision (modern business suite in Go) and link docs/PRODUCT_SCOPE.md and docs/completeness/REPORT.md. CLAUDE.md: change the overview from 'inspired by Odoo' to godo's goal; at most two Odoo mentions, only to explain why wire identifiers such as res.company keep their names; link PRODUCT_SCOPE.md. QUICK_START.md, docs/GETTING_STARTED.md, CONTRIBUTING.md: remove Odoo content and make the commands, ports, service names and database names match docker-compose.yml and backend/go.mod as they are (read them; do not change them); link PRODUCT_SCOPE.md from GETTING_STARTED. SECURITY.md and docs/SECURITY.md: godo's own policy using the reporting channel the owner chose (recorded in T8's note \u2014 the orchestrator puts it in your TASK BLOCK). .github/ISSUE_TEMPLATE/config.yml, 1_bug_form.yml and PULL_REQUEST_TEMPLATE.md: godo's own links and wording (the PR template must not ask for capability ids from the retired ledger). Delete the three stale plan files.\nPlanning-time result (red): DEVELOPMENT_PLAN.md still present.\nDone when: bash -c 'for f in DEVELOPMENT_PLAN.md HANDOFF.md IMPROVEMENT_PLAN.md; do test ! -e \"$f\" || { echo \"still present: $f\"; exit 1; }; done; n=0; for f in README.md QUICK_START.md docs/GETTING_STARTED.md CONTRIBUTING.md SECURITY.md docs/SECURITY.md .github/ISSUE_TEMPLATE/config.yml .github/ISSUE_TEMPLATE/1_bug_form.yml .github/PULL_REQUEST_TEMPLATE.md; do c=$(grep -ci odoo \"$f\"); n=$((n+c)); done; [ \"$n\" -eq 0 ] || { echo \"odoo mentions in top docs: $n\"; exit 1; }; [ $(grep -ci odoo CLAUDE.md) -le 2 ] || { echo CLAUDE.md; exit 1; }; grep -c PRODUCT_SCOPE.md README.md CLAUDE.md docs/GETTING_STARTED.md >/dev/null && echo OK' \u2192 exit 0, prints OK",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "README.md",
+        "CLAUDE.md",
+        "QUICK_START.md",
+        "docs/GETTING_STARTED.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        "docs/SECURITY.md",
+        ".github/ISSUE_TEMPLATE/config.yml",
+        ".github/ISSUE_TEMPLATE/1_bug_form.yml",
+        ".github/PULL_REQUEST_TEMPLATE.md",
+        "DEVELOPMENT_PLAN.md",
+        "HANDOFF.md",
+        "IMPROVEMENT_PLAN.md",
+        ".softhouse/handoff/2026-12-08-goal-reset/T7.md"
+      ],
+      "dependencies": [
+        "T2",
+        "T8"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "Top docs/templates rewritten; SECURITY.md -> GitHub private reporting; 3 plan files deleted; ports/env spot-checked. Backlog: backend/config.yaml.example odoo creds, start.sh stale ports.",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "docs/architecture/* other than links (T5 owns CORE_IMPLEMENTATION_DECISIONS.md)",
+        "docker-compose.yml, go.mod or any code (documentation only)"
+      ],
+      "tokens_spent": 82000
+    },
+    {
+      "id": "T5",
+      "title": "Retire the compatibility ledger and Odoo comparison docs",
+      "description": "SCOPE SELF-CHECK (run first): git grep -lE 'docs/compatibility|MATRIX\\.md|compatibility/SCOPE\\.md|GODO_VS_ODOO_COMPARISON' -- '*.md' '*.yml' '*.yaml' '*.sh' 'Makefile' ':!docs/completeness' ':!.softhouse' ':!docs/compatibility' ':!scripts/oh-*' ':!tasks' \u2014 after T4 and T7 it must list only docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md.\nRead .softhouse/briefs/2026-12-08-goal-reset/brief.md. THREATS FIRST: write scripts/tests/test_no_retired_doc_links.py (unittest) with the test named in THREATS: it scans tracked *.md, *.yml, *.yaml, *.sh and Makefiles, excluding docs/completeness/, .softhouse/, scripts/oh-*, tasks/ and backend/**/migrations/, and fails on any reference to a deleted path; watch it fail. Then `git rm` the seven files and the now-empty docs/compatibility directory, and re-point CORE_IMPLEMENTATION_DECISIONS.md's links to docs/PRODUCT_SCOPE.md (or drop a link whose target no longer has an equivalent; keep the decisions' text).\nPlanning-time result (red): MATRIX.md present; test file absent.\nDone when: bash -c 'set -o pipefail; for f in docs/compatibility/SCOPE.md docs/compatibility/MATRIX.md docs/compatibility/CURRENT_STATUS.md docs/compatibility/OPENHANDS_TASK_PACKAGE.md docs/compatibility/RUN_QUEUE.md docs/compatibility/TASK_TEMPLATE.md docs/architecture/GODO_VS_ODOO_COMPARISON.md; do test ! -e \"$f\" || { echo \"still present: $f\"; exit 1; }; done; python3 -m unittest scripts/tests/test_no_retired_doc_links.py 2>&1 | tail -3 && grep -c \"def test_no_live_doc_links_to_retired_compat_docs\" scripts/tests/test_no_retired_doc_links.py' \u2192 exit 0, unittest OK, count 1",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docs/compatibility/SCOPE.md",
+        "docs/compatibility/MATRIX.md",
+        "docs/compatibility/CURRENT_STATUS.md",
+        "docs/compatibility/OPENHANDS_TASK_PACKAGE.md",
+        "docs/compatibility/RUN_QUEUE.md",
+        "docs/compatibility/TASK_TEMPLATE.md",
+        "docs/architecture/GODO_VS_ODOO_COMPARISON.md",
+        "docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md",
+        "docs/PRODUCT_SCOPE.md (only its status-line mention of docs/compatibility/SCOPE.md)",
+        "scripts/tests/test_no_retired_doc_links.py",
+        ".softhouse/handoff/2026-12-08-goal-reset/T5.md"
+      ],
+      "dependencies": [
+        "T4",
+        "T7"
+      ],
+      "status": "done",
+      "attempts": 1,
+      "note": "files_hint widened before launch: PRODUCT_SCOPE.md status line names the retired SCOPE.md. Review 1 REJECT (CORE_IMPLEMENTATION_DECISIONS renamed MATRIX.md to \"capability ledger\" in live instructions); orchestrator micro-fix: doc status -> historical with dated note; test comment corrected. Tests green.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which live file still references a deleted doc \u2014 what exact search, with what exclusions, and why is each exclusion a dated record or OUT of scope?",
+        "Does the link test fail when a deleted path is mentioned (show the red), and pass now?",
+        "Did any decision text in CORE_IMPLEMENTATION_DECISIONS.md change beyond its links?"
+      ],
+      "threats": [
+        {
+          "class": "partial-failure",
+          "attack": "a live doc, template or script still links a deleted ledger or scope file, leaving dead links for contributors (or a script that reads it)",
+          "defence": "no tracked live doc, workflow or script references a retired path; dated records are excluded by an explicit list",
+          "test": "test_no_live_doc_links_to_retired_compat_docs"
+        }
+      ],
+      "out_of_scope": [
+        "docs/completeness/ (dated record)",
+        "code comments naming MATRIX row ids",
+        "scripts/oh-*.sh and tasks/"
+      ],
+      "tokens_spent": 55000,
+      "review_tokens": 65000,
+      "failure_tags": [
+        "doc-edit-points-at-retired-artifact"
+      ],
+      "reviewer_notes": "blocking fixed by orchestrator; non-blocking: oh-pipeline/oh-autolaunch read RUN_QUEUE.md (OUT); .softhouse live files -> T6; test misses bare RUN_QUEUE.md/CURRENT_STATUS.md names."
+    },
+    {
+      "id": "T6",
+      "title": "Update the pipeline's own config to the new goal",
+      "description": "SCOPE SELF-CHECK (run first): grep -nE 'MATRIX|8070|odoo|reference|differential|ledger' on the four files.\nOrchestrator task. patterns.md: drop HARD GATES 3 (ledger), 5 (shared reference), 8 (GODO_URL default) and the 'check the pinned reference' gate; rewrite gate 7's reason (wire identifiers keep their names because renaming is a large migration nobody has asked for, not because of differentials); add the product-scope pointer; drop the reference rows from the topology table and the reference-residue fact. worker-context.md, uat.md (leg count and list), protected-paths.txt (MATRIX and fingerprint lines; add docs/PRODUCT_SCOPE.md): same. Archive removed material to patterns-archive.md with the date and reason.\nPlanning-time result (red): stale lines > 0.\nDone when: bash -c 'n=$(cat .softhouse/patterns.md .softhouse/worker-context.md .softhouse/uat.md .softhouse/protected-paths.txt | grep -cE \"MATRIX\\.md|:8070|odoo-ref|reference-fingerprint|differential|compatibility-summary\"); [ \"$n\" -eq 0 ] || { echo \"$n stale lines\"; exit 1; }; [ $(wc -l < .softhouse/patterns.md) -le 150 ] && echo OK' \u2192 exit 0, prints OK",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "opus",
+      "target": "ci",
+      "files_hint": [
+        ".softhouse/patterns.md",
+        ".softhouse/worker-context.md",
+        ".softhouse/uat.md",
+        ".softhouse/protected-paths.txt",
+        ".softhouse/roadmap-core-framework.md"
+      ],
+      "dependencies": [
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "patterns.md gates 3/5/7/8 + reference gate rewritten (148\u2192118 lines); worker-context, uat (9 legs), protected-paths (adds PRODUCT_SCOPE.md) updated; roadmap-core-framework.md marked superseded; removed text archived. Done-when OK.",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: Scope IN / OUT"
+      ]
+    }
+  ]
 }

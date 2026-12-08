@@ -31,8 +31,7 @@ import (
 // reference instead of writing the caller's records.
 //
 // godo cannot execute a Python `code` action (the executor has no Python
-// engine), so that state stays a recorded divergence in
-// internal/compatdiff/ir_cron_direct_trigger_differential_test.go. The states
+// engine), so that state stays a recorded divergence. The states
 // the executor handles (object_create, object_write, and any others it gains)
 // run through it.
 func registerCronMethods(dbPool *db.Pool, reg *registry.Registry) {

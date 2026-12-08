@@ -1,40 +1,29 @@
 # Security Policy
 
+godo is pre-release software and is not production-ready. Known security gaps are tracked in [docs/completeness/REPORT.md](docs/completeness/REPORT.md) and [docs/PRODUCT_SCOPE.md](docs/PRODUCT_SCOPE.md#current-gaps). The security architecture is described in [docs/SECURITY.md](docs/SECURITY.md).
+
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 18.0    | :white_check_mark: |
-| 17.0    | :white_check_mark: |
-| 16.0    | :white_check_mark: |
-| <=15.0  | :x:                |
+There are no releases yet. Only the `main` branch is supported; fixes land there.
 
 ## Reporting a Vulnerability
 
-Please share privately the details of your security vulnerability by contacting our Security Team:
-[Contact Info](https://www.odoo.com/security-report)
+Please report vulnerabilities privately using GitHub private vulnerability reporting:
 
-Make sure to include as much information as possible, with the detailed steps to reproduce the problem,
-the versions that are affected, the expected results and actual results, and any other information that
-might help us react faster and more efficiently.
+- <https://github.com/buya-v/godo/security/advisories/new>, or
+- the repository's **Security** tab, then **Report a vulnerability**.
 
-We tend to prefer _text-based descriptions_ accompanied with a proof-of-concept script/exploit, rather
-than screenshots and videos.
+**Do not open a public issue, pull request or discussion for a vulnerability.**
 
-Our [Responsible Disclosure](https://www.odoo.com/security-report) page gives an overview of the
-process, including:
+Please include:
 
- - Our Incident Response Procedure (what will happen after you report an issue)
- - Our Rules (what you can and cannot do while researching security issues)
- - Guidelines with **DO REPORT** and **DO NOT REPORT** issues
-   (what kind of issues will be accepted/rejected)
+- the affected commit SHA or branch, and the component (API endpoint, module, web client);
+- clear steps to reproduce, ideally a text description with a proof-of-concept script or request;
+- expected and actual results, and the impact you believe it has;
+- any configuration needed (for example whether development mode was on).
 
+## What to Expect
 
-## Important note
+We aim to acknowledge a report within a few days, then triage it, keep you informed in the advisory, and credit you when the fix is published unless you prefer otherwise. Please give us reasonable time to fix the issue before disclosing it publicly.
 
-We receive a majority of security reports that have little to no impact on the security of Odoo or
-the Odoo Cloud, and we ultimately have to reject them. To avoid a disappointing experience when
-contacting us, please try to put together a proof-of-concept attack and take a critical look at
-what's really at risk.
-If the proposed attack scenario turns out unrealistic, your report will probably be rejected.
-Also be sure to review our list of [non-qualifying issues](https://www.odoo.com/security-report#what).
+Findings that are already listed as known gaps in the completeness report are still welcome, but may already be tracked.

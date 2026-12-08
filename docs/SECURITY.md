@@ -1,5 +1,7 @@
 # GODO Security Documentation
 
+> **Status:** this describes the intended security architecture of a pre-release system. Several P0 gaps exist today (for example default development logins, a built-in JWT fallback key, and the field-access default not working as described below); they are tracked in [completeness/REPORT.md](completeness/REPORT.md) and [PRODUCT_SCOPE.md](PRODUCT_SCOPE.md#current-gaps). Do not treat godo as production-ready. To report a vulnerability, see the root [SECURITY.md](../SECURITY.md).
+
 **Last Updated:** January 29, 2026
 
 ---
@@ -60,7 +62,7 @@ All authentication events are recorded:
 
 ## Authorization
 
-GODO implements a **three-layer authorization model**, inspired by Odoo:
+GODO implements a **three-layer authorization model**:
 
 ### Layer 1: Model Access Rights (`ir.model.access`)
 
@@ -121,7 +123,7 @@ The default behavior when **no field access rules** are defined for a model/fiel
 | Production (default) | `false` | Fields without explicit rules are **denied** when the model has any field rules. Models without any field rules allow all fields. |
 | Development | `true` (automatic) | All fields are accessible unless explicitly denied |
 
-**Important**: When switching from development to production, ensure field access rules exist for all models that need them, or set `field_access_default_allow=true` for Odoo-compatible behavior.
+**Important**: When switching from development to production, ensure field access rules exist for all models that need them, or set `field_access_default_allow=true` to allow fields that have no explicit rule.
 
 ### Defining Field Access Rules
 
@@ -232,7 +234,7 @@ security:
   development: false
 
   # Field access default policy when no rules are defined
-  # false = deny (secure default), true = allow (Odoo-compatible)
+  # false = deny (secure default), true = allow
   field_access_default_allow: false
 ```
 

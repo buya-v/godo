@@ -1,12 +1,12 @@
 # Contributing to GODO
 
-Thank you for your interest in contributing to GODO! This document provides guidelines and information for contributors.
+Thank you for your interest in contributing to GODO! This document provides guidelines and information for contributors. Read [docs/PRODUCT_SCOPE.md](docs/PRODUCT_SCOPE.md) first: it defines what godo is and what is out of scope. To report a vulnerability, see [SECURITY.md](SECURITY.md); do not open a public issue.
 
 ## Development Setup
 
 ### Prerequisites
 
-- Go 1.21+
+- Go (version in `backend/go.mod`)
 - Node.js 18+
 - PostgreSQL 15+
 - Docker & Docker Compose (optional, for containerized development)
@@ -15,16 +15,16 @@ Thank you for your interest in contributing to GODO! This document provides guid
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourorg/godo.git
+   git clone https://github.com/buya-v/godo.git
    cd godo
    ```
 
 2. **Set up the database**
    ```bash
-   # Using Docker
-   docker-compose up -d db
+   # Using Docker (PostgreSQL on localhost:5434, Redis on localhost:6380)
+   docker compose up -d postgres redis
 
-   # Or configure your local PostgreSQL
+   # Or configure your local PostgreSQL and point the DB_* variables at it
    createdb godo
    ```
 
@@ -41,11 +41,7 @@ Thank you for your interest in contributing to GODO! This document provides guid
    npm install
    ```
 
-5. **Run migrations**
-   ```bash
-   cd backend
-   ./godo migrate up
-   ```
+5. **Migrations** are applied automatically when the server starts (run it from `backend/`). See [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) for the environment variables.
 
 6. **Start development servers**
    ```bash
