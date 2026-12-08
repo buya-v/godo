@@ -165,9 +165,9 @@
       "dependencies": [
         "T3"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "17 paths retired; verify-run 5 legs kept; CI ledger step removed; 3 threat tests red->green; independent review APPROVE (non-blocking: oh-pipeline.sh launch/harvest call deleted scripts \u2014 OUT; protected-paths stale lines -> T6).",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -199,7 +199,9 @@
         "scripts/oh-*.sh and tasks/ (OpenHands; separate owner decision)",
         "code comments elsewhere",
         "docs/compatibility/*.md other than reference-fingerprint.json (T5)"
-      ]
+      ],
+      "tokens_spent": 30000,
+      "review_tokens": 60000
     },
     {
       "id": "T7",

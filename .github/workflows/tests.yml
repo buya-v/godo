@@ -57,9 +57,6 @@ jobs:
           file: ./backend/coverage.out
           flags: backend
 
-      - name: Summarize compatibility ledger
-        run: ./scripts/compatibility-summary.sh
-
   frontend-tests:
     name: Frontend Tests
     runs-on: ubuntu-latest

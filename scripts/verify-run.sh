@@ -5,14 +5,11 @@
 #
 #   1. go build and go vet
 #   2. rebuild and restart the reviewer dev server on :8081 from this tree
-#      (browser and differential checks must exercise the code under review,
-#      not whatever binary happened to be running)
-#   3. reference-state fingerprint (REF-001): the pinned reference must still
-#      serve the settings recorded in
-#      docs/compatibility/reference-fingerprint.json
-#   4. backend integration suite, summarised by scripts/test-summary.py
-#   5. frontend: tsc, vitest, lint, build
-#   6. browser specs: view-arch, relational-widgets and action-stack ALWAYS,
+#      (the browser checks must exercise the code under review, not whatever
+#      binary happened to be running)
+#   3. backend integration suite, summarised by scripts/test-summary.py
+#   4. frontend: tsc, vitest, lint, build
+#   5. browser specs: view-arch, relational-widgets and action-stack ALWAYS,
 #      plus any spec the change touched. The view specs run even for a
 #      backend-only change: a registry label change is rendered by the browser,
 #      and skipping them for a change with no frontend files is how 798a6e7
@@ -23,7 +20,7 @@
 # retried: a flaky failure is reported as a failure, to be diagnosed rather
 # than re-run until green.
 #
-#   --skip-e2e   omit step 6 (say so when reporting results)
+#   --skip-e2e   omit step 5 (say so when reporting results)
 set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -85,43 +82,6 @@ fi
 
 cd "$repo_root" || exit 1
 
-echo "== reference residue"
-# The stock differentials validate the pickings they seed, and Odoo refuses to
-# unlink a 'done' picking, so they CANNOT clean up through the ORM: every gate
-# run leaves roughly 80 pickings behind on the shared reference. Now that the
-# fingerprint pins data-row counts exactly, that residue would fail the
-# reference-state leg of the NEXT gate and keep failing it, so the purge runs
-# here, before the fingerprint is checked. Without this the exact pin makes the
-# gate permanently red rather than catching anything.
-# CONFIRM=1 is deliberate: the script is safe by default and only reports. It
-# carries fourteen dependency guards -- including "non-marker move anywhere" --
-# and refuses with exit 2 rather than deleting if anything that is not test
-# residue points at the targets, so a guard trip is a signal for a human, not a
-# purge to retry.
-CONFIRM=1 "$repo_root/scripts/purge-reference-test-residue.sh" >"$out/residue.log" 2>&1
-purge_rc=$?
-purged=$(awk '/^== deleting/{d=1} d&&/^DELETE [0-9]+$/{n+=$2} END{print n+0}' "$out/residue.log")
-case $purge_rc in
-  0) record "reference residue" "ok (purged $purged row(s) of differential residue)" ;;
-  2) sed 's/^/  /' "$out/residue.log" >&2 || true
-     record "reference residue" "FAILED: guards tripped, nothing deleted (see $out/residue.log)" ;;
-  *) sed 's/^/  /' "$out/residue.log" >&2 || true
-     record "reference residue" "FAILED: purge error (see $out/residue.log)" ;;
-esac
-
-echo "== reference state"
-# REF-001: the pinned reference must serve the settings the committed
-# fingerprint records. A probe that switched on the Pricelists setting made six
-# unrelated view-arch differentials fail an hour later, so this runs before the
-# backend stage and prints the exact diff instead of letting unrelated
-# differentials fail.
-if "$repo_root/scripts/odoo-reference.sh" fingerprint >"$out/reference.log" 2>&1; then
-  record "reference state" "ok"
-else
-  sed 's/^/  /' "$out/reference.log" >&2 || true
-  record "reference state" "FAILED: reference fingerprint drift (see $out/reference.log)"
-fi
-
 echo "== backend integration suite"
 ./scripts/test-backend.sh integration >"$out/backend.log" 2>&1
 summary="$(python3 scripts/test-summary.py test-results/backend/integration.json 2>&1)"
@@ -130,82 +90,6 @@ if python3 scripts/test-summary.py test-results/backend/integration.json >/dev/n
   record "backend integration" "ok: $(head -1 <<<"$summary")"
 else
   record "backend integration" "FAILED: $(head -1 <<<"$summary") (see $out/backend-summary.txt)"
-fi
-
-echo "== ledger shape"
-# Every capability row in MATRIX.md must parse as five cells with a known
-# status. Runs append evidence to rows, and a missing space before a pipe once
-# merged a row's evidence and status cells, which the summary then misread.
-if python3 - "$repo_root/docs/compatibility/MATRIX.md" >"$out/ledger.log" 2>&1 <<'LEDGER'
-import re, sys
-allowed = {"Not started", "Investigating", "Implementing", "Locally verified",
-           "Differentially verified", "Accepted exclusion"}
-bad = []
-for number, line in enumerate(open(sys.argv[1]), 1):
-    if not re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) or line.startswith("| ID |"):
-        continue
-    cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
-    if len(cells) != 5 or cells[3] not in allowed:
-        bad.append(f"line {number}: {cells[0]} has {len(cells)} cells, status {cells[3][:40]!r}" if len(cells) > 3 else f"line {number}: {cells[0]} has {len(cells)} cells")
-print("\n".join(bad) if bad else "all capability rows well-formed")
-sys.exit(1 if bad else 0)
-LEDGER
-then record "ledger shape" "ok"; else record "ledger shape" "FAILED (see $out/ledger.log)"; fi
-
-echo "== ledger criteria"
-# A row's last column is its acceptance criterion. Runs have rewritten it to fit
-# their own work and then promoted the row against the new text, three times.
-# The criterion may only change deliberately: set VERIFY_ALLOW_CRITERIA_CHANGE=1
-# for a commit that means to.
-if git -C "$repo_root" show HEAD:docs/compatibility/MATRIX.md >"$out/matrix-head.md" 2>/dev/null \
-  && python3 - "$out/matrix-head.md" "$repo_root/docs/compatibility/MATRIX.md" >"$out/criteria.log" 2>&1 <<'CRITERIA'
-import re, sys
-def criteria(path):
-    rows = {}
-    for line in open(path):
-        if re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) and not line.startswith("| ID |"):
-            cells = [c.strip() for c in line.strip().strip("|").split(" | ")]
-            rows[cells[0]] = cells[-1]
-    return rows
-head, now = criteria(sys.argv[1]), criteria(sys.argv[2])
-changed = [k for k in now if k in head and head[k] != now[k]]
-print("\n".join(f"{k}: criterion changed" for k in changed) or "no criterion changed")
-sys.exit(1 if changed else 0)
-CRITERIA
-then
-  record "ledger criteria" "ok"
-elif [[ "${VERIFY_ALLOW_CRITERIA_CHANGE:-}" == "1" ]]; then
-  record "ledger criteria" "changed, allowed by VERIFY_ALLOW_CRITERIA_CHANGE (see $out/criteria.log)"
-else
-  record "ledger criteria" "FAILED: an acceptance criterion changed (see $out/criteria.log)"
-fi
-
-echo "== ledger evidence"
-# Evidence is append-only: a row's text before its status cell must still start
-# with what HEAD recorded. Runs have rewritten or truncated earlier evidence, and
-# a stray "|" inside appended text splits a row. The status and criterion cells
-# are split off from the right, so a pipe inside the evidence cannot hide a
-# rewrite. Set VERIFY_ALLOW_EVIDENCE_REWRITE=1 for a commit that means to.
-if python3 - "$out/matrix-head.md" "$repo_root/docs/compatibility/MATRIX.md" >"$out/evidence.log" 2>&1 <<'EVIDENCE'
-import re, sys
-def bodies(path):
-    rows = {}
-    for line in open(path):
-        line = line.rstrip("\n")
-        if re.match(r"^\| [A-Z][A-Z0-9-]+ \|", line) and not line.startswith("| ID |"):
-            rows[line.split(" | ", 1)[0]] = line.rsplit(" | ", 2)[0].rstrip()
-    return rows
-head, now = bodies(sys.argv[1]), bodies(sys.argv[2])
-bad = [k for k in head if k in now and not now[k].startswith(head[k])]
-print("\n".join(f"{k}: earlier evidence was rewritten or removed" for k in bad) or "evidence only appended")
-sys.exit(1 if bad else 0)
-EVIDENCE
-then
-  record "ledger evidence" "ok"
-elif [[ "${VERIFY_ALLOW_EVIDENCE_REWRITE:-}" == "1" ]]; then
-  record "ledger evidence" "rewritten, allowed by VERIFY_ALLOW_EVIDENCE_REWRITE (see $out/evidence.log)"
-else
-  record "ledger evidence" "FAILED: earlier evidence was rewritten (see $out/evidence.log)"
 fi
 
 # Lean mode: an OpenHands run in the worktree carries its own agent, dev
