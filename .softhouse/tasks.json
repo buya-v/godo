@@ -25,7 +25,9 @@
     "Minimum signing-secret length (a short weak SECRET_KEY is accepted in production) \u2014 T2 review",
     "GetJWTSecret before config.Load would ignore an env-only SECRET_KEY (locks out, not opens) \u2014 T2 review",
     "godo seed CLI inserts users with one fixed argon2 hash (cmd/godo/seed.go:127) \u2014 T3 review",
-    "GODO_TEST=1 enables dev mode (admin/admin) \u2014 document never to set it in production (T10)"
+    "GODO_TEST=1 enables dev mode (admin/admin) \u2014 document never to set it in production (T10)",
+    "i18n list/bundle loads every candidate (model,res_id) and searches with an unbounded id IN list per request \u2014 needs a DB join at scale (T4)",
+    "Translation writes check record readability, not per-operation write rules (P1 per-operation rule modes)"
   ],
   "tasks": [
     {
@@ -182,9 +184,9 @@
         ".softhouse/handoff/2026-12-08-security-hardening/T4.md"
       ],
       "dependencies": [],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "Translation routes need login; writes need model write + readable record; term (no res_id) writes superuser-only; list/bundle filtered via ORM (rules + Organisation). Review 1 REJECT (term translation defacement across Organisations); fixed + TestTermTranslationWriteRequiresAdministrator (orchestrator mutation-verified red). Unused per-request LoadTranslations removed.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -220,6 +222,11 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
+      ],
+      "tokens_spent": 140000,
+      "review_tokens": 86000,
+      "failure_tags": [
+        "review-caught-defect"
       ]
     },
     {
