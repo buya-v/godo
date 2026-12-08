@@ -1,0 +1,713 @@
+{
+  "run_id": "2026-12-08-security-hardening",
+  "pipeline_version": "3.1.6",
+  "feature": "Security hardening: close the eight security P0s and a usable production first run",
+  "requirement": "plan the security hardening run",
+  "status": "complete",
+  "isolation": "shared-sequential",
+  "engine": "agent",
+  "budget_tokens": 3000000,
+  "brief": ".softhouse/briefs/2026-12-08-security-hardening/brief.md",
+  "external_sources": [],
+  "uat": ".softhouse/uat.md (backend integration leg, run by T11; browser specs not run: dev-mode logins unchanged)",
+  "type_baseline": {
+    "command": "cd backend && go vet ./...",
+    "errors": 0,
+    "file": null
+  },
+  "design_reviews": 2,
+  "design_review_note": "T7 (revocation) and T9 (mail scoping) propose new mechanisms; their designs are written into the task descriptions and approved with the plan.",
+  "verified": null,
+  "base_commit": "7e7099240abd75f50e2bf9e83f481efa484c9ea2",
+  "halt_reason": null,
+  "status_before_halt": null,
+  "backlog": [
+    "Minimum signing-secret length (a short weak SECRET_KEY is accepted in production) \u2014 T2 review",
+    "GetJWTSecret before config.Load would ignore an env-only SECRET_KEY (locks out, not opens) \u2014 T2 review",
+    "godo seed CLI inserts users with one fixed argon2 hash (cmd/godo/seed.go:127) \u2014 T3 review",
+    "GODO_TEST=1 enables dev mode (admin/admin) \u2014 document never to set it in production (T10)",
+    "i18n list/bundle loads every candidate (model,res_id) and searches with an unbounded id IN list per request \u2014 needs a DB join at scale (T4)",
+    "Translation writes check record readability, not per-operation write rules (P1 per-operation rule modes)",
+    "CreateBatch fast path skips create hooks incl. the ir.rule guard (no production callers) \u2014 T5 review",
+    "Concurrent Reloads are last-writer-wins (older snapshot can win) \u2014 T5 review",
+    "Record rule perm_* flags are never loaded (P1 per-operation modes)",
+    "Administration / Access Rights holders can write res.users is_superuser/groups_id under the default \u2014 consider a field-access row (T6 review)",
+    "Field-access rows match groups by res_groups.name (two same-named groups share grants) \u2014 T6 review",
+    "Server actions / workflow engine call Write outside a transaction: version bump can commit before the m2m rewrite (actions/server.go:268, workflow/engine.go:514) \u2014 T7 review N2",
+    "Renaming a res.groups row does not bump versions (group caches keyed by name) \u2014 T7 review N4",
+    "GetByID loads the full datas blob before authorization (timing + performance) \u2014 T8 review",
+    "Superuser outside a parent Organisation may get 404 on its attachments (functional) \u2014 T8 review",
+    "action_feedback lets anyone with write ACL complete/delete parentless activities of others (mail_methods.go:1400) \u2014 T9 review",
+    "many2one labels to ir.attachment/mail.message are sudo-read (name leak, Odoo-equivalent) \u2014 T9 review",
+    "search_read pays the parent scope twice; unfiltered ir.attachment search does a full DISTINCT on res_model \u2014 T9 review",
+    "onchange Organisation subtest does not discriminate (superuser read also applies Organisation scope) \u2014 T12 review"
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Owner decides the field-access default",
+      "description": "Asked with plan approval. Outside dev mode a non-superuser can read or write NO field today (0 ir.model.fields.access rows; DefaultAllow is forced to the dev flag at service.go:42,592). Options: (A, recommended) allow a field unless an ir.model.fields.access row restricts it \u2014 model ACLs and record rules stay deny-by-default; (B) deny unless granted, and seed field-access rows for every included app.\nPlanning-time result (red): see below.\nDone when: the owner's answer is recorded verbatim in .softhouse/uat-evidence/2026-12-08-security-hardening/T1-acceptance.log ending RESULT: PASS (orchestrator: test -f that log)",
+      "agent_role": "designer",
+      "executor": "user",
+      "model": "\u2014",
+      "target": "security",
+      "files_hint": [],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 0,
+      "note": "Owner: Allow unless restricted.",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-security-hardening/T1-acceptance.log"
+    },
+    {
+      "id": "T2",
+      "title": "JWT signing key: no constant fallback; refuse to start insecurely",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n 'change-me-in-production' -- backend \u2014 every hit must be in files_hint (tests that set the env var are fine to leave).\nGap: security-and-base G4. Remove the constant fallback at jwt.go:42. Outside development mode, an unset or default secret (JWT_SECRET / SECRET_KEY / security.secret_key = 'change-me-in-production') is a startup error: make Config.Validate return an error and main.go exit non-zero with a clear message. In development mode with no secret configured, generate a random 32-byte key per process (log once that tokens will not survive a restart). Keep JWT_SECRET precedence.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestJWTRejectsTokenSignedWithLegacyConstant|TestConfigRefusesDefaultSecretOutsideDevelopment|TestDevelopmentSecretIsNotTheLegacyConstant)$\" ./internal/auth/ ./internal/config/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestJWTRejectsTokenSignedWithLegacyConstant|TestConfigRefusesDefaultSecretOutsideDevelopment|TestDevelopmentSecretIsNotTheLegacyConstant) \"' \u2192 exit 0, prints 3",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/auth/jwt.go",
+        "backend/internal/auth/jwt_test.go",
+        "backend/internal/config/config.go",
+        "backend/internal/config/config_test.go",
+        "backend/cmd/server/main.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T2.md"
+      ],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 0,
+      "note": "No constant fallback; Validate refuses unset/default secret outside dev (server exits 1, verified by build+run); dev = random per-process key. Review APPROVE.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Where else could a default secret still reach the signer (config file defaults, env precedence)? Show the search.",
+        "What exactly happens at startup outside dev mode with SECRET_KEY unset, and which test proves it?",
+        "Can any test or tool now need the constant, and what did you change for it?"
+      ],
+      "threats": [
+        {
+          "class": "authz",
+          "attack": "anyone who read the public repo mints a token for uid 1 with the old constant",
+          "defence": "a token signed with the legacy constant is rejected; the constant no longer exists in the signing path",
+          "test": "TestJWTRejectsTokenSignedWithLegacyConstant"
+        },
+        {
+          "class": "authz",
+          "attack": "an operator starts production without setting a secret and the server runs with a guessable key",
+          "defence": "Validate returns an error outside dev mode for an unset or default secret, and the server exits",
+          "test": "TestConfigRefusesDefaultSecretOutsideDevelopment"
+        },
+        {
+          "class": "authz",
+          "attack": "dev mode silently falls back to a well-known key",
+          "defence": "in dev mode with no secret the key is random per process, never the legacy constant",
+          "test": "TestDevelopmentSecretIsNotTheLegacyConstant"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 76000,
+      "review_tokens": 70000
+    },
+    {
+      "id": "T3",
+      "title": "No default logins outside dev mode; a usable first-run admin",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n -E 'SetupTestSecurity|BootstrapDefaultUser|DebugSecurityState' -- backend \u2014 hits must be in files_hint.\nGaps: security-and-base G3; release-readiness G2, G3. (1) SetupTestSecurity and DebugSecurityState run only in development mode (main.go:235). (2) BootstrapDefaultUser: in development mode keep admin/admin (the dev stack and browser specs use it). Outside dev mode, when no admin exists: take the initial password from GODO_ADMIN_PASSWORD; if unset, generate a random 20+ char password and log it ONCE at warn level with a clear 'change it' message; either way store it hashed with the project's password hashing (auth package), never plaintext, so production login works without plaintext acceptance (login.go:93-99). Never print a password that came from the env. (3) An existing admin is never touched.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestTestUserNotProvisionedOutsideDevelopment|TestBootstrapAdminPasswordIsNotDefaultOutsideDevelopment|TestBootstrapAdminPasswordIsHashed|TestProductionAdminCanLogIn)$\" ./internal/models/ ./internal/auth/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestTestUserNotProvisionedOutsideDevelopment|TestBootstrapAdminPasswordIsNotDefaultOutsideDevelopment|TestBootstrapAdminPasswordIsHashed|TestProductionAdminCanLogIn) \"' \u2192 exit 0, prints 4",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/cmd/server/main.go",
+        "backend/internal/models/bootstrap.go",
+        "backend/internal/models/bootstrap_test.go",
+        "backend/internal/models/test_security.go",
+        "backend/internal/auth/login.go",
+        "backend/internal/auth/login_test.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T3.md"
+      ],
+      "dependencies": [
+        "T2"
+      ],
+      "status": "done",
+      "attempts": 1,
+      "note": "Prod: no test user; admin from GODO_ADMIN_PASSWORD or one-time generated, hashed; dev-seeded test/test deactivated and admin/admin rotated-or-refused at prod boot. Rework 1 (orchestrator: residual dev credentials were inside the threat). Review APPROVE; orchestrator micro-fix: archived admin no longer blocks prod start (+TestArchivedAdminDoesNotBlockStartup, red without fix).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "With GODO_DEV unset and no GODO_ADMIN_PASSWORD, what does a first boot print and store? Which test shows it?",
+        "Does anything outside dev mode still create, reset or reactivate the test user (show the search)?",
+        "Does the dev stack (GODO_DEV=1) still log in as admin/admin and test/test?"
+      ],
+      "threats": [
+        {
+          "class": "authz",
+          "attack": "anyone logs in as test/test on a production deployment after a restart",
+          "defence": "outside dev mode no test user is created, reset or reactivated",
+          "test": "TestTestUserNotProvisionedOutsideDevelopment"
+        },
+        {
+          "class": "authz",
+          "attack": "a production first run creates admin/admin",
+          "defence": "outside dev mode the bootstrap admin's password is GODO_ADMIN_PASSWORD or random, never 'admin'",
+          "test": "TestBootstrapAdminPasswordIsNotDefaultOutsideDevelopment"
+        },
+        {
+          "class": "leak",
+          "attack": "the seeded admin password sits in res_users in plaintext",
+          "defence": "the bootstrap admin's stored password is a hash the auth package verifies",
+          "test": "TestBootstrapAdminPasswordIsHashed"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "removing dev mode locks every user out (no usable admin)",
+          "defence": "a bootstrap admin created outside dev mode can log in through the normal login path without plaintext acceptance",
+          "test": "TestProductionAdminCanLogIn"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 107000,
+      "review_tokens": 77000,
+      "failure_tags": [
+        "threat-left-as-residual"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "Translation API requires authentication and permission",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n 'func.*Translation\\|i18n' -- backend/internal/api/rest/router_i18n.go | head.\nGap: security-and-base G1. Every translation route needs an authenticated uid (anonymous \u2192 401). Writes and deletes need write permission on the translated model (use the same checkPermission pattern the config-parameter routes use; read that code). The list endpoint must not return translated values of records the caller cannot read: restrict it to records readable through the ORM (record rules + Organisation scope) or to model/field-level term translations only \u2014 state which in the handoff. Language-pack/UI-string read routes used by the login page may stay public only if they expose no record data; list each route and its decision in the handoff.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestTranslationWriteRequiresAuthentication|TestTranslationDeleteRequiresWritePermission|TestTranslationListRequiresAuthentication|TestTranslationListAppliesRecordAccess)$\" ./internal/api/rest/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestTranslationWriteRequiresAuthentication|TestTranslationDeleteRequiresWritePermission|TestTranslationListRequiresAuthentication|TestTranslationListAppliesRecordAccess) \"' \u2192 exit 0, prints 4",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/api/rest/router_i18n.go",
+        "backend/internal/api/rest/router_i18n_test.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T4.md"
+      ],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 1,
+      "note": "Translation routes need login; writes need model write + readable record; term (no res_id) writes superuser-only; list/bundle filtered via ORM (rules + Organisation). Review 1 REJECT (term translation defacement across Organisations); fixed + TestTermTranslationWriteRequiresAdministrator (orchestrator mutation-verified red). Unused per-request LoadTranslations removed.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "List every route in router_i18n.go with its auth requirement after the change.",
+        "How does the list endpoint decide readability \u2014 through which ORM call, and does it apply record rules and Organisation scope?",
+        "Can the frontend's language switch still load UI strings without a login?"
+      ],
+      "threats": [
+        {
+          "class": "authz",
+          "attack": "an anonymous client upserts a translation that every non-English user then sees as a record value",
+          "defence": "anonymous write \u2192 401; authenticated write without write access on the model \u2192 403",
+          "test": "TestTranslationWriteRequiresAuthentication"
+        },
+        {
+          "class": "authz",
+          "attack": "a user without write access deletes translations",
+          "defence": "delete requires write permission on the translated model",
+          "test": "TestTranslationDeleteRequiresWritePermission"
+        },
+        {
+          "class": "leak",
+          "attack": "an anonymous client lists translated record values",
+          "defence": "anonymous list \u2192 401",
+          "test": "TestTranslationListRequiresAuthentication"
+        },
+        {
+          "class": "leak",
+          "attack": "an authenticated user lists translated values of records hidden from them by record rules or Organisation scope",
+          "defence": "the list returns only values for records the caller can read",
+          "test": "TestTranslationListAppliesRecordAccess"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 140000,
+      "review_tokens": 86000,
+      "failure_tags": [
+        "review-caught-defect"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "Record rules fail closed and are validated on write",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'continue' backend/internal/security/service.go | sed -n 1,40p \u2014 find the skip at ~343-352.\nGap: security-and-base G5. (1) LoadRecordRules: a rule whose domain fails to parse or validate makes the model DENY-ALL for that rule's groups (global rule \u2192 for everyone except superuser) until fixed; log at error with the rule id. (2) Creating or writing an ir.rule with a domain_force that does not parse is refused with a validation error (find the ORM hook used for ir.rule writes \u2014 security_cache.go is the existing write hook \u2014 or a model constraint).\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestRecordRuleWithUnparseableDomainDeniesModel|TestIrRuleWriteRejectsInvalidDomain|TestValidRecordRulesStillApplyAfterBadRule)$\" ./internal/security/ ./internal/orm/operations/ ./modules/base/... 2>&1 | grep -cE \"^\\s*--- PASS: (TestRecordRuleWithUnparseableDomainDeniesModel|TestIrRuleWriteRejectsInvalidDomain|TestValidRecordRulesStillApplyAfterBadRule) \"' \u2192 exit 0, prints 3",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/security/service.go",
+        "backend/internal/security/record_rules_failclosed_test.go",
+        "backend/modules/base/models/security_models.go",
+        "backend/internal/orm/operations/security_cache.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T5.md"
+      ],
+      "dependencies": [],
+      "status": "done",
+      "attempts": 1,
+      "note": "Bad rules deny their groups; ir.rule writes validated (strict JSON parser); loads/Reload swap on success, failed first load denies. Rework 1 (Reload emptied rules on failure). Review APPROVE; orchestrator micro-fix: in/not in need a list (scalar typo compiled to TRUE), reload uses context.WithoutCancel; red-then-green verified.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "What happens to a superuser and to groups not named by the bad rule?",
+        "Which write paths can create an ir.rule (ORM, raw SQL, migrations) and which are validated?",
+        "Show the red of the first test on the current tree."
+      ],
+      "threats": [
+        {
+          "class": "authz",
+          "attack": "a typo in a restricting rule leaves the restricted group seeing every row",
+          "defence": "an unparseable rule denies the model for its groups instead of being skipped",
+          "test": "TestRecordRuleWithUnparseableDomainDeniesModel"
+        },
+        {
+          "class": "authz",
+          "attack": "an admin saves a rule godo cannot parse and believes the model is restricted",
+          "defence": "ir.rule create/write with an invalid domain_force is rejected",
+          "test": "TestIrRuleWriteRejectsInvalidDomain"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "fail-closed on one bad rule also disables or corrupts unrelated valid rules",
+          "defence": "other rules on the same and other models keep applying exactly as before",
+          "test": "TestValidRecordRulesStillApplyAfterBadRule"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 175000,
+      "review_tokens": 112000,
+      "failure_tags": [
+        "threat-left-as-residual"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "Field access works outside dev mode per the owner's default",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'DefaultAllow' backend/internal/security/*.go.\nGap: security-and-base G6. Owner's T1 answer (2026-12-08): ALLOW UNLESS RESTRICTED \u2014 security.field_access_default_allow defaults to true in every mode; a field is accessible whenever the model ACL allows it; ir.model.fields.access rows restrict. Honour config.Security.FieldAccessDefaultAllow in NewService AND Reload (service.go:42, :592 currently overwrite it with the dev flag); set the default value of security.field_access_default_allow per the owner's answer; field-access rows still restrict. Update docs/SECURITY.md's field-access section to match.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestFieldAccessDefaultHonoursConfiguration|TestFieldAccessDefaultSurvivesReload|TestNonSuperuserReadsUnrestrictedFieldsInProductionMode|TestFieldAccessRowStillRestrictsInProductionMode)$\" ./internal/security/ ./internal/config/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestFieldAccessDefaultHonoursConfiguration|TestFieldAccessDefaultSurvivesReload|TestNonSuperuserReadsUnrestrictedFieldsInProductionMode|TestFieldAccessRowStillRestrictsInProductionMode) \"' \u2192 exit 0, prints 4",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/security/service.go",
+        "backend/internal/security/field_access.go",
+        "backend/internal/security/field_access_default_test.go",
+        "backend/internal/config/config.go",
+        "docs/SECURITY.md",
+        ".softhouse/handoff/2026-12-08-security-hardening/T6.md"
+      ],
+      "dependencies": [
+        "T1",
+        "T2",
+        "T5"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "Field access default = allow unless restricted in every mode (config default true; env override; unparsable -> deny); single constructor; T5 swap intact; docs/SECURITY.md updated. Review APPROVE (4 mutations caught).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "What is the default now, where is it set, and does dev mode still change it?",
+        "Which test proves a restricting row still restricts?",
+        "Does docs/SECURITY.md now match the code?"
+      ],
+      "threats": [
+        {
+          "class": "partial-failure",
+          "attack": "a production deployment is unusable for every non-superuser (only id is readable)",
+          "defence": "with the owner's default and no field-access rows, a non-superuser reads the fields their model ACL allows",
+          "test": "TestNonSuperuserReadsUnrestrictedFieldsInProductionMode"
+        },
+        {
+          "class": "authz",
+          "attack": "the configured default is silently replaced by the dev flag",
+          "defence": "NewService and Reload both use the configured default",
+          "test": "TestFieldAccessDefaultHonoursConfiguration"
+        },
+        {
+          "class": "authz",
+          "attack": "a Reload (triggered by any ACL edit) flips the default back",
+          "defence": "the default after Reload equals the configured value",
+          "test": "TestFieldAccessDefaultSurvivesReload"
+        },
+        {
+          "class": "leak",
+          "attack": "the new default makes field-access rows stop restricting",
+          "defence": "a field-access row denying a field still denies it outside dev mode",
+          "test": "TestFieldAccessRowStillRestrictsInProductionMode"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 105000,
+      "review_tokens": 90000
+    },
+    {
+      "id": "T7",
+      "title": "Revocation takes effect immediately: cache invalidation and token revocation",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'res_groups_users_rel' backend/internal/api/rest/router.go backend/internal/orm -r; grep -n 'userGroupsCache\\|userInfoCache\\|Cache' backend/internal/security/service.go | head.\nGap: security-and-base G2. DESIGN (approved with the plan): migration 000068 adds res_users.security_version BIGINT NOT NULL DEFAULT 1. The auth/security middleware reads (active, security_version) for the token's uid in ONE primary-key query per request; inactive \u2192 401. The JWT carries the security_version at issue (claim 'sv'); a token whose sv is lower than the current value \u2192 401. The groups and user-info caches are keyed by (uid, security_version), so a bump invalidates every process's cache on its next request. Bump security_version on: any res.users write to groups_id, active, is_superuser, password, company_ids/company_id; any write to res_groups_users_rel (router.go:533, :1337 and the ORM many2many path); logout (main.go:396). Add the column to testutil's fresh-DB bootstrap if testutil builds res_users itself. Keep the existing ir.rule/access reload hook.\nPlanning-time result (red): exit 1, 0.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestRemovedGroupTakesEffectWithoutRestart|TestSuperuserDemotionTakesEffectWithoutRestart|TestArchivedUserTokenRejected|TestLogoutRevokesToken|TestSecurityVersionInvalidatesSecondServiceInstance)$\" ./internal/security/ ./internal/api/... ./internal/auth/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestRemovedGroupTakesEffectWithoutRestart|TestSuperuserDemotionTakesEffectWithoutRestart|TestArchivedUserTokenRejected|TestLogoutRevokesToken|TestSecurityVersionInvalidatesSecondServiceInstance) \"' \u2192 exit 0, prints 5",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/migrations/000068_res_users_security_version.up.sql",
+        "backend/migrations/000068_res_users_security_version.down.sql",
+        "backend/internal/security/service.go",
+        "backend/internal/security/revocation_test.go",
+        "backend/internal/api/middleware/security.go",
+        "backend/internal/api/middleware/auth.go",
+        "backend/internal/auth/jwt.go",
+        "backend/internal/orm/operations/security_cache.go",
+        "backend/internal/api/rest/router.go",
+        "backend/cmd/server/main.go",
+        "backend/internal/testutil/testutil.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T7.md",
+        "backend/internal/models/bootstrap.go",
+        "backend/internal/models/bootstrap_test.go",
+        "backend/internal/bus/stream.go",
+        "backend/internal/bus/stream_revocation_test.go"
+      ],
+      "dependencies": [
+        "T3",
+        "T6"
+      ],
+      "status": "done",
+      "attempts": 1,
+      "note": "res_users.security_version (000068); JWT sv; one PK lookup per request (inactive/deleted/old sv -> 401, DB error -> 503); caches keyed (uid, version); bumps only on real rights change, password, logout, group unlink, bootstrap rotation; SSE re-checked per heartbeat/delivery. Review APPROVE (6 mutations); rework for N1/N3/N5 verified. All pre-deploy tokens are rejected (users log in once after upgrade).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "List every write path that changes a user's groups, active, superuser flag or password, and show each bumps the version.",
+        "What does the per-request lookup cost (one PK query?) and what happens if it errors (fail closed?)",
+        "Does any existing token-issuing path omit the sv claim?"
+      ],
+      "threats": [
+        {
+          "class": "authz",
+          "attack": "a user removed from a group keeps its rights until restart",
+          "defence": "group removal bumps security_version; the next request sees the new groups",
+          "test": "TestRemovedGroupTakesEffectWithoutRestart"
+        },
+        {
+          "class": "authz",
+          "attack": "a demoted superuser stays superuser",
+          "defence": "is_superuser change bumps the version; user-info is re-read",
+          "test": "TestSuperuserDemotionTakesEffectWithoutRestart"
+        },
+        {
+          "class": "authz",
+          "attack": "an archived (offboarded) user keeps using a valid 24h token",
+          "defence": "an inactive user's token is rejected on the next request",
+          "test": "TestArchivedUserTokenRejected"
+        },
+        {
+          "class": "replay",
+          "attack": "a token captured before logout keeps working for 24h",
+          "defence": "logout bumps the version; the old token is rejected",
+          "test": "TestLogoutRevokesToken"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "invalidation works only in the process that handled the write; other processes serve stale rights",
+          "defence": "a second Service instance with its own warm cache sees the change after a bump",
+          "test": "TestSecurityVersionInvalidatesSecondServiceInstance"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 215000,
+      "review_tokens": 116000
+    },
+    {
+      "id": "T8",
+      "title": "Attachments obey record rules and Organisation scope of their parent record",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n 'checkPermission' backend/internal/api/rest/attachments.go.\nGap: modules-actions-services G1. Before serving, downloading, listing or deleting an attachment, resolve its parent (res_model, res_id) through the ORM read/search path that applies record rules and Organisation scope (operations with the request's security env); a parent the caller cannot read \u2192 404 (do not reveal existence). Delete additionally needs write on the parent. List filters to readable parents in one batched query per model. An attachment with no parent (res_id null) keeps today's model-ACL check plus ownership (create_uid) \u2014 state the rule in the handoff.\nPlanning-time result (red): exit 1, 0.\nADDED after T6 review: mask ir_attachment.access_token on every read path and forbid searching/sorting on it, the same way orm/operations/credentials.go protects res.users.password (superuser may still read it if the credential mechanism allows; state the rule). Test TestAttachmentAccessTokenNotReadable.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden|TestAttachmentAccessTokenNotReadable)$\" ./internal/api/rest/ ./internal/attachment/ ./internal/orm/operations/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestAttachmentReadDeniedWhenParentHiddenByRecordRule|TestAttachmentDownloadDeniedAcrossOrganisations|TestAttachmentListOmitsHiddenParents|TestAttachmentDeleteDeniedWhenParentHidden|TestAttachmentAccessTokenNotReadable) \"' \u2192 exit 0, prints 5",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/api/rest/attachments.go",
+        "backend/internal/api/rest/attachments_rules_test.go",
+        "backend/internal/attachment/attachment.go",
+        "backend/internal/orm/operations/credentials.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T8.md",
+        "backend/internal/attachment/attachment_token_test.go"
+      ],
+      "dependencies": [
+        "T7"
+      ],
+      "status": "done",
+      "attempts": 1,
+      "note": "Dedicated attachment endpoints resolve the parent via ORM search (rules + Organisation), hidden -> 404 identical to missing; delete needs write on parent; parentless = creator or superuser; access_token masked as a credential, share link via direct lookup + constant-time compare; token generation fails closed. Review APPROVE; rework closed 2 findings. Generic ORM routes + generate_access_token moved to T9.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Which ORM call resolves the parent, and does it apply both record rules and Organisation scope?",
+        "What is the rule for parentless attachments?",
+        "Is the list check batched (no per-row query)?"
+      ],
+      "threats": [
+        {
+          "class": "leak",
+          "attack": "a user whose record rule hides a sale order still downloads its PDF by attachment id",
+          "defence": "read/download resolve the parent through rules; hidden parent \u2192 404",
+          "test": "TestAttachmentReadDeniedWhenParentHiddenByRecordRule"
+        },
+        {
+          "class": "leak",
+          "attack": "a user of Organisation B fetches Organisation A's files by id",
+          "defence": "Organisation scope applies through the parent read",
+          "test": "TestAttachmentDownloadDeniedAcrossOrganisations"
+        },
+        {
+          "class": "leak",
+          "attack": "listing a model's attachments reveals files of hidden records",
+          "defence": "list returns only attachments whose parent is readable",
+          "test": "TestAttachmentListOmitsHiddenParents"
+        },
+        {
+          "class": "authz",
+          "attack": "a user deletes files of a record they cannot see",
+          "defence": "delete requires a readable and writable parent",
+          "test": "TestAttachmentDeleteDeniedWhenParentHidden"
+        },
+        {
+          "class": "leak",
+          "attack": "since T6 opened fields by default, anyone with read on ir.attachment reads access_token share tokens of other users' files",
+          "defence": "ir_attachment.access_token is masked on every read path like res.users.password (credentials.go), and not searchable",
+          "test": "TestAttachmentAccessTokenNotReadable"
+        }
+      ],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 174000,
+      "review_tokens": 99000
+    },
+    {
+      "id": "T9",
+      "title": "Mail records and attachments are scoped to readable parent documents (ORM level)",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n -E \"'mail\\.(message|followers|activity)'|\\\"mail\\.(message|followers|activity)\\\"\" -- backend frontend/src | head -40 \u2014 every backend file you will edit must be under files_hint; read the frontend callers to learn the query shapes.\nGap: modules-actions-services G2. DESIGN (approved with the plan): for non-superusers, rows of mail.message, mail.followers, mail.activity AND ir.attachment (ADDED after T8: the generic /api/v1/ir.attachment routes and JSON-RPC return datas checking only the model ACL) are visible/writable only if their parent document (model, res_id) is readable (write/unlink: writable) by the caller through the ORM with record rules and Organisation scope. Implement it as a read/search filter in the ORM security layer for these four models (ir.attachment with res_id NULL: creator or superuser only, matching T8's REST rule): group candidate rows by parent model, check parent readability with ONE batched search per model (id IN \u2026), drop the rest; search counts and pagination must reflect the filtered rows (re-query or filter before limit \u2014 explain which). Messages with no parent (channel messages: check how discuss channels are modelled) follow channel membership. Keep message_post/message_subscribe checks.\nPlanning-time result (red): exit 1, 0.\nADDED after T8: generate_access_token (internal/models/attachment_methods.go, dispatched by rest/call.go) must only work on an attachment whose parent the caller can write (or, parentless, that the caller created). Tests TestGenericAttachmentReadHidesHiddenParents and TestGenerateAccessTokenRequiresWritableParent.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows|TestGenericAttachmentReadHidesHiddenParents|TestGenerateAccessTokenRequiresWritableParent)$\" ./modules/mail/... ./internal/security/ ./internal/orm/operations/ ./internal/api/rest/ ./internal/models/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestMailMessageSearchHidesMessagesOfUnreadableDocuments|TestMailMessageReadByIdDeniedForUnreadableDocument|TestMailMessageWriteDeniedForUnreadableDocument|TestMailFollowersHiddenForUnreadableDocument|TestMailMessageCountMatchesVisibleRows|TestGenericAttachmentReadHidesHiddenParents|TestGenerateAccessTokenRequiresWritableParent) \"' \u2192 exit 0, prints 7",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/modules/mail/",
+        "backend/internal/security/service.go",
+        "backend/internal/orm/operations/",
+        ".softhouse/handoff/2026-12-08-security-hardening/T9.md",
+        "backend/internal/models/attachment_methods.go",
+        "backend/internal/api/rest/call.go",
+        "backend/internal/api/rest/attachments_rules_test.go (orchestrator: global-registry fixture wiring)"
+      ],
+      "dependencies": [
+        "T8"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "Parent scope for mail.message/followers/activity + ir.attachment in the ORM (search/count/exists/read_group in SQL; read/write/unlink/create by id; move re-check); parentless by ownership; generate_access_token needs writable parent; fixed mail search 42703 (company_id on tables without it). Review APPROVE (5 mutations). Found pre-existing HIGH: JSON-RPC onchange sudo-reads m2o subfields -> new T12.",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "Where exactly is the filter hooked, and can any read path (search_read, read, read_group, name_search, JSON-RPC) bypass it?",
+        "How are channel (Discuss) messages handled?",
+        "What is the query cost per search (batched per model?)"
+      ],
+      "threats": [
+        {
+          "class": "leak",
+          "attack": "a non-follower reads the message history of a private project's task",
+          "defence": "search/read of mail.message drops rows whose parent is unreadable",
+          "test": "TestMailMessageSearchHidesMessagesOfUnreadableDocuments"
+        },
+        {
+          "class": "leak",
+          "attack": "reading a message by id bypasses the search filter",
+          "defence": "read by id of a message on an unreadable document is denied",
+          "test": "TestMailMessageReadByIdDeniedForUnreadableDocument"
+        },
+        {
+          "class": "authz",
+          "attack": "a user edits or deletes messages on a document they cannot see",
+          "defence": "write/unlink require a writable parent",
+          "test": "TestMailMessageWriteDeniedForUnreadableDocument"
+        },
+        {
+          "class": "leak",
+          "attack": "follower lists reveal who follows a hidden record",
+          "defence": "mail.followers rows are scoped the same way",
+          "test": "TestMailFollowersHiddenForUnreadableDocument"
+        },
+        {
+          "class": "leak",
+          "attack": "search_count or pagination reveals how many hidden messages exist",
+          "defence": "counts equal the number of visible rows",
+          "test": "TestMailMessageCountMatchesVisibleRows"
+        },
+        {
+          "class": "leak",
+          "attack": "a user fetches datas of a hidden record's attachment through the generic /api/v1/ir.attachment or JSON-RPC routes",
+          "defence": "ir.attachment reads through the ORM drop rows whose parent is unreadable",
+          "test": "TestGenericAttachmentReadHidesHiddenParents"
+        },
+        {
+          "class": "leak",
+          "attack": "a user with write on ir.attachment mints a share token for any attachment id",
+          "defence": "generate_access_token requires a writable parent (or own parentless attachment)",
+          "test": "TestGenerateAccessTokenRequiresWritableParent"
+        }
+      ],
+      "out_of_scope": [
+        "frontend changes",
+        "mail features beyond access scoping"
+      ],
+      "tokens_spent": 215000,
+      "review_tokens": 110000
+    },
+    {
+      "id": "T12",
+      "title": "JSON-RPC onchange reads many2one subfields as the caller, not as superuser",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: git grep -n 'WithSuperuser' -- backend/internal/api/jsonrpc \u2014 list every hit; this task changes onchangeMany2oneObject (wire_values.go:~275-305) and any other jsonrpc path that returns FIELD VALUES of a related record read as superuser; relationLabels (display-name-only labels, Odoo-equivalent) stays.\nGap (found by the T9 review): onchangeMany2oneObject, reached from model_service.go:~688, reads the many2one target's requested subfields with security.WithSuperuser, so onchange on any model the caller can open returns any field of any record (e.g. mail.message body of a hidden document), bypassing record rules, Organisation scope, the parent scope (T9) and the target's ACL. Fix: read the subfields with the caller's own context (operations.Read applies ACL, rules, Organisation and parent scope). If that read is denied or returns nothing, answer {id, display_name} only, where display_name may still come from a superuser name lookup (the same as relationLabels) \u2014 never any other field. A field the caller's field-access forbids is omitted.\nPlanning-time result (red): tests absent.\nDone when: bash -c 'set -o pipefail; cd backend && go build ./... && go vet ./... && TEST_DB_REQUIRED=true go test -p 1 -parallel 1 -count=1 -v -run \"^(TestOnchangeMany2oneSubfieldsRespectRecordRules|TestOnchangeMany2oneSubfieldsRespectModelAccess|TestOnchangeMany2oneStillLabelsReadableTarget)$\" ./internal/api/jsonrpc/ 2>&1 | grep -cE \"^\\s*--- PASS: (TestOnchangeMany2oneSubfieldsRespectRecordRules|TestOnchangeMany2oneSubfieldsRespectModelAccess|TestOnchangeMany2oneStillLabelsReadableTarget) \"' \u2192 exit 0, prints 3",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "opus",
+      "target": "security",
+      "files_hint": [
+        "backend/internal/api/jsonrpc/wire_values.go",
+        "backend/internal/api/jsonrpc/model_service.go",
+        "backend/internal/api/jsonrpc/onchange_subfields_security_test.go",
+        ".softhouse/handoff/2026-12-08-security-hardening/T12.md"
+      ],
+      "dependencies": [
+        "T9"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "onchange m2o subfields read with caller context after RequireModelAccess; denied -> {id, display_name if requested}; relationLabels unchanged. Review APPROVE (4 mutations).",
+      "protected": true,
+      "promotion": "prod",
+      "review_questions": [
+        "List every jsonrpc path that reads related-record values as superuser after the change, and why each is safe (labels only?).",
+        "What exactly does onchange return when the caller cannot read the target?",
+        "Does onchange still label a readable target with the requested subfields (no functional regression)?"
+      ],
+      "threats": [
+        {
+          "class": "leak",
+          "attack": "onchange with fields_spec {m2o:{fields:{body:{}}}} returns a body of a record hidden by record rules / Organisation / parent scope",
+          "defence": "subfields are read with the caller's context; denied -> {id, display_name} only",
+          "test": "TestOnchangeMany2oneSubfieldsRespectRecordRules"
+        },
+        {
+          "class": "authz",
+          "attack": "onchange returns fields of a model the caller has no read ACL on",
+          "defence": "the caller's ACL applies to the subfield read",
+          "test": "TestOnchangeMany2oneSubfieldsRespectModelAccess"
+        },
+        {
+          "class": "partial-failure",
+          "attack": "the fix strips subfields even for records the caller may read, breaking forms",
+          "defence": "a readable target still returns the requested subfields",
+          "test": "TestOnchangeMany2oneStillLabelsReadableTarget"
+        }
+      ],
+      "out_of_scope": [
+        "relationLabels display names",
+        "frontend",
+        "other models' behaviour"
+      ],
+      "tokens_spent": 116000,
+      "review_tokens": 80000
+    },
+    {
+      "id": "T10",
+      "title": "Compose and docs: safe defaults and production first-run instructions",
+      "description": "Read .softhouse/briefs/2026-12-08-security-hardening/brief.md in full first. SCOPE SELF-CHECK: grep -n -E 'ports:|GODO_DEV|SECRET' docker-compose.yml.\nGap: release-readiness G2. docker-compose.yml: bind every published port to 127.0.0.1 (5 ports); pass SECRET_KEY through from the environment (`SECRET_KEY: ${SECRET_KEY:-}` style, no value committed). Docs: say plainly that the compose stack runs in development mode (GODO_DEV=1, admin/admin and test/test exist only there) and must not be exposed; add a 'Production first run' section to docs/GETTING_STARTED.md covering SECRET_KEY (required; server refuses to start without it), GODO_ADMIN_PASSWORD (or the one-time generated password in the log), and that test/test does not exist. Read T2/T3/T6/T7 handoffs for the exact behaviour; do not invent.\nPlanning-time result (red): exit 1, bound ports 0.\nDone when: bash -c 'set -o pipefail; n=$(grep -cE \"^\\s+- \\\"127\\.0\\.0\\.1:[0-9]+:[0-9]+\\\"\" docker-compose.yml); [ \"$n\" -eq 5 ] || { echo \"bound ports $n\"; exit 1; }; grep -q SECRET_KEY docker-compose.yml || { echo no SECRET_KEY; exit 1; }; for f in README.md QUICK_START.md docs/GETTING_STARTED.md; do grep -qi \"development mode\" $f || { echo \"no dev-mode warning in $f\"; exit 1; }; done; grep -q GODO_ADMIN_PASSWORD docs/GETTING_STARTED.md && echo OK' \u2192 exit 0, prints OK\nAdded after T2: backend/config.yaml.example:33 still shows secret_key: change-me-in-production (now refused outside dev) \u2014 replace with an empty value and a comment; docs/SECURITY.md:45,218 and docs/GETTING_STARTED.md:426 still describe the old constant fallback \u2014 correct them (see T2 handoff).",
+      "agent_role": "coder",
+      "executor": "agent",
+      "model": "sonnet",
+      "target": "docs",
+      "files_hint": [
+        "docker-compose.yml",
+        "README.md",
+        "QUICK_START.md",
+        "docs/GETTING_STARTED.md",
+        "docs/SECURITY.md",
+        "backend/config.yaml.example",
+        ".softhouse/handoff/2026-12-08-security-hardening/T10.md"
+      ],
+      "dependencies": [
+        "T2",
+        "T3",
+        "T6",
+        "T7"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "Ports bound to 127.0.0.1; SECRET_KEY passthrough; config.yaml.example without secret/Odoo creds; production first-run section; README/QUICK_START warnings. compose config valid.",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: OUT"
+      ],
+      "tokens_spent": 65000
+    },
+    {
+      "id": "T11",
+      "title": "Full suite, PRODUCT_SCOPE gap status, PR and CI",
+      "description": "Orchestrator task. Run the full backend suite serialized against the test DB; open the run PR and wait for CI. Update docs/PRODUCT_SCOPE.md Current gaps: mark each closed P0 row with the run id and date (keep the row; append 'closed 2026-12-08 by run 2026-12-08-security-hardening').\nPlanning-time result (red): see below.\nDone when: bash -c 'cd backend && TEST_DB_REQUIRED=true ./scripts/test-backend.sh >/dev/null 2>&1; echo exit=$?' \u2192 exit=0; and CI green on the run PR (orchestrator)\nRun the full suite with TZ=UTC (CI's timezone): TestFilters (internal/api/rest/filters_test.go:66) fails on a +08:00 host on unmodified main too.\nAlso known on unmodified main (host): modules/sales TestSaleOrderLineNameDefaultsFromProduct fails \u2014 check whether CI passes it.",
+      "agent_role": "coder",
+      "executor": "orchestrator",
+      "model": "opus",
+      "target": "ci",
+      "files_hint": [
+        "docs/PRODUCT_SCOPE.md"
+      ],
+      "dependencies": [
+        "T4",
+        "T5",
+        "T8",
+        "T9",
+        "T10",
+        "T12"
+      ],
+      "status": "done",
+      "attempts": 0,
+      "note": "Full suite UTC 3946/0/12; PRODUCT_SCOPE P0 1-8,11 closed; PR #6 green, merged by owner (4478a78).",
+      "protected": false,
+      "promotion": "prod",
+      "review_questions": [],
+      "threats": [],
+      "out_of_scope": [
+        "see brief: OUT"
+      ]
+    }
+  ],
+  "budget_note": "2026-12-08: owner raised 2.6M -> 3.0M at ~1.97M spent (76%) to add T12 (onchange sudo-read).",
+  "pr": "https://github.com/buya-v/godo/pull/6",
+  "merge_commit": "4478a78"
+}

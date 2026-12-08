@@ -383,3 +383,12 @@ where applicable — archived residue hides behind Odoo's default active filter.
 - Planning greps for a symbol removal must use the bare symbol (`compatdiff`), not a path form (`internal/compatdiff`): T3 scope-stopped on a missed comment.
 - When retiring an artifact, a doc that instructs readers to use it must be marked historical, not reworded to a vaguer name (T5 review reject).
 - Backlog: config.yaml.example odoo creds; start.sh stale ports; oh-pipeline.sh calls deleted scripts (owner decision on OpenHands tooling).
+
+
+## Postmortem 2026-12-08-security-hardening
+
+- A test fixture that relies on the global model registry passes vacuously when the package does not register base models; prove red with the model registered (blank import of modules/base/models, or a private registry plus a global registration of the fixture model).
+- Independent reviewers found two pre-existing bypasses outside the task's files (generic ORM attachment routes, JSON-RPC onchange sudo-read). For access-control work, scope at the ORM layer, not per endpoint, and grep every `WithSuperuser` read that returns field values.
+- A worker's "residual" (dev-seeded credentials left behind) is not done: send it back.
+- The pre-push secret scan flags constant names and planted test markers; add line-scoped allow entries, never path-wide.
+- Backlog carried in .softhouse/tasks.json (idle) for the next run.
