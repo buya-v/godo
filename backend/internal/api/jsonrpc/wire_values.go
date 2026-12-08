@@ -9,6 +9,7 @@ import (
 	"github.com/buya-v/godo/internal/orm/operations"
 	"github.com/buya-v/godo/internal/orm/registry"
 	"github.com/buya-v/godo/internal/security"
+	"github.com/rs/zerolog/log"
 )
 
 // The pinned Odoo 18 reference answers a JSON-RPC read of a many2one field with
@@ -273,9 +274,17 @@ func onchangeMany2oneSubfields(spec map[string]interface{}, name string) (map[st
 }
 
 // onchangeMany2oneObject builds the {"id": ..., <subfields>} answer the
-// reference uses when a many2one's spec asks for subfields. It reads the
-// relation's requested fields as superuser, as the reference's read path does,
-// so a related record the caller may not read still labels the object.
+// reference uses when a many2one's spec asks for subfields.
+//
+// The subfields are read with the caller's own context: the caller's read ACL
+// on the relation, then operations.Read, which applies the record rules, the
+// Organisation scope, the parent-document scope and field access. Reading them
+// as superuser let onchange on any form return any field of any record (T12).
+// When the caller may not read the target -- no ACL, a rule or scope hides it,
+// the read fails or returns nothing -- the answer is {id, display_name} only,
+// display_name being the same superuser label relationLabels puts in a read's
+// (id, display_name) pair, and only when the spec asked for it. A field the
+// caller's field access withholds is left out of the answer.
 func onchangeMany2oneObject(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, relation string, id int64, subfields map[string]interface{}) map[string]interface{} {
 	object := map[string]interface{}{"id": id}
 	if len(subfields) == 0 || dbPool == nil || reg == nil {
@@ -289,33 +298,74 @@ func onchangeMany2oneObject(ctx context.Context, dbPool *db.Pool, reg *registry.
 	for name := range subfields {
 		requested = append(requested, name)
 	}
-	// display_name is computed from the record's name, and Read only resolves
-	// it when name is in the projection; read name too and fall back to it, as
-	// the read-side relation labeller does. name is not added to the answer
-	// unless the caller asked for it.
-	readFields := append([]string{}, requested...)
-	_, hasNameField := modelDef.Fields()["name"]
-	if hasNameField && !containsString(readFields, "name") {
-		readFields = append(readFields, "name")
-	}
-	rows, err := operations.Read(security.WithSuperuser(ctx, true), dbPool, reg, relation, modelDef.Table(), []int64{id}, readFields)
-	if err != nil || len(rows) != 1 {
+	wantsLabel := containsString(requested, "display_name")
+
+	row, readable := readMany2oneSubfields(ctx, dbPool, reg, relation, modelDef, id, requested)
+	if !readable {
+		if wantsLabel {
+			if label := onchangeMany2oneLabel(ctx, dbPool, reg, relation, id); label != "" {
+				object["display_name"] = label
+			}
+		}
 		return object
 	}
 	for _, name := range requested {
-		if value, present := rows[0][name]; present {
+		if value, present := row[name]; present {
 			object[name] = value
 		}
 	}
-	if containsString(requested, "display_name") {
+	if wantsLabel {
 		if label, _ := object["display_name"].(string); label == "" {
-			if name, _ := rows[0]["name"].(string); name != "" {
+			if name, _ := row["name"].(string); name != "" {
 				object["display_name"] = name
+			} else if label := onchangeMany2oneLabel(ctx, dbPool, reg, relation, id); label != "" {
+				object["display_name"] = label
 			}
 		}
 	}
 	formatWireRecord(reg, modelDef.Fields(), object)
 	return object
+}
+
+// readMany2oneSubfields reads the requested fields of one many2one target as
+// the caller. readable is false when the caller lacks the relation's read ACL,
+// the read is refused (record rule, parent scope) or the record is not
+// returned (Organisation scope, missing record); the caller must then answer
+// no field values at all.
+func readMany2oneSubfields(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, relation string, modelDef *registry.Model, id int64, requested []string) (map[string]interface{}, bool) {
+	if err := operations.RequireModelAccess(ctx, relation, security.PermRead); err != nil {
+		log.Debug().Err(err).Str("model", relation).Int64("id", id).Msg("onchange many2one subfields withheld: no read access")
+		return nil, false
+	}
+	// display_name is computed from the record's name, and Read only resolves
+	// it when name is in the projection; read name too and fall back to it, as
+	// the read-side relation labeller does. name is not added to the answer
+	// unless the caller asked for it.
+	readFields := append([]string{}, requested...)
+	if _, hasNameField := modelDef.Fields()["name"]; hasNameField && !containsString(readFields, "name") {
+		readFields = append(readFields, "name")
+	}
+	rows, err := operations.Read(ctx, dbPool, reg, relation, modelDef.Table(), []int64{id}, readFields)
+	if err != nil {
+		log.Debug().Err(err).Str("model", relation).Int64("id", id).Msg("onchange many2one subfields withheld: read refused")
+		return nil, false
+	}
+	if len(rows) != 1 {
+		return nil, false
+	}
+	return rows[0], true
+}
+
+// onchangeMany2oneLabel is the target's display label as relationLabels
+// resolves it for a read's (id, display_name) pair: a superuser name lookup
+// that returns the label and nothing else. A lookup error yields no label.
+func onchangeMany2oneLabel(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, relation string, id int64) string {
+	labels, err := relationLabels(ctx, dbPool, reg, relation, []int64{id})
+	if err != nil {
+		log.Warn().Err(err).Str("model", relation).Int64("id", id).Msg("onchange many2one label lookup failed")
+		return ""
+	}
+	return labels[id]
 }
 
 // uniqueIDs preserves order while dropping ids that appeared in more than one

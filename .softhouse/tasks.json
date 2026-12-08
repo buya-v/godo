@@ -39,7 +39,8 @@
     "Superuser outside a parent Organisation may get 404 on its attachments (functional) \u2014 T8 review",
     "action_feedback lets anyone with write ACL complete/delete parentless activities of others (mail_methods.go:1400) \u2014 T9 review",
     "many2one labels to ir.attachment/mail.message are sudo-read (name leak, Odoo-equivalent) \u2014 T9 review",
-    "search_read pays the parent scope twice; unfiltered ir.attachment search does a full DISTINCT on res_model \u2014 T9 review"
+    "search_read pays the parent scope twice; unfiltered ir.attachment search does a full DISTINCT on res_model \u2014 T9 review",
+    "onchange Organisation subtest does not discriminate (superuser read also applies Organisation scope) \u2014 T12 review"
   ],
   "tasks": [
     {
@@ -602,9 +603,9 @@
       "dependencies": [
         "T9"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "Added 2026-12-08 after T9 review (owner approved, budget raised to 3.0M).",
+      "note": "onchange m2o subfields read with caller context after RequireModelAccess; denied -> {id, display_name if requested}; relationLabels unchanged. Review APPROVE (4 mutations).",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -636,7 +637,9 @@
         "relationLabels display names",
         "frontend",
         "other models' behaviour"
-      ]
+      ],
+      "tokens_spent": 116000,
+      "review_tokens": 80000
     },
     {
       "id": "T10",
