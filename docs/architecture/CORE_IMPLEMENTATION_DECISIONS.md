@@ -1,9 +1,14 @@
 # Core framework — implementation decisions
 
-**Status:** active. Written 2026-10-10; Part II added 2026-10-11.
+**Status:** historical since 2026-12-08. Written 2026-10-10; Part II added 2026-10-11.
+On 2026-12-08 godo stopped measuring itself against Odoo (see `docs/PRODUCT_SCOPE.md`):
+the differential suite and the capability ledger this document relies on were retired.
+The design reasoning below (which mechanisms to keep, simplify or avoid) still informs
+godo's own decisions, but every instruction to compare against the reference, run a
+differential or record something in the ledger is historical and cannot be followed.
 **Scope:** how to build each remaining core-framework gap (Part I), and what to do
 with the core framework already built (Part II). Not *what* is missing — for that
-see the measured comparisons referenced at the end.
+see `docs/PRODUCT_SCOPE.md` (Current gaps).
 
 This document exists because the default way to close a gap in godo is to read
 Odoo's source and reimplement it in Go. That is sometimes right and often wrong,
@@ -38,7 +43,7 @@ Every decision below is therefore tagged one of three ways:
 |---|---|
 | **COPY** | Odoo's design is good; reimplement the same shape in Go. |
 | **DIVERGE (mechanism)** | Same observable result, better internals. Free — the suite still compares. |
-| **DIVERGE (semantics)** | Observably different. Allowed, but record it in `MATRIX.md` as a deliberate divergence, with the reasoning. |
+| **DIVERGE (semantics)** | Observably different. Allowed, but record it in the capability ledger as a deliberate divergence, with the reasoning. |
 | **STRICTER** | godo deliberately refuses what Odoo permits. The suite records it; godo is on the correct side. |
 
 The STRICTER category already has two members, both measured: under two
@@ -234,7 +239,7 @@ not:
    read-time join, build-time path resolution, and *not* stored-and-recomputed,
    or a worker will build the Odoo version from Odoo's documentation.
 2. **Every DIVERGE (semantics) decision owes the ledger a note.** Record it in
-   the relevant `MATRIX.md` evidence cell as deliberate, with the reasoning, so a
+   the relevant capability-ledger evidence cell as deliberate, with the reasoning, so a
    later audit does not read it as an open gap. The evidence column is
    append-only; status and criterion cells are protected.
 3. **Some criteria can never be met as worded**, and that is a finding rather
@@ -243,11 +248,9 @@ not:
 
 ## References
 
-- `docs/architecture/GODO_VS_ODOO_COMPARISON.md` — the 2026-09-08 capability
-  audit. Its P0 (differential tests, traceability matrix, PostgreSQL CI) is now
-  complete, and its measurements are superseded by the figures above.
-- `docs/compatibility/MATRIX.md` — the capability ledger, 62 rows. Evidence is
-  append-only.
+- `docs/PRODUCT_SCOPE.md` — godo's own scope. The 2026-09-08 capability audit and the
+  62-row compatibility ledger that this document once cited were retired on
+  2026-12-08; their history is in git.
 - `.softhouse/patterns.md` — the hard gates a contributor or agent must satisfy.
 
 ---

@@ -1,6 +1,6 @@
 # godo Product Scope
 
-**Status:** Active. Adopted 2026-12-08. Replaces `docs/compatibility/SCOPE.md` as the definition of what godo is and when it is complete.
+**Status:** Active. Adopted 2026-12-08. Replaces the retired compatibility scope document as the definition of what godo is and when it is complete.
 
 ## Vision
 

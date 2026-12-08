@@ -265,6 +265,7 @@
         "docs/compatibility/TASK_TEMPLATE.md",
         "docs/architecture/GODO_VS_ODOO_COMPARISON.md",
         "docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md",
+        "docs/PRODUCT_SCOPE.md (only its status-line mention of docs/compatibility/SCOPE.md)",
         "scripts/tests/test_no_retired_doc_links.py",
         ".softhouse/handoff/2026-12-08-goal-reset/T5.md"
       ],
@@ -272,9 +273,9 @@
         "T4",
         "T7"
       ],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "files_hint widened before launch: PRODUCT_SCOPE.md status line names the retired SCOPE.md. Review 1 REJECT (CORE_IMPLEMENTATION_DECISIONS renamed MATRIX.md to \"capability ledger\" in live instructions); orchestrator micro-fix: doc status -> historical with dated note; test comment corrected. Tests green.",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -294,7 +295,13 @@
         "docs/completeness/ (dated record)",
         "code comments naming MATRIX row ids",
         "scripts/oh-*.sh and tasks/"
-      ]
+      ],
+      "tokens_spent": 55000,
+      "review_tokens": 65000,
+      "failure_tags": [
+        "doc-edit-points-at-retired-artifact"
+      ],
+      "reviewer_notes": "blocking fixed by orchestrator; non-blocking: oh-pipeline/oh-autolaunch read RUN_QUEUE.md (OUT); .softhouse live files -> T6; test misses bare RUN_QUEUE.md/CURRENT_STATUS.md names."
     },
     {
       "id": "T6",
@@ -308,7 +315,8 @@
         ".softhouse/patterns.md",
         ".softhouse/worker-context.md",
         ".softhouse/uat.md",
-        ".softhouse/protected-paths.txt"
+        ".softhouse/protected-paths.txt",
+        ".softhouse/roadmap-core-framework.md"
       ],
       "dependencies": [
         "T3",
