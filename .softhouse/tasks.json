@@ -24,6 +24,10 @@
     {
       "from": "T1",
       "item": "Ledger contradictions ORM-003/ORM-004/ORM-010 and RPC-001 wording vs the 2026-09-30 decision \u2014 for T7 synthesis"
+    },
+    {
+      "from": "T2",
+      "item": "Six P0 security defects in shipped behaviour (open i18n write API, no cache invalidation on group/user change, test/test and admin/admin default logins, constant JWT fallback, record rules fail open on parse error, field access deny-all outside dev). Promote to the next plan as a protected security run."
     }
   ],
   "tasks": [
@@ -68,9 +72,9 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T2.md"
       ],
       "dependencies": [],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "b55c23e; 20 rows, 117 cites, 14 gaps (6 P0 all re-verified, 4 P1); tokens=174291; model_seen=opus",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -79,7 +83,9 @@
         "any code, migration, test or config change",
         "MATRIX.md (protected; read only)",
         "running test suites, docker or servers"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T2-acceptance.log",
+      "failure_tags": []
     },
     {
       "id": "T3",
@@ -94,7 +100,7 @@
         ".softhouse/handoff/2026-12-08-completeness-review/T3.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "in_progress",
       "attempts": 0,
       "note": "",
       "protected": false,

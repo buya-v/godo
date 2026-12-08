@@ -1,0 +1,13 @@
+T2 acceptance — 2026-12-08T07:25:45Z
+$ check-report.sh docs/completeness/security-and-base.md 10 15
+OK rows=20 cites=117 gaps=14
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (b55c23e). Every P0 re-verified from the tree:
+ G1 router_i18n.go:297-304 mounted on /api/v1 with only OptionalAuthMiddleware (main.go:352); no user check in SetTranslation [confirmed]
+ G2 InvalidateUserGroupsCache/InvalidateUserInfoCache (service.go:421,779) have zero callers [confirmed]
+ G3 main.go:234 SetupTestSecurity on every start resets test/test active (test_security.go) [confirmed]
+ G4 jwt.go:42 constant fallback secret [confirmed]
+ G5 service.go:343-352 parse/validate failure logs and continues, skipping the rule [confirmed]
+ G6 field_access.go:36 honours FIELD_ACCESS_DEFAULT_ALLOW, service.go:42 and :592 overwrite it with Development [confirmed]
+RESULT: PASS
