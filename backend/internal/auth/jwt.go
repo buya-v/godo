@@ -69,11 +69,31 @@ type Claims struct {
 	UserID int64  `json:"uid"`
 	Login  string `json:"login"`
 	Email  string `json:"email"`
+	// SecurityVersion is res_users.security_version when the token was
+	// issued. The request middleware rejects a token whose value is lower
+	// than the user's current one; a token without the claim reads as 0 and
+	// is always rejected.
+	SecurityVersion int64 `json:"sv"`
 	jwt.RegisteredClaims
 }
 
-// GenerateToken generates a JWT token for a user
+// InitialSecurityVersion is res_users.security_version for a user whose
+// rights and sessions have never been revoked (the column default).
+const InitialSecurityVersion int64 = 1
+
+// GenerateToken generates a JWT token for a user at the initial security
+// version. Such a token is valid only while the user has never had a
+// revocation (a group, superuser, active, password or company change, or a
+// logout); after one it is rejected, so this can never grant more than the
+// user's current state. The login handler issues tokens with
+// GenerateTokenWithVersion and the version it read.
 func GenerateToken(userID int64, login string, email string) (string, error) {
+	return GenerateTokenWithVersion(userID, login, email, InitialSecurityVersion)
+}
+
+// GenerateTokenWithVersion generates a JWT token carrying the user's
+// security_version at issue (claim "sv").
+func GenerateTokenWithVersion(userID int64, login string, email string, securityVersion int64) (string, error) {
 	key := GetJWTSecret()
 	if len(key) == 0 {
 		return "", errNoSigningKey
@@ -81,9 +101,10 @@ func GenerateToken(userID int64, login string, email string) (string, error) {
 	expirationTime := time.Now().Add(TokenExpiration)
 
 	claims := &Claims{
-		UserID: userID,
-		Login:  login,
-		Email:  email,
+		UserID:          userID,
+		Login:           login,
+		Email:           email,
+		SecurityVersion: securityVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expirationTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

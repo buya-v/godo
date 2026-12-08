@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -25,6 +26,34 @@ func SecurityMiddleware(securityService *security.Service, dbPool interface{}) g
 		if exists {
 			if uidVal, ok := uid.(int64); ok && uidVal > 0 {
 				userID = uidVal
+
+				// Revocation check: one primary-key read of (active,
+				// security_version) on every authenticated request, never
+				// cached. A deleted or archived user, or a token issued before
+				// the user's last revocation (group, superuser, active,
+				// password or company change, logout), is refused. A failed
+				// read refuses too: cached rights are never used unchecked.
+				// The auth middlewares set "token" whenever uid came from a
+				// bearer token; a token without the sv claim reads as 0.
+				_, fromToken := c.Get("token")
+				rawVersion, _ := c.Get(TokenSecurityVersionKey)
+				tokenVersion, _ := rawVersion.(int64)
+				state, stateErr := securityService.VerifySession(ctx, userID, fromToken, tokenVersion)
+				if errors.Is(stateErr, security.ErrSessionRevoked) {
+					log.Info().Int64("user_id", userID).Int64("token_sv", tokenVersion).Int64("current_sv", state.Version).
+						Msg("Rejected a revoked session")
+					c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Session is no longer valid"})
+					return
+				}
+				if stateErr != nil {
+					log.Error().Err(stateErr).Int64("user_id", userID).Str("path", c.Request.URL.Path).
+						Msg("Failed to read user security state; refusing the request")
+					c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to resolve user context"})
+					return
+				}
+				// Group and user-info caches are keyed by this version.
+				ctx = security.WithSecurityVersion(ctx, userID, state.Version)
+
 				log.Debug().Int64("user_id", userID).Str("path", c.Request.URL.Path).Msg("Setting security context")
 				ctx = security.WithUserID(ctx, userID)
 

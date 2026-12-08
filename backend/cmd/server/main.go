@@ -19,7 +19,6 @@ import (
 	"github.com/buya-v/godo/internal/api/middleware"
 	"github.com/buya-v/godo/internal/api/rest"
 	"github.com/buya-v/godo/internal/attachment"
-	"github.com/buya-v/godo/internal/auth"
 	"github.com/buya-v/godo/internal/bus"
 	"github.com/buya-v/godo/internal/config"
 	"github.com/buya-v/godo/internal/cron"
@@ -386,43 +385,10 @@ func setupRouter(cfg *config.Config, dbPool *db.Pool, reg *registry.Registry, se
 	authGroup := router.Group("/auth")
 	authGroup.Use(middleware.AuthRateLimitMiddleware())
 	{
-		authGroup.POST("/login", func(c *gin.Context) {
-			var req struct {
-				Login    string `json:"login" binding:"required"`
-				Password string `json:"password" binding:"required"`
-			}
-
-			if err := c.ShouldBindJSON(&req); err != nil {
-				respondWithError(c, http.StatusBadRequest, fmt.Errorf("Invalid request: %w", err))
-				return
-			}
-
-			ctx := c.Request.Context()
-			resp, err := auth.Authenticate(ctx, dbPool, req.Login, req.Password)
-			if err != nil {
-				// Log failed login attempt
-				auditLogger.LogLogin(ctx, 0, false, c.ClientIP(), c.Request.UserAgent())
-				respondWithError(c, http.StatusUnauthorized, err)
-				return
-			}
-
-			// Log successful login
-			auditLogger.LogLogin(ctx, resp.UserID, true, c.ClientIP(), c.Request.UserAgent())
-			c.JSON(http.StatusOK, resp)
-		})
-
-		authGroup.POST("/logout", func(c *gin.Context) {
-			// Log logout
-			ctx := c.Request.Context()
-			if uid, exists := c.Get("uid"); exists {
-				if userID, ok := uid.(int64); ok {
-					auditLogger.LogLogout(ctx, userID, c.ClientIP(), c.Request.UserAgent())
-				}
-			}
-			// For JWT, logout is client-side (token deletion)
-			// In production, you might want to maintain a token blacklist
-			c.JSON(http.StatusOK, gin.H{"message": "Logged out successfully"})
-		})
+		// Login issues a token carrying the user's security_version; logout
+		// bumps it, which revokes every token issued to the user so far.
+		authGroup.POST("/login", middleware.LoginHandler(dbPool, auditLogger))
+		authGroup.POST("/logout", middleware.LogoutHandler(securityService, auditLogger))
 	}
 
 	// The /api/v1 info endpoint is registered by rest.Router.SetupRoutes so

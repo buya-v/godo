@@ -640,6 +640,10 @@ func TestDevSeededAdminPasswordRotatedOrRefusedOutsideDevelopment(t *testing.T) 
 			buf := captureLog(t)
 			login := uniqueAdminLogin(t)
 			id := insertUser(t, pool, login, makeStored(t), true)
+			var versionBefore int64
+			if err := pool.QueryRow(ctx, `SELECT security_version FROM res_users WHERE id = $1`, id).Scan(&versionBefore); err != nil {
+				t.Fatalf("read security_version: %v", err)
+			}
 
 			if err := bootstrapAdmin(ctx, pool, login, false); err != nil {
 				t.Fatalf("bootstrapAdmin: %v", err)
@@ -647,6 +651,14 @@ func TestDevSeededAdminPasswordRotatedOrRefusedOutsideDevelopment(t *testing.T) 
 			password, active := userState(t, pool, id)
 			if !active {
 				t.Errorf("admin was deactivated")
+			}
+			// A rotated credential revokes every token issued under the old one.
+			var versionAfter int64
+			if err := pool.QueryRow(ctx, `SELECT security_version FROM res_users WHERE id = $1`, id).Scan(&versionAfter); err != nil {
+				t.Fatalf("read security_version: %v", err)
+			}
+			if versionAfter <= versionBefore {
+				t.Errorf("security_version %d -> %d: the rotation did not revoke tokens issued under the old password", versionBefore, versionAfter)
 			}
 			if password == "admin" || verifies(t, "admin", password) {
 				t.Fatalf("admin still has the password 'admin'")

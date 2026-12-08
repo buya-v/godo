@@ -1333,8 +1333,15 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 		groupIDs = []int64{}
 	}
 
+	// The membership before the change, to tell a real change from a save
+	// that sends the same groups back.
+	before, err := userGroupIDs(ctx, dbPool, userID)
+	if err != nil {
+		return err
+	}
+
 	// Delete existing group assignments
-	_, err := dbPool.Exec(ctx, "DELETE FROM res_groups_users_rel WHERE uid = $1", userID)
+	_, err = dbPool.Exec(ctx, "DELETE FROM res_groups_users_rel WHERE uid = $1", userID)
 	if err != nil {
 		return fmt.Errorf("failed to delete existing group assignments: %w", err)
 	}
@@ -1352,7 +1359,52 @@ func updateUserGroups(ctx context.Context, dbPool *db.Pool, userID int64, groups
 		}
 	}
 
+	// If the membership changed, revoke the user's tokens and every process's
+	// cached groups for them, in this same transaction.
+	after, err := userGroupIDs(ctx, dbPool, userID)
+	if err != nil {
+		return err
+	}
+	if !sameGroupSet(before, after) {
+		if err := security.BumpSecurityVersion(ctx, dbPool, []int64{userID}); err != nil {
+			return err
+		}
+	}
+
 	return nil
+}
+
+// userGroupIDs returns the user's group ids as a set.
+func userGroupIDs(ctx context.Context, dbPool *db.Pool, userID int64) (map[int64]bool, error) {
+	rows, err := dbPool.Query(ctx, "SELECT gid FROM res_groups_users_rel WHERE uid = $1", userID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read group assignments: %w", err)
+	}
+	defer rows.Close()
+	set := map[int64]bool{}
+	for rows.Next() {
+		var gid int64
+		if err := rows.Scan(&gid); err != nil {
+			return nil, fmt.Errorf("failed to read group assignments: %w", err)
+		}
+		set[gid] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read group assignments: %w", err)
+	}
+	return set, nil
+}
+
+func sameGroupSet(a, b map[int64]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id := range a {
+		if !b[id] {
+			return false
+		}
+	}
+	return true
 }
 
 // respondWithError sends a user-friendly JSON error response.

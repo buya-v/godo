@@ -32,7 +32,9 @@
     "Concurrent Reloads are last-writer-wins (older snapshot can win) \u2014 T5 review",
     "Record rule perm_* flags are never loaded (P1 per-operation modes)",
     "Administration / Access Rights holders can write res.users is_superuser/groups_id under the default \u2014 consider a field-access row (T6 review)",
-    "Field-access rows match groups by res_groups.name (two same-named groups share grants) \u2014 T6 review"
+    "Field-access rows match groups by res_groups.name (two same-named groups share grants) \u2014 T6 review",
+    "Server actions / workflow engine call Write outside a transaction: version bump can commit before the m2m rewrite (actions/server.go:268, workflow/engine.go:514) \u2014 T7 review N2",
+    "Renaming a res.groups row does not bump versions (group caches keyed by name) \u2014 T7 review N4"
   ],
   "tasks": [
     {
@@ -372,15 +374,19 @@
         "backend/internal/api/rest/router.go",
         "backend/cmd/server/main.go",
         "backend/internal/testutil/testutil.go",
-        ".softhouse/handoff/2026-12-08-security-hardening/T7.md"
+        ".softhouse/handoff/2026-12-08-security-hardening/T7.md",
+        "backend/internal/models/bootstrap.go",
+        "backend/internal/models/bootstrap_test.go",
+        "backend/internal/bus/stream.go",
+        "backend/internal/bus/stream_revocation_test.go"
       ],
       "dependencies": [
         "T3",
         "T6"
       ],
-      "status": "pending",
-      "attempts": 0,
-      "note": "",
+      "status": "done",
+      "attempts": 1,
+      "note": "res_users.security_version (000068); JWT sv; one PK lookup per request (inactive/deleted/old sv -> 401, DB error -> 503); caches keyed (uid, version); bumps only on real rights change, password, logout, group unlink, bootstrap rotation; SSE re-checked per heartbeat/delivery. Review APPROVE (6 mutations); rework for N1/N3/N5 verified. All pre-deploy tokens are rejected (users log in once after upgrade).",
       "protected": true,
       "promotion": "prod",
       "review_questions": [
@@ -422,7 +428,9 @@
       ],
       "out_of_scope": [
         "see brief: OUT"
-      ]
+      ],
+      "tokens_spent": 215000,
+      "review_tokens": 116000
     },
     {
       "id": "T8",

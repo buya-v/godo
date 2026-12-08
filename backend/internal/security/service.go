@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/buya-v/godo/internal/db"
 	dom "github.com/buya-v/godo/internal/orm/domain"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/rs/zerolog/log"
 )
@@ -40,10 +42,24 @@ type Service struct {
 	accessLoaded, accessUnavailable           bool
 	fieldAccessLoaded, fieldAccessUnavailable bool
 	rulesLoaded, rulesUnavailable             bool
-	groupCache                                map[int64][]string  // Cache user groups: userID -> groups
-	groupCacheMu                              sync.RWMutex        // Mutex for group cache
-	userInfoCache                             map[int64]*UserInfo // Cache user info: userID -> UserInfo
-	userInfoCacheMu                           sync.RWMutex        // Mutex for user info cache
+	// groupCache and userInfoCache are keyed by (user, security_version):
+	// each entry records the version it was read at and is used only for a
+	// request at that same version. Any process that bumps the version (see
+	// BumpSecurityVersion) thereby invalidates every process's entry.
+	groupCache      map[int64]groupCacheEntry    // userID -> groups at a version
+	groupCacheMu    sync.RWMutex                 // Mutex for group cache
+	userInfoCache   map[int64]userInfoCacheEntry // userID -> UserInfo at a version
+	userInfoCacheMu sync.RWMutex                 // Mutex for user info cache
+}
+
+type groupCacheEntry struct {
+	version int64
+	groups  []string
+}
+
+type userInfoCacheEntry struct {
+	version int64
+	info    *UserInfo
 }
 
 // NewService creates a new security service
@@ -57,8 +73,8 @@ func NewService(dbPool *db.Pool) *Service {
 		accessChecker:      NewAccessChecker(),
 		fieldAccessChecker: fac,
 		ruleChecker:        NewRuleChecker(),
-		groupCache:         make(map[int64][]string),
-		userInfoCache:      make(map[int64]*UserInfo),
+		groupCache:         make(map[int64]groupCacheEntry),
+		userInfoCache:      make(map[int64]userInfoCacheEntry),
 	}
 }
 
@@ -579,13 +595,17 @@ func (s *Service) loadRecordRulesInto(ctx context.Context, rc *RuleChecker) erro
 	return nil
 }
 
-// GetUserGroups retrieves user groups from database (with caching)
+// GetUserGroups retrieves user groups from database, cached per
+// (user, security_version).
 func (s *Service) GetUserGroups(ctx context.Context, userID int64) ([]string, error) {
-	// Check cache first
+	version, err := s.securityVersionFor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	s.groupCacheMu.RLock()
-	if groups, ok := s.groupCache[userID]; ok {
+	if entry, ok := s.groupCache[userID]; ok && entry.version == version {
 		s.groupCacheMu.RUnlock()
-		return groups, nil
+		return entry.groups, nil
 	}
 	s.groupCacheMu.RUnlock()
 
@@ -619,7 +639,7 @@ func (s *Service) GetUserGroups(ctx context.Context, userID int64) ([]string, er
 
 	// Store in cache
 	s.groupCacheMu.Lock()
-	s.groupCache[userID] = groups
+	s.groupCache[userID] = groupCacheEntry{version: version, groups: groups}
 	s.groupCacheMu.Unlock()
 
 	return groups, nil
@@ -635,7 +655,7 @@ func (s *Service) InvalidateUserGroupsCache(userID int64) {
 // ClearGroupsCache clears all cached user groups
 func (s *Service) ClearGroupsCache() {
 	s.groupCacheMu.Lock()
-	s.groupCache = make(map[int64][]string)
+	s.groupCache = make(map[int64]groupCacheEntry)
 	s.groupCacheMu.Unlock()
 }
 
@@ -895,11 +915,14 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 		return &UserInfo{Lang: "en_US", Tz: "UTC"}, nil
 	}
 
-	// Check cache first
+	version, err := s.securityVersionFor(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	s.userInfoCacheMu.RLock()
-	if info, ok := s.userInfoCache[userID]; ok {
+	if entry, ok := s.userInfoCache[userID]; ok && entry.version == version {
 		s.userInfoCacheMu.RUnlock()
-		return info, nil
+		return entry.info, nil
 	}
 	s.userInfoCacheMu.RUnlock()
 
@@ -910,7 +933,7 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 	var tz sql.NullString
 	var isSuperuser sql.NullBool
 
-	err := s.dbPool.QueryRow(ctx, `
+	err = s.dbPool.QueryRow(ctx, `
 		SELECT company_id, lang, tz, COALESCE(is_superuser, false)
 		FROM res_users
 		WHERE id = $1 AND active = true
@@ -942,7 +965,7 @@ func (s *Service) GetUserInfo(ctx context.Context, userID int64) (*UserInfo, err
 
 	// Store in cache
 	s.userInfoCacheMu.Lock()
-	s.userInfoCache[userID] = &info
+	s.userInfoCache[userID] = userInfoCacheEntry{version: version, info: &info}
 	s.userInfoCacheMu.Unlock()
 
 	return &info, nil
@@ -1017,6 +1040,12 @@ func (s *Service) SetUserOrganisations(ctx context.Context, userID int64, compan
 			return fmt.Errorf("company %d does not exist or is inactive", companyID)
 		}
 	}
+	// The state before the change, to tell a real change from a save that
+	// sends the same set back.
+	beforeSet, beforeDefault, err := userOrganisationState(tx, userID)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec("DELETE FROM res_users_company_rel WHERE user_id = $1", userID); err != nil {
 		return fmt.Errorf("failed to clear company memberships: %w", err)
 	}
@@ -1028,6 +1057,23 @@ func (s *Service) SetUserOrganisations(ctx context.Context, userID int64, compan
 	if _, err := tx.Exec("UPDATE res_users SET company_id = $1 WHERE id = $2", companyIDs[0], userID); err != nil {
 		return fmt.Errorf("failed to update default company: %w", err)
 	}
+	// The company set is part of the user's rights: if it changed, revoke
+	// tokens and cached entries in the same transaction.
+	afterSet, afterDefault, err := userOrganisationState(tx, userID)
+	if err != nil {
+		return err
+	}
+	changed := beforeDefault != afterDefault || len(beforeSet) != len(afterSet)
+	for id := range beforeSet {
+		if !afterSet[id] {
+			changed = true
+		}
+	}
+	if changed {
+		if _, err := tx.Exec(bumpSecurityVersionSQL, []int64{userID}); err != nil {
+			return fmt.Errorf("failed to bump security version: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -1035,6 +1081,32 @@ func (s *Service) SetUserOrganisations(ctx context.Context, userID int64, compan
 	delete(s.userInfoCache, userID)
 	s.userInfoCacheMu.Unlock()
 	return nil
+}
+
+// userOrganisationState reads a user's company memberships and default
+// company inside tx.
+func userOrganisationState(tx *db.Transaction, userID int64) (map[int64]bool, int64, error) {
+	var defaultCompany sql.NullInt64
+	if err := tx.QueryRow("SELECT company_id FROM res_users WHERE id = $1", userID).Scan(&defaultCompany); err != nil {
+		return nil, 0, fmt.Errorf("failed to read default company: %w", err)
+	}
+	rows, err := tx.Query("SELECT company_id FROM res_users_company_rel WHERE user_id = $1", userID)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to read company memberships: %w", err)
+	}
+	defer rows.Close()
+	set := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, 0, fmt.Errorf("failed to read company memberships: %w", err)
+		}
+		set[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("failed to read company memberships: %w", err)
+	}
+	return set, defaultCompany.Int64, nil
 }
 
 // InvalidateUserInfoCache removes a user from the info cache (call after user update)
@@ -1049,4 +1121,131 @@ func (s *Service) InvalidateUserInfoCache(userID int64) {
 func (s *Service) GetAuditLogger() *AuditLogger {
 	// For now, return nil - audit logger should be initialized separately
 	return nil
+}
+
+// bumpSecurityVersionSQL increments the revocation counter of the users in $1.
+const bumpSecurityVersionSQL = `UPDATE res_users SET security_version = security_version + 1 WHERE id = ANY($1)`
+
+// ErrUserNotFound is returned by LookupUserSecurityState for an id with no
+// res_users row (a deleted user, or a token for another database).
+var ErrUserNotFound = errors.New("user not found")
+
+// UserSecurityState is the per-request revocation state of a user.
+type UserSecurityState struct {
+	Active  bool
+	Version int64
+}
+
+// TokenSecurityVersionKey is the gin context key under which the auth
+// middlewares store the "sv" claim of the request's bearer token.
+const TokenSecurityVersionKey = "token_security_version"
+
+// ErrSessionRevoked is returned by VerifySession when the user no longer
+// exists, is archived, or the token predates the user's last revocation.
+var ErrSessionRevoked = errors.New("session is no longer valid")
+
+// LookupUserSecurityState reads (active, security_version) for one user: the
+// single primary-key query the request middleware makes per authenticated
+// request. It is never cached; that is the point of it.
+func (s *Service) LookupUserSecurityState(ctx context.Context, userID int64) (UserSecurityState, error) {
+	return LookupUserSecurityState(ctx, s.dbPool, userID)
+}
+
+// LookupUserSecurityState is the pool-level form, for code without a Service
+// (the bus stream).
+func LookupUserSecurityState(ctx context.Context, pool *db.Pool, userID int64) (UserSecurityState, error) {
+	var st UserSecurityState
+	var active sql.NullBool
+	err := pool.QueryRow(ctx, `SELECT active, security_version FROM res_users WHERE id = $1`, userID).Scan(&active, &st.Version)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, sql.ErrNoRows) {
+			return st, ErrUserNotFound
+		}
+		return st, fmt.Errorf("failed to read user security state: %w", err)
+	}
+	st.Active = active.Valid && active.Bool
+	return st, nil
+}
+
+// VerifySession is the revocation check, one primary-key query. It returns
+// ErrSessionRevoked when the user is missing or archived, or when fromToken
+// and tokenVersion (the token's sv claim) is lower than the current
+// security_version; any other error is a failed lookup, which callers must
+// also refuse on.
+func VerifySession(ctx context.Context, pool *db.Pool, userID int64, fromToken bool, tokenVersion int64) (UserSecurityState, error) {
+	st, err := LookupUserSecurityState(ctx, pool, userID)
+	if errors.Is(err, ErrUserNotFound) {
+		return st, ErrSessionRevoked
+	}
+	if err != nil {
+		return st, err
+	}
+	if !st.Active || (fromToken && tokenVersion < st.Version) {
+		return st, ErrSessionRevoked
+	}
+	return st, nil
+}
+
+// VerifySession is the Service form of the package function.
+func (s *Service) VerifySession(ctx context.Context, userID int64, fromToken bool, tokenVersion int64) (UserSecurityState, error) {
+	return VerifySession(ctx, s.dbPool, userID, fromToken, tokenVersion)
+}
+
+// BumpSecurityVersion increments the security_version of userIDs on q, which
+// should be the caller's transaction so the bump commits or rolls back with
+// the change that caused it. Every token issued before the bump is then
+// rejected, and every process's cached groups and user info for those users
+// stop matching.
+func BumpSecurityVersion(ctx context.Context, q *db.Pool, userIDs []int64) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	if _, err := q.Exec(ctx, bumpSecurityVersionSQL, userIDs); err != nil {
+		return fmt.Errorf("failed to bump security version: %w", err)
+	}
+	return nil
+}
+
+// RevokeUserSessions bumps the user's security_version, invalidating every
+// token issued to that user so far. Logout uses it.
+func (s *Service) RevokeUserSessions(ctx context.Context, userID int64) error {
+	if userID <= 0 {
+		return nil
+	}
+	return BumpSecurityVersion(ctx, s.dbPool, []int64{userID})
+}
+
+type securityVersionKey struct{}
+
+type securityVersionValue struct {
+	userID  int64
+	version int64
+}
+
+// WithSecurityVersion records the security_version the request middleware
+// read for userID, so the group and user-info caches can be checked against
+// it without another query.
+func WithSecurityVersion(ctx context.Context, userID, version int64) context.Context {
+	return context.WithValue(ctx, securityVersionKey{}, securityVersionValue{userID: userID, version: version})
+}
+
+// securityVersionFor returns the version to key userID's cache entries by:
+// the one the request middleware read for this user, or, for any other caller
+// (another user's id, background work, tests), a fresh primary-key read. A
+// user with no row has no groups to cache; it gets version 0.
+func (s *Service) securityVersionFor(ctx context.Context, userID int64) (int64, error) {
+	if v, ok := ctx.Value(securityVersionKey{}).(securityVersionValue); ok && v.userID == userID {
+		return v.version, nil
+	}
+	if userID <= 0 {
+		return 0, nil
+	}
+	st, err := s.LookupUserSecurityState(ctx, userID)
+	if errors.Is(err, ErrUserNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return st.Version, nil
 }

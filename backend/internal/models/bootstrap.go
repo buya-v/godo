@@ -181,7 +181,8 @@ func rotateDefaultAdminPassword(ctx context.Context, dbPool *db.Pool, id int64, 
 	if err != nil {
 		return fmt.Errorf("failed to hash admin password: %w", err)
 	}
-	if _, err := dbPool.Exec(ctx, `UPDATE res_users SET password = $1, write_date = NOW() WHERE id = $2`, hashed, id); err != nil {
+	// The version bump revokes every token issued under the old password.
+	if _, err := dbPool.Exec(ctx, `UPDATE res_users SET password = $1, security_version = security_version + 1, write_date = NOW() WHERE id = $2`, hashed, id); err != nil {
 		return fmt.Errorf("failed to rotate admin password: %w", err)
 	}
 	log.Warn().Int64("user_id", id).Str("login", login).Msg("Admin user still had the development password; rotated it to the value of " + AdminPasswordEnv)
