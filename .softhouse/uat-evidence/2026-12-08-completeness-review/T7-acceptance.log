@@ -1,0 +1,6 @@
+T7 acceptance — 2026-12-08T07:45:16Z
+$ Done when (verbatim)
+exit 0
+scorecard rows: 6
+Self-check: row totals 39/93/6/3 = 141 summed from the six reports; P0 11 distinct (12 listed, T6 G2 = T2 G3+G4); 19 contradicted ledger rows counted from the six reports; SCOPE.md line refs corrected (19->25, 28->35) and citation total corrected (602->476) before acceptance.
+RESULT: PASS

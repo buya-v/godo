@@ -3,7 +3,7 @@
   "pipeline_version": "3.1.6",
   "feature": "Completeness review of the godo project goal",
   "requirement": "Review the completeness of the godo project goal: assess how far godo is from its stated goal (a Go/React ERP platform with Odoo-style ORM, security, modules, views, and the in-scope apps), identify gaps, and produce a prioritized completeness report.",
-  "status": "executing",
+  "status": "integration",
   "isolation": "shared-sequential",
   "engine": "agent",
   "budget_tokens": 2600000,
@@ -226,13 +226,15 @@
         "T5",
         "T6"
       ],
-      "status": "in_progress",
-      "attempts": 0,
-      "note": "",
+      "status": "approved",
+      "attempts": 1,
+      "note": "REPORT.md written by orchestrator; self-check caught and fixed 2 SCOPE.md line refs and the citation total before acceptance; artifact page not published: the report is a repo file in a public repo, linked on GitHub instead",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
-      "threats": []
+      "threats": [],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-completeness-review/T7-acceptance.log",
+      "failure_tags": []
     }
   ]
 }
