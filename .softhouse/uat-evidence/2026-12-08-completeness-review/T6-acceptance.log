@@ -1,0 +1,7 @@
+T6 acceptance — 2026-12-08T07:44:01Z
+$ check-report.sh docs/completeness/release-readiness.md 12 10
+OK rows=14 cites=32 gaps=10
+exit 0
+
+REVIEW (orchestrator): scope = report + handoff only (2fd2233). P0s re-verified: G1 SECURITY.md:15 and .github/ISSUE_TEMPLATE/config.yml:4-11 point to odoo.com [confirmed]; G2 docker-compose.yml:50 GODO_DEV=1 [confirmed]. P1 G3: bootstrap.go:33 plaintext admin password; auth/login.go:98-100 rejects plaintext outside development [confirmed].
+RESULT: PASS
