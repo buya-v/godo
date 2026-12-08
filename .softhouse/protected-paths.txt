@@ -11,16 +11,11 @@ backend/internal/auth/
 backend/migrations/
 backend/modules/base/migrations/
 backend/modules/*/migrations/
-# The compatibility ledger. Evidence is append-only; status and criterion cells
-# are protected and the gate enforces it.
-docs/compatibility/MATRIX.md
-# The gate itself. A change here changes what "verified" means for every row.
+# The product scope. It defines "done"; changing it changes every acceptance.
+docs/PRODUCT_SCOPE.md
+# The gate itself. A change here changes what "verified" means for every task.
 scripts/verify-run.sh
-# The shared reference's fingerprint and the purge that keeps it meaningful.
-docs/compatibility/reference-fingerprint.json
-scripts/purge-reference-test-residue.sh
-scripts/reference_fingerprint.py
-# The ORM read/write paths every differential depends on.
+# The ORM read/write paths every model operation depends on.
 backend/internal/orm/operations/read.go
 backend/internal/orm/operations/write.go
 backend/internal/orm/operations/create.go

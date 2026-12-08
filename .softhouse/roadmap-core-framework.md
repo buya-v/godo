@@ -1,5 +1,10 @@
 # Core framework — run roadmap
 
+> **Superseded 2026-12-08.** godo no longer measures itself against Odoo; plan from
+> `docs/PRODUCT_SCOPE.md` (Current gaps). The parity targets below (fields_get key
+> counts, ledger rows, differentials, the pinned reference on :8070) no longer apply;
+> the ORM defects it names are still real where PRODUCT_SCOPE.md lists them.
+
 **Written 2026-10-11.** The program behind
 `docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md`. Part I of that document
 says how to build each gap; Part II says what to do with what exists. This file

@@ -1,7 +1,7 @@
 # godo — UAT definition
 
 godo's acceptance suite already exists and is a single command. UAT here means
-running it on the MERGED tree and reading all fourteen legs.
+running it on the MERGED tree and reading all nine legs.
 
 ## Deploy / refresh the system under test
 
@@ -25,26 +25,21 @@ log. If it reports anything else, the suite result is not evidence.
 
 ## Pre-flight
 
-1. All five godo containers running and healthy:
-   `docker ps --filter health=healthy --format '{{.Names}}' | grep -c '^godo-'` is 5.
-   If one has exited, `docker start` it and wait for health — a single container
-   dying is invisible to the daemon check and the differentials SKIP when the
-   reference is unreachable, so a suite can report a cheerful `ok` with 100+
-   skips while testing almost nothing.
+1. The three godo containers running and healthy (`godo-postgres`,
+   `godo-postgres-test`, `godo-redis`):
+   `docker ps --filter health=healthy --format '{{.Names}}' | grep -c '^godo-'` is 3.
+   If one has exited, `docker start` it and wait for health.
 2. Host load below ~12 (`uptime`). Above that the browser specs crash. Waiting
    is cheaper than diagnosing.
-3. Reference reachable: `curl -s -o /dev/null -w '%{http_code}' http://localhost:8070/web/login` is 303.
 
 ## Pass criteria
 
-All fourteen legs `ok`. In particular:
+All nine legs `ok`. In particular:
 
 - `backend integration` must read `fail=0 skip=0 package_failures=0`. A non-zero
-  skip count is a FAILURE here, not a pass: skips mean the reference was
-  unreachable or a guard fired.
+  skip count is a FAILURE here, not a pass: a skip means a guard fired or a
+  dependency was missing, and the test proved nothing.
 - `browser specs` must read `72 passed`.
-- `reference state` must match the committed fingerprint, after the
-  `reference residue` leg has purged.
 
 ## Confirming tests ran
 
@@ -59,9 +54,3 @@ confirm it by name against the event log, and that it did not skip:
 
 Check the event log's mtime falls inside this run's window — a stale
 `integration.json` from an earlier gate will happily confirm anything.
-
-## Residue
-
-The gate purges reference residue itself. Afterwards confirm zero ZQ7 records
-remain on both sides for every model the run touched, with `active_test=False`
-where applicable — archived residue hides behind Odoo's default active filter.

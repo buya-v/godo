@@ -323,9 +323,9 @@
         "T4",
         "T5"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "patterns.md gates 3/5/7/8 + reference gate rewritten (148\u2192118 lines); worker-context, uat (9 legs), protected-paths (adds PRODUCT_SCOPE.md) updated; roadmap-core-framework.md marked superseded; removed text archived. Done-when OK.",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],

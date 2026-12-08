@@ -6,54 +6,39 @@ Environment topology, hard gates and codebase facts. Kept under 150 lines.
 
 These are acceptance rules, not advice. A task that violates one is not done.
 
-1. **`scripts/verify-run.sh` is the gate.** All fourteen legs must report `ok`:
-   go build/vet, reviewer :8081, reference residue and state, backend
-   integration, ledger shape/criteria/evidence, frontend tsc/vitest/lint/build,
-   browser specs. `env VERIFY_NO_WAIT=1 VERIFY_LEAN=0 bash scripts/verify-run.sh`.
+1. **`scripts/verify-run.sh` is the gate.** All nine legs must report `ok`:
+   go build/vet, reviewer :8081, backend integration, frontend
+   tsc/vitest/lint/build, browser specs. `env VERIFY_NO_WAIT=1 VERIFY_LEAN=0 bash scripts/verify-run.sh`.
    A worker's self-reported green is not evidence; the orchestrator re-runs it.
 2. **Never weaken an assertion, delete one, or add a skip** to make a suite pass.
    If a test must change expectation, say so and why. Three defects here were
    tests that *could not fail*: a selection predicate tested without its write
    path, a `res.groups.implied_ids` assertion reading an undeclared field, and a
    rule-composition cell whose broad rule subsumed the narrow one.
-3. **`docs/compatibility/MATRIX.md` is append-only in its evidence column** (the
-   3rd of 5 cells, split on `" | "`): keep every existing character, then append
-   after `" ; "`. The **status** (4th) and **criterion** (5th) cells are
-   protected — the gate fails a criterion change, `VERIFY_ALLOW_CRITERIA_CHANGE=1`
-   the only sanctioned override. Runs rewrote criteria three times to fit their
-   own work; hence the guard.
+3. **`docs/PRODUCT_SCOPE.md` defines done** (owner decision 2026-12-08: godo is
+   its own product; Odoo is not the goal, yardstick or reference). A flow is
+   done only when secure by default, drivable from the web client, covered by
+   an always-run test in CI on a fresh database, and documented.
 4. **Never modify an already-applied migration.** Add a new one. Core migrations
    live in `backend/migrations/` (tracked by `schema_migrations`), module ones in
    `backend/modules/<m>/migrations/` (`ir_module_migration`), each needing its
    module manifest version bumped.
-5. **The pinned Odoo reference is SHARED** by every agent and the orchestrator.
-   Probes may create and delete records, but each must carry a `ZQ7` prefix and
-   be deleted before finishing (children first: orders before partners). Never
-   change a reference setting, group, company, currency, pricelist or installed
-   module — one probe switched on Pricelists and six unrelated differentials
-   failed an hour later. **Never create a global (group-less) `ir.rule`** there:
-   it applies to everyone and silently alters every concurrent differential.
-6. **Never run two test suites at once.** Concurrent suites against the one
+5. **Never run two test suites at once.** Concurrent suites against the one
    test database deadlock with `SQLSTATE 40P01`, which looks like a real
    failure and is not. Hence isolation `shared-sequential`.
-7. **Odoo wire identifiers are frozen.** `res.company`, `res_company`,
-   `company_id`, `company_ids`, `allowed_company_ids` and every FK column keep
-   their names, though the user-facing term is now **Organisation**. ~123
-   differentials compare against the reference — the project's main quality
-   baseline. Renaming a wire identifier forfeits it.
-8. **A new differential defaults `GODO_URL` to `http://localhost:8081`** like
-   every file in `internal/compatdiff`, and is redirected on the command line,
-   never by editing the default.
+6. **Wire identifiers keep their names.** `res.company`, `res_company`,
+   `company_id`, `company_ids`, `allowed_company_ids` and every FK column stay,
+   though the user-facing term is **Organisation**. Renaming is a large
+   migration nobody has asked for; it needs an explicit owner decision.
 
 ## Before closing a core-framework gap
 
-Read `docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md`: it records per
-feature whether to copy Odoo's design, diverge, or be stricter, and why. The
-default failure mode is rebuilding Odoo's Python-shaped design in Go because
-that is what its source shows. Two calls a task MUST state explicitly, or a
-worker builds the Odoo version: related fields are **read-time joins with
-build-time path resolution**, never stored-and-recomputed; field `domain` is
-**structured JSON or a server-side answer**, never a Python expression.
+`docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md` is historical since
+2026-12-08 (its compare-against-the-reference instructions cannot be followed),
+but its design reasoning still holds. Two calls a task MUST state explicitly, or
+a worker builds the Python-shaped version: related fields are **read-time joins
+with build-time path resolution**, never stored-and-recomputed; field `domain`
+is **structured JSON or a server-side answer**, never a Python expression.
 
 HARD GATE: **an ad-hoc `go test` MUST pass BOTH `-p 1` AND `-parallel 1`.**
 Every backend package shares the one test database and Go parallelises at two
@@ -66,31 +51,22 @@ and was wrong. *Enforcing check:* `scripts/test-backend.sh:47` hardcodes both,
 which is why the gate was never affected — prefer that script, and never write
 a bare or half-serialised selector into a brief.
 
-HARD GATE: **check the pinned reference still has the design before copying it.**
-Three subsystems in godo reimplement an Odoo that no longer exists — most plainly
-`ir_translation`, which Odoo deleted in 16 and which `to_regclass` reports absent
-on the pinned 18. One query against :8070 settles it. Part II of the decisions
-document lists the rest and what to do with each.
-
 ## Environment topology
 
 | What | Where |
 |---|---|
 | Dev database | `godo` on `localhost:5434` (container `godo-postgres`) |
 | Test database | `godo_test` on `localhost:5433` (container `godo-postgres-test`) |
-| Pinned reference | Odoo 18 @ `4cadc97d` on `localhost:8070`, databases `godo_ref` and `godo_ref_apps`, admin/admin (container `godo-odoo-ref`, DB `godo-odoo-ref-db`) |
 | Reviewer server | `localhost:8081`, built from the tree under test |
 | Frontend dev | `localhost:4000` |
 
-Five containers only: `godo-postgres`, `godo-postgres-test`, `godo-redis`,
-`godo-odoo-ref-db`, `godo-odoo-ref`. Never start another project's containers.
+Containers come from `docker-compose.yml` (`godo-postgres`, `godo-postgres-test`,
+`godo-redis`; on 2026-12-08 none existed on the host — the orchestrator starts
+them). Never start another project's containers.
 `godo-backend` is stale and deliberately left down.
 
 ## Codebase facts worth not re-deriving
 
-- The ledger is append-only, so **a note describing a gap is never edited when
-  later work closes it**. Grepping it returns history, not current state: assume
-  nothing in an evidence cell is still true, and re-measure.
 - **`ir_model` / `ir_model_fields` MIRROR the Go registry; they are not the
   authority.** `fields_get` answers from the registry — the tables exist so
   access rules, field permissions and user-added fields have rows to reference.
@@ -98,8 +74,8 @@ Five containers only: `godo-postgres`, `godo-postgres-test`, `godo-redis`,
   writing `state='base'` and never blanking a label (57 of 143 labels come from
   seed migrations, not `Description()`). It was `DO NOTHING` until 2026-10-15,
   so a label changed in Go never reached an installed DB. The godo-only
-  `UNIQUE (name)` is **gone** (000066) — the reference has only
-  `UNIQUE (model)` and violates the name one in four places. `state`'s DEFAULT
+  `UNIQUE (name)` is **gone** (000066) — real data
+  violates a name-uniqueness rule in four places. `state`'s DEFAULT
   is still `'manual'`, so all-`base` is maintained by startup, not invariant.
 - Record rules: `LoadRecordRules` selects `ir_rule.groups` (`int4[]`) as
   `::text` and parses the `{422}` literal. Without the cast, API-created rules
@@ -107,12 +83,6 @@ Five containers only: `godo-postgres`, `godo-postgres-test`, `godo-redis`,
 - `read` refuses a projection naming an undeclared field (`id`/`display_name`
   stay implicit). Field-level access (SEC-003) is separate: a declared field
   the user may not see is filtered, not refused.
-- The stock differentials validate the pickings they seed and Odoo refuses to
-  unlink a `done` picking, so they cannot clean up over the API; the gate's
-  `reference residue` leg runs `scripts/purge-reference-test-residue.sh` first.
-  Its fingerprint pins thirteen data-row counts exactly, all non-transient.
-  **Never pin a transient model's count** (`account.payment.register`,
-  `stock.backorder.confirmation`) — Odoo vacuums them and it would flap.
 
 ## Flakes that are not defects
 

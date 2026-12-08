@@ -7,19 +7,11 @@ CLAUDE.md or patterns.md.
 
 - There is **no production deployment** on this host. It is a dev machine.
 - **Do NOT run `docker compose up/down/build/restart`.** The orchestrator owns
-  the stacks. Five containers are already running and must stay that way:
-  `godo-postgres`, `godo-postgres-test`, `godo-redis`, `godo-odoo-ref-db`,
-  `godo-odoo-ref`. Never start another project's containers.
-- **The pinned Odoo reference on :8070 is SHARED** by the orchestrator and every
-  other agent. You may create and delete records there, but:
-  - every record you create carries a **`ZQ7` name prefix**;
-  - you delete all of them before finishing, **children before parents**
-    (orders before partners, users before partners);
-  - you **never** change a reference setting (`res.config.settings`), user
-    group, company, currency, pricelist or installed module. One probe switched
-    on Pricelists and six unrelated differentials failed an hour later;
-  - you **never** create a global (group-less) `ir.rule` there — it applies to
-    everyone and silently alters every concurrent test.
+  the stacks (`godo-postgres`, `godo-postgres-test`, `godo-redis`). Never start
+  another project's containers.
+- godo is its own product (owner decision 2026-12-08): `docs/PRODUCT_SCOPE.md`
+  defines what is in scope and when a flow is done. Odoo is not the goal,
+  yardstick or reference; there is no reference server.
 - Never touch `.env` or any secret. Never `ssh`. Never `git push`.
 
 ## Layout
@@ -30,11 +22,10 @@ CLAUDE.md or patterns.md.
 | ORM | `backend/internal/orm/` (`operations`, `registry`, `domain`, `field`, `env`) |
 | REST + JSON-RPC | `backend/internal/api/rest/`, `backend/internal/api/jsonrpc/` |
 | Security | `backend/internal/security/` |
-| Differential tests | `backend/internal/compatdiff/` |
 | Installable modules | `backend/modules/<name>/` (models, migrations, data, `__manifest__.json`) |
 | Core migrations | `backend/migrations/` |
 | Frontend | `frontend/src/`, e2e in `frontend/e2e/` |
-| Compatibility ledger | `docs/compatibility/MATRIX.md` |
+| Product scope | `docs/PRODUCT_SCOPE.md` |
 
 ## Environment
 
@@ -42,7 +33,6 @@ CLAUDE.md or patterns.md.
 |---|---|
 | Dev DB | `godo` on `localhost:5434` |
 | Test DB | `godo_test` on `localhost:5433` |
-| Pinned reference | Odoo 18 on `localhost:8070`, DBs `godo_ref` / `godo_ref_apps`, admin/admin |
 | godo server | `localhost:8081` |
 
 ## Conventions
@@ -54,39 +44,29 @@ first for anything doing I/O; zerolog for structured logging; table-driven tests
 **TypeScript:** explicit types, never `any`; functional components with hooks;
 handle loading AND error states in every API call; Material-UI components.
 
-**Differential tests** live in `backend/internal/compatdiff/`. A new one
-**defaults `GODO_URL` to `http://localhost:8081`** like every file there, and is
-pointed elsewhere on the command line — never by editing the default. Use the
-harness's `h.godo*` / `h.odoo*` helpers; a test with zero `h.odoo` calls is not
-differential and does not close a differential leg.
-
 ## HARD GATES
 
 1. **Never weaken an assertion, delete one, or add a skip** to make a suite
    pass. Three defects in this project were tests that *could not fail*.
-2. **`docs/compatibility/MATRIX.md` is append-only in its evidence column** (the
-   3rd of 5 cells, split on `" | "`). Keep every existing character including the
-   trailing sentence, then append after `" ; "`. The **status** (4th) and
-   **criterion** (5th) cells are protected; the gate fails a criterion change.
-   End an appended sentence with a space before the closing pipe.
-3. **Never modify an already-applied migration.** Add a new one, and bump the
+2. **Never modify an already-applied migration.** Add a new one, and bump the
    module manifest version for a module migration.
-4. **Odoo wire identifiers are frozen**: `res.company`, `res_company`,
-   `company_id`, `company_ids`, `allowed_company_ids` and every FK column keep
-   their names, even though the user-facing term is now **Organisation**.
-5. **Never run two test suites at once** — concurrent suites against the one
+3. **Wire identifiers keep their names**: `res.company`, `res_company`,
+   `company_id`, `company_ids`, `allowed_company_ids` and every FK column stay,
+   even though the user-facing term is **Organisation**. Renaming needs an
+   explicit owner decision.
+4. **Never run two test suites at once** — concurrent suites against the one
    test database deadlock with `SQLSTATE 40P01`, which looks like a real failure
    and is not.
 
 ## Core-framework tasks
 
 If your task closes a gap in the ORM, fields, security or views, read
-`docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md` first. It says per feature
-whether to follow Odoo's design or deliberately not to. Do not infer the design
-from Odoo's source: much of it is shaped by Python's constraints and is the wrong
-answer in Go. If your task's description contradicts that document, STOP and
-report rather than choosing. Its Part II judges what is already built; before you
-copy an Odoo design, confirm the pinned reference still has it.
+`docs/architecture/CORE_IMPLEMENTATION_DECISIONS.md` first for its design
+reasoning (it is historical since 2026-12-08: ignore its instructions to compare
+against a reference or record in a ledger). Do not infer a design from another
+product's Python source: much of it is shaped by Python's constraints and is the
+wrong answer in Go. If your task's description contradicts that document's
+reasoning, STOP and report rather than choosing.
 
 ## Running Go tests
 
