@@ -1,0 +1,4 @@
+T8 owner answer (2026-12-08, AskUserQuestion): "GitHub private reporting (Recommended)"
+$ gh api repos/buya-v/godo/private-vulnerability-reporting
+{"enabled":true}
+RESULT: PASS
