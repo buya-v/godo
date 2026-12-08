@@ -54,7 +54,7 @@ curl http://localhost:8081/health     # Docker backend
 curl http://localhost:8080/health     # host backend
 ```
 
-Then open http://localhost:4000. In development mode the seeded logins are `admin`/`admin` and `test`/`test`. These are among the known P0 security gaps ([docs/completeness/REPORT.md](docs/completeness/REPORT.md)); never run godo this way on a reachable network.
+Then open http://localhost:4000. This stack runs in development mode: the seeded logins `admin`/`admin` and `test`/`test` exist only there. Never run godo this way on a reachable network; for production see [Production first run](docs/GETTING_STARTED.md#production-first-run).
 
 ## Troubleshooting
 

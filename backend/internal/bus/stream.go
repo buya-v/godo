@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/buya-v/godo/internal/db"
+	"github.com/buya-v/godo/internal/security"
 )
 
 // Default stream timings. The poll interval is a safety net for a lost or
@@ -89,6 +90,28 @@ func (s *Streamer) Handler() gin.HandlerFunc {
 		}
 
 		ctx := c.Request.Context()
+
+		// A stream outlives the request that opened it, so the revocation
+		// check the request middleware makes once is repeated here: at
+		// connect, on every heartbeat, and before every delivery. One
+		// primary-key query each time; a revoked session or a failed lookup
+		// ends the stream.
+		_, fromToken := c.Get("token")
+		rawVersion, _ := c.Get(security.TokenSecurityVersionKey)
+		tokenVersion, _ := rawVersion.(int64)
+		sessionValid := func() bool {
+			_, err := security.VerifySession(ctx, s.pool, uid, fromToken, tokenVersion)
+			return err == nil
+		}
+		if _, err := security.VerifySession(ctx, s.pool, uid, fromToken, tokenVersion); err != nil {
+			if errors.Is(err, security.ErrSessionRevoked) {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Session is no longer valid"})
+				return
+			}
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Unable to resolve user context"})
+			return
+		}
+
 		channel, err := PartnerChannelForUser(ctx, s.pool, uid)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to resolve caller channel"})
@@ -142,6 +165,9 @@ func (s *Streamer) Handler() gin.HandlerFunc {
 			case <-ctx.Done():
 				return
 			case <-heartbeat.C:
+				if !sessionValid() {
+					return
+				}
 				if _, err := fmt.Fprint(c.Writer, ": keepalive\n\n"); err != nil {
 					return
 				}
@@ -159,6 +185,9 @@ func (s *Streamer) Handler() gin.HandlerFunc {
 				continue
 			}
 			if len(events) > 0 {
+				if !sessionValid() {
+					return
+				}
 				last = writeEvents(c.Writer, events)
 			}
 		}

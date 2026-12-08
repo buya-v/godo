@@ -44,8 +44,12 @@ type Attachment struct {
 	OrganisationID *int64
 	Public         bool
 	AccessToken    string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	// CreateUID is the user who created the attachment (0 = unknown). It is
+	// the owner of a parentless attachment (no res_id): the REST handlers let
+	// only that user (or a superuser) read or delete one.
+	CreateUID int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // NewAttachmentService creates a new attachment service
@@ -67,6 +71,16 @@ func NewAttachmentService(dbPool *db.Pool, filestorePath string, useFilestore bo
 
 // Create creates a new attachment
 func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64, error) {
+	// Generate the share token of a private attachment first, so a failure
+	// leaves nothing behind (no filestore file, no row).
+	if !att.Public && att.AccessToken == "" {
+		token, err := newAccessToken()
+		if err != nil {
+			return 0, err
+		}
+		att.AccessToken = token
+	}
+
 	// Calculate checksum for binary attachments
 	if att.Type == "binary" && len(att.Datas) > 0 {
 		hash := sha256.Sum256(att.Datas)
@@ -101,11 +115,6 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 		}
 	}
 
-	// Generate access token if not public
-	if !att.Public && att.AccessToken == "" {
-		att.AccessToken = generateAccessToken()
-	}
-
 	// Set defaults
 	if att.Type == "" {
 		att.Type = "binary"
@@ -119,15 +128,15 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 		INSERT INTO ir_attachment (
 			name, type, res_model, res_id, res_field, datas, url, store_fname,
 			file_size, mimetype, checksum, description, company_id, public,
-			access_token, create_date, write_date
+			access_token, create_uid, write_uid, create_date, write_date
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $16, NOW(), NOW()
 		) RETURNING id
 	`,
 		att.Name, att.Type, nullString(att.ResModel), nullInt64(att.ResID), nullString(att.ResField),
 		att.Datas, nullString(att.URL), nullString(att.StoreFname), att.FileSize,
 		att.Mimetype, nullString(att.Checksum), nullString(att.Description),
-		att.OrganisationID, att.Public, nullString(att.AccessToken),
+		att.OrganisationID, att.Public, nullString(att.AccessToken), nullInt64(att.CreateUID),
 	).Scan(&id)
 
 	if err != nil {
@@ -147,18 +156,18 @@ func (s *AttachmentService) Create(ctx context.Context, att *Attachment) (int64,
 func (s *AttachmentService) GetByID(ctx context.Context, id int64) (*Attachment, error) {
 	var att Attachment
 	var resModel, resField, url, storeFname, checksum, description, accessToken *string
-	var resID, companyID *int64
+	var resID, companyID, createUID *int64
 
 	err := s.dbPool.QueryRow(ctx, `
 		SELECT id, name, type, res_model, res_id, res_field, datas, url, store_fname,
 		       file_size, mimetype, checksum, description, company_id, public,
-		       access_token, create_date, write_date
+		       access_token, create_uid, create_date, write_date
 		FROM ir_attachment
 		WHERE id = $1
 	`, id).Scan(
 		&att.ID, &att.Name, &att.Type, &resModel, &resID, &resField, &att.Datas,
 		&url, &storeFname, &att.FileSize, &att.Mimetype, &checksum, &description,
-		&companyID, &att.Public, &accessToken, &att.CreatedAt, &att.UpdatedAt,
+		&companyID, &att.Public, &accessToken, &createUID, &att.CreatedAt, &att.UpdatedAt,
 	)
 
 	if err != nil {
@@ -192,6 +201,9 @@ func (s *AttachmentService) GetByID(ctx context.Context, id int64) (*Attachment,
 	}
 	if accessToken != nil {
 		att.AccessToken = *accessToken
+	}
+	if createUID != nil {
+		att.CreateUID = *createUID
 	}
 
 	return &att, nil
@@ -358,13 +370,29 @@ func (s *AttachmentService) findByChecksum(ctx context.Context, checksum string)
 
 // Helper functions
 
-func generateAccessToken() string {
-	bytes := make([]byte, 32)
-	if _, err := rand.Read(bytes); err != nil {
-		// Fallback to timestamp-based token
-		return fmt.Sprintf("%x", time.Now().UnixNano())
+// tokenRandom is the entropy source for share tokens; a variable so a test can
+// make it fail.
+var tokenRandom io.Reader = rand.Reader
+
+// newAccessToken returns a 256-bit random share token. A share token is a
+// bearer credential, so when the entropy source fails it returns an error and
+// no token: there is no guessable fallback.
+func newAccessToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := io.ReadFull(tokenRandom, buf); err != nil {
+		return "", fmt.Errorf("failed to generate access token: %w", err)
 	}
-	return base64.URLEncoding.EncodeToString(bytes)
+	return base64.URLEncoding.EncodeToString(buf), nil
+}
+
+// generateAccessToken is newAccessToken for callers that only want the token;
+// it returns "" (never a guessable value) when the entropy source fails.
+func generateAccessToken() string {
+	token, err := newAccessToken()
+	if err != nil {
+		return ""
+	}
+	return token
 }
 
 func nullString(s string) interface{} {

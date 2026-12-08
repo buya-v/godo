@@ -293,3 +293,70 @@ func TestLoggingConfigRequestBodyFlags(t *testing.T) {
 		t.Error("expected LogResponseBody to be true")
 	}
 }
+
+// clearModeAndSecretEnv removes every environment variable that selects
+// development mode or supplies a secret, so a test starts from a production
+// configuration with nothing set.
+func clearModeAndSecretEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"DEVELOPMENT", "GO_ENV", "GODO_DEV", "GODO_TEST", "JWT_SECRET", "SECRET_KEY"} {
+		t.Setenv(k, "")
+	}
+}
+
+// THREAT: an operator starts production without setting a secret and the
+// server runs with a guessable key. Validate must return an error outside
+// development mode for an unset or default secret.
+func TestConfigRefusesDefaultSecretOutsideDevelopment(t *testing.T) {
+	const strong = "0123456789abcdef0123456789abcdef-strong"
+	tests := []struct {
+		name      string
+		env       map[string]string
+		secretKey string
+		dev       bool
+		wantErr   bool
+	}{
+		{name: "unset secret, production", wantErr: true},
+		{name: "config default, production", secretKey: "change-me-in-production", wantErr: true},
+		{name: "legacy jwt constant, production", secretKey: "change-me-in-production-secret-key", wantErr: true},
+		{name: "whitespace secret, production", secretKey: "   ", wantErr: true},
+		{name: "JWT_SECRET default overrides strong SECRET_KEY", env: map[string]string{"JWT_SECRET": "change-me-in-production"}, secretKey: strong, wantErr: true},
+		{name: "GO_ENV=production forces dev off", env: map[string]string{"GO_ENV": "production"}, dev: true, wantErr: true},
+		{name: "strong SECRET_KEY, production", secretKey: strong, wantErr: false},
+		{name: "strong JWT_SECRET, SECRET_KEY unset, production", env: map[string]string{"JWT_SECRET": strong}, wantErr: false},
+		{name: "unset secret, development", dev: true, wantErr: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			clearModeAndSecretEnv(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			c := &Config{Security: SecurityConfig{SecretKey: tt.secretKey, Development: tt.dev}}
+			err := c.Validate()
+			if tt.wantErr && err == nil {
+				t.Fatal("Validate accepted an unset or default secret outside development mode")
+			}
+			if !tt.wantErr && err != nil {
+				t.Fatalf("Validate rejected a valid configuration: %v", err)
+			}
+		})
+	}
+
+	// End to end through Load: a production environment with nothing set must
+	// not validate (the shipped default must not count as a secret).
+	t.Run("Load with no secret, production", func(t *testing.T) {
+		clearModeAndSecretEnv(t)
+		globalConfig = nil
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.Security.Development {
+			t.Fatal("test environment unexpectedly selected development mode")
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("Validate accepted the loaded default secret %q", cfg.Security.SecretKey)
+		}
+	})
+}

@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: godo
       POSTGRES_DB: godo
     ports:
-      - "5434:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
     image: redis:7-alpine
     container_name: godo-redis
     ports:
-      - "6380:6379"
+      - "127.0.0.1:6380:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -38,7 +38,7 @@ services:
     container_name: godo-backend
     working_dir: /app
     ports:
-      - "8081:8080"
+      - "127.0.0.1:8081:8080"
     environment:
       - DB_HOST=postgres
       - DB_PORT=5432
@@ -47,6 +47,8 @@ services:
       - DB_NAME=godo
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      # Development mode only: do not expose this stack. Optional; unset = random per-process key.
+      - SECRET_KEY=${SECRET_KEY:-}
       - GODO_DEV=1
     depends_on:
       postgres:
@@ -67,7 +69,7 @@ services:
       - VITE_USE_POLLING=true
       - TAILWIND_MODE=watch
     ports:
-      - "4000:3000"
+      - "127.0.0.1:4000:3000"
     volumes:
       - ./frontend:/app
       - /app/node_modules
@@ -84,7 +86,7 @@ services:
       POSTGRES_PASSWORD: godo
       POSTGRES_DB: godo_test
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_test_data:/var/lib/postgresql/data
     healthcheck:

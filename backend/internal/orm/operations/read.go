@@ -81,6 +81,11 @@ func Read(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, model st
 	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
 		return nil, err
 	}
+	// A message, follower, activity or attachment is readable only through a
+	// readable parent document, also when the caller asks for it by id.
+	if err := RequireParentAccess(ctx, dbPool, model, table, ids, ParentRead); err != nil {
+		return nil, err
+	}
 
 	// Note: Model-level read permission is checked by the API handler before calling Read.
 	// We skip the redundant check here to avoid duplicate DB queries.
@@ -1097,7 +1102,7 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 		domain = []interface{}(resolved)
 	}
-	if envObj, ok := env.FromContext(ctx); ok && !isGlobalModel(model) {
+	if envObj, ok := env.FromContext(ctx); ok && !isGlobalModel(model) && !parentScopeReplacesCompanyScope(model) {
 		if d, ok := domain.(dom.Domain); ok {
 			domain = company.AddOrganisationScopeDomainForModel(d, envObj.ReadScope(), model)
 		} else if d, ok := domain.([]interface{}); ok {
@@ -1105,6 +1110,8 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 		}
 	}
 	builder := query.NewBuilder(table)
+	var groupWhere string
+	var groupWhereArgs []interface{}
 
 	// Parse domain if provided
 	if domain != nil {
@@ -1128,9 +1135,19 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 				return nil, 0, fmt.Errorf("failed to parse domain: %w", err)
 			}
 			if where != "" {
+				groupWhere, groupWhereArgs = where, args
 				builder.Where(where, args...)
 			}
 		}
+	}
+	// A parent-scoped model's groups and totals cover only the rows whose
+	// parent document the caller may read.
+	groupScope, groupScopeArgs, err := addParentScope(ctx, dbPool, model, table, groupWhere, groupWhereArgs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if groupScope != "" {
+		builder.Where(groupScope, groupScopeArgs...)
 	}
 
 	// Add GROUP BY
@@ -1200,6 +1217,9 @@ func ReadGroup(ctx context.Context, dbPool *db.Pool, model string, table string,
 				countBuilder.Where(where, args...)
 			}
 		}
+	}
+	if groupScope != "" {
+		countBuilder.Where(groupScope, groupScopeArgs...)
 	}
 	if len(groupBy) > 0 {
 		quotedGroups := make([]string, len(groupBy))

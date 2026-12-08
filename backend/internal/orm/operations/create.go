@@ -281,6 +281,12 @@ func Create(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recomp
 	if err := RequireRecordRules(ctx, dbPool, model, table, []int64{id}); err != nil {
 		return 0, err
 	}
+	// A new message, follower, activity or attachment must hang off a
+	// document the caller may write; checked on the inserted row, in the same
+	// transaction, so a refusal rolls the row back.
+	if err := RequireParentAccess(ctx, dbPool, model, table, []int64{id}, ParentWrite); err != nil {
+		return 0, err
+	}
 
 	// Process one2many fields after parent record is created
 	if len(one2manyValues) > 0 {
@@ -442,6 +448,9 @@ func CreateBatch(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, r
 		// the reference refuses (and the caller rolls back) a batch whose new
 		// rows fall outside the caller's rules.
 		if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
+			return nil, err
+		}
+		if err := RequireParentAccess(ctx, dbPool, model, table, ids, ParentWrite); err != nil {
 			return nil, err
 		}
 		if err := applyCreatePost(ctx, dbPool, reg, model, ids); err != nil {

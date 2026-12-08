@@ -97,6 +97,11 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 	if err := RequireRecordRules(ctx, dbPool, model, table, ids); err != nil {
 		return err
 	}
+	// Changing a message, follower, activity or attachment needs a writable
+	// parent document.
+	if err := RequireParentAccess(ctx, dbPool, model, table, ids, ParentWrite); err != nil {
+		return err
+	}
 
 	// Rewriting an ir.attachment's content re-derives its type, mimetype, byte
 	// size and checksum, as the reference does and as create does.
@@ -435,6 +440,16 @@ func Write(ctx context.Context, dbPool *db.Pool, reg *registry.Registry, recompu
 				}
 			}
 			return fmt.Errorf("failed to update records: %w", err)
+		}
+	}
+
+	// A write that moves a message, follower, activity or attachment to
+	// another document must land on one the caller may write. Checked after
+	// the UPDATE on the caller's (transaction-bound) pool, like Create's
+	// record-rule check, so a refusal rolls the move back.
+	if valuesMoveParent(values) {
+		if err := RequireParentAccess(ctx, dbPool, model, table, ids, ParentWrite); err != nil {
+			return err
 		}
 	}
 

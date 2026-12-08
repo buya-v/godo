@@ -127,25 +127,27 @@ These scenario tests replace the retired Odoo differentials, which compared godo
 
 The 2026-12-08 completeness review ([docs/completeness/REPORT.md](completeness/REPORT.md)) re-read under this scope. Pointers are taken from the area reports, not re-derived.
 
-### P0 — all 11 still apply
+### P0 — 9 of 11 closed
+
+The 2026-12-08 security hardening run closed P0s 1–8; run 1 closed P0 11. P0s 9 and 10 (business-flow last mile) remain open. Closed rows keep their original evidence and say what closed them.
 
 | # | Gap | Evidence (from the area reports) |
 |---|---|---|
-| 1 | Translation API writable, deletable and listable without login | `backend/internal/api/rest/router_i18n.go:85`, `:258`, `:296` ([security-and-base G1](completeness/security-and-base.md)) |
-| 2 | Revoked privileges stay in force: group and user-info caches never invalidated, tokens not revocable | `backend/internal/security/service.go:376`, `:632`; `backend/internal/api/middleware/security.go:55` (G2) |
-| 3 | Default logins (`test`/`test` re-enabled each boot, `admin`/`admin`) and compose runs with `GODO_DEV=1` | `backend/cmd/server/main.go:235`, `backend/internal/models/bootstrap.go:30`, `docker-compose.yml:50` (G3; [release-readiness G2](completeness/release-readiness.md)) |
-| 4 | JWT signing key falls back to a constant in the source | `backend/internal/auth/jwt.go:42`, `backend/internal/config/config.go:85` (G4) |
-| 5 | A record rule whose domain does not parse is dropped: fails open | `backend/internal/security/service.go:343`, `:349` (G5) |
-| 6 | Outside dev mode non-superusers can read or write no fields; the documented override is dead | `backend/internal/security/service.go:42`, `backend/internal/security/field_access.go:36`, `:219` (G6) |
-| 7 | Attachment read, download and delete ignore record rules and Organisation scope | `backend/internal/api/rest/attachments.go:248`, `:301`, `:357` ([modules-actions-services G1](completeness/modules-actions-services.md)) |
-| 8 | `mail.message` readable and writable regardless of the parent document | `backend/modules/mail/migrations/000003_mail_internal_user_access.up.sql:24` (G2) |
+| 1 | ~~Translation API writable, deletable and listable without login~~ **Closed:** login required; writes need write access to a readable record; term translations superuser-only (T4). | `backend/internal/api/rest/router_i18n.go:85`, `:258`, `:296` ([security-and-base G1](completeness/security-and-base.md)) |
+| 2 | ~~Revoked privileges stay in force: group and user-info caches never invalidated, tokens not revocable~~ **Closed:** per-user security version checked on every request and live stream; caches keyed by it; logout ends every session (T7). | `backend/internal/security/service.go:376`, `:632`; `backend/internal/api/middleware/security.go:55` (G2) |
+| 3 | ~~Default logins (`test`/`test` re-enabled each boot, `admin`/`admin`) and compose runs with `GODO_DEV=1`~~ **Closed:** no default logins outside dev mode; first-run admin from `GODO_ADMIN_PASSWORD` or a one-time password, hashed; compose ports bound to localhost (T3, T10). | `backend/cmd/server/main.go:235`, `backend/internal/models/bootstrap.go:30`, `docker-compose.yml:50` (G3; [release-readiness G2](completeness/release-readiness.md)) |
+| 4 | ~~JWT signing key falls back to a constant in the source~~ **Closed:** no constant key; the server refuses to start outside dev mode without a configured secret (T2). | `backend/internal/auth/jwt.go:42`, `backend/internal/config/config.go:85` (G4) |
+| 5 | ~~A record rule whose domain does not parse is dropped: fails open~~ **Closed:** an unparseable rule denies; rule reloads build first and swap (T5). | `backend/internal/security/service.go:343`, `:349` (G5) |
+| 6 | ~~Outside dev mode non-superusers can read or write no fields; the documented override is dead~~ **Closed:** field access is allow-unless-restricted by default, configurable (T6). | `backend/internal/security/service.go:42`, `backend/internal/security/field_access.go:36`, `:219` (G6) |
+| 7 | ~~Attachment read, download and delete ignore record rules and Organisation scope~~ **Closed:** attachments follow their parent record's rules and Organisation scope on every route; share tokens masked (T8, T9). | `backend/internal/api/rest/attachments.go:248`, `:301`, `:357` ([modules-actions-services G1](completeness/modules-actions-services.md)) |
+| 8 | ~~`mail.message` readable and writable regardless of the parent document~~ **Closed:** mail messages, followers and activities scoped to readable parent documents in the ORM (T9). Also closed: JSON-RPC onchange returned fields of unreadable records (T12). | `backend/modules/mail/migrations/000003_mail_internal_user_access.up.sql:24` (G2) |
 | 9 | No UI path to any business transition: no form buttons, `callMethod` stub, no seeded workflows | `frontend/src/services/model/modelService.ts:57`, `frontend/src/pages/ModelForm.tsx:286` ([applications G1](completeness/applications.md)) |
 | 10 | Taxed sale invoices book the receivable ex-tax: amount due ≠ invoice total | `backend/internal/models/sale_invoice_methods.go:289`, `:291`, `:356` (G2) |
-| 11 | No godo security-reporting channel in the repository. GitHub private vulnerability reporting was enabled on 2026-12-08, but `SECURITY.md` and the issue/PR templates still route reporters to another project's channel and list its version numbers | `SECURITY.md:15`, `.github/ISSUE_TEMPLATE/config.yml:4`, `.github/PULL_REQUEST_TEMPLATE.md:13` ([release-readiness G1](completeness/release-readiness.md)) |
+| 11 | ~~No godo security-reporting channel in the repository. GitHub private vulnerability reporting was enabled on 2026-12-08, but `SECURITY.md` and the issue/PR templates still route reporters to another project's channel and list its version numbers~~ **Closed (run 1):** `SECURITY.md` and the issue template route to GitHub private vulnerability reporting. | `SECURITY.md:15`, `.github/ISSUE_TEMPLATE/config.yml:4`, `.github/PULL_REQUEST_TEMPLATE.md:13` ([release-readiness G1](completeness/release-readiness.md)) |
 
 ### P1 — kept
 
-- **Security:** implied groups and unique group matching (security G7); per-operation record-rule modes (G8); password change and token refresh (G10); a usable first-run admin outside dev mode (release G3).
+- **Security:** implied groups and unique group matching (security G7); per-operation record-rule modes (G8); password change and token refresh (G10); ~~a usable first-run admin outside dev mode (release G3)~~ closed by T3.
 - **Business flows:** fixed taxes on the sale side (applications G3); taxes creatable and applicable from the UI (G4); always-run flow tests (G5, see the measurement section); `stock.picking` list and form views (G6); line discounts on invoices (G7); task `state`/`priority` options (G8).
 - **Client:** conditional readonly/required (views G1); search views loaded from their arch (G2); server, client and report actions from menus (views G3, services G6–G7).
 - **Services:** uninstall cleanup for accounting, sales, inventory and cooperative (services G3); crons running server actions (G4); outgoing email (G5); bus record invalidation (G9); server-action `code`/`email` states (G8); mail threads beyond 5 models (G10).

@@ -94,23 +94,34 @@ func Search(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// context.allowed_company_ids; every other caller falls back to the single
 	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && !isGlobalModel(model) {
+	if hasEnv && !isGlobalModel(model) && !parentScopeReplacesCompanyScope(model) {
 		domain = company.AddOrganisationScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 
 	builder := query.NewBuilder(table)
 
 	// Parse domain to WHERE clause (with function evaluation)
+	var where string
+	var whereArgs []interface{}
 	if len(domain) > 0 {
 		// Qualify fields with the model table so hierarchical operators such as
 		// child_of can generate a valid self-reference query.
-		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
+		parsed, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse domain: %w", err)
 		}
-		if where != "" {
-			builder.Where(where, args...)
+		if parsed != "" {
+			where, whereArgs = parsed, args
+			builder.Where(where, whereArgs...)
 		}
+	}
+	// Rows of a parent-scoped model (mail.message, ir.attachment, ...) are
+	// restricted to those whose parent document the caller may read, inside
+	// the same WHERE clause so LIMIT/OFFSET and counts see only visible rows.
+	if scope, scopeArgs, err := addParentScope(ctx, dbPool, model, table, where, whereArgs); err != nil {
+		return nil, err
+	} else if scope != "" {
+		builder.Where(scope, scopeArgs...)
 	}
 
 	// Add ORDER BY
@@ -202,20 +213,33 @@ func Count(ctx context.Context, dbPool *db.Pool, model string, table string, dom
 		return 0, ruleErr
 	}
 	domain = ruleResolved
-	if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) {
+	if envObj, hasEnv := env.FromContext(ctx); hasEnv && !isGlobalModel(model) && !parentScopeReplacesCompanyScope(model) {
 		domain = company.AddOrganisationScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 	builder := query.NewBuilder(table)
 
 	// Parse domain to WHERE clause (with function evaluation)
+	var where string
+	var whereArgs []interface{}
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
+		// Qualify fields with the model table so hierarchical operators such as
+		// child_of can generate a valid self-reference query.
+		parsed, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return 0, fmt.Errorf("failed to parse domain: %w", err)
 		}
-		if where != "" {
-			builder.Where(where, args...)
+		if parsed != "" {
+			where, whereArgs = parsed, args
+			builder.Where(where, whereArgs...)
 		}
+	}
+	// Rows of a parent-scoped model (mail.message, ir.attachment, ...) are
+	// restricted to those whose parent document the caller may read, inside
+	// the same WHERE clause so LIMIT/OFFSET and counts see only visible rows.
+	if scope, scopeArgs, err := addParentScope(ctx, dbPool, model, table, where, whereArgs); err != nil {
+		return 0, err
+	} else if scope != "" {
+		builder.Where(scope, scopeArgs...)
 	}
 
 	// Build COUNT query
@@ -278,21 +302,34 @@ func Exists(ctx context.Context, dbPool *db.Pool, model string, table string, do
 	// context.allowed_company_ids; every other caller falls back to the single
 	// environment company. Only models with a company_id column are scoped.
 	envObj, hasEnv := env.FromContext(ctx)
-	if hasEnv && !isGlobalModel(model) {
+	if hasEnv && !isGlobalModel(model) && !parentScopeReplacesCompanyScope(model) {
 		domain = company.AddOrganisationScopeDomainForModel(domain, envObj.ReadScope(), model)
 	}
 
 	builder := query.NewBuilder(table)
 
 	// Parse domain to WHERE clause (with function evaluation)
+	var where string
+	var whereArgs []interface{}
 	if len(domain) > 0 {
-		where, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
+		// Qualify fields with the model table so hierarchical operators such as
+		// child_of can generate a valid self-reference query.
+		parsed, args, err := dom.ParseWithContextAndFields(ctx, domain, table, fieldTypeResolver(model))
 		if err != nil {
 			return false, fmt.Errorf("failed to parse domain: %w", err)
 		}
-		if where != "" {
-			builder.Where(where, args...)
+		if parsed != "" {
+			where, whereArgs = parsed, args
+			builder.Where(where, whereArgs...)
 		}
+	}
+	// Rows of a parent-scoped model (mail.message, ir.attachment, ...) are
+	// restricted to those whose parent document the caller may read, inside
+	// the same WHERE clause so LIMIT/OFFSET and counts see only visible rows.
+	if scope, scopeArgs, err := addParentScope(ctx, dbPool, model, table, where, whereArgs); err != nil {
+		return false, err
+	} else if scope != "" {
+		builder.Where(scope, scopeArgs...)
 	}
 
 	// Build EXISTS query by building SELECT 1 query and wrapping in EXISTS

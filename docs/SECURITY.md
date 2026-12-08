@@ -42,7 +42,7 @@ GODO uses **JWT (JSON Web Tokens)** for stateless authentication.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `security.secret_key` | `change-me-in-production` | JWT signing key. **Must be changed in production.** |
+| `security.secret_key` | empty | JWT signing key. **Required outside development mode**: the server refuses to start if it is empty or a published default. In development mode a random per-process key is used. |
 | `security.token_expiry` | `24h` | Token lifetime |
 
 ### Rate Limiting
@@ -116,14 +116,20 @@ Field-level access restricts which fields a user can read, write, or create on a
 
 ### Default Policy
 
-The default behavior when **no field access rules** are defined for a model/field is controlled by the `security.field_access_default_allow` configuration:
+Field access is **allow unless restricted** (owner decision 2026-12-08):
 
-| Mode | `field_access_default_allow` | Behavior |
-|------|------------------------------|----------|
-| Production (default) | `false` | Fields without explicit rules are **denied** when the model has any field rules. Models without any field rules allow all fields. |
-| Development | `true` (automatic) | All fields are accessible unless explicitly denied |
+- A field with **no** `ir.model.fields.access` row is decided by `security.field_access_default_allow` (env `FIELD_ACCESS_DEFAULT_ALLOW`). Its default is `true` in **every** mode: the field is accessible whenever the model ACL (`ir.model.access`) grants the model. Development mode does **not** change this value.
+- A field **with** one or more active rows is accessible only if a row that applies to the user (a global row, or a row for one of the user's groups) grants the permission (read, write or create). Otherwise it is denied, whatever the default. Rows therefore restrict in every mode.
+- Superusers bypass field access.
 
-**Important**: When switching from development to production, ensure field access rules exist for all models that need them, or set `field_access_default_allow=true` to allow fields that have no explicit rule.
+| `field_access_default_allow` | Field without rows | Field with rows |
+|------------------------------|--------------------|-----------------|
+| `true` (default) | Allowed (model ACL still applies) | Allowed only by an applicable granting row |
+| `false` | **Denied** to every non-superuser (only `id` is returned on read) | Allowed only by an applicable granting row |
+
+A `FIELD_ACCESS_DEFAULT_ALLOW` value that is not a boolean fails closed to `false` and prints a warning at startup. The configured value is applied by every load path: service start, `LoadFieldAccessRights`, and the `Reload` that follows any ACL or rule edit.
+
+To hide a sensitive field, add a row for it: a row for the groups that may see it, or a global row with the permission off to hide it from everyone but the superuser.
 
 ### Defining Field Access Rules
 
@@ -199,8 +205,9 @@ Development mode relaxes security for local development. It is enabled when **an
 ### What Development Mode Enables
 
 - Plaintext password authentication (passwords not starting with `$argon2id$`)
-- Permissive field access defaults (`DefaultAllow: true`)
 - Debug logging features (request/response body logging)
+
+Development mode does not change the field-access default; see [Default Policy](#default-policy).
 
 ### Safety Guardrail
 
@@ -214,8 +221,9 @@ All security-related configuration options:
 
 ```yaml
 security:
-  # JWT signing key. MUST be changed from default in production.
-  secret_key: "change-me-in-production"
+  # JWT signing key. Required outside development mode (no default; the server
+  # refuses to start without it). Prefer the SECRET_KEY environment variable.
+  secret_key: ""
 
   # JWT token lifetime
   token_expiry: "24h"
@@ -233,21 +241,23 @@ security:
   # Development mode (relaxed security)
   development: false
 
-  # Field access default policy when no rules are defined
-  # false = deny (secure default), true = allow
-  field_access_default_allow: false
+  # Policy for a field with no ir.model.fields.access row, in every mode:
+  # true (default) = allowed when the model ACL allows the model; rows restrict
+  # false = denied to every non-superuser
+  field_access_default_allow: true
 ```
 
 ### Environment Variables
 
 | Variable | Config Key | Description |
 |----------|-----------|-------------|
-| `SECRET_KEY` | `security.secret_key` | JWT signing secret |
+| `SECRET_KEY` | `security.secret_key` | JWT signing secret (`JWT_SECRET` takes precedence). Required outside development mode |
+| `GODO_ADMIN_PASSWORD` | — | Initial admin password on first run outside development mode (min. 12 characters); unset = one-time generated password in the log |
 | `DEVELOPMENT` | `security.development` | Enable development mode |
-| `FIELD_ACCESS_DEFAULT_ALLOW` | `security.field_access_default_allow` | Field access default policy |
+| `FIELD_ACCESS_DEFAULT_ALLOW` | `security.field_access_default_allow` | Field access policy for fields without rows (default `true`; a non-boolean value means `false`) |
 | `GO_ENV` | — | Set to `production` to prevent dev mode |
 | `GODO_DEV` | — | Set to `1` for development mode |
-| `GODO_TEST` | — | Set to `1` for test mode |
+| `GODO_TEST` | — | Set to `1` for test mode. It enables development mode: never set it in production |
 
 ---
 
@@ -273,7 +283,7 @@ Before deploying to production, verify the following:
 - [ ] **Set `database.log_queries`** to `false` (avoid logging sensitive data)
 - [ ] **Configure `slow_query_threshold`** for performance monitoring
 - [ ] **Use HTTPS termination** via reverse proxy (nginx, Caddy, etc.)
-- [ ] **Set `field_access_default_allow`** to `false` for deny-by-default security
+- [ ] **Add `ir.model.fields.access` rows for sensitive fields** — fields without rows are readable by anyone the model ACL admits (`field_access_default_allow=true`, the default); set it to `false` only if every needed field has a granting row
 
 ### Monitoring
 

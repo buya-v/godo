@@ -993,6 +993,9 @@ func runMigrations(ctx context.Context, pool *db.Pool) error {
 		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS display_name VARCHAR(255);
 		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS sequence INTEGER DEFAULT 10;
 		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS company_id INTEGER;
+		-- Core migration 000068. A fresh database gets it from RunMigrations;
+		-- the long-lived shared test database does not re-run migrations.
+		ALTER TABLE res_users ADD COLUMN IF NOT EXISTS security_version BIGINT NOT NULL DEFAULT 1;
 		ALTER TABLE res_partner ADD COLUMN IF NOT EXISTS city VARCHAR(255);
 		ALTER TABLE ir_recent ADD COLUMN IF NOT EXISTS write_date TIMESTAMP DEFAULT NOW();
 		ALTER TABLE IF EXISTS ir_actions_report ADD COLUMN IF NOT EXISTS binding_model_id INTEGER;

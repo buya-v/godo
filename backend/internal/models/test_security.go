@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/buya-v/godo/internal/auth"
 	"github.com/buya-v/godo/internal/db"
 )
@@ -174,7 +176,9 @@ func CreateLimitedAccessRights(ctx context.Context, dbPool *db.Pool, groupID int
 	return nil
 }
 
-// SetupTestSecurity creates test user and limited permissions for security testing
+// SetupTestSecurity creates test user and limited permissions for security
+// testing. It provisions the well-known test/test credential, so the server
+// calls it only through SetupDevelopmentSecurity.
 func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 	// Check if admin user exists and get its ID
 	var adminUserID int64
@@ -252,5 +256,59 @@ func SetupTestSecurity(ctx context.Context, dbPool *db.Pool) error {
 		return fmt.Errorf("failed to create limited access rights: %w", err)
 	}
 
+	return nil
+}
+
+// SetupDevelopmentSecurity provisions the test/test user and its limited
+// permissions (SetupTestSecurity) in development mode only, and reports
+// whether it did. Outside development mode no test user is created, its
+// password is not reset and it is not reactivated; an active test user left
+// by an earlier development boot whose password is still "test" is
+// deactivated.
+func SetupDevelopmentSecurity(ctx context.Context, dbPool *db.Pool, development bool) (bool, error) {
+	if !development {
+		return false, deactivateDevelopmentTestUser(ctx, dbPool)
+	}
+	if err := SetupTestSecurity(ctx, dbPool); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// deactivateDevelopmentTestUser deactivates an active "test" user whose
+// stored password (hashed or plaintext) is still "test". A test user with any
+// other password is left alone.
+func deactivateDevelopmentTestUser(ctx context.Context, dbPool *db.Pool) error {
+	rows, err := dbPool.Query(ctx, `SELECT id, COALESCE(password, '') FROM res_users WHERE login = 'test' AND active = true`)
+	if err != nil {
+		return fmt.Errorf("failed to look up test user: %w", err)
+	}
+	type candidate struct {
+		id     int64
+		stored string
+	}
+	var found []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.stored); err != nil {
+			rows.Close()
+			return fmt.Errorf("failed to read test user: %w", err)
+		}
+		found = append(found, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("failed to read test user: %w", err)
+	}
+
+	for _, c := range found {
+		if !isDefaultCredential(c.stored, "test") {
+			continue
+		}
+		if _, err := dbPool.Exec(ctx, `UPDATE res_users SET active = false, write_date = NOW() WHERE id = $1`, c.id); err != nil {
+			return fmt.Errorf("failed to deactivate test user: %w", err)
+		}
+		log.Warn().Int64("user_id", c.id).Str("login", "test").Msg("Deactivated user 'test': its password is still the development default 'test' and development mode is off")
+	}
 	return nil
 }

@@ -20,14 +20,26 @@ import (
 // JSON-RPC read -- returned the stored hash, a user created through the ORM
 // (JSON-RPC create) had the password stored unhashed, and a domain leaf on the
 // column was a lookup oracle over it.
+//
+// ir.attachment.access_token is the share-link secret: whoever holds it
+// downloads the file with no login and no access check. Once field access
+// became allow-unless-restricted, every caller with read on ir.attachment read
+// every token through the ORM. It gets the same treatment as the password: it
+// reads as "" on every ORM path, for the superuser too, and a domain leaf, sort
+// or group on it is neutralised or refused. The share link itself compares the
+// token by a direct SQL lookup (internal/attachment GetByID), and
+// generate_access_token returns it to the caller who asks for one; neither
+// goes through this masking.
 var credentialFields = map[string]map[string]bool{
-	"res.users": {"password": true},
+	"res.users":     {"password": true},
+	"ir.attachment": {"access_token": true},
 }
 
 // credentialColumns is the same set keyed by table, for the one2many loaders,
 // which read related rows with SELECT * and know only the table name.
 var credentialColumns = map[string]map[string]bool{
-	"res_users": {"password": true},
+	"res_users":     {"password": true},
+	"ir_attachment": {"access_token": true},
 }
 
 // passwordHashPrefix marks a value that is already an argon2id hash. The REST

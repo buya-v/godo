@@ -22,27 +22,32 @@ type FieldAccessRight struct {
 // FieldAccessChecker checks field-level access rights
 type FieldAccessChecker struct {
 	rights       map[string]map[string][]*FieldAccessRight // model -> field -> rights
-	DefaultAllow bool                                      // If true, allow access if no rules are defined (default Odoo-like)
+	DefaultAllow bool                                      // Decides a field with no rows; see FieldAccessDefaultAllow
 	mu           sync.RWMutex
 }
 
-// NewFieldAccessChecker creates a new field access checker.
-// DefaultAllow is determined by the security.field_access_default_allow config.
-// In development mode, it defaults to true for convenience.
-// In production, it defaults to false (deny-by-default) for security.
-func NewFieldAccessChecker() *FieldAccessChecker {
-	defaultAllow := false // Secure default: deny
+// FieldAccessDefaultAllow returns the configured policy for a field that has
+// no ir.model.fields.access row: config.Security.FieldAccessDefaultAllow
+// (security.field_access_default_allow / FIELD_ACCESS_DEFAULT_ALLOW). The
+// owner's default (2026-12-08) is true in every mode -- allow unless
+// restricted: such a field is accessible whenever the model ACL allows the
+// model, and rows restrict. Development mode does not change it. Before a
+// config is loaded (unit tests) the owner's default applies.
+func FieldAccessDefaultAllow() bool {
 	if cfg := config.GetOrNil(); cfg != nil {
-		if cfg.Security.FieldAccessDefaultAllow || cfg.Security.Development {
-			defaultAllow = true
-		}
-	} else {
-		// Config not yet loaded (e.g. in tests) — allow by default
-		defaultAllow = true
+		return cfg.Security.FieldAccessDefaultAllow
 	}
+	return true
+}
+
+// NewFieldAccessChecker creates an empty field access checker with the
+// configured default policy (FieldAccessDefaultAllow). Every checker the
+// security service builds -- NewService, LoadFieldAccessRights, Reload -- comes
+// from here, so no load path can substitute another default.
+func NewFieldAccessChecker() *FieldAccessChecker {
 	return &FieldAccessChecker{
 		rights:       make(map[string]map[string][]*FieldAccessRight),
-		DefaultAllow: defaultAllow,
+		DefaultAllow: FieldAccessDefaultAllow(),
 	}
 }
 
