@@ -38,9 +38,9 @@
         ".softhouse/handoff/2026-12-08-goal-reset/T1.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "docs/PRODUCT_SCOPE.md + docs/research/MARKET_ALTERNATIVES.md; Done-when OK; claims spot-checked; tokens~75k",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
@@ -48,7 +48,8 @@
       "out_of_scope": [
         "any file other than docs/PRODUCT_SCOPE.md and your handoff",
         "re-opening any decision in the brief"
-      ]
+      ],
+      "tokens_spent": 100000
     },
     {
       "id": "T2",
@@ -62,7 +63,7 @@
       "dependencies": [
         "T1"
       ],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
       "note": "",
       "protected": false,
@@ -71,7 +72,8 @@
       "threats": [],
       "out_of_scope": [
         "see brief: Scope IN / OUT"
-      ]
+      ],
+      "evidence": ".softhouse/uat-evidence/2026-12-08-goal-reset/T2-acceptance.log"
     },
     {
       "id": "T8",
