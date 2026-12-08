@@ -15,10 +15,7 @@ import (
 // invoice. It runs in a throwaway schema inside a transaction that rolls back,
 // so the shared test database is untouched.
 //
-// The company default cannot be exercised through the reference (this run must
-// not change a reference company), so the set-value behaviour is pinned here
-// and the compatdiff differential compares the unset state that the reference
-// actually has today.
+// The set-value behaviour of the company default is pinned here.
 func TestAccountMoveCompanyIncotermDefault(t *testing.T) {
 	pool := testutil.SharedTestDB(t)
 	ctx := context.Background()

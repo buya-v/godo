@@ -111,18 +111,23 @@
         "backend/modules/mail/models/mail_models.go",
         "backend/internal/modules/window_action_context_test.go",
         "backend/modules/product/is_storable_test.go",
+        "backend/modules/accounting/account_move_company_incoterm_default_test.go",
         ".softhouse/handoff/2026-12-08-goal-reset/T3.md"
       ],
       "dependencies": [],
-      "status": "pending",
+      "status": "done",
       "attempts": 0,
-      "note": "",
+      "note": "Scope widened mid-task: planning grep used internal/compatdiff, missing a bare \"compatdiff\" comment in the accounting test. Done: 98 files removed, 6 comments re-pointed; Done-when OK (orchestrator re-run); 5 packages green.",
       "protected": false,
       "promotion": "prod",
       "review_questions": [],
       "threats": [],
       "out_of_scope": [
         "see brief: Scope IN / OUT"
+      ],
+      "tokens_spent": 60000,
+      "failure_tags": [
+        "plan-grep-too-narrow"
       ]
     },
     {

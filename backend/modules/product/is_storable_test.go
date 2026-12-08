@@ -12,8 +12,7 @@ import (
 // plain boolean labelled "Track Inventory" with the reference help text, not
 // required and not readonly. The migration-created column, its default and its
 // type-driven reset are exercised against PostgreSQL in
-// internal/modules (TestProductInstall_CreatesIsStorableColumn) and against the
-// pinned reference in internal/compatdiff (TestProductIsStorableDifferential).
+// internal/modules (TestProductInstall_CreatesIsStorableColumn).
 func TestIsStorableFieldMetadata(t *testing.T) {
 	t.Parallel()
 	model, ok := registry.GetRegistry().Get("product.product")

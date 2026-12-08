@@ -77,8 +77,7 @@ func init() {
 	// godo can store are declared here. The reference's computed/related fields
 	// (state, display_name, icon-relation, delay_label, mail_template_ids,
 	// attachment_ids, calendar_event_id, chaining fields, res_model_id) and the
-	// activity views/reminders/calendar/plans are deliberately not built;
-	// internal/compatdiff/mail_activity_differential_test.go records them.
+	// activity views/reminders/calendar/plans are deliberately not built.
 	mailActivityTypeFields := map[string]*registry.Field{
 		"id":              registry.NewField("id", "integer", "ID", false, true, true, "", "", "", "", nil),
 		"name":            registry.NewField("name", "char", "Name", true, false, true, "", "", "", "", nil),
@@ -116,8 +115,7 @@ func init() {
 		// is now storable and the mirror (ON CONFLICT DO UPDATE since the same
 		// day) would carry it through. Restoring it is a deliberate semantics
 		// change owing MAIL-002g a ledger note, and the label-drift guard's
-		// duplicate check would still reject it -- see the open owner decision
-		// recorded in internal/compatdiff/model_registry_differential_test.go.
+		// duplicate check would still reject it -- an open owner decision.
 		// Until that is answered the singular stays, now by choice rather than
 		// by constraint.
 		registry.NewModel("mail.activity.type", "mail_activity_type", "Activity Type", "", mailActivityTypeFields),
