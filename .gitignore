@@ -85,3 +85,9 @@ odoo/
 
 # OpenHands pipeline run logs and metadata (scripts/oh-pipeline.sh)
 .oh-runs/
+
+# Build artifacts and local scratch (kept out of the public repo)
+backend/godo
+*.zip
+/patch_*.go
+/test_*.sh
